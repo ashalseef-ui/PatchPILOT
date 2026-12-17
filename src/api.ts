@@ -1,4 +1,5 @@
 import type {
+  AlertNotification,
   ApprovalRequest,
   Asset,
   AssetUpdate,
@@ -46,6 +47,7 @@ export interface WorkspacePayload {
   credentialRefs: CredentialRef[];
   savedFilters: SavedFilter[];
   settings: GovernanceSettings;
+  alerts: AlertNotification[];
   currentUser: UserAccount;
 }
 
@@ -146,6 +148,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateMaintenanceWindow: (id: string, payload: Partial<MaintenanceWindow>) =>
+    apiFetch<{ maintenanceWindow: MaintenanceWindow }>(`/api/maintenance-windows/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   createDeployment: (payload: {
     name?: string;
     updateId: string;
@@ -172,6 +179,20 @@ export const api = {
     ),
   cancelDeployment: (id: string) =>
     apiFetch<{ deployment: Deployment }>(`/api/deployments/${id}/cancel`, { method: 'POST' }),
+  verifyRebootedDeployment: (id: string) =>
+    apiFetch<{ deployment: Deployment; verifiedCount: number }>(
+      `/api/deployments/${id}/reboot-verify`,
+      { method: 'POST' }
+    ),
+  rollbackDeployment: (id: string, reason?: string) =>
+    apiFetch<{ deployment: Deployment; rolledBackCount: number }>(
+      `/api/deployments/${id}/rollback`,
+      { method: 'POST', body: JSON.stringify({ reason }) }
+    ),
+  acknowledgeAlert: (id: string) =>
+    apiFetch<{ ok: boolean; alerts: AlertNotification[] }>(`/api/alerts/${id}/acknowledge`, {
+      method: 'POST',
+    }),
   exportReportCsv: (reportType: string, filters: Record<string, string>) =>
     apiFetch<{ filename: string; csv: string; rowCount: number }>('/api/reports/export-csv', {
       method: 'POST',

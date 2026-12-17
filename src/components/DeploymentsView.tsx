@@ -56,7 +56,23 @@ export function DeploymentsView({
   const [outsideOverride, setOutsideOverride] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
   const [rollbackPlan, setRollbackPlan] = useState('');
+  const [depStatusFilter, setDepStatusFilter] = useState('ALL');
   const [busy, setBusy] = useState(false);
+
+  const todayUtc = new Date().toISOString().slice(0, 10);
+  const selectedWindow = workspace.maintenanceWindows.find((m) => m.id === schedWindowId);
+  const selectedWindowBlockedReason =
+    !outsideOverride && selectedWindow
+      ? !selectedWindow.active
+        ? `Maintenance window "${selectedWindow.name}" is Paused.`
+        : selectedWindow.blackoutDates.includes(todayUtc)
+          ? `${todayUtc} is a blackout date on "${selectedWindow.name}".`
+          : null
+      : null;
+
+  const filteredDeployments = workspace.deployments.filter(
+    (d) => depStatusFilter === 'ALL' || d.status === depStatusFilter
+  );
 
   useEffect(() => {
     if (preselectedUpdateId) {
@@ -253,11 +269,16 @@ export function DeploymentsView({
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      await api.captureBackups(
+                      const res = await api.captureBackups(
                         gateReport.missingBackupAssets.map((b) => b.assetId)
                       );
                       await onRefresh();
-                      onNotify('Captured simulated pre-change configuration backups.');
+                      onNotify(
+                        res.errors.length > 0
+                          ? `Captured ${res.created.length} backup(s); ${res.errors.length} failed (${res.errors[0]}).`
+                          : `Captured ${res.created.length} simulated pre-change configuration backup(s).`,
+                        res.created.length === 0 && res.errors.length > 0
+                      );
                     } catch (err) {
                       onNotify(err instanceof Error ? err.message : 'Backup failed', true);
                     } finally {
@@ -294,9 +315,14 @@ export function DeploymentsView({
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await api.captureBackups(missingBackupNetworkAssets.map((a) => a.id));
+                  const res = await api.captureBackups(missingBackupNetworkAssets.map((a) => a.id));
                   await onRefresh();
-                  onNotify('Captured verified simulated configuration backups.');
+                  onNotify(
+                    res.errors.length > 0
+                      ? `Captured ${res.created.length} backup(s); ${res.errors.length} failed (${res.errors[0]}).`
+                      : `Captured ${res.created.length} verified simulated configuration backup(s).`,
+                    res.created.length === 0 && res.errors.length > 0
+                  );
                 } finally {
                   setBusy(false);
                 }
@@ -311,14 +337,29 @@ export function DeploymentsView({
 
       {/* Deployment Execution Jobs */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-          <h3 className="text-sm font-semibold text-slate-900">
-            Deployment Jobs ({workspace.deployments.length})
-          </h3>
-          <span className="text-xs text-slate-500">
-            Click any deployment to inspect target logs, execute, or simulate failure threshold
-            auto-pause
-          </span>
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">
+              Deployment Jobs ({filteredDeployments.length})
+            </h3>
+            <span className="text-xs text-slate-500">
+              Inspect target logs, execute, reboot-verify, roll back, or simulate failure auto-pause
+            </span>
+          </div>
+          <select
+            aria-label="Filter deployments by status"
+            value={depStatusFilter}
+            onChange={(e) => setDepStatusFilter(e.target.value)}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 self-start sm:self-auto"
+          >
+            <option value="ALL">All Statuses ({workspace.deployments.length})</option>
+            <option value="Queued">Queued</option>
+            <option value="Paused">Paused</option>
+            <option value="Completed">Completed</option>
+            <option value="Partially Completed">Partially Completed</option>
+            <option value="Failed">Failed</option>
+            <option value="Cancelled">Cancelled</option>
+          </select>
         </div>
 
         <div className="hidden md:block overflow-x-auto">
@@ -334,9 +375,24 @@ export function DeploymentsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {workspace.deployments.map((dep) => {
-                const upd = workspace.updates.find((u) => u.id === dep.updateId);
-                const ring = workspace.rings.find((r) => r.id === dep.ringId);
+              {filteredDeployments.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                    <div>No deployment jobs match this status.</div>
+                    {depStatusFilter !== 'ALL' && (
+                      <button
+                        onClick={() => setDepStatusFilter('ALL')}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      >
+                        Show All Jobs
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredDeployments.map((dep) => {
+                  const upd = workspace.updates.find((u) => u.id === dep.updateId);
+                  const ring = workspace.rings.find((r) => r.id === dep.ringId);
                 return (
                   <tr key={dep.id} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5">
@@ -388,34 +444,56 @@ export function DeploymentsView({
                     </td>
                   </tr>
                 );
-              })}
+              })
+              )}
             </tbody>
           </table>
         </div>
 
         <div className="md:hidden divide-y divide-slate-200">
-          {workspace.deployments.map((dep) => (
-            <button
-              key={dep.id}
-              onClick={() => onSelectDeployment(dep)}
-              className="w-full text-left p-3.5 space-y-1.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-blue-700">{dep.name}</span>
-                <StatusBadge label={dep.status} compact />
-              </div>
-              <div className="text-[11px] text-slate-600 font-mono tabular-nums">
-                {dep.successCount} ok · {dep.failureCount} fail · {dep.adapterMode}
-              </div>
-              {dep.pausedReason && <p className="text-[11px] text-slate-600">{dep.pausedReason}</p>}
-            </button>
-          ))}
+          {filteredDeployments.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500 space-y-2">
+              <div>No deployment jobs match this status.</div>
+              {depStatusFilter !== 'ALL' && (
+                <button
+                  onClick={() => setDepStatusFilter('ALL')}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
+                >
+                  Show All Jobs
+                </button>
+              )}
+            </div>
+          ) : (
+            filteredDeployments.map((dep) => (
+              <button
+                key={dep.id}
+                onClick={() => onSelectDeployment(dep)}
+                className="w-full text-left p-3.5 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-blue-700">{dep.name}</span>
+                  <StatusBadge label={dep.status} compact />
+                </div>
+                <div className="text-[11px] text-slate-600 font-mono tabular-nums">
+                  {dep.successCount} ok · {dep.failureCount} fail · {dep.adapterMode}
+                </div>
+                {dep.pausedReason && (
+                  <p className="text-[11px] text-slate-600">{dep.pausedReason}</p>
+                )}
+              </button>
+            ))
+          )}
         </div>
       </section>
 
       {/* Schedule Deployment Modal */}
       {showSchedule && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowSchedule(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
           <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Schedule Deployment Wave</h3>
             <div className="space-y-3 text-xs">
@@ -458,14 +536,27 @@ export function DeploymentsView({
                     disabled={outsideOverride}
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2 disabled:bg-slate-100"
                   >
-                    {workspace.maintenanceWindows.map((mw) => (
-                      <option key={mw.id} value={mw.id}>
-                        {mw.name}
-                      </option>
-                    ))}
+                    {workspace.maintenanceWindows.map((mw) => {
+                      const tags: string[] = [];
+                      if (!mw.active) tags.push('Paused');
+                      if (mw.blackoutDates.includes(todayUtc)) tags.push('Blackout');
+                      return (
+                        <option key={mw.id} value={mw.id}>
+                          {mw.name}
+                          {tags.length > 0 ? ` (${tags.join(', ')})` : ''}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
               </div>
+
+              {selectedWindowBlockedReason && (
+                <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
+                  {selectedWindowBlockedReason} Choose an active window or use an Administrator
+                  emergency override.
+                </div>
+              )}
 
               {isAdmin && (
                 <div className="rounded border border-amber-200 bg-amber-50 p-3 space-y-2">
@@ -508,7 +599,11 @@ export function DeploymentsView({
                 Cancel
               </button>
               <button
-                disabled={busy}
+                disabled={
+                  busy ||
+                  Boolean(selectedWindowBlockedReason) ||
+                  (outsideOverride && overrideReason.trim().length < 8)
+                }
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -517,7 +612,7 @@ export function DeploymentsView({
                       ringId: schedRingId,
                       maintenanceWindowId: outsideOverride ? null : schedWindowId,
                       outsideWindowOverride: outsideOverride,
-                      overrideReason: outsideOverride ? overrideReason : undefined,
+                      overrideReason: outsideOverride ? overrideReason.trim() : undefined,
                       rollbackPlan: rollbackPlan || undefined,
                     });
                     setShowSchedule(false);
@@ -525,7 +620,7 @@ export function DeploymentsView({
                     setBusy(false);
                   }
                 }}
-                className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
                 Submit for Approval &amp; Queue
               </button>

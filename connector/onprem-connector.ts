@@ -47,9 +47,23 @@ async function apiRequest<T>(path: string, method = 'GET', body?: unknown): Prom
   return (await res.json()) as T;
 }
 
-function signResultPayload(payload: Record<string, unknown>): string {
-  const canonical = JSON.stringify(payload);
-  return crypto.createHash('sha256').update(`${CONNECTOR_ID}:${canonical}`).digest('hex');
+function signResultPayload(payload: {
+  jobId: string;
+  connectorId: string;
+  status: string;
+  isSimulated: boolean;
+  completedAt: string;
+  summary: string;
+}): string {
+  const canonical = JSON.stringify({
+    jobId: payload.jobId,
+    connectorId: payload.connectorId,
+    status: payload.status,
+    isSimulated: payload.isSimulated,
+    completedAt: payload.completedAt,
+    summary: payload.summary,
+  });
+  return crypto.createHmac('sha256', CONNECTOR_TOKEN).update(canonical).digest('hex');
 }
 
 async function pollAndProcessOnce(): Promise<void> {
@@ -65,7 +79,7 @@ async function pollAndProcessOnce(): Promise<void> {
     const resultPayload = {
       jobId: job.id,
       connectorId: CONNECTOR_ID,
-      status: 'Completed',
+      status: 'Completed' as const,
       isSimulated: true,
       completedAt: new Date().toISOString(),
       summary: `[Simulated On-Prem Connector] Executed ${job.jobType} (idempotencyKey=${job.idempotencyKey})`,

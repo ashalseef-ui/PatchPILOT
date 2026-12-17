@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight, Search, ShieldBan, Undo2 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { Asset, AssetUpdateStatus, UpdateItem } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
@@ -46,6 +46,14 @@ export function ComplianceView({
   const [page, setPage] = useState(1);
   const pageSize = 20;
 
+  useEffect(() => {
+    if (!initialFilters) return;
+    setStatusFilter(initialFilters.status || 'ALL');
+    setSeverityFilter(initialFilters.severity || 'ALL');
+    setKevOnly(initialFilters.kevOnly === 'true');
+    setPage(1);
+  }, [initialFilters]);
+
   const assetMap = useMemo(
     () => new Map(workspace.assets.map((a) => [a.id, a])),
     [workspace.assets]
@@ -86,6 +94,22 @@ export function ComplianceView({
   const currentPage = Math.min(page, totalPages);
   const pageItems = filteredPairs.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
+  const hasActiveFilters =
+    Boolean(search.trim()) ||
+    statusFilter !== 'ALL' ||
+    severityFilter !== 'ALL' ||
+    siteFilter !== 'ALL' ||
+    kevOnly;
+
+  const resetFilters = () => {
+    setSearch('');
+    setStatusFilter('ALL');
+    setSeverityFilter('ALL');
+    setSiteFilter('ALL');
+    setKevOnly(false);
+    setPage(1);
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3">
@@ -112,13 +136,23 @@ export function ComplianceView({
           </button>
         </div>
 
-        <div className="text-xs text-slate-600 tabular-nums">
-          Verified Compliance:{' '}
-          <span className="font-semibold text-slate-900">
-            {workspace.summary.overallCompliancePercent}%
-          </span>{' '}
-          ({workspace.summary.compliantPairs}/{workspace.summary.applicableNonExcludedPairs},{' '}
-          {workspace.summary.excludedPairs} excluded)
+        <div className="flex items-center gap-3 flex-wrap">
+          {tab === 'matrix' && hasActiveFilters && (
+            <button
+              onClick={resetFilters}
+              className="px-2.5 py-1 text-xs font-medium rounded border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+            >
+              Reset Filters
+            </button>
+          )}
+          <div className="text-xs text-slate-600 tabular-nums">
+            Verified Compliance:{' '}
+            <span className="font-semibold text-slate-900">
+              {workspace.summary.overallCompliancePercent}%
+            </span>{' '}
+            ({workspace.summary.compliantPairs}/{workspace.summary.applicableNonExcludedPairs},{' '}
+            {workspace.summary.excludedPairs} excluded)
+          </div>
         </div>
       </div>
 
@@ -211,9 +245,24 @@ export function ComplianceView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
-                  {pageItems.map((au) => {
-                    const asset = assetMap.get(au.assetId)!;
-                    const upd = updateMap.get(au.updateId)!;
+                  {pageItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                        <div>No asset-update compliance pairs match your active filters.</div>
+                        {hasActiveFilters && (
+                          <button
+                            onClick={resetFilters}
+                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                          >
+                            Reset Filters
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  ) : (
+                    pageItems.map((au) => {
+                      const asset = assetMap.get(au.assetId)!;
+                      const upd = updateMap.get(au.updateId)!;
                     return (
                       <tr key={au.id} className="hover:bg-slate-50">
                         <td className="px-3 py-2.5">
@@ -267,37 +316,69 @@ export function ComplianceView({
                         </td>
                       </tr>
                     );
-                  })}
+                  })
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
 
           <div className="md:hidden space-y-2.5">
-            {pageItems.map((au) => {
-              const asset = assetMap.get(au.assetId)!;
-              const upd = updateMap.get(au.updateId)!;
-              return (
-                <div
-                  key={au.id}
-                  className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-1.5 text-xs"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <button
-                      onClick={() => onSelectAsset(asset)}
-                      className="font-mono font-semibold text-blue-700"
-                    >
-                      {asset.hostname}
-                    </button>
-                    <StatusBadge label={au.status} compact />
+            {pageItems.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+                <div>No asset-update pairs match your active filters.</div>
+                {hasActiveFilters && (
+                  <button
+                    onClick={resetFilters}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
+                  >
+                    Reset Filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              pageItems.map((au) => {
+                const asset = assetMap.get(au.assetId)!;
+                const upd = updateMap.get(au.updateId)!;
+                return (
+                  <div
+                    key={au.id}
+                    className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => onSelectAsset(asset)}
+                        className="font-mono font-semibold text-blue-700 hover:underline"
+                      >
+                        {asset.hostname}
+                      </button>
+                      <StatusBadge label={au.status} compact />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        onClick={() => onSelectUpdate(upd)}
+                        className="font-mono text-slate-900 hover:text-blue-700 text-left"
+                      >
+                        {upd.externalId} · {upd.severity}
+                        {upd.knownExploited ? ' · KEV' : ''}
+                      </button>
+                      {canManageExclusions &&
+                        au.status !== 'Excluded' &&
+                        au.status !== 'Compliant' && (
+                          <button
+                            onClick={() => onOpenExclude(asset.id, upd.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
+                          >
+                            <ShieldBan className="w-3 h-3" />
+                            <span>Exclude</span>
+                          </button>
+                        )}
+                    </div>
+                    <p className="text-slate-600 text-[11px]">{au.evidence}</p>
                   </div>
-                  <div className="font-mono text-slate-900">
-                    {upd.externalId} · {upd.severity}
-                  </div>
-                  <p className="text-slate-600 text-[11px]">{au.evidence}</p>
-                </div>
-              );
-            })}
+                );
+              })
+            )}
           </div>
 
           <div className="flex items-center justify-between text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-4 py-2.5">
@@ -341,9 +422,16 @@ export function ComplianceView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
-                {workspace.exclusions.map((ex) => {
-                  const a = assetMap.get(ex.assetId);
-                  const u = updateMap.get(ex.updateId);
+                {workspace.exclusions.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                      No exclusions recorded in the compliance ledger.
+                    </td>
+                  </tr>
+                ) : (
+                  workspace.exclusions.map((ex) => {
+                    const a = assetMap.get(ex.assetId);
+                    const u = updateMap.get(ex.updateId);
                   return (
                     <tr key={ex.id}>
                       <td className="px-3 py-2.5">
@@ -382,7 +470,8 @@ export function ComplianceView({
                       </td>
                     </tr>
                   );
-                })}
+                  })
+                )}
               </tbody>
             </table>
           </div>

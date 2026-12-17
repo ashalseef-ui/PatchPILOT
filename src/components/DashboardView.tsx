@@ -338,9 +338,21 @@ export function DashboardView({
       {/* Department, Asset Type, OS Breakdown */}
       <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         {[
-          { title: 'Compliance by Asset Type', rows: summary.complianceByAssetType, view: 'assets' as NavView },
-          { title: 'Compliance by Department', rows: summary.complianceByDepartment, view: 'assets' as NavView },
-          { title: 'Compliance by OS / Firmware', rows: summary.complianceByOs, view: 'assets' as NavView },
+          {
+            title: 'Compliance by Asset Type',
+            rows: summary.complianceByAssetType,
+            filterKey: 'assetType',
+          },
+          {
+            title: 'Compliance by Department',
+            rows: summary.complianceByDepartment,
+            filterKey: 'department',
+          },
+          {
+            title: 'Compliance by OS / Firmware',
+            rows: summary.complianceByOs,
+            filterKey: 'search',
+          },
         ].map((panel) => (
           <div key={panel.title} className="rounded-lg border border-slate-200 bg-white p-4">
             <h3 className="text-sm font-semibold text-slate-900 mb-3">{panel.title}</h3>
@@ -348,7 +360,7 @@ export function DashboardView({
               {panel.rows.slice(0, 6).map((r) => (
                 <button
                   key={r.label}
-                  onClick={() => onNavigate(panel.view)}
+                  onClick={() => onNavigate('assets', { [panel.filterKey]: r.label })}
                   className="w-full text-left flex items-center justify-between text-xs hover:text-blue-700"
                 >
                   <span className="truncate pr-2 text-slate-700">{r.label}</span>
@@ -507,7 +519,11 @@ export function DashboardView({
             </div>
             <div className="divide-y divide-slate-200">
               {workspace.maintenanceWindows.slice(0, 3).map((mw) => (
-                <div key={mw.id} className="px-4 py-2.5 text-xs flex items-center justify-between gap-2">
+                <button
+                  key={mw.id}
+                  onClick={() => onNavigate('maintenance')}
+                  className="w-full text-left px-4 py-2.5 text-xs flex items-center justify-between gap-2 hover:bg-slate-50"
+                >
                   <div>
                     <div className="font-medium text-slate-900">{mw.name}</div>
                     <div className="text-[11px] text-slate-500">
@@ -517,7 +533,7 @@ export function DashboardView({
                   <span className="font-mono text-[11px] text-slate-600 tabular-nums shrink-0">
                     {formatShortDate(mw.nextRunAt)}
                   </span>
-                </div>
+                </button>
               ))}
             </div>
           </div>

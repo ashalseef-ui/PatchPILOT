@@ -367,6 +367,14 @@ export class SimulatedStorageAdapter implements DeviceAdapter {
   }
 
   async captureBackup(asset: Asset, triggeredBy: string): Promise<BackupResult> {
+    if (asset.connectorHealth === 'Unreachable') {
+      return {
+        success: false,
+        isSimulated: true,
+        adapterName: this.name,
+        error: `Cannot pull cluster config bundle from ${asset.hostname}: storage management API unreachable`,
+      };
+    }
     const now = new Date().toISOString();
     const digest = crypto
       .createHash('sha256')
@@ -436,6 +444,16 @@ export class SimulatedStorageAdapter implements DeviceAdapter {
   }
 
   async verify(asset: Asset, update: UpdateItem): Promise<VerificationResult> {
+    if (asset.connectorHealth === 'Unreachable') {
+      return {
+        verified: false,
+        isSimulated: true,
+        adapterName: this.name,
+        evidence: 'Storage API verification aborted: management endpoint unreachable',
+        detectedVersion: asset.osOrFirmwareVersion,
+        error: asset.discoveryError || 'Storage controller unreachable during post-upgrade verification',
+      };
+    }
     return {
       verified: true,
       isSimulated: true,

@@ -77,8 +77,10 @@ export type TargetStatus =
   | 'Downloading'
   | 'Installing'
   | 'Verifying'
+  | 'Reboot Required'
   | 'Succeeded'
   | 'Failed'
+  | 'Rolled Back'
   | 'Paused'
   | 'Cancelled'
   | 'Skipped';
@@ -382,6 +384,25 @@ export interface GovernanceSettings {
   defaultFailureThresholdPercent: number;
   staleAssetHours: number;
   connectorTokenTtlMinutes: number;
+  alertEmailRecipients: string;
+  alertWebhookEnabled: boolean;
+  alertOnKevMissing: boolean;
+  alertOnDeploymentFailure: boolean;
+  alertOnStaleConnector: boolean;
+}
+
+export interface AlertNotification {
+  id: string;
+  severity: 'Critical' | 'Warning' | 'Info';
+  category: 'Deployment' | 'Vulnerability' | 'Connector' | 'Approval' | 'Exclusion';
+  title: string;
+  detail: string;
+  timestamp: string;
+  targetView: string;
+  targetId?: string;
+  acknowledged: boolean;
+  acknowledgedBy?: string;
+  acknowledgedAt?: string;
 }
 
 export interface ComplianceTrendPoint {
@@ -468,4 +489,5 @@ export interface PatchPilotDatabase {
   savedFilters: SavedFilter[];
   settings: GovernanceSettings;
   trendHistory: ComplianceTrendPoint[];
+  acknowledgedAlerts?: Record<string, { by: string; at: string }>;
 }

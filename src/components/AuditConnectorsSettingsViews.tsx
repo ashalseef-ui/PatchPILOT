@@ -1,6 +1,9 @@
 import {
+  Activity,
   Archive,
   Cable,
+  ChevronLeft,
+  ChevronRight,
   KeyRound,
   Plus,
   RefreshCw,
@@ -8,7 +11,7 @@ import {
   Search,
   Settings as SettingsIcon,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type { CredentialRef, GovernanceSettings } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { formatShortDate, SimulatedTag, StatusBadge } from './StatusBadge.tsx';
@@ -16,6 +19,8 @@ import { formatShortDate, SimulatedTag, StatusBadge } from './StatusBadge.tsx';
 export function AuditLogView({ workspace }: { workspace: WorkspacePayload }) {
   const [search, setSearch] = useState('');
   const [actionFilter, setActionFilter] = useState('ALL');
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
 
   const actions = useMemo(
     () => Array.from(new Set(workspace.auditLog.map((e) => e.action))).sort(),
@@ -40,21 +45,39 @@ export function AuditLogView({ workspace }: { workspace: WorkspacePayload }) {
     });
   }, [workspace.auditLog, search, actionFilter]);
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, totalPages);
+  const pageItems = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const hasActiveFilters = Boolean(search.trim()) || actionFilter !== 'ALL';
+
+  const resetFilters = () => {
+    setSearch('');
+    setActionFilter('ALL');
+    setPage(1);
+  };
+
   return (
     <div className="space-y-4">
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white border border-slate-200 rounded-lg p-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 bg-white border border-slate-200 rounded-lg p-3.5">
         <div className="sm:col-span-2 relative">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
           <input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search actor, target, reason, correlation ID..."
             className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
           />
         </div>
         <select
+          aria-label="Filter by audit action"
           value={actionFilter}
-          onChange={(e) => setActionFilter(e.target.value)}
+          onChange={(e) => {
+            setActionFilter(e.target.value);
+            setPage(1);
+          }}
           className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
         >
           <option value="ALL">All Actions ({workspace.auditLog.length})</option>
@@ -64,6 +87,18 @@ export function AuditLogView({ workspace }: { workspace: WorkspacePayload }) {
             </option>
           ))}
         </select>
+        {hasActiveFilters ? (
+          <button
+            onClick={resetFilters}
+            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
+          >
+            Reset Filters
+          </button>
+        ) : (
+          <div className="flex items-center justify-end text-xs text-slate-500 tabular-nums px-1">
+            {filtered.length} immutable event(s)
+          </div>
+        )}
       </div>
 
       <div className="hidden md:block rounded-lg border border-slate-200 bg-white overflow-hidden">
@@ -80,52 +115,110 @@ export function AuditLogView({ workspace }: { workspace: WorkspacePayload }) {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {filtered.map((ev) => (
-                <tr key={ev.id} className="hover:bg-slate-50 align-top">
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
-                    {formatShortDate(ev.timestamp)}
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div className="font-medium text-slate-900">{ev.actorName}</div>
-                    <div className="text-[11px] text-slate-500">{ev.actorRole}</div>
-                  </td>
-                  <td className="px-3 py-2.5">
-                    <div className="font-mono text-[11px] font-semibold text-blue-800">
-                      {ev.action}
-                    </div>
-                    <div className="text-slate-700">{ev.targetLabel}</div>
-                  </td>
-                  <td className="px-3 py-2.5 text-[11px] text-slate-600 max-w-xs">
-                    <div>From: {ev.previousValue}</div>
-                    <div className="font-medium text-slate-900">To: {ev.newValue}</div>
-                  </td>
-                  <td className="px-3 py-2.5 text-slate-700 max-w-xs">{ev.reason}</td>
-                  <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                    {ev.correlationId}
+              {pageItems.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                    <div>No audit events match your active filters.</div>
+                    {hasActiveFilters && (
+                      <button
+                        onClick={resetFilters}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
                   </td>
                 </tr>
-              ))}
+              ) : (
+                pageItems.map((ev) => (
+                  <tr key={ev.id} className="hover:bg-slate-50 align-top">
+                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                      {formatShortDate(ev.timestamp)}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-medium text-slate-900">{ev.actorName}</div>
+                      <div className="text-[11px] text-slate-500">{ev.actorRole}</div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-mono text-[11px] font-semibold text-blue-800">
+                        {ev.action}
+                      </div>
+                      <div className="text-slate-700">{ev.targetLabel}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-[11px] text-slate-600 max-w-xs">
+                      <div>From: {ev.previousValue}</div>
+                      <div className="font-medium text-slate-900">To: {ev.newValue}</div>
+                    </td>
+                    <td className="px-3 py-2.5 text-slate-700 max-w-xs">{ev.reason}</td>
+                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">
+                      {ev.correlationId}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
       <div className="md:hidden space-y-2.5">
-        {filtered.map((ev) => (
-          <div key={ev.id} className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-1 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-mono font-semibold text-blue-800">{ev.action}</span>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {formatShortDate(ev.timestamp)}
-              </span>
-            </div>
-            <div className="font-medium text-slate-900">{ev.targetLabel}</div>
-            <div className="text-[11px] text-slate-600">
-              {ev.actorName} ({ev.actorRole}) · {ev.previousValue} → {ev.newValue}
-            </div>
-            <div className="text-[11px] text-slate-500">{ev.reason}</div>
+        {pageItems.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+            <div>No audit events match your active filters.</div>
+            {hasActiveFilters && (
+              <button
+                onClick={resetFilters}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
-        ))}
+        ) : (
+          pageItems.map((ev) => (
+            <div key={ev.id} className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-blue-800">{ev.action}</span>
+                <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                  {formatShortDate(ev.timestamp)}
+                </span>
+              </div>
+              <div className="font-medium text-slate-900">{ev.targetLabel}</div>
+              <div className="text-[11px] text-slate-600">
+                {ev.actorName} ({ev.actorRole}) · {ev.previousValue} → {ev.newValue}
+              </div>
+              <div className="text-[11px] text-slate-500">{ev.reason}</div>
+            </div>
+          ))
+        )}
+      </div>
+
+      <div className="flex items-center justify-between text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-4 py-2.5">
+        <span className="tabular-nums">
+          Showing {(currentPage - 1) * pageSize + (pageItems.length ? 1 : 0)}–
+          {(currentPage - 1) * pageSize + pageItems.length} of {filtered.length} events
+        </span>
+        <div className="flex items-center gap-1.5">
+          <button
+            disabled={currentPage <= 1}
+            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            aria-label="Previous audit log page"
+            className="p-1.5 rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <span className="px-2 font-mono tabular-nums">
+            {currentPage} / {totalPages}
+          </span>
+          <button
+            disabled={currentPage >= totalPages}
+            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            aria-label="Next audit log page"
+            className="p-1.5 rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -149,9 +242,21 @@ export function ConnectorsView({
     token: string;
     expiresAt: string;
   } | null>(null);
+  const [jobConnFilter, setJobConnFilter] = useState('ALL');
+  const [jobStateFilter, setJobStateFilter] = useState('ALL');
 
   const networkAndStorageAssets = workspace.assets.filter((a) =>
     ['Network Switch', 'Firewall', 'Router', 'Storage Array'].includes(a.assetType)
+  );
+
+  const filteredJobs = useMemo(
+    () =>
+      workspace.jobs.filter((j) => {
+        if (jobConnFilter !== 'ALL' && j.connectorId !== jobConnFilter) return false;
+        if (jobStateFilter !== 'ALL' && j.state !== jobStateFilter) return false;
+        return true;
+      }),
+    [workspace.jobs, jobConnFilter, jobStateFilter]
   );
 
   return (
@@ -231,6 +336,138 @@ export function ConnectorsView({
         </div>
       </section>
 
+      {/* Connector & Execution Job Queue */}
+      <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-blue-700" />
+              <span>Connector &amp; Execution Job Queue ({filteredJobs.length})</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Tracks connector routing, idempotency keys, retry attempts, and execution timeouts.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              aria-label="Filter jobs by connector"
+              value={jobConnFilter}
+              onChange={(e) => setJobConnFilter(e.target.value)}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+            >
+              <option value="ALL">All Connectors</option>
+              {workspace.connectors.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.site})
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter jobs by state"
+              value={jobStateFilter}
+              onChange={(e) => setJobStateFilter(e.target.value)}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+            >
+              <option value="ALL">All States</option>
+              <option value="Queued">Queued</option>
+              <option value="Running">Running</option>
+              <option value="Paused">Paused</option>
+              <option value="Completed">Completed</option>
+              <option value="Partially Completed">Partially Completed</option>
+              <option value="Failed">Failed</option>
+              <option value="Cancelled">Cancelled</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-xs text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th className="px-3 py-2.5 font-medium">Job &amp; Type</th>
+                <th className="px-3 py-2.5 font-medium">Connector</th>
+                <th className="px-3 py-2.5 font-medium">State</th>
+                <th className="px-3 py-2.5 font-medium">Retries / Timeout</th>
+                <th className="px-3 py-2.5 font-medium">Idempotency Key</th>
+                <th className="px-3 py-2.5 font-medium">Updated</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {filteredJobs.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                    <div>No execution jobs match the active filter.</div>
+                    {(jobConnFilter !== 'ALL' || jobStateFilter !== 'ALL') && (
+                      <button
+                        onClick={() => {
+                          setJobConnFilter('ALL');
+                          setJobStateFilter('ALL');
+                        }}
+                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ) : (
+                filteredJobs.slice(0, 20).map((job) => {
+                  const conn = workspace.connectors.find((c) => c.id === job.connectorId);
+                  const dep = job.deploymentId
+                    ? workspace.deployments.find((d) => d.id === job.deploymentId)
+                    : null;
+                  return (
+                    <tr key={job.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2.5">
+                        <div className="font-medium text-slate-900">{job.jobType}</div>
+                        <div className="text-[11px] text-slate-500 truncate max-w-xs">
+                          {dep?.name ?? job.id}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700">
+                        {conn?.name ?? job.connectorId}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <StatusBadge label={job.state} compact />
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 tabular-nums">
+                        {job.attempts}/{job.maxRetries} · {job.timeoutSeconds}s
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
+                        {job.idempotencyKey}
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                        {formatShortDate(job.updatedAt)}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="md:hidden divide-y divide-slate-200">
+          {filteredJobs.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              No execution jobs match the active filter.
+            </div>
+          ) : (
+            filteredJobs.slice(0, 15).map((job) => (
+              <div key={job.id} className="p-3.5 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">{job.jobType}</span>
+                  <StatusBadge label={job.state} compact />
+                </div>
+                <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                  {job.connectorId} · Attempt {job.attempts}/{job.maxRetries} · {job.idempotencyKey}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
       {/* Configuration Backups Ledger */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
@@ -243,14 +480,14 @@ export function ConnectorsView({
           {canOperate && (
             <button
               onClick={() => onCaptureBackups(networkAndStorageAssets.map((a) => a.id))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
               <Archive className="w-3.5 h-3.5" />
               <span>Backup All Network &amp; Storage (Simulated)</span>
             </button>
           )}
         </div>
-        <div className="overflow-x-auto">
+        <div className="hidden md:block overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
@@ -262,31 +499,64 @@ export function ConnectorsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {workspace.configurationBackups.map((bak) => {
-                const asset = workspace.assets.find((a) => a.id === bak.assetId);
-                return (
-                  <tr key={bak.id}>
-                    <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
-                      {asset?.hostname ?? bak.assetId}
-                    </td>
-                    <td className="px-3 py-2.5 text-slate-700">{bak.configSummary}</td>
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
-                      {bak.checksumSha256.slice(0, 20)}...
-                    </td>
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
-                      {formatShortDate(bak.createdAt)}
-                    </td>
-                    <td className="px-3 py-2.5">
-                      <div className="flex items-center gap-1.5">
-                        <StatusBadge label={bak.status} compact />
-                        {bak.isSimulated && <SimulatedTag />}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
+              {workspace.configurationBackups.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                    No configuration backups captured yet.
+                  </td>
+                </tr>
+              ) : (
+                workspace.configurationBackups.map((bak) => {
+                  const asset = workspace.assets.find((a) => a.id === bak.assetId);
+                  return (
+                    <tr key={bak.id}>
+                      <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
+                        {asset?.hostname ?? bak.assetId}
+                      </td>
+                      <td className="px-3 py-2.5 text-slate-700">{bak.configSummary}</td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
+                        {bak.checksumSha256.slice(0, 20)}...
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
+                        {formatShortDate(bak.createdAt)}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <div className="flex items-center gap-1.5">
+                          <StatusBadge label={bak.status} compact />
+                          {bak.isSimulated && <SimulatedTag />}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
+        </div>
+        <div className="md:hidden divide-y divide-slate-200">
+          {workspace.configurationBackups.length === 0 ? (
+            <div className="p-6 text-center text-xs text-slate-500">
+              No configuration backups captured yet.
+            </div>
+          ) : (
+            workspace.configurationBackups.map((bak) => {
+              const asset = workspace.assets.find((a) => a.id === bak.assetId);
+              return (
+                <div key={bak.id} className="p-3.5 text-xs space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-semibold text-slate-900">
+                      {asset?.hostname ?? bak.assetId}
+                    </span>
+                    <StatusBadge label={bak.status} compact />
+                  </div>
+                  <div className="text-slate-600">{bak.configSummary}</div>
+                  <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    {bak.checksumSha256.slice(0, 16)}... · {formatShortDate(bak.createdAt)}
+                  </div>
+                </div>
+              );
+            })
+          )}
         </div>
       </section>
     </div>
@@ -312,6 +582,9 @@ export function SettingsView({
   onResetDemo: () => Promise<void>;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
+  useEffect(() => {
+    setSettings(workspace.settings);
+  }, [workspace.settings]);
   const [credName, setCredName] = useState('');
   const [credProtocol, setCredProtocol] =
     useState<CredentialRef['protocol']>('WinRM / Kerberos');
@@ -406,6 +679,70 @@ export function SettingsView({
                 className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
               />
             </div>
+          </div>
+        </div>
+
+        <div className="border-t border-slate-200 pt-4 space-y-3 text-xs">
+          <div className="font-semibold text-slate-800">Alerting &amp; Notification Channels</div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] text-slate-500 mb-1">
+                Alert Digest Email Recipients
+              </label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={settings.alertEmailRecipients}
+                onChange={(e) =>
+                  setSettings({ ...settings, alertEmailRecipients: e.target.value })
+                }
+                className="w-full font-mono text-xs border border-slate-300 rounded px-2.5 py-1.5"
+              />
+            </div>
+            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={settings.alertWebhookEnabled}
+                onChange={(e) =>
+                  setSettings({ ...settings, alertWebhookEnabled: e.target.checked })
+                }
+              />
+              <span>Dispatch critical alerts to SIEM / Slack webhook</span>
+            </label>
+            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={settings.alertOnKevMissing}
+                onChange={(e) =>
+                  setSettings({ ...settings, alertOnKevMissing: e.target.checked })
+                }
+              />
+              <span>Alert on unpatched Known Exploited Vulnerabilities (KEV)</span>
+            </label>
+            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={settings.alertOnDeploymentFailure}
+                onChange={(e) =>
+                  setSettings({ ...settings, alertOnDeploymentFailure: e.target.checked })
+                }
+              />
+              <span>Alert on failed or auto-paused deployments</span>
+            </label>
+            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={settings.alertOnStaleConnector}
+                onChange={(e) =>
+                  setSettings({ ...settings, alertOnStaleConnector: e.target.checked })
+                }
+              />
+              <span>Alert on unreachable assets &amp; degraded connectors</span>
+            </label>
           </div>
         </div>
 

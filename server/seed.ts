@@ -1816,7 +1816,13 @@ export function createSeedDatabase(): PatchPilotDatabase {
       defaultFailureThresholdPercent: 20,
       staleAssetHours: 72,
       connectorTokenTtlMinutes: 60,
+      alertEmailRecipients: 'secops-alerts@northstar-infra.internal',
+      alertWebhookEnabled: true,
+      alertOnKevMissing: true,
+      alertOnDeploymentFailure: true,
+      alertOnStaleConnector: true,
     },
     trendHistory,
+    acknowledgedAlerts: {},
   };
 }

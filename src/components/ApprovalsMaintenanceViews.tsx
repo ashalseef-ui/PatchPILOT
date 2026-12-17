@@ -17,28 +17,65 @@ export function ApprovalsView({
 }) {
   const [comments, setComments] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [statusTab, setStatusTab] = useState<'ALL' | 'Pending' | 'Approved' | 'Rejected'>('ALL');
+
+  const filteredApprovals = workspace.approvals.filter(
+    (a) => statusTab === 'ALL' || a.status === statusTab
+  );
 
   return (
     <div className="space-y-4">
-      <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-blue-700" />
-            <span>Change Approvals &amp; Dual-Signoff Queue</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Critical updates and production network/storage firmware require 2 independent
-            approvers. Requesters cannot approve their own high-risk changes.
-          </p>
-        </div>
-        <div className="text-xs font-mono text-slate-700 tabular-nums">
-          Pending: {workspace.approvals.filter((a) => a.status === 'Pending').length} · Total:{' '}
-          {workspace.approvals.length}
+      <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-blue-700" />
+              <span>Change Approvals &amp; Dual-Signoff Queue</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Critical updates and production network/storage firmware require 2 independent
+              approvers. Requesters cannot approve their own high-risk changes.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start sm:self-auto">
+            {(['ALL', 'Pending', 'Approved', 'Rejected'] as const).map((st) => {
+              const count =
+                st === 'ALL'
+                  ? workspace.approvals.length
+                  : workspace.approvals.filter((a) => a.status === st).length;
+              return (
+                <button
+                  key={st}
+                  onClick={() => setStatusTab(st)}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                    statusTab === st
+                      ? 'bg-white text-slate-900 shadow-sm'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {st === 'ALL' ? 'All' : st} ({count})
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
 
       <div className="space-y-3">
-        {workspace.approvals.map((apr) => {
+        {filteredApprovals.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-xs text-slate-500 space-y-2">
+            <div>No {statusTab === 'ALL' ? '' : `${statusTab.toLowerCase()} `}approval requests found.</div>
+            {statusTab !== 'ALL' && (
+              <button
+                onClick={() => setStatusTab('ALL')}
+                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50"
+              >
+                Show All Approvals
+              </button>
+            )}
+          </div>
+        ) : (
+          filteredApprovals.map((apr) => {
           const dep = workspace.deployments.find((d) => d.id === apr.deploymentId);
           const upd = workspace.updates.find((u) => u.id === apr.updateId);
           const isRequester = apr.requestedByUserId === workspace.currentUser.id;
@@ -175,7 +212,8 @@ export function ApprovalsView({
               )}
             </div>
           );
-        })}
+        })
+        )}
       </div>
     </div>
   );
@@ -185,10 +223,12 @@ export function MaintenanceView({
   workspace,
   canOperate,
   onCreateWindow,
+  onUpdateWindow,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
   onCreateWindow: (payload: Partial<MaintenanceWindow>) => Promise<void>;
+  onUpdateWindow: (id: string, patch: Partial<MaintenanceWindow>) => Promise<void>;
 }) {
   const [showCreate, setShowCreate] = useState(false);
   const [name, setName] = useState('');
@@ -201,6 +241,9 @@ export function MaintenanceView({
   const [maxConc, setMaxConc] = useState('4');
   const [threshold, setThreshold] = useState('20');
   const [seq, setSeq] = useState<MaintenanceWindow['sequencingStrategy']>('Rolling');
+  const [editingBlackoutId, setEditingBlackoutId] = useState<string | null>(null);
+  const [blackoutDraft, setBlackoutDraft] = useState('');
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   return (
     <div className="space-y-4">
@@ -234,7 +277,29 @@ export function MaintenanceView({
                 <h3 className="text-sm font-semibold text-slate-900">{mw.name}</h3>
                 <p className="font-mono text-[11px] text-slate-500 mt-0.5">{mw.assetGroup}</p>
               </div>
-              <StatusBadge label={mw.active ? 'Healthy' : 'Paused'} toneOverride={mw.active ? 'success' : 'neutral'} compact />
+              <div className="flex items-center gap-2 shrink-0">
+                <StatusBadge
+                  label={mw.active ? 'Active' : 'Paused'}
+                  toneOverride={mw.active ? 'success' : 'neutral'}
+                  compact
+                />
+                {canOperate && (
+                  <button
+                    disabled={busyId === mw.id}
+                    onClick={async () => {
+                      setBusyId(mw.id);
+                      try {
+                        await onUpdateWindow(mw.id, { active: !mw.active });
+                      } finally {
+                        setBusyId(null);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50 whitespace-nowrap disabled:opacity-50"
+                  >
+                    {mw.active ? 'Pause' : 'Activate'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <dl className="grid grid-cols-2 gap-2.5 border-t border-slate-200 pt-3">
@@ -257,10 +322,59 @@ export function MaintenanceView({
                 </dd>
               </div>
               <div>
-                <dt className="text-slate-500">Blackout Dates</dt>
-                <dd className="font-mono text-slate-700 mt-0.5 tabular-nums">
-                  {mw.blackoutDates.length > 0 ? mw.blackoutDates.join(', ') : 'None'}
-                </dd>
+                <dt className="text-slate-500 flex items-center justify-between gap-2">
+                  <span>Blackout Dates</span>
+                  {canOperate && editingBlackoutId !== mw.id && (
+                    <button
+                      onClick={() => {
+                        setEditingBlackoutId(mw.id);
+                        setBlackoutDraft(mw.blackoutDates.join(', '));
+                      }}
+                      className="text-blue-700 hover:underline font-medium"
+                    >
+                      Edit
+                    </button>
+                  )}
+                </dt>
+                {editingBlackoutId === mw.id ? (
+                  <div className="mt-1 flex items-center gap-1.5">
+                    <input
+                      value={blackoutDraft}
+                      onChange={(e) => setBlackoutDraft(e.target.value)}
+                      placeholder="YYYY-MM-DD, YYYY-MM-DD"
+                      className="flex-1 min-w-0 rounded border border-slate-300 px-2 py-1 font-mono text-[11px]"
+                    />
+                    <button
+                      onClick={async () => {
+                        setBusyId(mw.id);
+                        try {
+                          await onUpdateWindow(mw.id, {
+                            blackoutDates: blackoutDraft
+                              .split(',')
+                              .map((s) => s.trim())
+                              .filter(Boolean),
+                          });
+                          setEditingBlackoutId(null);
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                      className="px-2 py-1 rounded bg-blue-700 text-white font-medium"
+                    >
+                      Save
+                    </button>
+                    <button
+                      onClick={() => setEditingBlackoutId(null)}
+                      className="px-2 py-1 rounded border border-slate-300 text-slate-600"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <dd className="font-mono text-slate-700 mt-0.5 tabular-nums">
+                    {mw.blackoutDates.length > 0 ? mw.blackoutDates.join(', ') : 'None'}
+                  </dd>
+                )}
               </div>
             </dl>
 
@@ -279,75 +393,112 @@ export function MaintenanceView({
       </div>
 
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCreate(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
           <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
             <h3 className="text-base font-semibold text-slate-900">Create Maintenance Window</h3>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Window Name"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2"
-            />
-            <input
-              value={assetGroup}
-              onChange={(e) => setAssetGroup(e.target.value)}
-              placeholder="Asset Group (e.g. MG-PROD-SERVERS-SUN)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
-            />
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Window Name *</label>
+              <input
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="e.g. EU Core Switch Sunday Window"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Target Asset Group</label>
+              <input
+                value={assetGroup}
+                onChange={(e) => setAssetGroup(e.target.value)}
+                placeholder="e.g. MG-PROD-SERVERS-SUN"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
             <div className="grid grid-cols-3 gap-2">
-              <input
-                value={dayOfWeek}
-                onChange={(e) => setDayOfWeek(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-2"
-              />
-              <input
-                value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
-              />
-              <input
-                value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
-              />
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Day</label>
+                <input
+                  value={dayOfWeek}
+                  onChange={(e) => setDayOfWeek(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Start</label>
+                <input
+                  value={startTime}
+                  onChange={(e) => setStartTime(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">End</label>
+                <input
+                  value={endTime}
+                  onChange={(e) => setEndTime(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                />
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <input
-                value={timezone}
-                onChange={(e) => setTimezone(e.target.value)}
-                className="rounded-lg border border-slate-300 px-2.5 py-2"
-              />
-              <select
-                value={seq}
-                onChange={(e) => setSeq(e.target.value as MaintenanceWindow['sequencingStrategy'])}
-                className="rounded-lg border border-slate-300 px-2.5 py-2"
-              >
-                <option value="Rolling">Rolling</option>
-                <option value="Redundant-Pair">Redundant-Pair</option>
-                <option value="Controller-Failover">Controller-Failover</option>
-                <option value="Parallel">Parallel</option>
-              </select>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Timezone</label>
+                <input
+                  value={timezone}
+                  onChange={(e) => setTimezone(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Sequencing</label>
+                <select
+                  value={seq}
+                  onChange={(e) => setSeq(e.target.value as MaintenanceWindow['sequencingStrategy'])}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                >
+                  <option value="Rolling">Rolling</option>
+                  <option value="Redundant-Pair">Redundant-Pair</option>
+                  <option value="Controller-Failover">Controller-Failover</option>
+                  <option value="Parallel">Parallel</option>
+                </select>
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Max Concurrent Jobs</label>
+                <input
+                  type="number"
+                  value={maxConc}
+                  onChange={(e) => setMaxConc(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Auto-Pause Failure %
+                </label>
+                <input
+                  type="number"
+                  value={threshold}
+                  onChange={(e) => setThreshold(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Blackout Dates</label>
               <input
-                value={maxConc}
-                onChange={(e) => setMaxConc(e.target.value)}
-                placeholder="Max concurrent"
-                className="rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
-              />
-              <input
-                value={threshold}
-                onChange={(e) => setThreshold(e.target.value)}
-                placeholder="Pause threshold %"
-                className="rounded-lg border border-slate-300 px-2.5 py-2 font-mono"
+                value={blackouts}
+                onChange={(e) => setBlackouts(e.target.value)}
+                placeholder="YYYY-MM-DD, YYYY-MM-DD"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
               />
             </div>
-            <input
-              value={blackouts}
-              onChange={(e) => setBlackouts(e.target.value)}
-              placeholder="Blackout dates (comma separated YYYY-MM-DD)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
-            />
             <div className="flex justify-end gap-2 pt-2">
               <button
                 onClick={() => setShowCreate(false)}
@@ -356,10 +507,11 @@ export function MaintenanceView({
                 Cancel
               </button>
               <button
+                disabled={!name.trim()}
                 onClick={async () => {
-                  if (!name) return;
+                  if (!name.trim()) return;
                   await onCreateWindow({
-                    name,
+                    name: name.trim(),
                     assetGroup,
                     dayOfWeek,
                     startTime,
@@ -376,7 +528,7 @@ export function MaintenanceView({
                   setName('');
                   setShowCreate(false);
                 }}
-                className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+                className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
                 Create Window
               </button>

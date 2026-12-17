@@ -17,6 +17,7 @@ import type {
 import { resolveAdapterForAsset } from './server/adapters.ts';
 import {
   appendAudit,
+  computeAlerts,
   computeDashboardSummary,
   determineApprovalRequirement,
   evaluatePromotionGate,
@@ -24,8 +25,11 @@ import {
   hasRecentVerifiedBackup,
   persistDatabase,
   resetDatabaseToSeed,
+  rollbackDeployment,
   runDeploymentExecution,
   sanitizeForExport,
+  validateMaintenanceWindowEligibility,
+  verifyRebootedDeployment,
 } from './server/engine.ts';
 import {
   initDefaultVaultEntries,
@@ -43,21 +47,6 @@ const PORT = Number(process.env.PORT || 3000);
 
 interface AuthedRequest extends Request {
   user?: UserAccount;
-}
-
-function getActorFromRequest(req: AuthedRequest): UserAccount {
-  const db = getDatabase();
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    const claims = verifySessionToken(token);
-    if (claims) {
-      const user = db.users.find((u) => u.id === claims.userId && u.active);
-      if (user) return user;
-    }
-  }
-  // Fallback only if explicitly unauthenticated bootstrap read; write routes require verified Bearer session
-  return db.users[0];
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -214,6 +203,7 @@ async function createServer(): Promise<void> {
       credentialRefs: db.credentialRefs,
       savedFilters: db.savedFilters,
       settings: db.settings,
+      alerts: computeAlerts(db),
       currentUser: req.user,
     });
   });
@@ -793,6 +783,59 @@ async function createServer(): Promise<void> {
     }
   );
 
+  app.patch(
+    '/api/maintenance-windows/:id',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const win = db.maintenanceWindows.find((m) => m.id === req.params.id);
+      if (!win) {
+        res.status(404).json({ error: 'Maintenance window not found.' });
+        return;
+      }
+      const { active, blackoutDates, maxConcurrentJobs, sequencingStrategy } = req.body as {
+        active?: boolean;
+        blackoutDates?: string[];
+        maxConcurrentJobs?: number;
+        sequencingStrategy?: (typeof db.maintenanceWindows)[number]['sequencingStrategy'];
+      };
+      const prev = `active=${win.active}, blackouts=${win.blackoutDates.join(',') || 'none'}, maxConc=${win.maxConcurrentJobs}, seq=${win.sequencingStrategy}`;
+      if (typeof active === 'boolean') win.active = active;
+      if (Array.isArray(blackoutDates)) {
+        win.blackoutDates = blackoutDates
+          .map((d) => String(d).trim())
+          .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d));
+      }
+      if (typeof maxConcurrentJobs === 'number' && Number.isFinite(maxConcurrentJobs)) {
+        win.maxConcurrentJobs = Math.max(1, Math.min(50, Math.round(maxConcurrentJobs)));
+      }
+      if (
+        sequencingStrategy &&
+        ['Parallel', 'Rolling', 'Redundant-Pair', 'Controller-Failover'].includes(
+          sequencingStrategy
+        )
+      ) {
+        win.sequencingStrategy = sequencingStrategy;
+      }
+      const nextState = `active=${win.active}, blackouts=${win.blackoutDates.join(',') || 'none'}, maxConc=${win.maxConcurrentJobs}, seq=${win.sequencingStrategy}`;
+      appendAudit(
+        db,
+        actor,
+        'MAINTENANCE_WINDOW_UPDATED',
+        'MaintenanceWindow',
+        win.id,
+        win.name,
+        prev,
+        nextState,
+        'Operator updated maintenance window controls'
+      );
+      persistDatabase();
+      res.json({ maintenanceWindow: win });
+    }
+  );
+
   // =========================================================================
   // Deployments & Approvals (with Dual Approver & Self-Approval Block)
   // =========================================================================
@@ -895,6 +938,19 @@ async function createServer(): Promise<void> {
         }
       }
 
+      const mw = maintenanceWindowId
+        ? db.maintenanceWindows.find((m) => m.id === maintenanceWindowId)
+        : null;
+      if (maintenanceWindowId && !outsideWindowOverride && !mw) {
+        res.status(404).json({ error: 'Selected maintenance window not found.' });
+        return;
+      }
+      const winCheck = validateMaintenanceWindowEligibility(mw, Boolean(outsideWindowOverride));
+      if (!winCheck.valid) {
+        res.status(400).json({ error: winCheck.reason });
+        return;
+      }
+
       const { riskLevel, requiredApprovals } = determineApprovalRequirement(
         db,
         updateId,
@@ -902,9 +958,6 @@ async function createServer(): Promise<void> {
       );
 
       const depId = `dep-${crypto.randomUUID().slice(0, 8)}`;
-      const mw = maintenanceWindowId
-        ? db.maintenanceWindows.find((m) => m.id === maintenanceWindowId)
-        : null;
 
       const depName = name?.trim() || `${update.externalId} → ${ring.name} Ring`;
       const deployment = {
@@ -1143,15 +1196,29 @@ async function createServer(): Promise<void> {
         return;
       }
       const prevStatus = deployment.status;
+      const nowCancel = new Date().toISOString();
       deployment.status = 'Cancelled';
-      deployment.completedAt = new Date().toISOString();
+      deployment.completedAt = nowCancel;
       deployment.pausedReason = `Cancelled by ${actor.name} without marking pending targets successful.`;
 
-      // Non-negotiable: Cancel pending targets without falsely marking them successful!
+      // Non-negotiable: Cancel pending targets & queued jobs without falsely marking them successful!
+      for (const j of db.jobs) {
+        if (j.deploymentId === deployment.id && (j.state === 'Queued' || j.state === 'Running')) {
+          j.state = 'Cancelled';
+          j.updatedAt = nowCancel;
+        }
+      }
       for (const t of db.deploymentTargets.filter((x) => x.deploymentId === deployment.id)) {
         if (t.status === 'Queued' || t.status === 'Paused' || t.status === 'Installing') {
           t.status = 'Cancelled';
           t.lastError = 'Cancelled before verified completion';
+          const au = db.assetUpdates.find(
+            (x) => x.assetId === t.assetId && x.updateId === deployment.updateId
+          );
+          if (au && au.status === 'Scheduled') {
+            au.status = 'Pending';
+            au.updatedAt = nowCancel;
+          }
         }
       }
 
@@ -1168,6 +1235,66 @@ async function createServer(): Promise<void> {
       );
       persistDatabase();
       res.json({ deployment });
+    }
+  );
+
+  app.post(
+    '/api/deployments/:id/reboot-verify',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      try {
+        const result = await verifyRebootedDeployment(db, req.params.id, actor);
+        res.json(result);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Reboot verification failed' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/deployments/:id/rollback',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { reason } = (req.body || {}) as { reason?: string };
+      try {
+        const result = rollbackDeployment(db, req.params.id, actor, reason);
+        res.json(result);
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/alerts/:id/acknowledge',
+    requireAuth,
+    requireRole(['Administrator', 'Operator', 'Approver', 'Auditor']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const alertId = req.params.id;
+      db.acknowledgedAlerts = db.acknowledgedAlerts ?? {};
+      const now = new Date().toISOString();
+      db.acknowledgedAlerts[alertId] = { by: `${actor.name} (${actor.role})`, at: now };
+      appendAudit(
+        db,
+        actor,
+        'ALERT_ACKNOWLEDGED',
+        'Alert',
+        alertId,
+        alertId,
+        'Unacknowledged',
+        'Acknowledged',
+        'Operational alert acknowledged in PatchPilot console'
+      );
+      persistDatabase();
+      res.json({ ok: true, alerts: computeAlerts(db) });
     }
   );
 
@@ -1193,28 +1320,48 @@ async function createServer(): Promise<void> {
       const filterDept = filters?.department && filters.department !== 'ALL' ? filters.department : null;
       const filterType = filters?.assetType && filters.assetType !== 'ALL' ? filters.assetType : null;
       const filterSeverity = filters?.severity && filters.severity !== 'ALL' ? filters.severity : null;
+      const filterUpdateType = filters?.updateType && filters.updateType !== 'ALL' ? filters.updateType : null;
+      const filterRing = filters?.ringId && filters.ringId !== 'ALL' ? filters.ringId : null;
+      const filterStatus = filters?.status && filters.status !== 'ALL' ? filters.status : null;
+      const filterFrom = filters?.dateFrom ? new Date(filters.dateFrom).getTime() : null;
+      const filterTo = filters?.dateTo ? new Date(`${filters.dateTo}T23:59:59Z`).getTime() : null;
+
+      const matchesDateRange = (iso: string | null | undefined) => {
+        if (!iso) return true;
+        const ts = new Date(iso).getTime();
+        if (filterFrom && ts < filterFrom) return false;
+        if (filterTo && ts > filterTo) return false;
+        return true;
+      };
 
       const matchesAssetFilter = (a: Asset) => {
         if (filterSite && a.site !== filterSite) return false;
         if (filterDept && a.department !== filterDept) return false;
         if (filterType && a.assetType !== filterType) return false;
+        if (filterRing && a.ringId !== filterRing) return false;
         return true;
       };
 
       if (reportType === 'missing-updates') {
-        headers = ['Hostname', 'Site', 'Department', 'Asset Type', 'Update ID', 'Severity', 'KEV', 'Status', 'Evidence'];
+        headers = ['Hostname', 'Site', 'Department', 'Asset Type', 'Ring', 'Update ID', 'Type', 'Severity', 'KEV', 'Status', 'Evidence'];
         for (const au of db.assetUpdates) {
           if (au.status === 'Compliant' || au.status === 'Not applicable') continue;
           const a = db.assets.find((x) => x.id === au.assetId);
           const u = db.updates.find((x) => x.id === au.updateId);
           if (!a || !u || !matchesAssetFilter(a)) continue;
           if (filterSeverity && u.severity !== filterSeverity) continue;
+          if (filterUpdateType && u.updateType !== filterUpdateType) continue;
+          if (filterStatus && au.status !== filterStatus) continue;
+          if (!matchesDateRange(au.updatedAt)) continue;
+          const ringName = db.rings.find((r) => r.id === a.ringId)?.name ?? a.ringId;
           rows.push([
             a.hostname,
             a.site,
             a.department,
             a.assetType,
+            ringName,
             u.externalId,
+            u.updateType,
             u.severity,
             u.knownExploited ? 'Yes' : 'No',
             au.status,
@@ -1382,10 +1529,26 @@ async function createServer(): Promise<void> {
       res.status(404).json({ error: 'Connector not registered.' });
       return;
     }
+    const { version, capabilities } = (req.body || {}) as {
+      version?: unknown;
+      capabilities?: unknown;
+    };
+    if (typeof version === 'string' && version.trim().length > 0 && version.trim().length <= 32) {
+      conn.version = version.trim();
+    }
+    if (Array.isArray(capabilities)) {
+      const cleaned = capabilities
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim().slice(0, 48))
+        .slice(0, 10);
+      if (cleaned.length > 0) {
+        conn.capabilities = cleaned;
+      }
+    }
     conn.status = 'Online';
     conn.lastHeartbeatAt = new Date().toISOString();
     persistDatabase();
-    res.json({ ok: true, serverTime: new Date().toISOString() });
+    res.json({ ok: true, serverTime: conn.lastHeartbeatAt });
   });
 
   app.get('/api/connector/jobs', requireConnectorAuth, (req, res) => {
@@ -1403,11 +1566,47 @@ async function createServer(): Promise<void> {
       res.status(404).json({ error: 'Job not found for connector.' });
       return;
     }
-    const { status, summary, signature } = req.body as {
-      status: 'Completed' | 'Failed';
-      summary: string;
-      signature: string;
+    if (job.state === 'Completed' || job.state === 'Failed' || job.state === 'Cancelled') {
+      res.status(409).json({ error: `Job already finalized as ${job.state}; replay rejected.` });
+      return;
+    }
+
+    const { status, isSimulated, completedAt, summary, signature } = (req.body || {}) as {
+      status?: string;
+      isSimulated?: boolean;
+      completedAt?: string;
+      summary?: string;
+      signature?: string;
     };
+    if (status !== 'Completed' && status !== 'Failed') {
+      res.status(400).json({ error: 'status must be "Completed" or "Failed".' });
+      return;
+    }
+    if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature) || !completedAt || !summary) {
+      res.status(401).json({ error: 'Invalid or missing connector payload HMAC signature.' });
+      return;
+    }
+
+    const connectorToken = String(req.headers['x-connector-token'] || '');
+    const canonical = JSON.stringify({
+      jobId: job.id,
+      connectorId: claims.connectorId,
+      status,
+      isSimulated: Boolean(isSimulated),
+      completedAt,
+      summary,
+    });
+    const expectedSig = crypto
+      .createHmac('sha256', connectorToken)
+      .update(canonical)
+      .digest('hex');
+    const sigBuf = Buffer.from(signature.toLowerCase(), 'utf8');
+    const expBuf = Buffer.from(expectedSig.toLowerCase(), 'utf8');
+    if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+      res.status(401).json({ error: 'Connector payload HMAC signature verification failed.' });
+      return;
+    }
+
     job.state = status;
     job.updatedAt = new Date().toISOString();
     db.jobEvents.unshift({
@@ -1415,10 +1614,10 @@ async function createServer(): Promise<void> {
       jobId: job.id,
       deploymentId: job.deploymentId,
       assetId: null,
-      timestamp: new Date().toISOString(),
+      timestamp: job.updatedAt,
       level: status === 'Completed' ? 'INFO' : 'ERROR',
-      message: `${summary} [sig:${String(signature || '').slice(0, 12)}]`,
-      isSimulated: true,
+      message: `${summary} [hmac:verified]`,
+      isSimulated: Boolean(isSimulated ?? true),
     });
     persistDatabase();
     res.json({ ok: true });

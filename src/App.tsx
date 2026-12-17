@@ -1,8 +1,11 @@
 import {
   Activity,
+  Bell,
   Cable,
   CalendarClock,
+  Check,
   CheckSquare,
+  ExternalLink,
   FileBarChart2,
   GitBranch,
   HardDrive,
@@ -34,6 +37,7 @@ import {
   UpdateDetailDrawer,
 } from './components/DetailDrawers.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
+import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
 
 const NAV_ITEMS: Array<{
@@ -65,6 +69,7 @@ export default function App() {
     undefined
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [selectedUpdateId, setSelectedUpdateId] = useState<string | null>(null);
@@ -140,6 +145,34 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (excludeTarget) {
+        setExcludeTarget(null);
+      } else if (alertsOpen) {
+        setAlertsOpen(false);
+      } else if (selectedDeploymentId) {
+        setSelectedDeploymentId(null);
+      } else if (selectedUpdateId) {
+        setSelectedUpdateId(null);
+      } else if (selectedAssetId) {
+        setSelectedAssetId(null);
+      } else if (mobileNavOpen) {
+        setMobileNavOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    excludeTarget,
+    alertsOpen,
+    selectedDeploymentId,
+    selectedUpdateId,
+    selectedAssetId,
+    mobileNavOpen,
+  ]);
+
   if (loading) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
@@ -187,6 +220,7 @@ export default function App() {
   };
 
   const activeNavTitle = NAV_ITEMS.find((n) => n.id === activeView)?.label || 'Dashboard';
+  const unackedAlertsCount = workspace.alerts.filter((a) => !a.acknowledged).length;
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">
@@ -306,6 +340,20 @@ export default function App() {
                 ))}
               </select>
             </label>
+
+            <button
+              onClick={() => setAlertsOpen(true)}
+              aria-label="Open operational alerts"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <Bell className="w-4 h-4 text-slate-600 shrink-0" />
+              <span className="hidden sm:inline">Alerts</span>
+              {unackedAlertsCount > 0 && (
+                <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 tabular-nums">
+                  {unackedAlertsCount}
+                </span>
+              )}
+            </button>
 
             {canOperate && (
               <button
@@ -503,6 +551,15 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Create window failed', true);
                 }
               }}
+              onUpdateWindow={async (id, patch) => {
+                try {
+                  await api.updateMaintenanceWindow(id, patch);
+                  await refreshWorkspace();
+                  notify('Maintenance window updated.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Update window failed', true);
+                }
+              }}
             />
           )}
 
@@ -545,7 +602,12 @@ export default function App() {
                 try {
                   const res = await api.captureBackups(assetIds);
                   await refreshWorkspace();
-                  notify(`Captured ${res.created.length} simulated configuration backup(s).`);
+                  notify(
+                    res.errors.length > 0
+                      ? `Captured ${res.created.length} backup(s); ${res.errors.length} unreachable/failed (${res.errors[0]}).`
+                      : `Captured ${res.created.length} simulated configuration backup(s).`,
+                    res.created.length === 0 && res.errors.length > 0
+                  );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Backup failed', true);
                 }
@@ -653,6 +715,28 @@ export default function App() {
             notify(err instanceof Error ? err.message : 'Execution blocked', true);
           }
         }}
+        onRebootVerify={async (depId) => {
+          try {
+            const res = await api.verifyRebootedDeployment(depId);
+            await refreshWorkspace();
+            notify(
+              `Simulated reboot & post-install verification finished (${res.verifiedCount} target(s) verified).`
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Reboot verification failed', true);
+          }
+        }}
+        onRollback={async (depId, reason) => {
+          try {
+            const res = await api.rollbackDeployment(depId, reason);
+            await refreshWorkspace();
+            notify(
+              `Simulated rollback executed across ${res.rolledBackCount} target(s) (audit logged).`
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Rollback failed', true);
+          }
+        }}
         onCancel={async (depId) => {
           try {
             await api.cancelDeployment(depId);
@@ -664,30 +748,149 @@ export default function App() {
         }}
       />
 
+      {/* Operational Alerts Center Drawer */}
+      {alertsOpen && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setAlertsOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
+        >
+          <div className="w-full sm:max-w-lg bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
+            <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
+              <div>
+                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                  <Bell className="w-4 h-4 text-blue-700" />
+                  <span>Operational Alerts</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                  {unackedAlertsCount} unacknowledged · {workspace.alerts.length} active signal(s)
+                </p>
+              </div>
+              <button
+                onClick={() => setAlertsOpen(false)}
+                aria-label="Close operational alerts"
+                className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              {workspace.alerts.length === 0 ? (
+                <div className="rounded-lg border border-slate-200 p-6 text-center text-xs text-slate-500">
+                  No active operational alerts under current notification rules.
+                </div>
+              ) : (
+                [...workspace.alerts]
+                  .sort((a, b) => Number(a.acknowledged) - Number(b.acknowledged))
+                  .map((alr) => (
+                    <div
+                      key={alr.id}
+                      className={`rounded-lg border p-3.5 text-xs space-y-2 ${
+                        alr.acknowledged
+                          ? 'border-slate-200 bg-slate-50/60 opacity-80'
+                          : 'border-slate-200 bg-white'
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <StatusBadge label={alr.severity} compact />
+                          <span className="font-medium text-slate-500">{alr.category}</span>
+                        </div>
+                        <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                          {formatShortDate(alr.timestamp)}
+                        </span>
+                      </div>
+                      <div className="font-semibold text-slate-900">{alr.title}</div>
+                      <p className="text-slate-600 leading-relaxed">{alr.detail}</p>
+                      <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
+                        <button
+                          onClick={() => {
+                            setAlertsOpen(false);
+                            navigateTo(alr.targetView as NavView);
+                            if (alr.targetView === 'deployments' && alr.targetId) {
+                              setSelectedDeploymentId(alr.targetId);
+                            } else if (alr.targetView === 'compliance' && alr.targetId?.startsWith('upd-')) {
+                              setSelectedUpdateId(alr.targetId);
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 text-blue-700 font-medium hover:underline"
+                        >
+                          <span>Inspect in {alr.targetView}</span>
+                          <ExternalLink className="w-3 h-3" />
+                        </button>
+                        {alr.acknowledged ? (
+                          <span className="text-[11px] text-emerald-700 flex items-center gap-1">
+                            <Check className="w-3.5 h-3.5" />
+                            <span>Acknowledged by {alr.acknowledgedBy}</span>
+                          </span>
+                        ) : (
+                          <button
+                            onClick={async () => {
+                              try {
+                                await api.acknowledgeAlert(alr.id);
+                                await refreshWorkspace();
+                                notify('Alert acknowledged and recorded in audit log.');
+                              } catch (err) {
+                                notify(
+                                  err instanceof Error ? err.message : 'Acknowledge failed',
+                                  true
+                                );
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Acknowledge</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Exclusion Modal */}
       {excludeTarget && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setExcludeTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
           <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
             <h3 className="text-base font-semibold text-slate-900">Create Compliant Exclusion</h3>
             <p className="text-slate-600">
               Exclusions are transparently excluded from compliance rates and require an owner,
               business justification, and expiration date.
             </p>
-            <input
-              value={excludeOwner}
-              onChange={(e) => setExcludeOwner(e.target.value)}
-              placeholder="Risk Owner (e.g. App Platform Lead)"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2"
-            />
-            <textarea
-              rows={3}
-              value={excludeReason}
-              onChange={(e) => setExcludeReason(e.target.value)}
-              placeholder="Justification & compensating controls..."
-              className="w-full rounded-lg border border-slate-300 p-3"
-            />
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Expiration Date</label>
+              <label className="block font-medium text-slate-700 mb-1">Risk Owner *</label>
+              <input
+                value={excludeOwner}
+                onChange={(e) => setExcludeOwner(e.target.value)}
+                placeholder="e.g. App Platform Lead"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">
+                Justification &amp; Compensating Controls *
+              </label>
+              <textarea
+                rows={3}
+                value={excludeReason}
+                onChange={(e) => setExcludeReason(e.target.value)}
+                placeholder="Document technical blocker and compensating control..."
+                className="w-full rounded-lg border border-slate-300 p-3"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Expiration Date *</label>
               <input
                 type="date"
                 value={excludeExpires}
@@ -703,14 +906,15 @@ export default function App() {
                 Cancel
               </button>
               <button
+                disabled={!excludeOwner.trim() || !excludeReason.trim() || !excludeExpires}
                 onClick={async () => {
-                  if (!excludeOwner || !excludeReason || !excludeExpires) return;
+                  if (!excludeOwner.trim() || !excludeReason.trim() || !excludeExpires) return;
                   try {
                     await api.createExclusion({
                       assetId: excludeTarget.assetId,
                       updateId: excludeTarget.updateId,
-                      owner: excludeOwner,
-                      reason: excludeReason,
+                      owner: excludeOwner.trim(),
+                      reason: excludeReason.trim(),
                       expiresAt: new Date(excludeExpires).toISOString(),
                     });
                     setExcludeTarget(null);
@@ -722,7 +926,7 @@ export default function App() {
                     notify(err instanceof Error ? err.message : 'Exclusion failed', true);
                   }
                 }}
-                className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+                className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
                 Approve &amp; Exclude
               </button>
