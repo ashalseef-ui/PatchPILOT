@@ -1,0 +1,471 @@
+export type UserRole =
+  | 'Administrator'
+  | 'Operator'
+  | 'Approver'
+  | 'Auditor'
+  | 'Read-only user';
+
+export type AssetType =
+  | 'Windows Server'
+  | 'Windows Desktop'
+  | 'Network Switch'
+  | 'Firewall'
+  | 'Router'
+  | 'Wireless AP'
+  | 'Storage Array'
+  | 'Hypervisor'
+  | 'UPS'
+  | 'Backup Appliance';
+
+export type Criticality = 'Critical' | 'High' | 'Medium' | 'Low';
+export type EnvironmentType = 'Production' | 'Staging' | 'Lab' | 'Corporate';
+
+export type ConnectionMethod =
+  | 'AD / WinRM'
+  | 'WMI / CIM'
+  | 'SNMPv3'
+  | 'SSH'
+  | 'Vendor REST API'
+  | 'Manual / CSV';
+
+export type ConnectorHealth = 'Healthy' | 'Degraded' | 'Unreachable' | 'Stale';
+
+export type SupportStatus =
+  | 'Supported'
+  | 'Extended Support'
+  | 'End of Support Soon'
+  | 'End of Life';
+
+export type UpdateType =
+  | 'OS Patch'
+  | 'Application Update'
+  | 'Driver'
+  | 'Firmware'
+  | 'Config Backup';
+
+export type Severity = 'Critical' | 'Important' | 'Moderate' | 'Low';
+
+export type AssetUpdateStatus =
+  | 'Not assessed'
+  | 'Not applicable'
+  | 'Pending'
+  | 'Approved'
+  | 'Scheduled'
+  | 'Downloading'
+  | 'Installing'
+  | 'Verification pending'
+  | 'Compliant'
+  | 'Failed'
+  | 'Reboot required'
+  | 'Rolled back'
+  | 'Excluded';
+
+export type RingName = 'Test' | 'Pilot' | 'Broad' | 'All';
+
+export type DeploymentStatus =
+  | 'Queued'
+  | 'Running'
+  | 'Paused'
+  | 'Completed'
+  | 'Partially Completed'
+  | 'Failed'
+  | 'Cancelled';
+
+export type TargetStatus =
+  | 'Queued'
+  | 'Backing Up'
+  | 'Downloading'
+  | 'Installing'
+  | 'Verifying'
+  | 'Succeeded'
+  | 'Failed'
+  | 'Paused'
+  | 'Cancelled'
+  | 'Skipped';
+
+export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
+
+export interface UserAccount {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  department: string;
+  active: boolean;
+}
+
+export interface Asset {
+  id: string;
+  hostname: string;
+  ipAddresses: string[];
+  macAddress: string;
+  serialNumber: string;
+  assetType: AssetType;
+  manufacturer: string;
+  model: string;
+  osOrFirmwareVersion: string;
+  site: string;
+  department: string;
+  owner: string;
+  environment: EnvironmentType;
+  criticality: Criticality;
+  ringId: string;
+  maintenanceGroup: string;
+  lastDiscoveryAt: string | null;
+  lastCheckInAt: string | null;
+  lastScanAt: string | null;
+  lastSuccessfulUpdateAt: string | null;
+  connectionMethod: ConnectionMethod;
+  connectorId: string;
+  connectorHealth: ConnectorHealth;
+  discoveryError: string | null;
+  supportStatus: SupportStatus;
+  eolDate: string | null;
+  credentialRefId: string | null;
+  isSimulated: boolean;
+}
+
+export interface InstalledSoftware {
+  id: string;
+  assetId: string;
+  name: string;
+  vendor: string;
+  version: string;
+  installDate: string;
+  source: string;
+}
+
+export interface UpdateItem {
+  id: string;
+  externalId: string;
+  title: string;
+  updateType: UpdateType;
+  vendor: string;
+  category: string;
+  bulletinId: string;
+  cves: string[];
+  severity: Severity;
+  cvssScore: number;
+  knownExploited: boolean;
+  affectedProducts: string[];
+  targetVersion: string;
+  minRequiredVersion: string | null;
+  intermediateReleases: string[];
+  releaseDate: string;
+  downloadSizeMb: number;
+  source: 'Microsoft Update' | 'Vendor Catalog' | 'Sample Catalog' | 'Manual Import';
+  isSampleData: boolean;
+  supersededBy: string | null;
+  prerequisites: string[];
+  rebootRequired: boolean;
+  serviceDisruption: boolean;
+  upgradePathNotes: string;
+  supportStatus: SupportStatus;
+  eolDate: string | null;
+}
+
+export interface AssetUpdate {
+  id: string;
+  assetId: string;
+  updateId: string;
+  status: AssetUpdateStatus;
+  evidence: string;
+  detectedVersion: string | null;
+  targetVersion: string | null;
+  assessedAt: string | null;
+  updatedAt: string;
+  verifiedAt: string | null;
+  exclusionId: string | null;
+}
+
+export interface DeploymentRing {
+  id: string;
+  name: RingName;
+  order: number;
+  description: string;
+  criteriaSummary: string;
+}
+
+export interface RingMember {
+  id: string;
+  ringId: string;
+  assetId: string;
+  assignedBy: 'Rule' | 'Manual';
+  assignedAt: string;
+}
+
+export interface MaintenanceWindow {
+  id: string;
+  name: string;
+  assetGroup: string;
+  recurrence: 'One-time' | 'Weekly' | 'Monthly';
+  dayOfWeek: string;
+  startTime: string;
+  endTime: string;
+  nextRunAt: string;
+  timezone: string;
+  blackoutDates: string[];
+  maxConcurrentJobs: number;
+  preHealthChecks: string[];
+  postHealthChecks: string[];
+  failureThresholdPercent: number;
+  rebootCoordination: 'Automatic' | 'Staggered' | 'Suppress' | 'Cluster-Aware';
+  sequencingStrategy: 'Parallel' | 'Rolling' | 'Redundant-Pair' | 'Controller-Failover';
+  active: boolean;
+}
+
+export interface Deployment {
+  id: string;
+  name: string;
+  updateId: string;
+  ringId: string;
+  maintenanceWindowId: string | null;
+  status: DeploymentStatus;
+  requestedByUserId: string;
+  requestedByName: string;
+  outsideWindowOverride: boolean;
+  overrideReason: string | null;
+  requirePreBackup: boolean;
+  adapterMode: 'Simulated' | 'On-Premises Connector';
+  isSimulated: boolean;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  failureCount: number;
+  successCount: number;
+  pausedReason: string | null;
+  rollbackPlan: string;
+  validationSummary: string;
+}
+
+export interface DeploymentTarget {
+  id: string;
+  deploymentId: string;
+  assetId: string;
+  status: TargetStatus;
+  progressPercent: number;
+  preBackupId: string | null;
+  attempts: number;
+  lastError: string | null;
+  verifiedByScanAt: string | null;
+  isSimulated: boolean;
+}
+
+export interface ApprovalDecision {
+  approverUserId: string;
+  approverName: string;
+  approverRole: UserRole;
+  decision: 'Approved' | 'Rejected';
+  comment: string;
+  decidedAt: string;
+}
+
+export interface ApprovalRequest {
+  id: string;
+  deploymentId: string;
+  updateId: string;
+  targetCount: number;
+  riskLevel: 'Standard' | 'High-Risk' | 'Critical Production';
+  requiredApprovals: 1 | 2;
+  status: ApprovalStatus;
+  requestedByUserId: string;
+  requestedByName: string;
+  requestedAt: string;
+  proposedTargetsSummary: string;
+  maintenanceWindowSummary: string;
+  rollbackPlan: string;
+  validationResults: string;
+  decisions: ApprovalDecision[];
+}
+
+export interface Exclusion {
+  id: string;
+  assetId: string;
+  updateId: string;
+  reason: string;
+  owner: string;
+  approvedBy: string;
+  createdAt: string;
+  expiresAt: string;
+  active: boolean;
+}
+
+export interface Connector {
+  id: string;
+  name: string;
+  site: string;
+  hostname: string;
+  version: string;
+  status: 'Online' | 'Degraded' | 'Offline';
+  authMode: string;
+  tokenExpiresAt: string;
+  lastHeartbeatAt: string;
+  capabilities: string[];
+  managedAssetCount: number;
+  isSimulated: boolean;
+}
+
+export interface Job {
+  id: string;
+  deploymentId: string | null;
+  connectorId: string;
+  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification';
+  state: DeploymentStatus;
+  idempotencyKey: string;
+  attempts: number;
+  maxRetries: number;
+  timeoutSeconds: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobEvent {
+  id: string;
+  jobId: string;
+  deploymentId: string | null;
+  assetId: string | null;
+  timestamp: string;
+  level: 'INFO' | 'WARN' | 'ERROR';
+  message: string;
+  isSimulated: boolean;
+}
+
+export interface ConfigurationBackup {
+  id: string;
+  assetId: string;
+  createdAt: string;
+  sizeKb: number;
+  checksumSha256: string;
+  configSummary: string;
+  triggeredBy: string;
+  status: 'Verified' | 'Expired' | 'Failed';
+  isSimulated: boolean;
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  actorUserId: string;
+  actorName: string;
+  actorRole: UserRole;
+  action: string;
+  targetType: string;
+  targetId: string;
+  targetLabel: string;
+  previousValue: string;
+  newValue: string;
+  reason: string;
+  correlationId: string;
+}
+
+export interface CredentialRef {
+  id: string;
+  name: string;
+  protocol: 'WinRM / Kerberos' | 'SNMPv3' | 'SSH Ed25519' | 'Vendor API Token';
+  scope: string;
+  rotatedAt: string;
+  vaultKeyId: string;
+}
+
+export interface SavedFilter {
+  id: string;
+  view: string;
+  name: string;
+  criteria: Record<string, string>;
+}
+
+export interface GovernanceSettings {
+  orgName: string;
+  requireSecondApproverForCritical: boolean;
+  requireSecondApproverForProdInfra: boolean;
+  requireBackupBeforeFirmware: boolean;
+  defaultFailureThresholdPercent: number;
+  staleAssetHours: number;
+  connectorTokenTtlMinutes: number;
+}
+
+export interface ComplianceTrendPoint {
+  date: string;
+  compliancePercent: number;
+  compliantPairs: number;
+  nonCompliantPairs: number;
+  excludedPairs: number;
+}
+
+export interface PromotionGateReport {
+  updateId: string;
+  fromRingId: string;
+  toRingId: string;
+  targetAssetCount: number;
+  eligibleAssetCount: number;
+  blocked: boolean;
+  pendingPrerequisites: string[];
+  unsupportedUpgradePaths: string[];
+  unreachableOrFailedAssets: Array<{ assetId: string; hostname: string; reason: string }>;
+  rebootRequiredCount: number;
+  missingBackupAssets: Array<{ assetId: string; hostname: string }>;
+  previousRingFailures: Array<{ assetId: string; hostname: string; status: AssetUpdateStatus }>;
+}
+
+export interface DashboardSummary {
+  totalAssets: number;
+  reachableAssets: number;
+  unreachableAssets: number;
+  staleAssets: number;
+  eolAssets: number;
+  overallCompliancePercent: number;
+  applicableNonExcludedPairs: number;
+  compliantPairs: number;
+  excludedPairs: number;
+  unverifiedOrMissingPairs: number;
+  missingCriticalCount: number;
+  missingKevCount: number;
+  failedDeployments: Deployment[];
+  activeDeployments: Deployment[];
+  pendingApprovalsCount: number;
+  upcomingWindowsCount: number;
+  complianceBySeverity: Array<{ label: string; compliant: number; nonCompliant: number; excluded: number; percent: number }>;
+  complianceBySite: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  complianceByDepartment: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  complianceByAssetType: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  complianceByOs: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  oldestUnpatchedCritical: Array<{
+    assetUpdateId: string;
+    assetId: string;
+    hostname: string;
+    site: string;
+    updateId: string;
+    externalId: string;
+    title: string;
+    knownExploited: boolean;
+    cvssScore: number;
+    releaseDate: string;
+    ageDays: number;
+    status: AssetUpdateStatus;
+  }>;
+  trend30Days: ComplianceTrendPoint[];
+}
+
+export interface PatchPilotDatabase {
+  users: UserAccount[];
+  assets: Asset[];
+  installedSoftware: InstalledSoftware[];
+  updates: UpdateItem[];
+  assetUpdates: AssetUpdate[];
+  rings: DeploymentRing[];
+  ringMembers: RingMember[];
+  maintenanceWindows: MaintenanceWindow[];
+  deployments: Deployment[];
+  deploymentTargets: DeploymentTarget[];
+  approvals: ApprovalRequest[];
+  exclusions: Exclusion[];
+  connectors: Connector[];
+  jobs: Job[];
+  jobEvents: JobEvent[];
+  configurationBackups: ConfigurationBackup[];
+  auditLog: AuditEvent[];
+  credentialRefs: CredentialRef[];
+  savedFilters: SavedFilter[];
+  settings: GovernanceSettings;
+  trendHistory: ComplianceTrendPoint[];
+}

@@ -1,0 +1,735 @@
+import {
+  Activity,
+  Cable,
+  CalendarClock,
+  CheckSquare,
+  FileBarChart2,
+  GitBranch,
+  HardDrive,
+  LayoutDashboard,
+  Menu,
+  PackageCheck,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  UserCheck,
+  X,
+} from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import type { Asset, Deployment, UpdateItem, UserAccount } from '../shared/types.ts';
+import { api, setMemorySessionToken, type WorkspacePayload } from './api.ts';
+import { ApprovalsView, MaintenanceView } from './components/ApprovalsMaintenanceViews.tsx';
+import { AssetsView } from './components/AssetsView.tsx';
+import {
+  AuditLogView,
+  ConnectorsView,
+  SettingsView,
+} from './components/AuditConnectorsSettingsViews.tsx';
+import { ComplianceView } from './components/ComplianceView.tsx';
+import { DashboardView, type NavView } from './components/DashboardView.tsx';
+import { DeploymentsView } from './components/DeploymentsView.tsx';
+import {
+  AssetDetailDrawer,
+  DeploymentDetailDrawer,
+  UpdateDetailDrawer,
+} from './components/DetailDrawers.tsx';
+import { ReportsView } from './components/ReportsView.tsx';
+import { UpdatesView } from './components/UpdatesView.tsx';
+
+const NAV_ITEMS: Array<{
+  id: NavView;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
+  { id: 'assets', label: 'Assets', Icon: HardDrive },
+  { id: 'updates', label: 'Updates', Icon: PackageCheck },
+  { id: 'compliance', label: 'Compliance', Icon: CheckSquare },
+  { id: 'deployments', label: 'Deployments', Icon: GitBranch },
+  { id: 'approvals', label: 'Approvals', Icon: ShieldCheck },
+  { id: 'maintenance', label: 'Maintenance', Icon: CalendarClock },
+  { id: 'reports', label: 'Reports', Icon: FileBarChart2 },
+  { id: 'audit', label: 'Audit Log', Icon: ScrollText },
+  { id: 'connectors', label: 'Connectors', Icon: Cable },
+  { id: 'settings', label: 'Settings', Icon: Settings },
+];
+
+export default function App() {
+  const [personas, setPersonas] = useState<UserAccount[]>([]);
+  const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [activeView, setActiveView] = useState<NavView>('dashboard');
+  const [viewFilterHint, setViewFilterHint] = useState<Record<string, string> | undefined>(
+    undefined
+  );
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
+  const [selectedUpdateId, setSelectedUpdateId] = useState<string | null>(null);
+  const [selectedDeploymentId, setSelectedDeploymentId] = useState<string | null>(null);
+  const [schedulePreselectedUpdateId, setSchedulePreselectedUpdateId] = useState<string | null>(
+    null
+  );
+
+  // Exclude Modal state
+  const [excludeTarget, setExcludeTarget] = useState<{
+    assetId: string;
+    updateId: string;
+  } | null>(null);
+  const [excludeReason, setExcludeReason] = useState('');
+  const [excludeOwner, setExcludeOwner] = useState('');
+  const [excludeExpires, setExcludeExpires] = useState(
+    new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)
+  );
+
+  const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
+
+  const notify = useCallback((message: string, isError = false) => {
+    setToast({ message, isError });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 5000);
+  }, []);
+
+  const refreshWorkspace = useCallback(async () => {
+    const data = await api.getWorkspace();
+    setWorkspace(data);
+  }, []);
+
+  const switchUserSession = useCallback(
+    async (userId: string) => {
+      try {
+        const { token, user } = await api.startSession(userId);
+        setMemorySessionToken(token);
+        await refreshWorkspace();
+        notify(`Signed in as ${user.name} (${user.role})`);
+      } catch (err) {
+        notify(err instanceof Error ? err.message : 'Failed to switch session', true);
+      }
+    },
+    [refreshWorkspace, notify]
+  );
+
+  useEffect(() => {
+    let mounted = true;
+    async function bootstrap() {
+      try {
+        const { users } = await api.getPersonas();
+        if (!mounted) return;
+        setPersonas(users);
+        // Start initial Operator/Admin session for immediate operational workspace
+        const initialUser = users.find((u) => u.role === 'Administrator') ?? users[0];
+        const { token } = await api.startSession(initialUser.id);
+        setMemorySessionToken(token);
+        const ws = await api.getWorkspace();
+        if (!mounted) return;
+        setWorkspace(ws);
+      } catch (err) {
+        if (mounted) {
+          setError(err instanceof Error ? err.message : 'Failed to initialize PatchPilot');
+        }
+      } finally {
+        if (mounted) setLoading(false);
+      }
+    }
+    bootstrap();
+    return () => {
+      mounted = false;
+    };
+  }, []);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="rounded-lg border border-slate-200 bg-white p-6 w-full max-w-md space-y-3">
+          <div className="text-sm font-semibold text-slate-900">Loading PatchPilot Console</div>
+          <div className="h-2.5 bg-slate-100 rounded w-3/4" />
+          <div className="h-2.5 bg-slate-100 rounded w-1/2" />
+        </div>
+      </div>
+    );
+  }
+
+  if (error || !workspace) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="rounded-lg border border-red-200 bg-white p-6 max-w-md space-y-2 text-sm">
+          <div className="font-semibold text-red-800">Unable to load PatchPilot</div>
+          <p className="text-slate-600">{error || 'Workspace state unavailable.'}</p>
+        </div>
+      </div>
+    );
+  }
+
+  const role = workspace.currentUser.role;
+  const isAdmin = role === 'Administrator';
+  const canOperate = role === 'Administrator' || role === 'Operator';
+  const canApprove = role === 'Administrator' || role === 'Approver';
+  const canManageExclusions =
+    role === 'Administrator' || role === 'Operator' || role === 'Approver';
+
+  const selectedAsset: Asset | null = selectedAssetId
+    ? workspace.assets.find((a) => a.id === selectedAssetId) ?? null
+    : null;
+  const selectedUpdate: UpdateItem | null = selectedUpdateId
+    ? workspace.updates.find((u) => u.id === selectedUpdateId) ?? null
+    : null;
+  const selectedDeployment: Deployment | null = selectedDeploymentId
+    ? workspace.deployments.find((d) => d.id === selectedDeploymentId) ?? null
+    : null;
+
+  const navigateTo = (view: NavView, filterHint?: Record<string, string>) => {
+    setViewFilterHint(filterHint);
+    setActiveView(view);
+    setMobileNavOpen(false);
+  };
+
+  const activeNavTitle = NAV_ITEMS.find((n) => n.id === activeView)?.label || 'Dashboard';
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+      {/* Mobile Sidebar Backdrop */}
+      {mobileNavOpen && (
+        <div
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
+        />
+      )}
+
+      {/* Left Sidebar Navigation */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-60 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+        }`}
+      >
+        <div className="h-14 px-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+          <button
+            onClick={() => navigateTo('dashboard')}
+            className="flex items-center gap-2 text-left whitespace-nowrap shrink-0"
+          >
+            <Activity className="w-5 h-5 text-blue-700" />
+            <span className="font-display text-base font-bold tracking-tight text-slate-900">
+              PatchPilot
+            </span>
+          </button>
+          <button
+            onClick={() => setMobileNavOpen(false)}
+            aria-label="Close navigation"
+            className="lg:hidden p-1.5 rounded text-slate-500 hover:bg-slate-100"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
+          {NAV_ITEMS.map((item) => {
+            const isActive = activeView === item.id;
+            const badgeCount =
+              item.id === 'approvals'
+                ? workspace.summary.pendingApprovalsCount
+                : item.id === 'deployments'
+                  ? workspace.summary.failedDeployments.length
+                  : 0;
+            return (
+              <button
+                key={item.id}
+                onClick={() => navigateTo(item.id)}
+                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  isActive
+                    ? 'bg-blue-50 text-blue-800 border border-blue-200'
+                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <item.Icon
+                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-700' : 'text-slate-500'}`}
+                  />
+                  <span>{item.label}</span>
+                </span>
+                {badgeCount > 0 && (
+                  <span
+                    className={`font-mono text-[11px] tabular-nums ${
+                      item.id === 'deployments' ? 'text-red-700 font-semibold' : 'text-blue-700'
+                    }`}
+                  >
+                    {badgeCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="p-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
+          <div className="font-medium text-slate-700 truncate">{workspace.settings.orgName}</div>
+          <div className="tabular-nums">
+            {workspace.summary.totalAssets} managed assets · Simulated adapters
+          </div>
+        </div>
+      </aside>
+
+      {/* Main Content Shell */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top Bar (3-zone contract: Breadcrumb / Role Switcher / Primary Action) */}
+        <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              onClick={() => setMobileNavOpen(true)}
+              aria-label="Open navigation menu"
+              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2 text-sm min-w-0">
+              <span className="hidden sm:inline text-slate-400">PatchPilot</span>
+              <span className="hidden sm:inline text-slate-300">/</span>
+              <h1 className="font-semibold text-slate-900 truncate">{activeNavTitle}</h1>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {/* Active Persona / RBAC Role Switcher */}
+            <label className="flex items-center gap-1.5 text-xs text-slate-600">
+              <UserCheck className="w-4 h-4 text-slate-500 hidden sm:block" />
+              <select
+                aria-label="Switch active user role"
+                value={workspace.currentUser.id}
+                onChange={(e) => switchUserSession(e.target.value)}
+                className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800 max-w-[185px] sm:max-w-none"
+              >
+                {personas.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name} ({u.role})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {canOperate && (
+              <button
+                onClick={async () => {
+                  try {
+                    const res = await api.discoverAssets(undefined, 'default');
+                    await refreshWorkspace();
+                    notify(
+                      `Simulated scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                    );
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Discovery failed', true);
+                  }
+                }}
+                className="hidden sm:inline-flex items-center px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
+              >
+                Run Discovery Scan
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Toast Notification */}
+        {toast && (
+          <div className="px-4 lg:px-6 pt-3 no-print">
+            <div
+              className={`rounded-lg border px-4 py-2.5 text-xs flex items-center justify-between gap-2 ${
+                toast.isError
+                  ? 'border-red-200 bg-red-50 text-red-900'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              }`}
+            >
+              <span>{toast.message}</span>
+              <button onClick={() => setToast(null)} className="font-semibold">
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Active View Viewport */}
+        <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
+          {activeView === 'dashboard' && (
+            <DashboardView
+              workspace={workspace}
+              onNavigate={navigateTo}
+              onSelectAsset={(a) => setSelectedAssetId(a.id)}
+              onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+              onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+            />
+          )}
+
+          {activeView === 'assets' && (
+            <AssetsView
+              workspace={workspace}
+              canOperate={canOperate}
+              initialFilters={viewFilterHint}
+              onSelectAsset={(a) => setSelectedAssetId(a.id)}
+              onDiscover={async (ids, scenario) => {
+                try {
+                  const res = await api.discoverAssets(ids, scenario);
+                  await refreshWorkspace();
+                  notify(
+                    `Simulated discovery complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Discovery failed', true);
+                }
+              }}
+              onCreateAsset={async (payload) => {
+                try {
+                  await api.createAsset(payload);
+                  await refreshWorkspace();
+                  notify('Manual asset registered as Stale/Unscanned until scanned.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Create failed', true);
+                }
+              }}
+              onImportCsv={async (rows) => {
+                try {
+                  const res = await api.importAssetsCsv(rows);
+                  await refreshWorkspace();
+                  notify(`Imported ${res.importedCount} asset(s) via CSV.`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'CSV import failed', true);
+                }
+              }}
+              onBulkAssignRing={async (ids, ringId) => {
+                try {
+                  const res = await api.assignRing(ids, ringId);
+                  await refreshWorkspace();
+                  notify(`Assigned ${res.updated} asset(s) to ${res.ringName} ring.`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Assignment failed', true);
+                }
+              }}
+              onSaveFilter={async (view, name, criteria) => {
+                await api.saveFilter(view, name, criteria);
+                await refreshWorkspace();
+                notify(`Saved filter "${name}".`);
+              }}
+            />
+          )}
+
+          {activeView === 'updates' && (
+            <UpdatesView
+              workspace={workspace}
+              canOperate={canOperate}
+              onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+              onImportUpdate={async (payload) => {
+                try {
+                  await api.importUpdateMetadata(payload);
+                  await refreshWorkspace();
+                  notify('Imported update metadata (marked Sample/Manual Import).');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Import failed', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'compliance' && (
+            <ComplianceView
+              workspace={workspace}
+              canManageExclusions={canManageExclusions}
+              initialFilters={viewFilterHint}
+              onSelectAsset={(a) => setSelectedAssetId(a.id)}
+              onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+              onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
+              onRevokeExclusion={async (excId) => {
+                try {
+                  await api.revokeExclusion(excId);
+                  await refreshWorkspace();
+                  notify('Exclusion revoked and returned to Pending.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Revoke failed', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'deployments' && (
+            <DeploymentsView
+              workspace={workspace}
+              canOperate={canOperate}
+              isAdmin={isAdmin}
+              preselectedUpdateId={schedulePreselectedUpdateId}
+              onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+              onRefresh={refreshWorkspace}
+              onNotify={notify}
+              onCreateDeployment={async (payload) => {
+                try {
+                  const res = await api.createDeployment(payload);
+                  setSchedulePreselectedUpdateId(null);
+                  await refreshWorkspace();
+                  notify(
+                    `Deployment "${res.deployment.name}" queued — awaiting ${res.approval.requiredApprovals} approval(s).`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Schedule failed', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'approvals' && (
+            <ApprovalsView
+              workspace={workspace}
+              canApprove={canApprove}
+              onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+              onDecide={async (id, decision, comment) => {
+                try {
+                  const res = await api.decideApproval(id, decision, comment);
+                  await refreshWorkspace();
+                  notify(
+                    `Approval ${res.approval.status} (${res.approval.decisions.length}/${res.approval.requiredApprovals}).`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Decision rejected', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'maintenance' && (
+            <MaintenanceView
+              workspace={workspace}
+              canOperate={canOperate}
+              onCreateWindow={async (payload) => {
+                try {
+                  await api.createMaintenanceWindow(payload);
+                  await refreshWorkspace();
+                  notify('Maintenance window created.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Create window failed', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'reports' && (
+            <ReportsView
+              workspace={workspace}
+              onExportCsv={async (reportType, filters) => {
+                try {
+                  const res = await api.exportReportCsv(reportType, filters);
+                  const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = res.filename;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  await refreshWorkspace();
+                  notify(`Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Export failed', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'audit' && <AuditLogView workspace={workspace} />}
+
+          {activeView === 'connectors' && (
+            <ConnectorsView
+              workspace={workspace}
+              isAdmin={isAdmin}
+              canOperate={canOperate}
+              onRotateToken={async (connId) => {
+                const res = await api.rotateConnectorToken(connId);
+                await refreshWorkspace();
+                notify(`Rotated short-lived token for ${connId}.`);
+                return res;
+              }}
+              onCaptureBackups={async (assetIds) => {
+                try {
+                  const res = await api.captureBackups(assetIds);
+                  await refreshWorkspace();
+                  notify(`Captured ${res.created.length} simulated configuration backup(s).`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Backup failed', true);
+                }
+              }}
+            />
+          )}
+
+          {activeView === 'settings' && (
+            <SettingsView
+              workspace={workspace}
+              isAdmin={isAdmin}
+              onUpdateSettings={async (patch) => {
+                try {
+                  await api.updateSettings(patch);
+                  await refreshWorkspace();
+                  notify('Governance policy updated.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Update failed', true);
+                }
+              }}
+              onCreateCredentialRef={async (payload) => {
+                try {
+                  await api.createCredentialRef(payload);
+                  await refreshWorkspace();
+                  notify('Encrypted credential reference stored in server-side vault.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Credential creation failed', true);
+                }
+              }}
+              onResetDemo={async () => {
+                try {
+                  await api.resetDemo();
+                  await refreshWorkspace();
+                  notify('Reset 60-asset enterprise dataset to initial seed.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Reset failed', true);
+                }
+              }}
+            />
+          )}
+        </main>
+      </div>
+
+      {/* Detail Drawers */}
+      <AssetDetailDrawer
+        asset={selectedAsset}
+        workspace={workspace}
+        canOperate={canOperate}
+        onClose={() => setSelectedAssetId(null)}
+        onDiscoverOne={async (assetId) => {
+          const res = await api.discoverAssets([assetId], 'default');
+          await refreshWorkspace();
+          notify(
+            res.discoveredCount > 0
+              ? 'Simulated asset scan succeeded.'
+              : 'Simulated scan confirmed asset unreachable.',
+            res.unreachableCount > 0
+          );
+        }}
+        onCaptureBackup={async (assetId) => {
+          const res = await api.captureBackups([assetId]);
+          await refreshWorkspace();
+          notify(
+            res.created.length > 0
+              ? 'Simulated configuration backup verified.'
+              : res.errors[0] || 'Backup failed',
+            res.created.length === 0
+          );
+        }}
+        onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
+        onSelectUpdate={(u) => {
+          setSelectedAssetId(null);
+          setSelectedUpdateId(u.id);
+        }}
+      />
+
+      <UpdateDetailDrawer
+        update={selectedUpdate}
+        workspace={workspace}
+        canOperate={canOperate}
+        onClose={() => setSelectedUpdateId(null)}
+        onScheduleDeployment={(updateId) => {
+          setSelectedUpdateId(null);
+          setSchedulePreselectedUpdateId(updateId);
+          setActiveView('deployments');
+        }}
+      />
+
+      <DeploymentDetailDrawer
+        deployment={selectedDeployment}
+        workspace={workspace}
+        canOperate={canOperate}
+        onClose={() => setSelectedDeploymentId(null)}
+        onExecute={async (depId, simFailAssetId) => {
+          try {
+            const res = await api.executeDeployment(depId, simFailAssetId);
+            await refreshWorkspace();
+            notify(
+              res.pausedDueToThreshold
+                ? `Deployment automatically PAUSED: ${res.deployment.pausedReason}`
+                : `Simulated execution finished: ${res.deployment.status}`,
+              res.pausedDueToThreshold
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Execution blocked', true);
+          }
+        }}
+        onCancel={async (depId) => {
+          try {
+            await api.cancelDeployment(depId);
+            await refreshWorkspace();
+            notify('Pending deployment cancelled without marking targets compliant.');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Cancel failed', true);
+          }
+        }}
+      />
+
+      {/* Exclusion Modal */}
+      {excludeTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
+            <h3 className="text-base font-semibold text-slate-900">Create Compliant Exclusion</h3>
+            <p className="text-slate-600">
+              Exclusions are transparently excluded from compliance rates and require an owner,
+              business justification, and expiration date.
+            </p>
+            <input
+              value={excludeOwner}
+              onChange={(e) => setExcludeOwner(e.target.value)}
+              placeholder="Risk Owner (e.g. App Platform Lead)"
+              className="w-full rounded-lg border border-slate-300 px-3 py-2"
+            />
+            <textarea
+              rows={3}
+              value={excludeReason}
+              onChange={(e) => setExcludeReason(e.target.value)}
+              placeholder="Justification & compensating controls..."
+              className="w-full rounded-lg border border-slate-300 p-3"
+            />
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">Expiration Date</label>
+              <input
+                type="date"
+                value={excludeExpires}
+                onChange={(e) => setExcludeExpires(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                onClick={() => setExcludeTarget(null)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={async () => {
+                  if (!excludeOwner || !excludeReason || !excludeExpires) return;
+                  try {
+                    await api.createExclusion({
+                      assetId: excludeTarget.assetId,
+                      updateId: excludeTarget.updateId,
+                      owner: excludeOwner,
+                      reason: excludeReason,
+                      expiresAt: new Date(excludeExpires).toISOString(),
+                    });
+                    setExcludeTarget(null);
+                    setExcludeOwner('');
+                    setExcludeReason('');
+                    await refreshWorkspace();
+                    notify('Exclusion recorded and audit logged.');
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Exclusion failed', true);
+                  }
+                }}
+                className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+              >
+                Approve &amp; Exclude
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
