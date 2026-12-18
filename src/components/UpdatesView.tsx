@@ -1,18 +1,20 @@
-import { Plus, Search } from 'lucide-react';
+import { DownloadCloud, Plus, Search } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
-import { SimulatedTag, StatusBadge } from './StatusBadge.tsx';
+import { StatusBadge } from './StatusBadge.tsx';
 
 export function UpdatesView({
   workspace,
   canOperate,
   onSelectUpdate,
+  onSyncFeeds,
   onImportUpdate,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
+  onSyncFeeds: () => Promise<void>;
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
 }) {
   const [search, setSearch] = useState('');
@@ -20,6 +22,7 @@ export function UpdatesView({
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [kevOnly, setKevOnly] = useState(false);
   const [showImport, setShowImport] = useState(false);
+  const [syncing, setSyncing] = useState(false);
 
   const [extId, setExtId] = useState('');
   const [title, setTitle] = useState('');
@@ -117,13 +120,30 @@ export function UpdatesView({
             </button>
           )}
           {canOperate && (
-            <button
-              onClick={() => setShowImport(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Import Catalog Metadata</span>
-            </button>
+            <>
+              <button
+                disabled={syncing}
+                onClick={async () => {
+                  setSyncing(true);
+                  try {
+                    await onSyncFeeds();
+                  } finally {
+                    setSyncing(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+              >
+                <DownloadCloud className="w-3.5 h-3.5" />
+                <span>{syncing ? 'Syncing Feeds...' : 'Sync Live CISA/MSRC Feeds'}</span>
+              </button>
+              <button
+                onClick={() => setShowImport(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Import Advisory</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -174,7 +194,9 @@ export function UpdatesView({
                           {upd.externalId}
                         </button>
                         <div className="mt-1 flex flex-wrap gap-1">
-                          {upd.isSampleData && <SimulatedTag label={upd.source} />}
+                          <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-mono text-slate-600 whitespace-nowrap shrink-0">
+                            {upd.source}
+                          </span>
                         </div>
                       </td>
                       <td className="px-3 py-2.5 align-top max-w-sm">
@@ -275,7 +297,7 @@ export function UpdatesView({
                   <span className="font-mono tabular-nums text-slate-700">
                     {compliant}/{applicable} verified
                   </span>
-                  {upd.isSampleData && <SimulatedTag label={upd.source} />}
+                  <span className="font-mono text-slate-500">{upd.source}</span>
                 </div>
               </button>
             );

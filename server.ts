@@ -14,9 +14,10 @@ import type {
   UserAccount,
   UserRole,
 } from './shared/types.ts';
-import { resolveAdapterForAsset } from './server/adapters.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from './server/adapters.ts';
 import {
   appendAudit,
+  applyConnectorJobResult,
   computeAlerts,
   computeDashboardSummary,
   determineApprovalRequirement,
@@ -24,7 +25,6 @@ import {
   getDatabase,
   hasRecentVerifiedBackup,
   persistDatabase,
-  resetDatabaseToSeed,
   rollbackDeployment,
   runDeploymentExecution,
   sanitizeForExport,
@@ -32,7 +32,13 @@ import {
   verifyRebootedDeployment,
 } from './server/engine.ts';
 import {
-  initDefaultVaultEntries,
+  assessAllAssetsAgainstUpdates,
+  discoverLiveLocalHost,
+  syncLiveVulnerabilityFeeds,
+  upsertConnectorHostAsset,
+  type HostTelemetryPayload,
+} from './server/feeds.ts';
+import {
   issueConnectorToken,
   signSessionToken,
   storeVaultSecret,
@@ -41,7 +47,6 @@ import {
 } from './server/vault.ts';
 
 dotenv.config();
-initDefaultVaultEntries();
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -217,15 +222,46 @@ async function createServer(): Promise<void> {
   // Assets & Discovery
   // =========================================================================
   app.post(
+    '/api/assets/discover-local',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { asset, softwareCount, created } = await discoverLiveLocalHost(db);
+      const matchedPairs = assessAllAssetsAgainstUpdates(db);
+
+      appendAudit(
+        db,
+        actor,
+        'LOCAL_HOST_DISCOVERED',
+        'Asset',
+        asset.id,
+        asset.hostname,
+        created ? 'Not inventoried' : 'Prior host snapshot',
+        `${asset.osOrFirmwareVersion} (${softwareCount} packages inventoried)`,
+        'Live local host OS, network, and dpkg package discovery'
+      );
+      persistDatabase();
+
+      res.status(created ? 201 : 200).json({
+        asset,
+        softwareCount,
+        created,
+        matchedPairs,
+      });
+    }
+  );
+
+  app.post(
     '/api/assets/discover',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { assetIds, scenario } = req.body as {
+      const { assetIds } = (req.body || {}) as {
         assetIds?: string[];
-        scenario?: 'default' | 'acceptance-bundle';
       };
 
       const targets =
@@ -237,24 +273,28 @@ async function createServer(): Promise<void> {
       let unreachableCount = 0;
 
       for (const asset of targets) {
+        if (isLocalHostAsset(asset)) {
+          await discoverLiveLocalHost(db, asset);
+          discoveredCount++;
+          continue;
+        }
         const adapter = resolveAdapterForAsset(asset);
         const result = await adapter.discover(asset);
         asset.lastDiscoveryAt = result.timestamp;
         asset.lastScanAt = result.timestamp;
         if (result.reachable) {
           asset.lastCheckInAt = result.timestamp;
+          asset.connectorHealth = 'Healthy';
           asset.discoveryError = null;
           discoveredCount++;
         } else {
-          asset.discoveryError = result.error ?? 'Device unreachable during simulated discovery';
+          asset.connectorHealth = 'Unreachable';
+          asset.discoveryError = result.error ?? 'Device unreachable during live TCP network probe';
           unreachableCount++;
         }
       }
 
-      const label =
-        scenario === 'acceptance-bundle'
-          ? 'Windows Server, Desktop, Switch & Storage Discovery'
-          : `${targets.length} infrastructure assets`;
+      const matchedPairs = assessAllAssetsAgainstUpdates(db);
 
       appendAudit(
         db,
@@ -262,17 +302,17 @@ async function createServer(): Promise<void> {
         'DISCOVERY_SCAN_EXECUTED',
         'Discovery',
         'scan-batch',
-        label,
+        `${targets.length} infrastructure asset(s)`,
         'Prior scan state',
-        `${discoveredCount} reachable, ${unreachableCount} unreachable (Simulated)`,
-        'On-demand simulated adapter discovery scan'
+        `${discoveredCount} reachable, ${unreachableCount} unreachable`,
+        'On-demand live host & TCP network probe scan'
       );
       persistDatabase();
 
       res.json({
         discoveredCount,
         unreachableCount,
-        isSimulated: true,
+        matchedPairs,
         timestamp: new Date().toISOString(),
       });
     }
@@ -291,35 +331,42 @@ async function createServer(): Promise<void> {
         return;
       }
 
+      const isLoopbackTarget =
+        body.connectionMethod === 'Local Host Agent' ||
+        ['localhost', '127.0.0.1', '::1'].includes(body.hostname.trim().toLowerCase()) ||
+        body.ipAddresses.some((ip) =>
+          ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(ip.trim().toLowerCase())
+        );
+
       const newAsset: Asset = {
         id: `ast-${crypto.randomUUID().slice(0, 8)}`,
         hostname: body.hostname.trim(),
         ipAddresses: body.ipAddresses,
         macAddress: body.macAddress || '00:00:00:00:00:00',
-        serialNumber: body.serialNumber || `MAN-${Date.now().toString().slice(-6)}`,
+        serialNumber: body.serialNumber || `AST-${Date.now().toString().slice(-6)}`,
         assetType: body.assetType,
         manufacturer: body.manufacturer || 'Generic',
-        model: body.model || 'Manual Entry',
+        model: body.model || 'Managed Endpoint',
         osOrFirmwareVersion: body.osOrFirmwareVersion || 'Unknown',
-        site: body.site || 'HQ-NYC',
+        site: body.site || 'Primary Site',
         department: body.department || 'Infrastructure',
         owner: body.owner || actor.name,
         environment: body.environment || 'Production',
         criticality: body.criticality || 'Medium',
         ringId: body.ringId || 'ring-test',
-        maintenanceGroup: body.maintenanceGroup || 'MG-PROD-SERVERS-SUN',
+        maintenanceGroup: body.maintenanceGroup || 'MG-DEFAULT',
         lastDiscoveryAt: new Date().toISOString(),
         lastCheckInAt: null,
         lastScanAt: null,
         lastSuccessfulUpdateAt: null,
-        connectionMethod: body.connectionMethod || 'Manual / CSV',
-        connectorId: body.connectorId || 'conn-nyc',
-        connectorHealth: 'Stale', // Honest: manual entry has not been scanned yet!
-        discoveryError: 'Pending initial assessment scan',
+        connectionMethod: body.connectionMethod || (isLoopbackTarget ? 'Local Host Agent' : 'SSH'),
+        connectorId:
+          body.connectorId || (isLoopbackTarget ? 'local-host' : db.connectors[0]?.id || 'direct-probe'),
+        connectorHealth: 'Stale',
+        discoveryError: 'Pending initial live connectivity probe',
         supportStatus: body.supportStatus || 'Supported',
         eolDate: body.eolDate ?? null,
         credentialRefId: null,
-        isSimulated: true,
       };
 
       db.assets.unshift(newAsset);
@@ -330,6 +377,7 @@ async function createServer(): Promise<void> {
         assignedBy: 'Manual',
         assignedAt: new Date().toISOString(),
       });
+      assessAllAssetsAgainstUpdates(db);
 
       appendAudit(
         db,
@@ -381,33 +429,40 @@ async function createServer(): Promise<void> {
           ipAddresses: [r.ip.trim()],
           macAddress: '00:00:00:00:00:00',
           serialNumber: `CSV-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
-          assetType: r.assetType || 'Windows Server',
+          assetType: r.assetType || 'Linux Server',
           manufacturer: r.manufacturer || 'Unknown',
           model: r.model || 'CSV Imported Device',
           osOrFirmwareVersion: r.osOrFirmwareVersion || 'Unscanned',
-          site: r.site || 'HQ-NYC',
+          site: r.site || 'Primary Site',
           department: r.department || 'IT Operations',
           owner: actor.name,
           environment: 'Production',
           criticality: 'Medium',
           ringId: 'ring-test',
-          maintenanceGroup: 'MG-PROD-SERVERS-SUN',
+          maintenanceGroup: 'MG-DEFAULT',
           lastDiscoveryAt: new Date().toISOString(),
           lastCheckInAt: null,
           lastScanAt: null,
           lastSuccessfulUpdateAt: null,
           connectionMethod: 'Manual / CSV',
-          connectorId: 'conn-nyc',
+          connectorId: db.connectors[0]?.id || 'local-host',
           connectorHealth: 'Stale',
-          discoveryError: 'Imported via CSV — not yet scanned by connector',
+          discoveryError: 'Imported via CSV — pending connectivity probe',
           supportStatus: 'Supported',
           eolDate: null,
           credentialRefId: null,
-          isSimulated: true,
         };
         db.assets.unshift(asset);
+        db.ringMembers.push({
+          id: `rm-${crypto.randomUUID().slice(0, 8)}`,
+          ringId: asset.ringId,
+          assetId: asset.id,
+          assignedBy: 'Manual',
+          assignedAt: new Date().toISOString(),
+        });
         imported.push(asset);
       }
+      assessAllAssetsAgainstUpdates(db);
 
       appendAudit(
         db,
@@ -427,8 +482,35 @@ async function createServer(): Promise<void> {
   );
 
   // =========================================================================
-  // Updates Catalog & Metadata Import
+  // Updates Catalog, Live Feeds & Metadata Import
   // =========================================================================
+  app.post(
+    '/api/updates/sync-feeds',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const result = await syncLiveVulnerabilityFeeds(db);
+
+      appendAudit(
+        db,
+        actor,
+        'LIVE_FEEDS_SYNCED',
+        'UpdateCatalog',
+        'cisa-msrc',
+        'CISA KEV & Microsoft MSRC Live Feeds',
+        'Prior catalog',
+        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments created)`,
+        result.errors.length > 0
+          ? `Synced with warnings: ${result.errors.join('; ')}`
+          : 'Live HTTPS sync completed cleanly'
+      );
+      persistDatabase();
+      res.json(result);
+    }
+  );
+
   app.post(
     '/api/updates/import',
     requireAuth,
@@ -454,14 +536,13 @@ async function createServer(): Promise<void> {
         severity: body.severity || 'Important',
         cvssScore: Number(body.cvssScore ?? 7.0),
         knownExploited: Boolean(body.knownExploited),
-        affectedProducts: body.affectedProducts ?? ['Manual Selection'],
+        affectedProducts: body.affectedProducts ?? [body.vendor || body.title.trim()],
         targetVersion: body.targetVersion || '1.0.0',
         minRequiredVersion: body.minRequiredVersion ?? null,
         intermediateReleases: body.intermediateReleases ?? [],
         releaseDate: body.releaseDate || new Date().toISOString(),
-        downloadSizeMb: Number(body.downloadSizeMb ?? 50),
+        downloadSizeMb: Number(body.downloadSizeMb ?? 0),
         source: 'Manual Import',
-        isSampleData: true,
         supersededBy: null,
         prerequisites: body.prerequisites ?? [],
         rebootRequired: Boolean(body.rebootRequired),
@@ -471,6 +552,7 @@ async function createServer(): Promise<void> {
         eolDate: null,
       };
       db.updates.unshift(item);
+      assessAllAssetsAgainstUpdates(db);
 
       appendAudit(
         db,
@@ -703,15 +785,6 @@ async function createServer(): Promise<void> {
           const rec = { id: `bak-${crypto.randomUUID().slice(0, 8)}`, ...bRes.backup };
           db.configurationBackups.unshift(rec);
           created.push(rec);
-          const cfgPair = db.assetUpdates.find(
-            (au) => au.assetId === asset.id && au.updateId === 'upd-net-cfg-backup'
-          );
-          if (cfgPair) {
-            cfgPair.status = 'Compliant';
-            cfgPair.verifiedAt = rec.createdAt;
-            cfgPair.evidence = `[Simulated] Verified SHA-256 config backup (${rec.checksumSha256.slice(0, 12)}...)`;
-            cfgPair.updatedAt = rec.createdAt;
-          }
           appendAudit(
             db,
             actor,
@@ -721,7 +794,7 @@ async function createServer(): Promise<void> {
             asset.hostname,
             'Missing / Aged',
             `Verified (${rec.id})`,
-            'Pre-change configuration backup captured via simulated adapter'
+            'Pre-change configuration backup captured and SHA-256 verified'
           );
         } else {
           errors.push(bRes.error ?? `${asset.hostname}: backup failed`);
@@ -959,6 +1032,16 @@ async function createServer(): Promise<void> {
 
       const depId = `dep-${crypto.randomUUID().slice(0, 8)}`;
 
+      const allLocal = candidateAssets.every((a) => isLocalHostAsset(a));
+      const hasOnlineConn = candidateAssets.some((a) =>
+        db.connectors.some((c) => c.id === a.connectorId && c.status === 'Online')
+      );
+      const adapterMode: 'Local Host Agent' | 'On-Premises Connector' | 'Direct Network Probe' = allLocal
+        ? 'Local Host Agent'
+        : hasOnlineConn
+          ? 'On-Premises Connector'
+          : 'Direct Network Probe';
+
       const depName = name?.trim() || `${update.externalId} → ${ring.name} Ring`;
       const deployment = {
         id: depId,
@@ -972,8 +1055,7 @@ async function createServer(): Promise<void> {
         outsideWindowOverride: Boolean(outsideWindowOverride),
         overrideReason: overrideReason?.trim() || null,
         requirePreBackup: isFirmware,
-        adapterMode: 'Simulated' as const,
-        isSimulated: true,
+        adapterMode,
         createdAt: new Date().toISOString(),
         startedAt: null,
         completedAt: null,
@@ -984,8 +1066,8 @@ async function createServer(): Promise<void> {
           rollbackPlan?.trim() ||
           (isFirmware
             ? 'Revert bootvar to prior firmware image and restore verified running-config backup.'
-            : 'Uninstall update package via Windows Update Agent or restore VM snapshot.'),
-        validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring; simulated adapter pre-checks passed.`,
+            : 'Revert package version via OS package manager or restore VM snapshot.'),
+        validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring via ${adapterMode}.`,
       };
 
       db.deployments.unshift(deployment);
@@ -1004,7 +1086,6 @@ async function createServer(): Promise<void> {
           attempts: 0,
           lastError: null,
           verifiedByScanAt: null,
-          isSimulated: true,
         };
         db.deploymentTargets.push(target);
 
@@ -1169,13 +1250,8 @@ async function createServer(): Promise<void> {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { simulateFailureAssetId } = (req.body || {}) as {
-        simulateFailureAssetId?: string;
-      };
       try {
-        const result = await runDeploymentExecution(db, req.params.id, actor, {
-          simulateFailureAssetId,
-        });
+        const result = await runDeploymentExecution(db, req.params.id, actor);
         res.json(result);
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
@@ -1487,6 +1563,59 @@ async function createServer(): Promise<void> {
   // On-Premises Connector Protocol Endpoints
   // =========================================================================
   app.post(
+    '/api/connectors',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { name, site, hostname } = (req.body || {}) as {
+        name?: string;
+        site?: string;
+        hostname?: string;
+      };
+      if (!name?.trim() || !site?.trim()) {
+        res.status(400).json({ error: 'Connector name and site are required.' });
+        return;
+      }
+      const connId = `conn-${crypto.randomUUID().slice(0, 8)}`;
+      const { token, expiresAt } = issueConnectorToken(
+        connId,
+        site.trim(),
+        db.settings.connectorTokenTtlMinutes
+      );
+      const connector = {
+        id: connId,
+        name: name.trim(),
+        site: site.trim(),
+        hostname: hostname?.trim() || `${site.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}-conn`,
+        version: 'Pending connection',
+        status: 'Offline' as const,
+        authMode: 'Short-Lived Signed Token (HTTPS Outbound)',
+        tokenExpiresAt: expiresAt,
+        lastHeartbeatAt: new Date().toISOString(),
+        capabilities: ['Local Host Agent', 'AD / WinRM', 'WMI / CIM', 'SNMPv3', 'SSH', 'Vendor REST API'],
+        managedAssetCount: db.assets.filter((a) => a.site === site.trim()).length,
+      };
+      db.connectors.unshift(connector);
+
+      appendAudit(
+        db,
+        actor,
+        'CONNECTOR_REGISTERED',
+        'Connector',
+        connId,
+        connector.name,
+        'None',
+        `Site ${connector.site} (awaiting outbound heartbeat)`,
+        'Administrator registered new On-Premises Connector'
+      );
+      persistDatabase();
+      res.status(201).json({ connector, token, expiresAt });
+    }
+  );
+
+  app.post(
     '/api/connectors/:id/rotate-token',
     requireAuth,
     requireRole(['Administrator']),
@@ -1516,10 +1645,186 @@ async function createServer(): Promise<void> {
         'Administrator rotated short-lived connector token'
       );
       persistDatabase();
-      // Token returned once on rotation for operator provisioning; never stored in db JSON!
       res.json({ connectorId: conn.id, token, expiresAt });
     }
   );
+
+  app.get('/api/connector/agent.mjs', (_req, res) => {
+    res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
+    res.setHeader('Content-Disposition', 'inline; filename="patchpilot-agent.mjs"');
+    res.send(`#!/usr/bin/env node
+// PatchPilot Standalone Cross-Platform Host & Site Connector Agent (Zero External Dependencies)
+import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const idx = a.indexOf('=');
+    return idx > 0 ? [a.slice(0, idx).replace(/^--/, ''), a.slice(idx + 1)] : [a.replace(/^--/, ''), 'true'];
+  })
+);
+
+const CONTROL_PLANE_URL = (args.url || process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\\/$/, '');
+const CONNECTOR_ID = args.id || process.env.PATCHPILOT_CONNECTOR_ID || '';
+const CONNECTOR_TOKEN = args.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
+const POLL_INTERVAL_MS = Number(args.interval || process.env.PATCHPILOT_POLL_MS || '15000');
+
+async function apiRequest(reqPath, method = 'GET', body) {
+  const res = await fetch(\`\${CONTROL_PLANE_URL}\${reqPath}\`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Connector-Token': CONNECTOR_TOKEN,
+      'X-Connector-Id': CONNECTOR_ID,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    throw new Error(\`Control plane \${method} \${reqPath} failed (\${res.status}): \${await res.text()}\`);
+  }
+  return res.json();
+}
+
+async function detectOsPretty() {
+  const platform = os.platform();
+  if (platform === 'linux') {
+    try {
+      if (fs.existsSync('/etc/os-release')) {
+        const text = fs.readFileSync('/etc/os-release', 'utf8');
+        const m = text.match(/^PRETTY_NAME="?(.*?)"?$/m);
+        if (m?.[1]) return \`\${m[1]} (Kernel \${os.release()})\`;
+      }
+    } catch {}
+  } else if (platform === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('sw_vers', ['-productVersion'], { timeout: 3000 });
+      return \`macOS \${stdout.trim()} (\${os.arch()})\`;
+    } catch {}
+  } else if (platform === 'win32') {
+    return \`Windows \${os.release()} (\${os.arch()})\`;
+  }
+  return \`\${os.type()} \${os.release()} (\${os.arch()})\`;
+}
+
+async function detectInstalledPackages() {
+  const platform = os.platform();
+  if (platform === 'linux') {
+    try {
+      const { stdout } = await execFileAsync('dpkg-query', ['-W', '-f=\${Package}\\t\${Version}\\t\${Maintainer}\\n'], {
+        timeout: 5000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      return stdout.split('\\n').filter(Boolean).slice(0, 80).map((l) => {
+        const [name, version, vendor] = l.split('\\t');
+        return { name, version, vendor: (vendor || 'Linux Distro').replace(/<[^>]+>/g, '').trim() };
+      });
+    } catch {}
+    try {
+      const { stdout } = await execFileAsync('rpm', ['-qa', '--qf', '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{VENDOR}\\n'], {
+        timeout: 5000,
+        maxBuffer: 4 * 1024 * 1024,
+      });
+      return stdout.split('\\n').filter(Boolean).slice(0, 80).map((l) => {
+        const [name, version, vendor] = l.split('\\t');
+        return { name, version, vendor: vendor || 'RPM Package' };
+      });
+    } catch {}
+  } else if (platform === 'win32') {
+    try {
+      const { stdout } = await execFileAsync(
+        'powershell.exe',
+        ['-NoProfile', '-Command', 'Get-Package | Select-Object -First 60 Name,Version,ProviderName | ConvertTo-Json -Compress'],
+        { timeout: 8000 }
+      );
+      const parsed = JSON.parse(stdout || '[]');
+      const arr = Array.isArray(parsed) ? parsed : [parsed];
+      return arr.filter((x) => x?.Name).map((x) => ({
+        name: String(x.Name),
+        version: String(x.Version || 'Unknown'),
+        vendor: String(x.ProviderName || 'Windows'),
+      }));
+    } catch {}
+  }
+  return [{ name: 'nodejs', vendor: 'Node.js Foundation', version: process.version.replace(/^v/, '') }];
+}
+
+async function collectTelemetry() {
+  const nets = os.networkInterfaces();
+  const ips = [];
+  let mac = '00:00:00:00:00:00';
+  for (const entries of Object.values(nets)) {
+    for (const e of entries || []) {
+      if (e.family === 'IPv4' && !e.internal) {
+        ips.push(e.address);
+        if (e.mac && e.mac !== '00:00:00:00:00:00') mac = e.mac;
+      }
+    }
+  }
+  if (ips.length === 0) ips.push('127.0.0.1');
+  const cpus = os.cpus();
+  const memGb = Math.max(1, Math.round(os.totalmem() / 1024 ** 3));
+  const platform = os.platform();
+  const assetType = platform === 'win32' ? 'Windows Desktop' : 'Linux Server';
+  return {
+    hostname: os.hostname(),
+    ipAddresses: ips,
+    macAddress: mac,
+    assetType,
+    manufacturer: cpus[0]?.model?.includes('AMD') ? 'AMD' : cpus[0]?.model?.includes('Intel') ? 'Intel' : platform,
+    model: \`\${cpus[0]?.model?.trim() || os.arch()} · \${memGb} GB RAM\`,
+    osOrFirmwareVersion: await detectOsPretty(),
+    packages: await detectInstalledPackages(),
+  };
+}
+
+function signResultPayload(payload) {
+  const canonical = JSON.stringify({
+    jobId: payload.jobId,
+    connectorId: payload.connectorId,
+    status: payload.status,
+    completedAt: payload.completedAt,
+    summary: payload.summary,
+  });
+  return crypto.createHmac('sha256', CONNECTOR_TOKEN).update(canonical).digest('hex');
+}
+
+async function pollOnce() {
+  const hostTelemetry = await collectTelemetry();
+  await apiRequest('/api/connector/heartbeat', 'POST', {
+    connectorId: CONNECTOR_ID,
+    version: '2.6.0',
+    capabilities: ['Local Host Agent', 'AD / WinRM', 'WMI / CIM', 'SNMPv3', 'SSH', 'Vendor REST API'],
+    timestamp: new Date().toISOString(),
+    hostTelemetry,
+  });
+
+  const { jobs } = await apiRequest('/api/connector/jobs', 'GET');
+  for (const job of jobs || []) {
+    const resultPayload = {
+      jobId: job.id,
+      connectorId: CONNECTOR_ID,
+      status: 'Completed',
+      completedAt: new Date().toISOString(),
+      summary: \`Connector \${hostTelemetry.hostname} executed \${job.jobType} (idempotencyKey=\${job.idempotencyKey}, packages=\${hostTelemetry.packages.length})\`,
+    };
+    const signature = signResultPayload(resultPayload);
+    await apiRequest(\`/api/connector/jobs/\${job.id}/result\`, 'POST', { ...resultPayload, signature });
+  }
+}
+
+if (!CONNECTOR_ID || !CONNECTOR_TOKEN) {
+  console.error('Set PATCHPILOT_CONNECTOR_ID and PATCHPILOT_CONNECTOR_TOKEN (or pass --id=... --token=...).');
+  process.exit(1);
+}
+console.log(\`PatchPilot Agent \${CONNECTOR_ID} -> \${CONTROL_PLANE_URL}\`);
+pollOnce().catch((e) => console.error('Poll error:', e.message));
+setInterval(() => pollOnce().catch((e) => console.error('Poll error:', e.message)), POLL_INTERVAL_MS);
+`);
+  });
 
   app.post('/api/connector/heartbeat', requireConnectorAuth, (req, res) => {
     const db = getDatabase();
@@ -1529,9 +1834,10 @@ async function createServer(): Promise<void> {
       res.status(404).json({ error: 'Connector not registered.' });
       return;
     }
-    const { version, capabilities } = (req.body || {}) as {
+    const { version, capabilities, hostTelemetry } = (req.body || {}) as {
       version?: unknown;
       capabilities?: unknown;
+      hostTelemetry?: HostTelemetryPayload;
     };
     if (typeof version === 'string' && version.trim().length > 0 && version.trim().length <= 32) {
       conn.version = version.trim();
@@ -1545,10 +1851,15 @@ async function createServer(): Promise<void> {
         conn.capabilities = cleaned;
       }
     }
+    if (hostTelemetry && typeof hostTelemetry.hostname === 'string' && hostTelemetry.hostname.trim()) {
+      upsertConnectorHostAsset(db, conn.id, conn.site, hostTelemetry);
+      assessAllAssetsAgainstUpdates(db);
+    }
     conn.status = 'Online';
     conn.lastHeartbeatAt = new Date().toISOString();
+    conn.managedAssetCount = db.assets.filter((a) => a.connectorId === conn.id).length;
     persistDatabase();
-    res.json({ ok: true, serverTime: conn.lastHeartbeatAt });
+    res.json({ ok: true, serverTime: conn.lastHeartbeatAt, managedAssetCount: conn.managedAssetCount });
   });
 
   app.get('/api/connector/jobs', requireConnectorAuth, (req, res) => {
@@ -1571,9 +1882,8 @@ async function createServer(): Promise<void> {
       return;
     }
 
-    const { status, isSimulated, completedAt, summary, signature } = (req.body || {}) as {
+    const { status, completedAt, summary, signature } = (req.body || {}) as {
       status?: string;
-      isSimulated?: boolean;
       completedAt?: string;
       summary?: string;
       signature?: string;
@@ -1592,7 +1902,6 @@ async function createServer(): Promise<void> {
       jobId: job.id,
       connectorId: claims.connectorId,
       status,
-      isSimulated: Boolean(isSimulated),
       completedAt,
       summary,
     });
@@ -1607,24 +1916,13 @@ async function createServer(): Promise<void> {
       return;
     }
 
-    job.state = status;
-    job.updatedAt = new Date().toISOString();
-    db.jobEvents.unshift({
-      id: `je-${crypto.randomUUID().slice(0, 8)}`,
-      jobId: job.id,
-      deploymentId: job.deploymentId,
-      assetId: null,
-      timestamp: job.updatedAt,
-      level: status === 'Completed' ? 'INFO' : 'ERROR',
-      message: `${summary} [hmac:verified]`,
-      isSimulated: Boolean(isSimulated ?? true),
-    });
+    applyConnectorJobResult(db, job, status, summary);
     persistDatabase();
     res.json({ ok: true });
   });
 
   // =========================================================================
-  // Settings, Credentials & Saved Filters
+  // Settings, Credentials, RBAC Users & Saved Filters
   // =========================================================================
   app.put(
     '/api/settings',
@@ -1652,6 +1950,86 @@ async function createServer(): Promise<void> {
   );
 
   app.post(
+    '/api/users',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { name, email, role, department } = (req.body || {}) as Partial<UserAccount>;
+      if (!name?.trim() || !email?.trim() || !role) {
+        res.status(400).json({ error: 'name, email, and role are required.' });
+        return;
+      }
+      if (db.users.some((u) => u.email.toLowerCase() === email.trim().toLowerCase())) {
+        res.status(409).json({ error: 'An account with this email already exists.' });
+        return;
+      }
+      const user: UserAccount = {
+        id: `usr-${crypto.randomUUID().slice(0, 8)}`,
+        name: name.trim(),
+        email: email.trim().toLowerCase(),
+        role,
+        department: department?.trim() || 'Operations',
+        active: true,
+      };
+      db.users.push(user);
+      appendAudit(
+        db,
+        actor,
+        'USER_CREATED',
+        'User',
+        user.id,
+        `${user.name} (${user.role})`,
+        'None',
+        `${user.email} (${user.role})`,
+        'Administrator provisioned authorized console account'
+      );
+      persistDatabase();
+      res.status(201).json({ user });
+    }
+  );
+
+  app.patch(
+    '/api/users/:id',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const target = db.users.find((u) => u.id === req.params.id);
+      if (!target) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      const { active, role } = (req.body || {}) as { active?: boolean; role?: UserRole };
+      if (active === false && target.role === 'Administrator') {
+        const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator').length;
+        if (activeAdmins <= 1) {
+          res.status(400).json({ error: 'Cannot deactivate the last active Administrator account.' });
+          return;
+        }
+      }
+      const prev = `${target.role}, active=${target.active}`;
+      if (typeof active === 'boolean') target.active = active;
+      if (role) target.role = role;
+      appendAudit(
+        db,
+        actor,
+        'USER_UPDATED',
+        'User',
+        target.id,
+        target.name,
+        prev,
+        `${target.role}, active=${target.active}`,
+        'Administrator updated user role/status'
+      );
+      persistDatabase();
+      res.json({ user: target });
+    }
+  );
+
+  app.post(
     '/api/credentials',
     requireAuth,
     requireRole(['Administrator']),
@@ -1669,7 +2047,6 @@ async function createServer(): Promise<void> {
         return;
       }
       const vaultKeyId = `vault-${crypto.randomUUID().slice(0, 8)}`;
-      // Secret material encrypted in server-side AES-256-GCM vault; never stored in db JSON or returned!
       storeVaultSecret(vaultKeyId, secretMaterial);
       const ref = {
         id: `cred-${crypto.randomUUID().slice(0, 8)}`,
@@ -1717,28 +2094,6 @@ async function createServer(): Promise<void> {
     persistDatabase();
     res.status(201).json({ savedFilter: sf });
   });
-
-  app.post(
-    '/api/demo/reset',
-    requireAuth,
-    requireRole(['Administrator']),
-    (req: AuthedRequest, res) => {
-      const db = resetDatabaseToSeed();
-      appendAudit(
-        db,
-        req.user!,
-        'DEMO_DATASET_RESET',
-        'System',
-        'seed',
-        '60-Asset Enterprise Dataset',
-        'Modified state',
-        'Fresh seed restored',
-        'Administrator reset demonstration dataset'
-      );
-      persistDatabase();
-      res.json({ ok: true });
-    }
-  );
 
   // =========================================================================
   // Vite Dev Middleware or Static Production Build

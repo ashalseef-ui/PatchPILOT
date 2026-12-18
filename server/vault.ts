@@ -32,22 +32,6 @@ export function hasVaultSecret(vaultKeyId: string): boolean {
   return serverVault.has(vaultKeyId);
 }
 
-// Initialize sample encrypted credential references on boot (only server-side vault entries).
-export function initDefaultVaultEntries(): void {
-  const defaults = [
-    ['vault-winrm-prod', 'kerberos-svc-patchpilot-prod-ephemeral'],
-    ['vault-winrm-corp', 'kerberos-svc-patchpilot-corp-ephemeral'],
-    ['vault-snmpv3-net', 'snmpv3-sha256-aes128-ref'],
-    ['vault-ssh-net', 'ed25519-netops-ephemeral'],
-    ['vault-storage-api', 'storage-readonly-api-ref'],
-  ];
-  for (const [key, material] of defaults) {
-    if (!serverVault.has(key)) {
-      storeVaultSecret(key, material);
-    }
-  }
-}
-
 export interface SessionClaims {
   userId: string;
   role: UserRole;

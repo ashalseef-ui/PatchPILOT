@@ -106,14 +106,6 @@ export function StatusBadge({
   );
 }
 
-export function SimulatedTag({ label = 'Simulated' }: { label?: string }) {
-  return (
-    <span className="inline-flex items-center rounded border border-slate-300 bg-slate-100 px-1.5 py-0.5 text-[11px] font-mono font-medium text-slate-700 whitespace-nowrap shrink-0">
-      {label}
-    </span>
-  );
-}
-
 export function formatShortDate(iso: string | null | undefined): string {
   if (!iso) return 'Never';
   const d = new Date(iso);

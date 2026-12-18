@@ -16,7 +16,7 @@ import type {
   UpdateItem,
 } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
-import { formatShortDate, SimulatedTag, StatusBadge } from './StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetDetailDrawer({
   asset,
@@ -45,9 +45,13 @@ export function AssetDetailDrawer({
   const software = workspace.installedSoftware.filter((s) => s.assetId === asset.id);
   const pairs = workspace.assetUpdates.filter((au) => au.assetId === asset.id);
   const backups = workspace.configurationBackups.filter((b) => b.assetId === asset.id);
-  const supportsBackup = ['Network Switch', 'Firewall', 'Router', 'Storage Array'].includes(
-    asset.assetType
-  );
+  const supportsBackup = [
+    'Linux Server',
+    'Network Switch',
+    'Firewall',
+    'Router',
+    'Storage Array',
+  ].includes(asset.assetType);
 
   return (
     <div
@@ -64,7 +68,6 @@ export function AssetDetailDrawer({
                 {asset.hostname}
               </h2>
               <StatusBadge label={asset.connectorHealth} />
-              {asset.isSimulated && <SimulatedTag />}
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {asset.assetType} · {asset.manufacturer} {asset.model} · {asset.site} ·{' '}
@@ -106,7 +109,7 @@ export function AssetDetailDrawer({
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Run Simulated Scan</span>
+                <span>Run Live Scan</span>
               </button>
               {supportsBackup && (
                 <button
@@ -286,10 +289,7 @@ export function AssetDetailDrawer({
                     <div key={b.id} className="p-3 text-xs space-y-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono font-medium text-slate-900">{b.id}</span>
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge label={b.status} compact />
-                          {b.isSimulated && <SimulatedTag />}
-                        </div>
+                        <StatusBadge label={b.status} compact />
                       </div>
                       <p className="text-slate-600">{b.configSummary}</p>
                       <p className="font-mono text-[11px] text-slate-500 truncate tabular-nums">
@@ -344,7 +344,9 @@ export function UpdateDetailDrawer({
               </span>
               <StatusBadge label={update.severity} />
               {update.knownExploited && <StatusBadge label="Known Exploited" toneOverride="danger" />}
-              {update.isSampleData && <SimulatedTag label="Sample Catalog" />}
+              <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-mono text-slate-600">
+                {update.source}
+              </span>
             </div>
             <h2 className="text-base font-semibold text-slate-900 mt-1">{update.title}</h2>
           </div>
@@ -478,12 +480,11 @@ export function DeploymentDetailDrawer({
   workspace: WorkspacePayload;
   canOperate: boolean;
   onClose: () => void;
-  onExecute: (deploymentId: string, simulateFailureAssetId?: string) => Promise<void>;
+  onExecute: (deploymentId: string) => Promise<void>;
   onRebootVerify: (deploymentId: string) => Promise<void>;
   onRollback: (deploymentId: string, reason?: string) => Promise<void>;
   onCancel: (deploymentId: string) => Promise<void>;
 }) {
-  const [simFailAssetId, setSimFailAssetId] = useState<string>('');
   const [rollbackReason, setRollbackReason] = useState<string>('');
   const [busy, setBusy] = useState(false);
 
@@ -523,7 +524,9 @@ export function DeploymentDetailDrawer({
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-semibold text-slate-900 truncate">{deployment.name}</h2>
               <StatusBadge label={deployment.status} />
-              {deployment.isSimulated && <SimulatedTag label="Simulated Execution" />}
+              <span className="font-mono text-[11px] text-slate-500">
+                {deployment.adapterMode}
+              </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {update?.externalId} · Requested by {deployment.requestedByName} ·{' '}
@@ -585,7 +588,7 @@ export function DeploymentDetailDrawer({
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-700 text-white font-medium hover:bg-amber-800 disabled:opacity-50"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Complete Reboot &amp; Run Verification Scan (Simulated)</span>
+                <span>Complete Reboot &amp; Run Verification Scan</span>
               </button>
             </div>
           )}
@@ -593,31 +596,18 @@ export function DeploymentDetailDrawer({
           {canOperate &&
             (deployment.status === 'Queued' || deployment.status === 'Paused') && (
               <div className="border border-slate-200 rounded-lg p-3.5 bg-slate-50 space-y-3">
-                <div className="text-xs font-semibold text-slate-800">
-                  Execution Controls (Simulated Adapter)
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-semibold text-slate-800">
+                    Execution Controls ({deployment.adapterMode})
+                  </div>
                 </div>
-                <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-                  <select
-                    value={simFailAssetId}
-                    onChange={(e) => setSimFailAssetId(e.target.value)}
-                    className="flex-1 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-slate-800"
-                  >
-                    <option value="">Normal simulated rollout (verify reachable targets)</option>
-                    {targets.map((t) => {
-                      const a = workspace.assets.find((x) => x.id === t.assetId);
-                      return (
-                        <option key={t.id} value={t.assetId}>
-                          Simulate failure on {a?.hostname ?? t.assetId} (test auto-pause)
-                        </option>
-                      );
-                    })}
-                  </select>
+                <div className="flex flex-wrap gap-2 items-center">
                   <button
                     disabled={!canRun || busy}
                     onClick={async () => {
                       setBusy(true);
                       try {
-                        await onExecute(deployment.id, simFailAssetId || undefined);
+                        await onExecute(deployment.id);
                       } finally {
                         setBusy(false);
                       }
@@ -627,9 +617,9 @@ export function DeploymentDetailDrawer({
                     <Play className="w-3.5 h-3.5" />
                     <span>
                       {busy
-                        ? 'Running...'
+                        ? 'Dispatching...'
                         : canRun
-                          ? 'Run Simulated Execution'
+                          ? 'Run Live Execution'
                           : approval?.status === 'Rejected'
                             ? 'Approval Rejected'
                             : 'Awaiting Approval'}
@@ -679,7 +669,7 @@ export function DeploymentDetailDrawer({
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-red-300 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Rollback Deployment (Simulated)</span>
+                  <span>Rollback Deployment</span>
                 </button>
               </div>
             </div>

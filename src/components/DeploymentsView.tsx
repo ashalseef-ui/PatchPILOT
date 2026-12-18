@@ -11,7 +11,7 @@ import React, { useEffect, useState } from 'react';
 import type { Deployment, PromotionGateReport } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { api } from '../api.ts';
-import { formatShortDate, SimulatedTag, StatusBadge } from './StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function DeploymentsView({
   workspace,
@@ -41,7 +41,7 @@ export function DeploymentsView({
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
   const [promoUpdateId, setPromoUpdateId] = useState(
-    preselectedUpdateId || 'upd-win-kb5048667'
+    preselectedUpdateId || workspace.updates[0]?.id || ''
   );
   const [fromRingId, setFromRingId] = useState('ring-pilot');
   const [toRingId, setToRingId] = useState('ring-broad');
@@ -49,10 +49,10 @@ export function DeploymentsView({
 
   const [showSchedule, setShowSchedule] = useState(Boolean(preselectedUpdateId));
   const [schedUpdateId, setSchedUpdateId] = useState(
-    preselectedUpdateId || 'upd-win-kb5048667'
+    preselectedUpdateId || workspace.updates[0]?.id || ''
   );
-  const [schedRingId, setSchedRingId] = useState('ring-broad');
-  const [schedWindowId, setSchedWindowId] = useState('mw-prod-sun');
+  const [schedRingId, setSchedRingId] = useState('ring-pilot');
+  const [schedWindowId, setSchedWindowId] = useState(workspace.maintenanceWindows[0]?.id || '');
   const [outsideOverride, setOutsideOverride] = useState(false);
   const [overrideReason, setOverrideReason] = useState('');
   const [rollbackPlan, setRollbackPlan] = useState('');
@@ -83,6 +83,19 @@ export function DeploymentsView({
   }, [preselectedUpdateId]);
 
   useEffect(() => {
+    if (!promoUpdateId && workspace.updates[0]?.id) {
+      setPromoUpdateId(workspace.updates[0].id);
+    }
+    if (!schedUpdateId && workspace.updates[0]?.id) {
+      setSchedUpdateId(workspace.updates[0].id);
+    }
+  }, [workspace.updates, promoUpdateId, schedUpdateId]);
+
+  useEffect(() => {
+    if (!promoUpdateId) {
+      setGateReport(null);
+      return;
+    }
     let active = true;
     api
       .checkPromotionGate(promoUpdateId, fromRingId, toRingId)
@@ -276,7 +289,7 @@ export function DeploymentsView({
                       onNotify(
                         res.errors.length > 0
                           ? `Captured ${res.created.length} backup(s); ${res.errors.length} failed (${res.errors[0]}).`
-                          : `Captured ${res.created.length} simulated pre-change configuration backup(s).`,
+                          : `Captured ${res.created.length} verified pre-change configuration backup(s).`,
                         res.created.length === 0 && res.errors.length > 0
                       );
                     } catch (err) {
@@ -287,7 +300,7 @@ export function DeploymentsView({
                   }}
                   className="px-3 py-1.5 rounded border border-amber-300 bg-amber-50 text-amber-900 font-medium hover:bg-amber-100"
                 >
-                  Capture Missing Pre-Change Backups Now (Simulated)
+                  Capture Missing Pre-Change Backups Now
                 </button>
               </div>
             )}
@@ -320,7 +333,7 @@ export function DeploymentsView({
                   onNotify(
                     res.errors.length > 0
                       ? `Captured ${res.created.length} backup(s); ${res.errors.length} failed (${res.errors[0]}).`
-                      : `Captured ${res.created.length} verified simulated configuration backup(s).`,
+                      : `Captured ${res.created.length} verified configuration backup(s).`,
                     res.created.length === 0 && res.errors.length > 0
                   );
                 } finally {
@@ -329,7 +342,7 @@ export function DeploymentsView({
               }}
               className="px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap"
             >
-              Backup All Missing (Simulated)
+              Backup All Missing
             </button>
           </div>
         )}
@@ -343,7 +356,7 @@ export function DeploymentsView({
               Deployment Jobs ({filteredDeployments.length})
             </h3>
             <span className="text-xs text-slate-500">
-              Inspect target logs, execute, reboot-verify, roll back, or simulate failure auto-pause
+              Inspect target logs, dispatch live execution, verify reboots, or roll back
             </span>
           </div>
           <select
@@ -403,7 +416,9 @@ export function DeploymentsView({
                         {dep.name}
                       </button>
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        {dep.isSimulated && <SimulatedTag />}
+                        <span className="font-mono text-[11px] text-slate-500">
+                          {dep.adapterMode}
+                        </span>
                         {dep.outsideWindowOverride && (
                           <StatusBadge label="Window Override" toneOverride="warning" compact />
                         )}
@@ -536,6 +551,7 @@ export function DeploymentsView({
                     disabled={outsideOverride}
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2 disabled:bg-slate-100"
                   >
+                    <option value="">Immediate upon approval</option>
                     {workspace.maintenanceWindows.map((mw) => {
                       const tags: string[] = [];
                       if (!mw.active) tags.push('Paused');

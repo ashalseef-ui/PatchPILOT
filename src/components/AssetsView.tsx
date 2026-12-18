@@ -6,18 +6,20 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Server,
   Upload,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import type { Asset, AssetType } from '../../shared/types.ts';
+import type { Asset, AssetType, ConnectionMethod } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
-import { formatShortDate, SimulatedTag, StatusBadge } from './StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetsView({
   workspace,
   canOperate,
   initialFilters,
   onSelectAsset,
+  onDiscoverLocal,
   onDiscover,
   onCreateAsset,
   onImportCsv,
@@ -28,7 +30,8 @@ export function AssetsView({
   canOperate: boolean;
   initialFilters?: Record<string, string>;
   onSelectAsset: (asset: Asset) => void;
-  onDiscover: (assetIds?: string[], scenario?: 'default' | 'acceptance-bundle') => Promise<void>;
+  onDiscoverLocal: () => Promise<void>;
+  onDiscover: (assetIds?: string[]) => Promise<void>;
   onCreateAsset: (payload: Partial<Asset>) => Promise<void>;
   onImportCsv: (
     rows: Array<{
@@ -74,12 +77,11 @@ export function AssetsView({
 
   const [newHostname, setNewHostname] = useState('');
   const [newIp, setNewIp] = useState('');
-  const [newType, setNewType] = useState<AssetType>('Windows Server');
-  const [newSite, setNewSite] = useState('HQ-NYC');
-  const [newOs, setNewOs] = useState('Windows Server 2022 21H2');
-  const [csvText, setCsvText] = useState(
-    'NYC-PRT-01,10.10.90.15,UPS,HQ-NYC,Facilities,APC Smart-UPS 3000\nFRA-BAK-01,10.20.90.10,Backup Appliance,EU-FRA,Infrastructure,Veeam Hardened Repo 12.2'
-  );
+  const [newType, setNewType] = useState<AssetType>('Linux Server');
+  const [newSite, setNewSite] = useState('Primary Site');
+  const [newMethod, setNewMethod] = useState<ConnectionMethod>('SSH');
+  const [newOs, setNewOs] = useState('');
+  const [csvText, setCsvText] = useState('');
 
   const sites = useMemo(
     () => Array.from(new Set(workspace.assets.map((a) => a.site))).sort(),
@@ -249,25 +251,22 @@ export function AssetsView({
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await onDiscover(
-                    ['ast-srv-01', 'ast-wks-01', 'ast-sw-03', 'ast-san-01'],
-                    'acceptance-bundle'
-                  );
+                  await onDiscoverLocal();
                 } finally {
                   setBusy(false);
                 }
               }}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
             >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Discover Core Sample (Simulated)</span>
+              <Server className="w-3.5 h-3.5" />
+              <span>Discover Local Host</span>
             </button>
             <button
-              disabled={busy}
+              disabled={busy || workspace.assets.length === 0}
               onClick={async () => {
                 setBusy(true);
                 try {
-                  await onDiscover(undefined, 'default');
+                  await onDiscover(undefined);
                 } finally {
                   setBusy(false);
                 }
@@ -275,14 +274,14 @@ export function AssetsView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>Scan Fleet</span>
+              <span>Probe Fleet</span>
             </button>
             <button
               onClick={() => setShowAddModal(true)}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Manual Entry</span>
+              <span>Register Asset</span>
             </button>
             <button
               onClick={() => setShowCsvModal(true)}
@@ -436,12 +435,12 @@ export function AssetsView({
             </button>
             <button
               onClick={async () => {
-                await onDiscover(selectedIds, 'default');
+                await onDiscover(selectedIds);
                 setSelectedIds([]);
               }}
               className="px-3 py-1 rounded border border-blue-300 bg-white text-blue-900 font-medium hover:bg-blue-100"
             >
-              Scan Selected
+              Probe Selected
             </button>
             <button
               onClick={() => setSelectedIds([])}
@@ -538,7 +537,6 @@ export function AssetsView({
                           >
                             {asset.hostname}
                           </button>
-                          {asset.isSimulated && <SimulatedTag />}
                         </div>
                         <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                           {asset.ipAddresses[0]} · {asset.department}
@@ -675,23 +673,41 @@ export function AssetsView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
-            <h3 className="text-base font-semibold text-slate-900">Register Manual Asset</h3>
+            <h3 className="text-base font-semibold text-slate-900">Register Infrastructure Asset</h3>
+            <p className="text-xs text-slate-500">
+              Probing <span className="font-mono">localhost</span> or{' '}
+              <span className="font-mono">127.0.0.1</span> inspects the PatchPilot server host
+              (use <span className="font-mono">host:port</span> to probe a specific TCP port, or
+              install the On-Premises Connector to inventory your own workstation).
+            </p>
             <div className="space-y-3 text-xs">
               <div>
                 <label className="block font-medium text-slate-700 mb-1">Hostname *</label>
                 <input
                   value={newHostname}
-                  onChange={(e) => setNewHostname(e.target.value)}
-                  placeholder="e.g. NYC-UPS-01"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewHostname(val);
+                    if (['localhost', '127.0.0.1', '::1'].includes(val.trim().toLowerCase())) {
+                      setNewMethod('Local Host Agent');
+                    }
+                  }}
+                  placeholder="e.g. prod-api-01 or localhost"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                 />
               </div>
               <div>
-                <label className="block font-medium text-slate-700 mb-1">IP Address *</label>
+                <label className="block font-medium text-slate-700 mb-1">IP / DNS Target *</label>
                 <input
                   value={newIp}
-                  onChange={(e) => setNewIp(e.target.value)}
-                  placeholder="10.10.90.20"
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setNewIp(val);
+                    if (['localhost', '127.0.0.1', '::1'].includes(val.trim().toLowerCase())) {
+                      setNewMethod('Local Host Agent');
+                    }
+                  }}
+                  placeholder="e.g. 192.168.1.50, 127.0.0.1, or api.example.com"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                 />
               </div>
@@ -704,6 +720,7 @@ export function AssetsView({
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
                   >
                     {[
+                      'Linux Server',
                       'Windows Server',
                       'Windows Desktop',
                       'Network Switch',
@@ -722,6 +739,30 @@ export function AssetsView({
                   </select>
                 </div>
                 <div>
+                  <label className="block font-medium text-slate-700 mb-1">Connection Method</label>
+                  <select
+                    value={newMethod}
+                    onChange={(e) => setNewMethod(e.target.value as ConnectionMethod)}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  >
+                    {[
+                      'SSH',
+                      'Local Host Agent',
+                      'Vendor REST API',
+                      'AD / WinRM',
+                      'WMI / CIM',
+                      'SNMPv3',
+                      'Manual / CSV',
+                    ].map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
                   <label className="block font-medium text-slate-700 mb-1">Site</label>
                   <input
                     value={newSite}
@@ -729,16 +770,15 @@ export function AssetsView({
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
                   />
                 </div>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  OS / Firmware Version
-                </label>
-                <input
-                  value={newOs}
-                  onChange={(e) => setNewOs(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
-                />
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">OS / Firmware</label>
+                  <input
+                    value={newOs}
+                    onChange={(e) => setNewOs(e.target.value)}
+                    placeholder="e.g. Ubuntu 24.04"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -756,11 +796,13 @@ export function AssetsView({
                     hostname: newHostname.trim(),
                     ipAddresses: [newIp.trim()],
                     assetType: newType,
+                    connectionMethod: newMethod,
                     site: newSite,
-                    osOrFirmwareVersion: newOs,
+                    osOrFirmwareVersion: newOs || 'Unknown',
                   });
                   setNewHostname('');
                   setNewIp('');
+                  setNewOs('');
                   setShowAddModal(false);
                 }}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
@@ -783,12 +825,13 @@ export function AssetsView({
           <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Import Assets via CSV</h3>
             <p className="text-xs text-slate-600">
-              Format: <span className="font-mono">hostname,ip,assetType,site,department,osOrFirmware</span>. Imported assets start as Stale/Unscanned until verified.
+              Format: <span className="font-mono">hostname,ip,assetType,site,department,osOrFirmware</span>. Imported assets start as Stale/Unscanned until verified by a connectivity probe.
             </p>
             <textarea
               rows={5}
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
+              placeholder="srv-app-01,192.168.10.20,Linux Server,Primary Site,Platform,Ubuntu 24.04 LTS"
               className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
             />
             <div className="flex justify-end gap-2">

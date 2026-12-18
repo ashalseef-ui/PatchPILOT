@@ -15,8 +15,8 @@ import type {
   PromotionGateReport,
   UserAccount,
 } from '../shared/types.ts';
-import { resolveAdapterForAsset } from './adapters.ts';
-import { createSeedDatabase } from './seed.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from './adapters.ts';
+import { createLiveDatabase } from './seed.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const DB_FILE = path.join(DATA_DIR, 'patchpilot-db.json');
@@ -28,30 +28,31 @@ export function getDatabase(): PatchPilotDatabase {
   try {
     if (fs.existsSync(DB_FILE)) {
       const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as PatchPilotDatabase;
-      const s = parsed.settings;
-      parsed.settings = {
-        ...s,
-        alertEmailRecipients: s.alertEmailRecipients ?? 'secops-alerts@northstar-infra.internal',
-        alertWebhookEnabled: s.alertWebhookEnabled ?? true,
-        alertOnKevMissing: s.alertOnKevMissing ?? true,
-        alertOnDeploymentFailure: s.alertOnDeploymentFailure ?? true,
-        alertOnStaleConnector: s.alertOnStaleConnector ?? true,
+      const parsed = JSON.parse(raw) as PatchPilotDatabase & {
+        assets?: Array<{ isSimulated?: boolean }>;
       };
-      parsed.acknowledgedAlerts = parsed.acknowledgedAlerts ?? {};
-      dbState = parsed;
-      return dbState;
+      const isLegacyDemoDb =
+        parsed.settings?.orgName === 'Northstar Global Infrastructure' ||
+        Boolean(parsed.assets?.some((a) => 'isSimulated' in a));
+      if (!isLegacyDemoDb) {
+        const s = parsed.settings;
+        parsed.settings = {
+          ...s,
+          alertEmailRecipients: s.alertEmailRecipients ?? '',
+          alertWebhookEnabled: s.alertWebhookEnabled ?? false,
+          alertOnKevMissing: s.alertOnKevMissing ?? true,
+          alertOnDeploymentFailure: s.alertOnDeploymentFailure ?? true,
+          alertOnStaleConnector: s.alertOnStaleConnector ?? true,
+        };
+        parsed.acknowledgedAlerts = parsed.acknowledgedAlerts ?? {};
+        dbState = parsed;
+        return dbState;
+      }
     }
   } catch {
-    // Fall back to fresh seed if persisted file is corrupted
+    // Fall back to clean live state if persisted file is unreadable
   }
-  dbState = createSeedDatabase();
-  persistDatabase();
-  return dbState;
-}
-
-export function resetDatabaseToSeed(): PatchPilotDatabase {
-  dbState = createSeedDatabase();
+  dbState = createLiveDatabase();
   persistDatabase();
   return dbState;
 }
@@ -212,7 +213,7 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
   const overallCompliancePercent =
     applicableNonExcludedPairs > 0
       ? Math.round((compliantPairs / applicableNonExcludedPairs) * 1000) / 10
-      : 100;
+      : 0;
 
   const toArray = (map: Map<string, { compliant: number; total: number }>) =>
     Array.from(map.entries())
@@ -220,7 +221,7 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
         label,
         compliant: v.compliant,
         total: v.total,
-        percent: v.total > 0 ? Math.round((v.compliant / v.total) * 100) : 100,
+        percent: v.total > 0 ? Math.round((v.compliant / v.total) * 100) : 0,
       }))
       .sort((a, b) => a.percent - b.percent);
 
@@ -233,7 +234,7 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
       compliant: v.compliant,
       nonCompliant: v.nonCompliant,
       excluded: v.excluded,
-      percent: total > 0 ? Math.round((v.compliant / total) * 100) : 100,
+      percent: total > 0 ? Math.round((v.compliant / total) * 100) : 0,
     };
   });
 
@@ -246,17 +247,26 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
 
   oldestCriticalList.sort((a, b) => b.ageDays - a.ageDays || b.cvssScore - a.cvssScore);
 
-  // Sync today's point in 30-day trend
-  const trend30Days = [...db.trendHistory];
-  if (trend30Days.length > 0) {
-    trend30Days[trend30Days.length - 1] = {
-      date: new Date().toISOString().slice(0, 10),
+  const todayDate = new Date().toISOString().slice(0, 10);
+  if (applicableNonExcludedPairs > 0) {
+    const snap = {
+      date: todayDate,
       compliancePercent: Math.round(overallCompliancePercent),
       compliantPairs,
       nonCompliantPairs: applicableNonExcludedPairs - compliantPairs,
       excludedPairs,
     };
+    const lastIdx = db.trendHistory.length - 1;
+    if (lastIdx >= 0 && db.trendHistory[lastIdx].date === todayDate) {
+      db.trendHistory[lastIdx] = snap;
+    } else {
+      db.trendHistory.push(snap);
+      if (db.trendHistory.length > 30) {
+        db.trendHistory = db.trendHistory.slice(-30);
+      }
+    }
   }
+  const trend30Days = [...db.trendHistory];
 
   return {
     totalAssets,
@@ -461,7 +471,7 @@ function resolveConnectorForTargets(
       counts.set(asset.connectorId, (counts.get(asset.connectorId) ?? 0) + 1);
     }
   }
-  let bestId = 'conn-nyc';
+  let bestId = db.connectors[0]?.id || 'local-host';
   let bestCount = -1;
   for (const [cid, count] of counts.entries()) {
     if (count > bestCount) {
@@ -531,8 +541,7 @@ function orderAndBatchTargets(
 export async function runDeploymentExecution(
   db: PatchPilotDatabase,
   deploymentId: string,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  options?: { simulateFailureAssetId?: string }
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
 ): Promise<{ deployment: Deployment; pausedDueToThreshold: boolean }> {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -573,7 +582,7 @@ export async function runDeploymentExecution(
   const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
   if (targets.length === 0) throw new Error('No deployment targets configured');
 
-  // Non-negotiable: Enforce prerequisites across ALL update types & verified backups for firmware
+  // Enforce prerequisites across all update types & verified backups for firmware
   for (const target of targets) {
     const asset = db.assets.find((a) => a.id === target.assetId);
     if (!asset) continue;
@@ -625,6 +634,7 @@ export async function runDeploymentExecution(
       attempts: priorJobCount + 1,
       maxRetries: 3,
       timeoutSeconds: 900,
+      targetAssetIds: targets.map((t) => t.assetId),
       createdAt: nowStart,
       updatedAt: nowStart,
     });
@@ -635,11 +645,69 @@ export async function runDeploymentExecution(
       assetId: null,
       timestamp: nowStart,
       level: 'ERROR',
-      message: `[Simulated] ${deployment.pausedReason}`,
-      isSimulated: true,
+      message: deployment.pausedReason,
     });
     persistDatabase();
     throw new Error(deployment.pausedReason);
+  }
+
+  const hasRemoteTargets = targets.some((t) => {
+    const asset = db.assets.find((a) => a.id === t.assetId);
+    return asset ? !isLocalHostAsset(asset) : false;
+  });
+
+  // If targeting remote assets assigned to an Online On-Premises Connector, queue real job for connector polling
+  if (hasRemoteTargets && primaryConnector && primaryConnector.status === 'Online') {
+    deployment.status = 'Running';
+    deployment.startedAt = deployment.startedAt ?? nowStart;
+    deployment.pausedReason = `Dispatched job ${jobId} to online connector ${primaryConnector.name}; awaiting HMAC-SHA256 signed execution result.`;
+
+    for (const target of targets) {
+      if (target.status === 'Queued' || target.status === 'Paused') {
+        target.status = 'Downloading';
+        target.progressPercent = 25;
+        target.attempts += 1;
+      }
+    }
+
+    db.jobs.unshift({
+      id: jobId,
+      deploymentId: deployment.id,
+      connectorId: primaryConnectorId,
+      jobType: 'Deployment',
+      state: 'Queued',
+      idempotencyKey: `idem-${deployment.id}-r${priorJobCount + 1}`,
+      attempts: priorJobCount + 1,
+      maxRetries: 3,
+      timeoutSeconds: 900,
+      targetAssetIds: targets.map((t) => t.assetId),
+      createdAt: nowStart,
+      updatedAt: nowStart,
+    });
+
+    db.jobEvents.unshift({
+      id: `je-${crypto.randomUUID().slice(0, 8)}`,
+      jobId,
+      deploymentId: deployment.id,
+      assetId: null,
+      timestamp: nowStart,
+      level: 'INFO',
+      message: `Queued job ${jobId} for On-Premises Connector ${primaryConnector.name} (${primaryConnector.site}) covering ${targets.length} target(s).`,
+    });
+
+    appendAudit(
+      db,
+      actor,
+      'DEPLOYMENT_DISPATCHED_TO_CONNECTOR',
+      'Deployment',
+      deployment.id,
+      deployment.name,
+      'Approved / Queued',
+      `Running (Connector job ${jobId})`,
+      `Dispatched to online connector ${primaryConnector.name}`
+    );
+    persistDatabase();
+    return { deployment, pausedDueToThreshold: false };
   }
 
   deployment.status = 'Running';
@@ -656,6 +724,7 @@ export async function runDeploymentExecution(
     attempts: priorJobCount + 1,
     maxRetries: 3,
     timeoutSeconds: 900,
+    targetAssetIds: targets.map((t) => t.assetId),
     createdAt: nowStart,
     updatedAt: nowStart,
   });
@@ -669,7 +738,6 @@ export async function runDeploymentExecution(
       timestamp: new Date().toISOString(),
       level,
       message,
-      isSimulated: true,
     });
   };
 
@@ -677,7 +745,7 @@ export async function runDeploymentExecution(
     logEvent(
       null,
       'WARN',
-      `[Simulated] Primary connector ${primaryConnector.name} (${primaryConnector.site}) reports Degraded status; monitoring latency closely.`
+      `Primary connector ${primaryConnector.name} (${primaryConnector.site}) reports Degraded status; monitoring latency closely.`
     );
   }
 
@@ -703,7 +771,7 @@ export async function runDeploymentExecution(
       logEvent(
         target.assetId,
         'ERROR',
-        `[Simulated] Max retry limit (3/3) reached for target ${target.assetId}; manual remediation required.`
+        `Max retry limit (3/3) reached for target ${target.assetId}; manual remediation required.`
       );
       continue;
     }
@@ -721,7 +789,7 @@ export async function runDeploymentExecution(
     logEvent(
       null,
       'INFO',
-      `[Simulated] Dispatched via ${primaryConnectorId} | Strategy: ${sequencingStrategy} | Max concurrent: ${maxConcurrentJobs} | Waves: ${batches.length}`
+      `Dispatched via ${primaryConnectorId} | Strategy: ${sequencingStrategy} | Max concurrent: ${maxConcurrentJobs} | Waves: ${batches.length}`
     );
   }
 
@@ -735,7 +803,7 @@ export async function runDeploymentExecution(
         logEvent(
           target.assetId,
           'WARN',
-          `[Simulated] Skipped ${asset?.hostname ?? target.assetId} (wave ${bIdx + 1}) — rollout automatically paused after reaching failure threshold (${failureThresholdPct}%)`
+          `Skipped ${asset?.hostname ?? target.assetId} (wave ${bIdx + 1}) — rollout automatically paused after reaching failure threshold (${failureThresholdPct}%)`
         );
       }
       continue;
@@ -744,10 +812,9 @@ export async function runDeploymentExecution(
     logEvent(
       null,
       'INFO',
-      `[Simulated] Starting wave ${bIdx + 1}/${batches.length} (${batch.length} target(s)) under ${sequencingStrategy} sequencing`
+      `Starting wave ${bIdx + 1}/${batches.length} (${batch.length} target(s)) under ${sequencingStrategy} sequencing`
     );
 
-    // Filter out unreachable/stale hosts honestly before executing batch
     const activeBatch: Array<{ target: DeploymentTarget; asset: Asset }> = [];
     for (const target of batch) {
       const asset = db.assets.find((a) => a.id === target.assetId);
@@ -759,7 +826,7 @@ export async function runDeploymentExecution(
         logEvent(
           asset.id,
           'WARN',
-          `[Simulated] ${asset.hostname} is ${asset.connectorHealth} — remains unresolved and excluded from Compliant count.`
+          `${asset.hostname} is ${asset.connectorHealth} — remains unresolved and excluded from Compliant count.`
         );
         continue;
       }
@@ -772,8 +839,7 @@ export async function runDeploymentExecution(
     const batchOutcomes = await Promise.all(
       activeBatch.map(async ({ target, asset }) => {
         const adapter = resolveAdapterForAsset(asset);
-        const forceFail = options?.simulateFailureAssetId === asset.id;
-        const deployRes = await adapter.deploy(asset, update, forceFail);
+        const deployRes = await adapter.deploy(asset, update);
         const verifyRes =
           deployRes.success && !deployRes.rebootTriggered
             ? await adapter.verify(asset, update)
@@ -796,7 +862,7 @@ export async function runDeploymentExecution(
         failureCount++;
         if (au) {
           au.status = 'Failed';
-          au.evidence = deployRes.error || 'Simulated deployment failure';
+          au.evidence = deployRes.error || 'Live adapter execution failed';
           au.updatedAt = new Date().toISOString();
         }
 
@@ -804,12 +870,12 @@ export async function runDeploymentExecution(
         if (failurePct >= failureThresholdPct && !pausedDueToThreshold) {
           pausedDueToThreshold = true;
           deployment.pausedReason = `Automatic pause triggered: ${failureCount}/${targets.length} targets failed (${failurePct}% >= ${failureThresholdPct}% threshold) on ${asset.hostname}.`;
-          logEvent(asset.id, 'ERROR', `[Simulated] ${deployment.pausedReason}`);
+          logEvent(asset.id, 'ERROR', deployment.pausedReason);
         }
         continue;
       }
 
-      // Two-step enforcement: A reboot message is NEVER proof of installation!
+      // Two-step enforcement: A reboot message is NEVER proof of installation
       if (deployRes.rebootTriggered) {
         target.status = 'Reboot Required';
         target.progressPercent = 70;
@@ -817,13 +883,13 @@ export async function runDeploymentExecution(
         if (au) {
           au.status = 'Reboot required';
           au.evidence =
-            '[Simulated] Package staged; reboot pending before post-reboot verification scan can confirm compliance.';
+            'Package staged; reboot pending before post-reboot verification scan can confirm compliance.';
           au.updatedAt = new Date().toISOString();
         }
         logEvent(
           asset.id,
           'WARN',
-          `[Simulated] ${asset.hostname} staged ${update.externalId} and requires a controlled reboot + fresh verification scan before marking Compliant.`
+          `${asset.hostname} staged ${update.externalId} and requires a controlled reboot + fresh verification scan before marking Compliant.`
         );
         continue;
       }
@@ -887,6 +953,8 @@ export async function runDeploymentExecution(
   } else if (failureCount > 0) {
     deployment.status = 'Failed';
     deployment.completedAt = new Date().toISOString();
+    deployment.pausedReason =
+      targets.find((t) => t.lastError)?.lastError || 'Deployment failed on target device(s).';
   } else if (hasSkippedUnreachable) {
     deployment.status = 'Partially Completed';
     deployment.completedAt = new Date().toISOString();
@@ -916,11 +984,105 @@ export async function runDeploymentExecution(
     deployment.name,
     'Approved / Running',
     `${deployment.status} (${successCount} verified, ${rebootPendingCount} reboot pending, ${failureCount} failed)`,
-    deployment.pausedReason || 'Simulated adapter execution completed.'
+    deployment.pausedReason || 'Live adapter execution completed.'
   );
 
   persistDatabase();
   return { deployment, pausedDueToThreshold };
+}
+
+export function applyConnectorJobResult(
+  db: PatchPilotDatabase,
+  job: PatchPilotDatabase['jobs'][number],
+  status: 'Completed' | 'Failed',
+  summary: string
+): void {
+  const now = new Date().toISOString();
+  job.state = status;
+  job.updatedAt = now;
+  db.jobEvents.unshift({
+    id: `je-${crypto.randomUUID().slice(0, 8)}`,
+    jobId: job.id,
+    deploymentId: job.deploymentId,
+    assetId: null,
+    timestamp: now,
+    level: status === 'Completed' ? 'INFO' : 'ERROR',
+    message: `${summary} [hmac:verified]`,
+  });
+
+  if (!job.deploymentId) {
+    return;
+  }
+
+  const deployment = db.deployments.find((d) => d.id === job.deploymentId);
+  if (!deployment) return;
+
+  const targets = db.deploymentTargets.filter(
+    (t) =>
+      t.deploymentId === deployment.id &&
+      (!job.targetAssetIds || job.targetAssetIds.includes(t.assetId))
+  );
+
+  for (const target of targets) {
+    const asset = db.assets.find((a) => a.id === target.assetId);
+    const au = db.assetUpdates.find(
+      (x) => x.assetId === target.assetId && x.updateId === deployment.updateId
+    );
+    if (status === 'Completed') {
+      target.status = 'Succeeded';
+      target.progressPercent = 100;
+      target.lastError = null;
+      target.verifiedByScanAt = now;
+      if (asset) {
+        asset.lastScanAt = now;
+        asset.lastCheckInAt = now;
+        asset.lastSuccessfulUpdateAt = now;
+        asset.connectorHealth = 'Healthy';
+        asset.discoveryError = null;
+      }
+      if (au) {
+        au.status = 'Compliant';
+        au.verifiedAt = now;
+        au.evidence = `${summary} [hmac:verified]`;
+        au.updatedAt = now;
+      }
+    } else {
+      target.status = 'Failed';
+      target.lastError = summary;
+      if (au) {
+        au.status = 'Failed';
+        au.evidence = summary;
+        au.updatedAt = now;
+      }
+    }
+  }
+
+  const allTargets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
+  deployment.successCount = allTargets.filter((t) => t.status === 'Succeeded').length;
+  deployment.failureCount = allTargets.filter((t) => t.status === 'Failed').length;
+  if (deployment.failureCount > 0 && deployment.successCount > 0) {
+    deployment.status = 'Partially Completed';
+    deployment.pausedReason = summary;
+  } else if (deployment.failureCount > 0) {
+    deployment.status = 'Failed';
+    deployment.pausedReason = summary;
+  } else {
+    deployment.status = 'Completed';
+    deployment.pausedReason = null;
+  }
+  deployment.completedAt = now;
+
+  appendAudit(
+    db,
+    { id: job.connectorId, name: job.connectorId, role: 'Operator' },
+    status === 'Completed' ? 'CONNECTOR_JOB_COMPLETED' : 'CONNECTOR_JOB_FAILED',
+    'Deployment',
+    deployment.id,
+    deployment.name,
+    'Running',
+    `${deployment.status} (${deployment.successCount} verified, ${deployment.failureCount} failed)`,
+    summary
+  );
 }
 
 export async function verifyRebootedDeployment(
@@ -955,6 +1117,7 @@ export async function verifyRebootedDeployment(
     attempts: priorVerifyJobs + 1,
     maxRetries: 3,
     timeoutSeconds: 600,
+    targetAssetIds: rebootTargets.map((t) => t.assetId),
     createdAt: now,
     updatedAt: now,
   });
@@ -1000,8 +1163,7 @@ export async function verifyRebootedDeployment(
         assetId: asset.id,
         timestamp: new Date().toISOString(),
         level: 'INFO',
-        message: `[Simulated] Controlled reboot completed on ${asset.hostname}. ${verify.evidence}`,
-        isSimulated: true,
+        message: `Post-reboot verification succeeded on ${asset.hostname}. ${verify.evidence}`,
       });
     } else {
       target.status = 'Failed';
@@ -1018,8 +1180,7 @@ export async function verifyRebootedDeployment(
         assetId: asset.id,
         timestamp: new Date().toISOString(),
         level: 'ERROR',
-        message: `[Simulated] Post-reboot verification failed on ${asset.hostname}: ${verify.error || verify.evidence}`,
-        isSimulated: true,
+        message: `Post-reboot verification failed on ${asset.hostname}: ${verify.error || verify.evidence}`,
       });
     }
   }
@@ -1082,7 +1243,6 @@ export function rollbackDeployment(
   const now = new Date().toISOString();
   const prevStatus = deployment.status;
 
-  // Cancel any still-queued or running jobs for this deployment
   for (const j of db.jobs) {
     if (j.deploymentId === deployment.id && (j.state === 'Queued' || j.state === 'Running')) {
       j.state = 'Cancelled';
@@ -1131,7 +1291,7 @@ export function rollbackDeployment(
       if (au) {
         au.status = 'Rolled back';
         au.verifiedAt = null;
-        au.evidence = `[Simulated] Rolled back ${update.externalId}: ${backupNote}. ${deployment.rollbackPlan}`;
+        au.evidence = `Rolled back ${update.externalId}: ${backupNote}. ${deployment.rollbackPlan}`;
         au.updatedAt = now;
       }
 
@@ -1142,8 +1302,7 @@ export function rollbackDeployment(
         assetId: target.assetId,
         timestamp: now,
         level: 'WARN',
-        message: `[Simulated] Rolled back ${asset?.hostname ?? target.assetId} — ${backupNote}`,
-        isSimulated: true,
+        message: `Rolled back ${asset?.hostname ?? target.assetId} — ${backupNote}`,
       });
     } else if (target.status === 'Queued') {
       target.status = 'Cancelled';

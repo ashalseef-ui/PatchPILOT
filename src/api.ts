@@ -86,11 +86,18 @@ export const api = {
       body: JSON.stringify({ userId, passcode }),
     }),
   getWorkspace: () => apiFetch<WorkspacePayload>('/api/workspace'),
-  discoverAssets: (assetIds?: string[], scenario?: 'default' | 'acceptance-bundle') =>
-    apiFetch<{ discoveredCount: number; unreachableCount: number; isSimulated: boolean; timestamp: string }>(
-      '/api/assets/discover',
-      { method: 'POST', body: JSON.stringify({ assetIds, scenario }) }
+  discoverLocalHost: () =>
+    apiFetch<{ asset: Asset; softwareCount: number; created: boolean; matchedPairs: number }>(
+      '/api/assets/discover-local',
+      { method: 'POST' }
     ),
+  discoverAssets: (assetIds?: string[]) =>
+    apiFetch<{
+      discoveredCount: number;
+      unreachableCount: number;
+      matchedPairs: number;
+      timestamp: string;
+    }>('/api/assets/discover', { method: 'POST', body: JSON.stringify({ assetIds }) }),
   createAsset: (payload: Partial<Asset>) =>
     apiFetch<{ asset: Asset }>('/api/assets', { method: 'POST', body: JSON.stringify(payload) }),
   importAssetsCsv: (
@@ -109,6 +116,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rows }),
     }),
+  syncLiveFeeds: () =>
+    apiFetch<{
+      importedCount: number;
+      kevFetched: number;
+      msrcFetched: number;
+      matchedPairs: number;
+      errors: string[];
+    }>('/api/updates/sync-feeds', { method: 'POST' }),
   importUpdateMetadata: (payload: Partial<UpdateItem>) =>
     apiFetch<{ update: UpdateItem }>('/api/updates/import', {
       method: 'POST',
@@ -172,10 +187,10 @@ export const api = {
       `/api/approvals/${id}/decide`,
       { method: 'POST', body: JSON.stringify({ decision, comment }) }
     ),
-  executeDeployment: (id: string, simulateFailureAssetId?: string) =>
+  executeDeployment: (id: string) =>
     apiFetch<{ deployment: Deployment; pausedDueToThreshold: boolean }>(
       `/api/deployments/${id}/execute`,
-      { method: 'POST', body: JSON.stringify({ simulateFailureAssetId }) }
+      { method: 'POST' }
     ),
   cancelDeployment: (id: string) =>
     apiFetch<{ deployment: Deployment }>(`/api/deployments/${id}/cancel`, { method: 'POST' }),
@@ -198,6 +213,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reportType, filters }),
     }),
+  registerConnector: (payload: { name: string; site: string; hostname?: string }) =>
+    apiFetch<{ connector: Connector; token: string; expiresAt: string }>('/api/connectors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   rotateConnectorToken: (connectorId: string) =>
     apiFetch<{ connectorId: string; token: string; expiresAt: string }>(
       `/api/connectors/${connectorId}/rotate-token`,
@@ -207,6 +227,21 @@ export const api = {
     apiFetch<{ settings: GovernanceSettings }>('/api/settings', {
       method: 'PUT',
       body: JSON.stringify(settings),
+    }),
+  createUser: (payload: {
+    name: string;
+    email: string;
+    role: UserAccount['role'];
+    department: string;
+  }) =>
+    apiFetch<{ user: UserAccount }>('/api/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  toggleUserActive: (id: string, active: boolean) =>
+    apiFetch<{ user: UserAccount }>(`/api/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ active }),
     }),
   createCredentialRef: (payload: {
     name: string;
@@ -223,7 +258,6 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ view, name, criteria }),
     }),
-  resetDemo: () => apiFetch<{ ok: boolean }>('/api/demo/reset', { method: 'POST' }),
 };
 
 export type { ComplianceTrendPoint };

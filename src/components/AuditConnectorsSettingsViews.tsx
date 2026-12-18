@@ -7,14 +7,19 @@ import {
   KeyRound,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Settings as SettingsIcon,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import type { CredentialRef, GovernanceSettings } from '../../shared/types.ts';
+import type {
+  Connector,
+  CredentialRef,
+  GovernanceSettings,
+  UserAccount,
+  UserRole,
+} from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
-import { formatShortDate, SimulatedTag, StatusBadge } from './StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AuditLogView({ workspace }: { workspace: WorkspacePayload }) {
   const [search, setSearch] = useState('');
@@ -228,12 +233,18 @@ export function ConnectorsView({
   workspace,
   isAdmin,
   canOperate,
+  onRegisterConnector,
   onRotateToken,
   onCaptureBackups,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
   canOperate: boolean;
+  onRegisterConnector: (payload: {
+    name: string;
+    site: string;
+    hostname?: string;
+  }) => Promise<{ connector: Connector; token: string; expiresAt: string }>;
   onRotateToken: (connectorId: string) => Promise<{ token: string; expiresAt: string }>;
   onCaptureBackups: (assetIds: string[]) => Promise<void>;
 }) {
@@ -242,11 +253,14 @@ export function ConnectorsView({
     token: string;
     expiresAt: string;
   } | null>(null);
+  const [connName, setConnName] = useState('');
+  const [connSite, setConnSite] = useState('');
+  const [connHost, setConnHost] = useState('');
   const [jobConnFilter, setJobConnFilter] = useState('ALL');
   const [jobStateFilter, setJobStateFilter] = useState('ALL');
 
-  const networkAndStorageAssets = workspace.assets.filter((a) =>
-    ['Network Switch', 'Firewall', 'Router', 'Storage Array'].includes(a.assetType)
+  const backupEligibleAssets = workspace.assets.filter((a) =>
+    ['Linux Server', 'Network Switch', 'Firewall', 'Router', 'Storage Array'].includes(a.assetType)
   );
 
   const filteredJobs = useMemo(
@@ -269,71 +283,128 @@ export function ConnectorsView({
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
             Connectors initiate outbound HTTPS sessions with short-lived signed tokens and execute
-            WinRM, SNMPv3, SSH, and Storage API jobs inside private networks.
+            OS, WinRM, SNMPv3, SSH, and Storage API jobs inside private segments.
           </p>
         </div>
 
+        {isAdmin && (
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <input
+              value={connName}
+              onChange={(e) => setConnName(e.target.value)}
+              placeholder="Connector name (e.g. dc1-edge)"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            />
+            <input
+              value={connSite}
+              onChange={(e) => setConnSite(e.target.value)}
+              placeholder="Site / Segment (e.g. Primary Site)"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            />
+            <input
+              value={connHost}
+              onChange={(e) => setConnHost(e.target.value)}
+              placeholder="Hostname (optional)"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+            />
+            <button
+              disabled={!connName.trim() || !connSite.trim()}
+              onClick={async () => {
+                if (!connName.trim() || !connSite.trim()) return;
+                const res = await onRegisterConnector({
+                  name: connName.trim(),
+                  site: connSite.trim(),
+                  hostname: connHost.trim() || undefined,
+                });
+                setIssuedToken({
+                  connectorId: res.connector.id,
+                  token: res.token,
+                  expiresAt: res.expiresAt,
+                });
+                setConnName('');
+                setConnSite('');
+                setConnHost('');
+              }}
+              className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-45 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Register Connector</span>
+            </button>
+          </div>
+        )}
+
         {issuedToken && (
-          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3.5 text-xs space-y-1.5">
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3.5 text-xs space-y-2">
             <div className="font-semibold text-blue-950">
               One-Time Short-Lived Connector Token Issued ({issuedToken.connectorId})
             </div>
             <p className="font-mono text-[11px] break-all bg-white border border-blue-200 rounded p-2 text-slate-900">
-              PATCHPILOT_CONNECTOR_TOKEN=&quot;{issuedToken.token}&quot;
+              curl -sSL &quot;{window.location.origin}/api/connector/agent.mjs&quot; -o
+              patchpilot-agent.mjs &amp;&amp; node patchpilot-agent.mjs
+              --url=&quot;{window.location.origin}&quot; --id=&quot;{issuedToken.connectorId}&quot;
+              --token=&quot;{issuedToken.token}&quot;
             </p>
             <p className="text-[11px] text-blue-900">
-              Expires {formatShortDate(issuedToken.expiresAt)}. Run{' '}
-              <span className="font-mono">npx tsx connector/onprem-connector.ts</span> inside the
-              target segment.
+              Expires {formatShortDate(issuedToken.expiresAt)}. Runs with zero external
+              dependencies on Linux, macOS, or Windows (or use{' '}
+              <span className="font-mono">npx tsx connector/onprem-connector.ts</span> inside this
+              repository) and automatically inventories the host it runs on.
             </p>
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          {workspace.connectors.map((c) => (
-            <div key={c.id} className="rounded-lg border border-slate-200 p-4 space-y-2.5 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-mono font-semibold text-slate-900">{c.name}</div>
-                  <div className="text-[11px] text-slate-500">
-                    {c.site} · {c.hostname}
+        {workspace.connectors.length === 0 ? (
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+            No site connectors registered yet. Register a connector above to dispatch authenticated
+            remote jobs over outbound HTTPS.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+            {workspace.connectors.map((c) => (
+              <div key={c.id} className="rounded-lg border border-slate-200 p-4 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-mono font-semibold text-slate-900">{c.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {c.site} · {c.hostname}
+                    </div>
                   </div>
+                  <StatusBadge label={c.status} compact />
                 </div>
-                <StatusBadge label={c.status} compact />
-              </div>
 
-              <div className="text-[11px] text-slate-600 space-y-1">
-                <div>
-                  Version <span className="font-mono">{c.version}</span> · {c.managedAssetCount}{' '}
-                  assets
+                <div className="text-[11px] text-slate-600 space-y-1">
+                  <div>
+                    Version <span className="font-mono">{c.version}</span> · {c.managedAssetCount}{' '}
+                    assets
+                  </div>
+                  <div>Auth: {c.authMode}</div>
+                  <div className="tabular-nums">Heartbeat: {formatShortDate(c.lastHeartbeatAt)}</div>
+                  <div className="text-slate-500">Adapters: {c.capabilities.join(', ')}</div>
                 </div>
-                <div>Auth: {c.authMode}</div>
-                <div className="tabular-nums">Heartbeat: {formatShortDate(c.lastHeartbeatAt)}</div>
-                <div className="text-slate-500">Adapters: {c.capabilities.join(', ')}</div>
-              </div>
 
-              <div className="flex items-center justify-between pt-2 border-t border-slate-200">
-                {c.isSimulated && <SimulatedTag />}
-                {isAdmin && (
-                  <button
-                    onClick={async () => {
-                      const res = await onRotateToken(c.id);
-                      setIssuedToken({
-                        connectorId: c.id,
-                        token: res.token,
-                        expiresAt: res.expiresAt,
-                      });
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
-                  >
-                    <RefreshCw className="w-3 h-3" />
-                    <span>Rotate Token</span>
-                  </button>
-                )}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-200">
+                  <span className="font-mono text-[11px] text-slate-500">{c.id}</span>
+                  {isAdmin && (
+                    <button
+                      onClick={async () => {
+                        const res = await onRotateToken(c.id);
+                        setIssuedToken({
+                          connectorId: c.id,
+                          token: res.token,
+                          expiresAt: res.expiresAt,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Rotate Token</span>
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Connector & Execution Job Queue */}
@@ -474,16 +545,16 @@ export function ConnectorsView({
           <div className="flex items-center gap-2">
             <Archive className="w-4 h-4 text-blue-700" />
             <h3 className="text-sm font-semibold text-slate-900">
-              Network &amp; Storage Configuration Backups ({workspace.configurationBackups.length})
+              Configuration Backups ({workspace.configurationBackups.length})
             </h3>
           </div>
-          {canOperate && (
+          {canOperate && backupEligibleAssets.length > 0 && (
             <button
-              onClick={() => onCaptureBackups(networkAndStorageAssets.map((a) => a.id))}
+              onClick={() => onCaptureBackups(backupEligibleAssets.map((a) => a.id))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
               <Archive className="w-3.5 h-3.5" />
-              <span>Backup All Network &amp; Storage (Simulated)</span>
+              <span>Capture Eligible Backups</span>
             </button>
           )}
         </div>
@@ -521,10 +592,7 @@ export function ConnectorsView({
                         {formatShortDate(bak.createdAt)}
                       </td>
                       <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1.5">
-                          <StatusBadge label={bak.status} compact />
-                          {bak.isSimulated && <SimulatedTag />}
-                        </div>
+                        <StatusBadge label={bak.status} compact />
                       </td>
                     </tr>
                   );
@@ -568,7 +636,8 @@ export function SettingsView({
   isAdmin,
   onUpdateSettings,
   onCreateCredentialRef,
-  onResetDemo,
+  onCreateUser,
+  onToggleUserActive,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
@@ -579,7 +648,13 @@ export function SettingsView({
     scope: string;
     secretMaterial: string;
   }) => Promise<void>;
-  onResetDemo: () => Promise<void>;
+  onCreateUser: (payload: {
+    name: string;
+    email: string;
+    role: UserRole;
+    department: string;
+  }) => Promise<void>;
+  onToggleUserActive: (id: string, active: boolean) => Promise<void>;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
   useEffect(() => {
@@ -591,33 +666,37 @@ export function SettingsView({
   const [credScope, setCredScope] = useState('');
   const [credSecret, setCredSecret] = useState('');
 
+  const [userName, setUserName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const [userRole, setUserRole] = useState<UserRole>('Operator');
+  const [userDept, setUserDept] = useState('Operations');
+
   return (
     <div className="space-y-6">
       {/* Governance Policies */}
       <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <SettingsIcon className="w-4 h-4 text-blue-700" />
-              <span>Governance &amp; Compliance Policy</span>
-            </h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Enforced server-side across approvals, backups, failure auto-pause, and asset
-              freshness.
-            </p>
-          </div>
-          {isAdmin && (
-            <button
-              onClick={onResetDemo}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Demo Dataset</span>
-            </button>
-          )}
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+            <SettingsIcon className="w-4 h-4 text-blue-700" />
+            <span>Governance &amp; Compliance Policy</span>
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Enforced server-side across approvals, backups, failure auto-pause, and asset
+            freshness.
+          </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <div className="md:col-span-2">
+            <label className="block text-[11px] text-slate-500 mb-1">Organization Name</label>
+            <input
+              type="text"
+              disabled={!isAdmin}
+              value={settings.orgName}
+              onChange={(e) => setSettings({ ...settings, orgName: e.target.value })}
+              className="w-full max-w-md text-xs border border-slate-300 rounded px-2.5 py-1.5"
+            />
+          </div>
           <label className="flex items-center gap-2.5 p-3 rounded border border-slate-200">
             <input
               type="checkbox"
@@ -693,6 +772,7 @@ export function SettingsView({
                 type="text"
                 disabled={!isAdmin}
                 value={settings.alertEmailRecipients}
+                placeholder="secops@yourdomain.com"
                 onChange={(e) =>
                   setSettings({ ...settings, alertEmailRecipients: e.target.value })
                 }
@@ -833,29 +913,97 @@ export function SettingsView({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {workspace.credentialRefs.map((cr) => (
-                <tr key={cr.id}>
-                  <td className="px-3 py-2 font-medium text-slate-900">{cr.name}</td>
-                  <td className="px-3 py-2">{cr.protocol}</td>
-                  <td className="px-3 py-2 text-slate-600">{cr.scope}</td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
-                    {cr.vaultKeyId}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-600 tabular-nums">
-                    {formatShortDate(cr.rotatedAt)}
+              {workspace.credentialRefs.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                    No vaulted credential profiles stored yet.
                   </td>
                 </tr>
-              ))}
+              ) : (
+                workspace.credentialRefs.map((cr) => (
+                  <tr key={cr.id}>
+                    <td className="px-3 py-2 font-medium text-slate-900">{cr.name}</td>
+                    <td className="px-3 py-2">{cr.protocol}</td>
+                    <td className="px-3 py-2 text-slate-600">{cr.scope}</td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
+                      {cr.vaultKeyId}
+                    </td>
+                    <td className="px-3 py-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                      {formatShortDate(cr.rotatedAt)}
+                    </td>
+                  </tr>
+                ))
+              )}
             </tbody>
           </table>
         </div>
       </section>
 
       {/* Role-Based Access Directory */}
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-        <h3 className="text-sm font-semibold text-slate-900">
-          Authorized Accounts &amp; RBAC Matrix
-        </h3>
+      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">
+            Authorized Accounts &amp; RBAC Matrix
+          </h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Provision independent Operator, Approver, Auditor, and Administrator accounts to enforce
+            dual-approval segregation of duties.
+          </p>
+        </div>
+
+        {isAdmin && (
+          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
+            <input
+              value={userName}
+              onChange={(e) => setUserName(e.target.value)}
+              placeholder="Full name"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            />
+            <input
+              type="email"
+              value={userEmail}
+              onChange={(e) => setUserEmail(e.target.value)}
+              placeholder="Email address"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            />
+            <select
+              value={userRole}
+              onChange={(e) => setUserRole(e.target.value as UserRole)}
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            >
+              <option value="Administrator">Administrator</option>
+              <option value="Operator">Operator</option>
+              <option value="Approver">Approver</option>
+              <option value="Auditor">Auditor</option>
+              <option value="Read-only user">Read-only user</option>
+            </select>
+            <input
+              value={userDept}
+              onChange={(e) => setUserDept(e.target.value)}
+              placeholder="Department"
+              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
+            />
+            <button
+              disabled={!userName.trim() || !userEmail.trim()}
+              onClick={async () => {
+                if (!userName.trim() || !userEmail.trim()) return;
+                await onCreateUser({
+                  name: userName.trim(),
+                  email: userEmail.trim(),
+                  role: userRole,
+                  department: userDept.trim() || 'Operations',
+                });
+                setUserName('');
+                setUserEmail('');
+              }}
+              className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-45"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Account</span>
+            </button>
+          </div>
+        )}
+
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left border border-slate-200">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
@@ -864,15 +1012,30 @@ export function SettingsView({
                 <th className="px-3 py-2 font-medium">Email</th>
                 <th className="px-3 py-2 font-medium">Role</th>
                 <th className="px-3 py-2 font-medium">Department</th>
+                <th className="px-3 py-2 font-medium">Status</th>
+                {isAdmin && <th className="px-3 py-2 font-medium text-right">Action</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {workspace.users.map((u) => (
+              {workspace.users.map((u: UserAccount) => (
                 <tr key={u.id}>
                   <td className="px-3 py-2 font-medium text-slate-900">{u.name}</td>
                   <td className="px-3 py-2 font-mono text-[11px] text-slate-600">{u.email}</td>
                   <td className="px-3 py-2 font-semibold text-blue-800">{u.role}</td>
                   <td className="px-3 py-2 text-slate-600">{u.department}</td>
+                  <td className="px-3 py-2">
+                    <StatusBadge label={u.active ? 'Online' : 'Offline'} compact />
+                  </td>
+                  {isAdmin && (
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        onClick={() => onToggleUserActive(u.id, !u.active)}
+                        className="px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
+                      >
+                        {u.active ? 'Deactivate' : 'Activate'}
+                      </button>
+                    </td>
+                  )}
                 </tr>
               ))}
             </tbody>

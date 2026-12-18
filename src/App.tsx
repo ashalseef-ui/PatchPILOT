@@ -101,6 +101,7 @@ export default function App() {
   const refreshWorkspace = useCallback(async () => {
     const data = await api.getWorkspace();
     setWorkspace(data);
+    setPersonas(data.users.filter((u) => u.active));
   }, []);
 
   const switchUserSession = useCallback(
@@ -123,9 +124,8 @@ export default function App() {
       try {
         const { users } = await api.getPersonas();
         if (!mounted) return;
-        setPersonas(users);
-        // Start initial Operator/Admin session for immediate operational workspace
-        const initialUser = users.find((u) => u.role === 'Administrator') ?? users[0];
+        setPersonas(users.filter((u) => u.active));
+        const initialUser = users.find((u) => u.active && u.role === 'Administrator') ?? users[0];
         const { token } = await api.startSession(initialUser.id);
         setMemorySessionToken(token);
         const ws = await api.getWorkspace();
@@ -299,7 +299,7 @@ export default function App() {
         <div className="p-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
           <div className="font-medium text-slate-700 truncate">{workspace.settings.orgName}</div>
           <div className="tabular-nums">
-            {workspace.summary.totalAssets} managed assets · Simulated adapters
+            {workspace.summary.totalAssets} managed assets · Live platform
           </div>
         </div>
       </aside>
@@ -359,18 +359,26 @@ export default function App() {
               <button
                 onClick={async () => {
                   try {
-                    const res = await api.discoverAssets(undefined, 'default');
-                    await refreshWorkspace();
-                    notify(
-                      `Simulated scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
-                    );
+                    if (workspace.assets.length === 0) {
+                      const res = await api.discoverLocalHost();
+                      await refreshWorkspace();
+                      notify(
+                        `Discovered local host ${res.asset.hostname} (${res.softwareCount} packages inventoried).`
+                      );
+                    } else {
+                      const res = await api.discoverAssets(undefined);
+                      await refreshWorkspace();
+                      notify(
+                        `Live probe complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                      );
+                    }
                   } catch (err) {
                     notify(err instanceof Error ? err.message : 'Discovery failed', true);
                   }
                 }}
                 className="hidden sm:inline-flex items-center px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
-                Run Discovery Scan
+                {workspace.assets.length === 0 ? 'Discover Local Host' : 'Run Live Probe'}
               </button>
             )}
           </div>
@@ -399,7 +407,30 @@ export default function App() {
           {activeView === 'dashboard' && (
             <DashboardView
               workspace={workspace}
+              canOperate={canOperate}
               onNavigate={navigateTo}
+              onDiscoverLocal={async () => {
+                try {
+                  const res = await api.discoverLocalHost();
+                  await refreshWorkspace();
+                  notify(
+                    `Discovered local host ${res.asset.hostname} (${res.softwareCount} live packages, ${res.matchedPairs} advisory match(es)).`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Local host discovery failed', true);
+                }
+              }}
+              onSyncFeeds={async () => {
+                try {
+                  const res = await api.syncLiveFeeds();
+                  await refreshWorkspace();
+                  notify(
+                    `Synced live CISA KEV (${res.kevFetched}) & MSRC (${res.msrcFetched}): +${res.importedCount} updates, ${res.matchedPairs} pairs matched.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Feed sync failed', true);
+                }
+              }}
               onSelectAsset={(a) => setSelectedAssetId(a.id)}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
               onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
@@ -412,12 +443,23 @@ export default function App() {
               canOperate={canOperate}
               initialFilters={viewFilterHint}
               onSelectAsset={(a) => setSelectedAssetId(a.id)}
-              onDiscover={async (ids, scenario) => {
+              onDiscoverLocal={async () => {
                 try {
-                  const res = await api.discoverAssets(ids, scenario);
+                  const res = await api.discoverLocalHost();
                   await refreshWorkspace();
                   notify(
-                    `Simulated discovery complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                    `Discovered local host ${res.asset.hostname} (${res.softwareCount} live packages, ${res.matchedPairs} advisory match(es)).`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Local host discovery failed', true);
+                }
+              }}
+              onDiscover={async (ids) => {
+                try {
+                  const res = await api.discoverAssets(ids);
+                  await refreshWorkspace();
+                  notify(
+                    `Live probe complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
                   );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Discovery failed', true);
@@ -427,7 +469,7 @@ export default function App() {
                 try {
                   await api.createAsset(payload);
                   await refreshWorkspace();
-                  notify('Manual asset registered as Stale/Unscanned until scanned.');
+                  notify('Asset registered as Stale/Unscanned until verified by connectivity probe.');
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Create failed', true);
                 }
@@ -463,11 +505,22 @@ export default function App() {
               workspace={workspace}
               canOperate={canOperate}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+              onSyncFeeds={async () => {
+                try {
+                  const res = await api.syncLiveFeeds();
+                  await refreshWorkspace();
+                  notify(
+                    `Synced live CISA KEV (${res.kevFetched}) & MSRC (${res.msrcFetched}): +${res.importedCount} updates, ${res.matchedPairs} pairs matched.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Feed sync failed', true);
+                }
+              }}
               onImportUpdate={async (payload) => {
                 try {
                   await api.importUpdateMetadata(payload);
                   await refreshWorkspace();
-                  notify('Imported update metadata (marked Sample/Manual Import).');
+                  notify('Imported advisory into live update catalog.');
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Import failed', true);
                 }
@@ -592,6 +645,12 @@ export default function App() {
               workspace={workspace}
               isAdmin={isAdmin}
               canOperate={canOperate}
+              onRegisterConnector={async (payload) => {
+                const res = await api.registerConnector(payload);
+                await refreshWorkspace();
+                notify(`Registered connector ${res.connector.name} with short-lived token.`);
+                return res;
+              }}
               onRotateToken={async (connId) => {
                 const res = await api.rotateConnectorToken(connId);
                 await refreshWorkspace();
@@ -605,7 +664,7 @@ export default function App() {
                   notify(
                     res.errors.length > 0
                       ? `Captured ${res.created.length} backup(s); ${res.errors.length} unreachable/failed (${res.errors[0]}).`
-                      : `Captured ${res.created.length} simulated configuration backup(s).`,
+                      : `Captured ${res.created.length} verified configuration backup(s).`,
                     res.created.length === 0 && res.errors.length > 0
                   );
                 } catch (err) {
@@ -637,13 +696,24 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Credential creation failed', true);
                 }
               }}
-              onResetDemo={async () => {
+              onCreateUser={async (payload) => {
                 try {
-                  await api.resetDemo();
+                  const res = await api.createUser(payload);
                   await refreshWorkspace();
-                  notify('Reset 60-asset enterprise dataset to initial seed.');
+                  notify(`Provisioned console account for ${res.user.name} (${res.user.role}).`);
                 } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Reset failed', true);
+                  notify(err instanceof Error ? err.message : 'Account provisioning failed', true);
+                }
+              }}
+              onToggleUserActive={async (id, active) => {
+                try {
+                  const res = await api.toggleUserActive(id, active);
+                  await refreshWorkspace();
+                  notify(
+                    `Account ${res.user.name} is now ${res.user.active ? 'active' : 'inactive'}.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Account update failed', true);
                 }
               }}
             />
@@ -658,12 +728,12 @@ export default function App() {
         canOperate={canOperate}
         onClose={() => setSelectedAssetId(null)}
         onDiscoverOne={async (assetId) => {
-          const res = await api.discoverAssets([assetId], 'default');
+          const res = await api.discoverAssets([assetId]);
           await refreshWorkspace();
           notify(
             res.discoveredCount > 0
-              ? 'Simulated asset scan succeeded.'
-              : 'Simulated scan confirmed asset unreachable.',
+              ? 'Live asset scan succeeded.'
+              : 'Live connectivity probe confirmed asset unreachable.',
             res.unreachableCount > 0
           );
         }}
@@ -672,7 +742,7 @@ export default function App() {
           await refreshWorkspace();
           notify(
             res.created.length > 0
-              ? 'Simulated configuration backup verified.'
+              ? 'Configuration backup captured and SHA-256 verified.'
               : res.errors[0] || 'Backup failed',
             res.created.length === 0
           );
@@ -701,15 +771,15 @@ export default function App() {
         workspace={workspace}
         canOperate={canOperate}
         onClose={() => setSelectedDeploymentId(null)}
-        onExecute={async (depId, simFailAssetId) => {
+        onExecute={async (depId) => {
           try {
-            const res = await api.executeDeployment(depId, simFailAssetId);
+            const res = await api.executeDeployment(depId);
             await refreshWorkspace();
             notify(
               res.pausedDueToThreshold
                 ? `Deployment automatically PAUSED: ${res.deployment.pausedReason}`
-                : `Simulated execution finished: ${res.deployment.status}`,
-              res.pausedDueToThreshold
+                : `Deployment state updated: ${res.deployment.status}`,
+              res.pausedDueToThreshold || res.deployment.status === 'Failed'
             );
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Execution blocked', true);
@@ -720,7 +790,7 @@ export default function App() {
             const res = await api.verifyRebootedDeployment(depId);
             await refreshWorkspace();
             notify(
-              `Simulated reboot & post-install verification finished (${res.verifiedCount} target(s) verified).`
+              `Post-reboot verification finished (${res.verifiedCount} target(s) verified).`
             );
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Reboot verification failed', true);
@@ -731,7 +801,7 @@ export default function App() {
             const res = await api.rollbackDeployment(depId, reason);
             await refreshWorkspace();
             notify(
-              `Simulated rollback executed across ${res.rolledBackCount} target(s) (audit logged).`
+              `Rollback recorded across ${res.rolledBackCount} target(s) (audit logged).`
             );
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Rollback failed', true);

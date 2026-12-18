@@ -6,6 +6,7 @@ export type UserRole =
   | 'Read-only user';
 
 export type AssetType =
+  | 'Linux Server'
   | 'Windows Server'
   | 'Windows Desktop'
   | 'Network Switch'
@@ -21,6 +22,7 @@ export type Criticality = 'Critical' | 'High' | 'Medium' | 'Low';
 export type EnvironmentType = 'Production' | 'Staging' | 'Lab' | 'Corporate';
 
 export type ConnectionMethod =
+  | 'Local Host Agent'
   | 'AD / WinRM'
   | 'WMI / CIM'
   | 'SNMPv3'
@@ -124,7 +126,6 @@ export interface Asset {
   supportStatus: SupportStatus;
   eolDate: string | null;
   credentialRefId: string | null;
-  isSimulated: boolean;
 }
 
 export interface InstalledSoftware {
@@ -155,8 +156,12 @@ export interface UpdateItem {
   intermediateReleases: string[];
   releaseDate: string;
   downloadSizeMb: number;
-  source: 'Microsoft Update' | 'Vendor Catalog' | 'Sample Catalog' | 'Manual Import';
-  isSampleData: boolean;
+  source:
+    | 'CISA KEV Live'
+    | 'Microsoft MSRC Live'
+    | 'OS Package Repo'
+    | 'Vendor Catalog'
+    | 'Manual Import';
   supersededBy: string | null;
   prerequisites: string[];
   rebootRequired: boolean;
@@ -228,8 +233,7 @@ export interface Deployment {
   outsideWindowOverride: boolean;
   overrideReason: string | null;
   requirePreBackup: boolean;
-  adapterMode: 'Simulated' | 'On-Premises Connector';
-  isSimulated: boolean;
+  adapterMode: 'Local Host Agent' | 'On-Premises Connector' | 'Direct Network Probe';
   createdAt: string;
   startedAt: string | null;
   completedAt: string | null;
@@ -250,7 +254,6 @@ export interface DeploymentTarget {
   attempts: number;
   lastError: string | null;
   verifiedByScanAt: string | null;
-  isSimulated: boolean;
 }
 
 export interface ApprovalDecision {
@@ -304,7 +307,6 @@ export interface Connector {
   lastHeartbeatAt: string;
   capabilities: string[];
   managedAssetCount: number;
-  isSimulated: boolean;
 }
 
 export interface Job {
@@ -317,6 +319,7 @@ export interface Job {
   attempts: number;
   maxRetries: number;
   timeoutSeconds: number;
+  targetAssetIds?: string[];
   createdAt: string;
   updatedAt: string;
 }
@@ -329,7 +332,6 @@ export interface JobEvent {
   timestamp: string;
   level: 'INFO' | 'WARN' | 'ERROR';
   message: string;
-  isSimulated: boolean;
 }
 
 export interface ConfigurationBackup {
@@ -341,7 +343,6 @@ export interface ConfigurationBackup {
   configSummary: string;
   triggeredBy: string;
   status: 'Verified' | 'Expired' | 'Failed';
-  isSimulated: boolean;
 }
 
 export interface AuditEvent {
