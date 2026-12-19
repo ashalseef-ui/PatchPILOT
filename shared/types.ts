@@ -101,45 +101,103 @@ export interface UserAccount {
 export interface AssetDiskVolume {
   mount: string;
   device: string;
+  label?: string;
   filesystem: string;
   totalGb: number;
   usedGb: number;
   freeGb: number;
+  usedPercent?: number;
+}
+
+export interface AssetPhysicalDisk {
+  model: string;
+  mediaType: string;
+  busType: string;
+  sizeGb: number;
+  serialNumber: string | null;
+  healthStatus: string | null;
+  firmwareVersion?: string | null;
+}
+
+export interface AssetMemoryModule {
+  slot: string;
+  capacityGb: number;
+  speedMhz: number | null;
+  memoryType: string;
+  manufacturer: string | null;
+  partNumber: string | null;
+  serialNumber: string | null;
+}
+
+export interface AssetGpuInfo {
+  name: string;
+  vendor: string | null;
+  vramMb: number | null;
+  driverVersion: string | null;
+  driverDate: string | null;
+}
+
+export interface AssetBatteryInfo {
+  chargePercent: number | null;
+  status: string;
+  designCapacityMwh?: number | null;
 }
 
 export interface AssetNetworkInterface {
   name: string;
+  description?: string;
   ip: string;
   mac: string;
   family: string;
   internal: boolean;
+  speedMbps?: number | null;
+  status?: string;
+  gateway?: string | null;
+  dnsServers?: string[];
 }
 
 export interface AssetHardwareDetails {
+  systemManufacturer?: string | null;
+  systemModel?: string | null;
+  systemFamily?: string | null;
+  chassisType?: string | null;
+  domainOrWorkgroup?: string | null;
   cpuModel: string;
+  cpuManufacturer?: string | null;
+  cpuSocket?: string | null;
   cpuCores: number;
   cpuThreads: number;
   cpuSpeedMhz: number;
+  cpuMaxClockMhz?: number | null;
   architecture: string;
   ramTotalMb: number;
   ramTotalGb: number;
+  ramAvailableGb?: number | null;
+  ramModules?: AssetMemoryModule[];
+  physicalDisks?: AssetPhysicalDisk[];
   disks: AssetDiskVolume[];
+  gpus?: AssetGpuInfo[];
+  battery?: AssetBatteryInfo | null;
   networkInterfaces: AssetNetworkInterface[];
   biosVendor: string | null;
   biosVersion: string | null;
   biosReleaseDate: string | null;
   boardManufacturer: string | null;
   boardProduct: string | null;
+  boardSerial?: string | null;
   systemUuid: string | null;
   osName: string;
   osVersion: string;
   osBuild: string | null;
+  osDisplayVersion?: string | null;
+  osInstallDate?: string | null;
   kernelVersion: string;
   uptimeHours: number;
   platform: string;
   virtualization: string | null;
   collectedAt: string;
   collectionSources: string[];
+  warnings?: string[];
 }
 
 export type SoftwareSourceCategory = 'Registry' | 'On-Device' | 'Package Manager' | 'Runtime';

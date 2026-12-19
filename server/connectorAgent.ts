@@ -1,0 +1,268 @@
+/**
+ * Generates the standalone zero-dependency READ-ONLY manual scanner script
+ * served by GET /api/connector/agent.mjs.
+ * Extracted out of server.ts to keep route handlers clean and modular.
+ */
+export function buildStandaloneReadOnlyAgentScript(): string {
+  return `#!/usr/bin/env node
+// PatchPilot Standalone READ-ONLY Manual Inventory Scanner (v4.0.0-readonly)
+// Runs a SINGLE manual hardware + software (registry & on-device) scan and exits.
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const args = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const idx = a.indexOf('=');
+    return idx > 0 ? [a.slice(0, idx).replace(/^--/, ''), a.slice(idx + 1)] : [a.replace(/^--/, ''), 'true'];
+  })
+);
+
+const CONTROL_PLANE_URL = (args.url || process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\\/$/, '');
+const CONNECTOR_ID = args.id || process.env.PATCHPILOT_CONNECTOR_ID || '';
+const CONNECTOR_TOKEN = args.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
+
+async function apiRequest(reqPath, method = 'GET', body) {
+  const res = await fetch(\`\${CONTROL_PLANE_URL}\${reqPath}\`, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Connector-Token': CONNECTOR_TOKEN,
+      'X-Connector-Id': CONNECTOR_ID,
+    },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) {
+    throw new Error(\`Control plane \${method} \${reqPath} failed (\${res.status}): \${await res.text()}\`);
+  }
+  return res.json();
+}
+
+function readTrimmed(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8').trim();
+    return raw.length > 0 ? raw : null;
+  } catch { return null; }
+}
+
+function parseJsonSafe(raw) {
+  const cleaned = String(raw || '').replace(/^\\uFEFF/, '').trim();
+  if (!cleaned) return null;
+  try { return JSON.parse(cleaned); } catch { return null; }
+}
+
+function normalizeDate(raw) {
+  if (!raw) return null;
+  const s = String(raw).trim();
+  const ms = s.match(/\\/Date\\((-?\\d+)/);
+  if (ms) {
+    const d = new Date(Number(ms[1]));
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  const cim = s.match(/^(\\d{4})(\\d{2})(\\d{2})/);
+  if (cim && !s.includes('-')) return \`\${cim[1]}-\${cim[2]}-\${cim[3]}\`;
+  const p = new Date(s);
+  return Number.isNaN(p.getTime()) ? s.slice(0, 32) : p.toISOString().slice(0, 10);
+}
+
+async function runPs(script, timeout = 25000) {
+  const encoded = Buffer.from(script, 'utf16le').toString('base64');
+  for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    try {
+      const { stdout } = await execFileAsync(
+        shell,
+        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+        { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true }
+      );
+      if (stdout && stdout.trim()) return stdout;
+    } catch {}
+  }
+  return '';
+}
+
+async function collectWindows() {
+  const psHw = \`
+$ErrorActionPreference='SilentlyContinue';[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+function SC($c,$f){try{if($f){@(Get-CimInstance $c -Filter $f -ErrorAction Stop)}else{@(Get-CimInstance $c -ErrorAction Stop)}}catch{try{if($f){@(Get-WmiObject $c -Filter $f -ErrorAction Stop)}else{@(Get-WmiObject $c -ErrorAction Stop)}}catch{@()}}}
+$os=SC 'Win32_OperatingSystem'|Select -First 1
+$cv=Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
+$cs=SC 'Win32_ComputerSystem'|Select -First 1
+$csp=SC 'Win32_ComputerSystemProduct'|Select -First 1
+$bios=SC 'Win32_BIOS'|Select -First 1
+$bb=SC 'Win32_BaseBoard'|Select -First 1
+$cpus=SC 'Win32_Processor';$cf=$cpus|Select -First 1
+$mem=@(SC 'Win32_PhysicalMemory'|ForEach-Object{[PSCustomObject]@{slot=[string]$_.DeviceLocator;capacityGb=[math]::Round([double]$_.Capacity/1GB,2);speedMhz=if($_.ConfiguredClockSpeed){[int]$_.ConfiguredClockSpeed}else{[int]$_.Speed};memoryType=if($_.SMBIOSMemoryType -eq 34){'DDR5'}elseif($_.SMBIOSMemoryType -eq 26){'DDR4'}elseif($_.SMBIOSMemoryType -eq 24){'DDR3'}else{'DRAM'};manufacturer=[string]$_.Manufacturer;partNumber=[string]$_.PartNumber;serialNumber=[string]$_.SerialNumber}})
+$pd=@();try{$pd=@(Get-PhysicalDisk|ForEach-Object{[PSCustomObject]@{model=[string]$_.FriendlyName;mediaType=[string]$_.MediaType;busType=[string]$_.BusType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.HealthStatus}})}catch{}
+if($pd.Count -eq 0){$pd=@(SC 'Win32_DiskDrive'|ForEach-Object{[PSCustomObject]@{model=[string]$_.Model;mediaType=[string]$_.MediaType;busType=[string]$_.InterfaceType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.Status}})}
+$disks=@(SC 'Win32_LogicalDisk' 'DriveType=3'|Where-Object{$_.Size -gt 0}|ForEach-Object{$t=[math]::Round($_.Size/1GB,2);$f=[math]::Round($_.FreeSpace/1GB,2);[PSCustomObject]@{device=$_.DeviceID;mount=$_.DeviceID;label=[string]$_.VolumeName;filesystem=[string]$_.FileSystem;totalGb=$t;freeGb=$f;usedGb=[math]::Round($t-$f,2);usedPercent=[math]::Round((($t-$f)/$t)*100,1)}})
+$gpus=@(SC 'Win32_VideoController'|ForEach-Object{[PSCustomObject]@{name=[string]$_.Name;vendor=[string]$_.AdapterCompatibility;vramMb=if($_.AdapterRAM -gt 0){[math]::Round([double]$_.AdapterRAM/1MB,0)}else{$null};driverVersion=[string]$_.DriverVersion;driverDate=[string]$_.DriverDate}})
+$bat=SC 'Win32_Battery'|Select -First 1
+$fullBuild=if($os.BuildNumber -and $null -ne $cv.UBR){"$($os.BuildNumber).$($cv.UBR)"}else{[string]$os.BuildNumber}
+[PSCustomObject]@{systemManufacturer=[string]$cs.Manufacturer;systemModel=[string]$cs.Model;domainOrWorkgroup=[string]$cs.Domain;hypervisorPresent=[bool]$cs.HypervisorPresent;serial=[string]$bios.SerialNumber;uuid=[string]$csp.UUID;biosVendor=[string]$bios.Manufacturer;biosVersion=[string]$bios.SMBIOSBIOSVersion;biosReleaseDate=[string]$bios.ReleaseDate;boardManufacturer=[string]$bb.Manufacturer;boardProduct=[string]$bb.Product;boardSerial=[string]$bb.SerialNumber;cpuModel=[string]$cf.Name;cpuManufacturer=[string]$cf.Manufacturer;cpuSocket=[string]$cf.SocketDesignation;cpuCores=[int](($cpus|Measure NumberOfCores -Sum).Sum);cpuThreads=[int](($cpus|Measure NumberOfLogicalProcessors -Sum).Sum);cpuSpeedMhz=[int]$cf.CurrentClockSpeed;cpuMaxClockMhz=[int]$cf.MaxClockSpeed;ramTotalMb=[math]::Round([double]$cs.TotalPhysicalMemory/1MB,0);ramTotalGb=[math]::Round([double]$cs.TotalPhysicalMemory/1GB,2);ramAvailableGb=[math]::Round([double]$os.FreePhysicalMemory/1MB,2);ramModules=$mem;physicalDisks=$pd;disks=$disks;gpus=$gpus;battery=if($bat){[PSCustomObject]@{chargePercent=[int]$bat.EstimatedChargeRemaining;status='Present'}}else{$null};osName=[string]$os.Caption;osVersion=[string]$os.Version;osDisplayVersion=[string]$cv.DisplayVersion;osBuild=$fullBuild;osInstallDate=[string]$os.InstallDate}|ConvertTo-Json -Compress -Depth 6
+\`;
+  const hw = parseJsonSafe(await runPs(psHw, 25000)) || {};
+
+  const psSw = \`
+$ErrorActionPreference='SilentlyContinue';[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+$items=New-Object System.Collections.Generic.List[object]
+foreach($rp in @(@{P='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';L='Registry (HKLM 64-bit)'},@{P='HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';L='Registry (HKLM 32-bit)'},@{P='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';L='Registry (HKCU User)'})){
+  Get-ItemProperty $rp.P|Where-Object{$_.DisplayName}|ForEach-Object{$items.Add([PSCustomObject]@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;source=$rp.L;sourceCategory='Registry'})}
+}
+Get-AppxPackage|Select -First 250|ForEach-Object{$items.Add([PSCustomObject]@{name=[string]$_.Name;version=[string]$_.Version;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;architecture=[string]$_.Architecture;source='AppxPackage (On-Device)';sourceCategory='On-Device'})}
+Get-CimInstance Win32_QuickFixEngineering|Select -First 150|ForEach-Object{$items.Add([PSCustomObject]@{name='Windows Hotfix '+[string]$_.HotFixID;version=[string]$_.HotFixID;vendor='Microsoft Corporation';source='Win32_QuickFixEngineering';sourceCategory='On-Device'})}
+$items|ConvertTo-Json -Compress -Depth 3
+\`;
+  const rawSw = parseJsonSafe(await runPs(psSw, 25000));
+  const software = (Array.isArray(rawSw) ? rawSw : rawSw ? [rawSw] : []).filter((x) => x && x.name).slice(0, 2000);
+  return { hw, software };
+}
+
+async function collectPosix() {
+  const items = [];
+  const platform = os.platform();
+  let disks = [];
+  try {
+    const { stdout } = await execFileAsync('df', ['-P', '-k'], { timeout: 4000 });
+    disks = stdout.split('\\n').slice(1).map((l) => l.trim().split(/\\s+/)).filter((p) => p.length >= 6 && Number(p[1]) > 0 && p[0] !== 'tmpfs').slice(0, 20).map((p) => ({
+      device: p[0], mount: p[5], filesystem: 'POSIX',
+      totalGb: Number((Number(p[1]) / (1024 * 1024)).toFixed(2)),
+      usedGb: Number((Number(p[2]) / (1024 * 1024)).toFixed(2)),
+      freeGb: Number((Number(p[3]) / (1024 * 1024)).toFixed(2)),
+    }));
+  } catch {}
+
+  if (platform === 'linux') {
+    try {
+      const { stdout } = await execFileAsync('dpkg-query', ['-W', '-f=\${Package}\\t\${Version}\\t\${Architecture}\\t\${Installed-Size}\\t\${Maintainer}\\n'], { timeout: 6000, maxBuffer: 10 * 1024 * 1024 });
+      for (const l of stdout.split('\\n').filter(Boolean)) {
+        const [name, version, architecture, sizeKb, vendor] = l.split('\\t');
+        items.push({ name, version, architecture: architecture || undefined, sizeMb: Number(sizeKb) > 0 ? Number((Number(sizeKb) / 1024).toFixed(2)) : undefined, vendor: (vendor || 'Linux Distro').replace(/<[^>]+>/g, '').trim(), source: 'dpkg-query', sourceCategory: 'Package Manager' });
+      }
+    } catch {}
+  } else if (platform === 'darwin') {
+    try {
+      for (const app of fs.readdirSync('/Applications').filter((f) => f.endsWith('.app')).slice(0, 200)) {
+        const plist = path.join('/Applications', app, 'Contents', 'Info.plist');
+        if (!fs.existsSync(plist)) continue;
+        try {
+          const { stdout } = await execFileAsync('defaults', ['read', plist, 'CFBundleShortVersionString'], { timeout: 2000 });
+          items.push({ name: app.replace(/\\.app$/, ''), version: stdout.trim(), vendor: 'macOS App', installPath: path.join('/Applications', app), source: '/Applications Info.plist', sourceCategory: 'On-Device' });
+        } catch {}
+      }
+    } catch {}
+  }
+  return { disks, software: items.slice(0, 2000) };
+}
+
+async function collectTelemetry() {
+  const nets = os.networkInterfaces();
+  const ips = [];
+  const networkInterfaces = [];
+  let mac = '00:00:00:00:00:00';
+  for (const [name, entries] of Object.entries(nets)) {
+    for (const e of entries || []) {
+      networkInterfaces.push({ name, ip: e.address, mac: e.mac || '00:00:00:00:00:00', family: e.family, internal: e.internal });
+      if (e.family === 'IPv4' && !e.internal) {
+        ips.push(e.address);
+        if (e.mac && e.mac !== '00:00:00:00:00:00') mac = e.mac;
+      }
+    }
+  }
+  if (ips.length === 0) ips.push('127.0.0.1');
+  const cpus = os.cpus();
+  const platform = os.platform();
+
+  if (platform === 'win32') {
+    const { hw, software } = await collectWindows();
+    return {
+      hostname: os.hostname(),
+      ipAddresses: ips,
+      macAddress: mac,
+      serialNumber: hw.serial || undefined,
+      assetType: /server/i.test(hw.osName || '') ? 'Windows Server' : 'Windows Desktop',
+      manufacturer: hw.systemManufacturer || hw.boardManufacturer || 'Windows PC',
+      model: hw.systemModel || hw.boardProduct || 'Endpoint',
+      osOrFirmwareVersion: \`\${hw.osName || 'Windows'}\${hw.osDisplayVersion ? ' ' + hw.osDisplayVersion : ''}\${hw.osBuild ? ' (Build ' + hw.osBuild + ')' : ''}\`,
+      hardware: {
+        ...hw,
+        biosReleaseDate: normalizeDate(hw.biosReleaseDate),
+        osInstallDate: normalizeDate(hw.osInstallDate),
+        gpus: (hw.gpus || []).map((g) => ({ ...g, driverDate: normalizeDate(g.driverDate) })),
+        architecture: os.arch(),
+        networkInterfaces,
+        kernelVersion: os.release(),
+        uptimeHours: Number((os.uptime() / 3600).toFixed(1)),
+        platform,
+        virtualization: hw.hypervisorPresent ? 'Hyper-V / Virtualized' : null,
+        collectedAt: new Date().toISOString(),
+        collectionSources: ['Windows CIM / Registry', 'Win32_PhysicalMemory', 'PhysicalDisk', 'Win32_VideoController', 'AppxPackage', 'Win32_QFE'],
+      },
+      packages: software,
+    };
+  }
+
+  const { disks, software } = await collectPosix();
+  const ramTotalMb = Math.round(os.totalmem() / (1024 * 1024));
+  const ramTotalGb = Number((os.totalmem() / 1024 ** 3).toFixed(2));
+  return {
+    hostname: os.hostname(),
+    ipAddresses: ips,
+    macAddress: mac,
+    serialNumber: readTrimmed('/sys/class/dmi/id/product_serial') || undefined,
+    assetType: 'Linux Server',
+    manufacturer: readTrimmed('/sys/class/dmi/id/sys_vendor') || platform,
+    model: readTrimmed('/sys/class/dmi/id/product_name') || os.arch(),
+    osOrFirmwareVersion: \`\${os.type()} (Kernel \${os.release()})\`,
+    hardware: {
+      cpuModel: cpus[0]?.model?.trim() || os.arch(),
+      cpuCores: cpus.length,
+      cpuThreads: cpus.length,
+      cpuSpeedMhz: cpus[0]?.speed || 0,
+      architecture: os.arch(),
+      ramTotalMb,
+      ramTotalGb,
+      disks,
+      networkInterfaces,
+      biosVendor: readTrimmed('/sys/class/dmi/id/bios_vendor'),
+      biosVersion: readTrimmed('/sys/class/dmi/id/bios_version'),
+      biosReleaseDate: readTrimmed('/sys/class/dmi/id/bios_date'),
+      boardManufacturer: readTrimmed('/sys/class/dmi/id/board_vendor'),
+      boardProduct: readTrimmed('/sys/class/dmi/id/board_name'),
+      systemUuid: readTrimmed('/sys/class/dmi/id/product_uuid'),
+      osName: os.type(),
+      osVersion: os.release(),
+      osBuild: null,
+      kernelVersion: os.release(),
+      uptimeHours: Number((os.uptime() / 3600).toFixed(1)),
+      platform,
+      virtualization: null,
+      collectedAt: new Date().toISOString(),
+      collectionSources: ['Package Manager', 'OS/DMI', 'df -P -k'],
+    },
+    packages: software,
+  };
+}
+
+async function run() {
+  const hostTelemetry = await collectTelemetry();
+  await apiRequest('/api/connector/heartbeat', 'POST', {
+    connectorId: CONNECTOR_ID,
+    version: '4.0.0-readonly',
+    capabilities: ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software'],
+    timestamp: new Date().toISOString(),
+    hostTelemetry,
+  });
+  console.log(\`Scan uploaded for \${hostTelemetry.hostname}: \${hostTelemetry.packages.length} software items, \${hostTelemetry.hardware.ramTotalGb} GB RAM.\`);
+}
+
+if (!CONNECTOR_ID || !CONNECTOR_TOKEN) {
+  console.error('Set PATCHPILOT_CONNECTOR_ID and PATCHPILOT_CONNECTOR_TOKEN (or pass --id=... --token=...).');
+  process.exit(1);
+}
+run().catch((e) => { console.error('Scan error:', e.message); process.exit(1); });
+`;
+}

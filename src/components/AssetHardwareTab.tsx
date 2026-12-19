@@ -1,0 +1,375 @@
+import {
+  AlertTriangle,
+  BatteryCharging,
+  Cpu,
+  HardDrive,
+  Laptop,
+  MemoryStick,
+  Monitor,
+  Network,
+} from 'lucide-react';
+import React from 'react';
+import type { Asset } from '../../shared/types.ts';
+import { formatShortDate } from './StatusBadge.tsx';
+
+function Field({ label, value, breakAll = false }: { label: string; value: string; breakAll?: boolean }) {
+  return (
+    <div>
+      <dt className="text-slate-500">{label}</dt>
+      <dd className={`font-mono text-slate-900 mt-0.5 tabular-nums ${breakAll ? 'break-all' : ''}`}>
+        {value}
+      </dd>
+    </div>
+  );
+}
+
+export function AssetHardwareTab({ asset }: { asset: Asset }) {
+  const hw = asset.hardware;
+  if (!hw) {
+    return (
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-600 space-y-1">
+        <div className="font-semibold text-slate-800">No hardware inventory collected yet</div>
+        <p>
+          Click Manual Scan to read CPU, RAM modules, physical disks, volumes, GPUs, BIOS,
+          motherboard, battery, and network adapter details.
+        </p>
+      </div>
+    );
+  }
+
+  const ramModules = hw.ramModules ?? [];
+  const physicalDisks = hw.physicalDisks ?? [];
+  const gpus = hw.gpus ?? [];
+  const warnings = hw.warnings ?? [];
+
+  return (
+    <div className="space-y-4 text-xs">
+      {warnings.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 space-y-1">
+          <div className="font-semibold flex items-center gap-1.5">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Partial Scan Notice</span>
+          </div>
+          {warnings.map((w, i) => (
+            <p key={i} className="text-[11px]">
+              {w}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {/* System Identity & OS */}
+      <section className="rounded-lg border border-slate-200 p-4 space-y-3">
+        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+          <Laptop className="w-4 h-4 text-blue-700" />
+          <span>System Identity &amp; Operating System</span>
+        </div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+          <Field
+            label="Manufacturer / Model"
+            value={`${hw.systemManufacturer || asset.manufacturer || 'N/A'} · ${hw.systemModel || asset.model || 'N/A'}`}
+          />
+          <Field
+            label="Chassis / Domain"
+            value={`${hw.chassisType || 'N/A'} · ${hw.domainOrWorkgroup || 'N/A'}`}
+          />
+          <Field
+            label="OS Name &amp; Exact Version"
+            value={`${hw.osName}${hw.osDisplayVersion && !hw.osName.includes(hw.osDisplayVersion) ? ` ${hw.osDisplayVersion}` : ''} ${hw.osVersion}${hw.osBuild ? ` (Build ${hw.osBuild})` : ''}`}
+          />
+          <Field label="Kernel / Install Date" value={`${hw.kernelVersion} · ${hw.osInstallDate || 'N/A'}`} />
+          <Field label="Uptime" value={`${hw.uptimeHours} hrs`} />
+          <Field label="Virtualization" value={hw.virtualization || 'Bare Metal / Physical'} />
+        </dl>
+      </section>
+
+      {/* Processor */}
+      <section className="rounded-lg border border-slate-200 p-4 space-y-3">
+        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+          <Cpu className="w-4 h-4 text-blue-700" />
+          <span>Processor</span>
+        </div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+          <Field label="CPU Model" value={hw.cpuModel} />
+          <Field label="Manufacturer / Socket" value={`${hw.cpuManufacturer || 'N/A'} · ${hw.cpuSocket || 'N/A'}`} />
+          <Field label="Physical Cores / Threads" value={`${hw.cpuCores} cores · ${hw.cpuThreads} threads`} />
+          <Field
+            label="Clock / Architecture"
+            value={`${hw.cpuSpeedMhz ? `${hw.cpuSpeedMhz} MHz` : 'N/A'}${hw.cpuMaxClockMhz ? ` (max ${hw.cpuMaxClockMhz} MHz)` : ''} · ${hw.architecture}`}
+          />
+        </dl>
+      </section>
+
+      {/* Memory & Physical RAM Modules */}
+      <section className="rounded-lg border border-slate-200 overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5">
+            <MemoryStick className="w-4 h-4 text-blue-700" />
+            <span>
+              Memory: {hw.ramTotalGb} GB ({hw.ramTotalMb.toLocaleString()} MB)
+              {typeof hw.ramAvailableGb === 'number' ? ` · ${hw.ramAvailableGb} GB free` : ''}
+            </span>
+          </span>
+          {ramModules.length > 0 && (
+            <span className="text-[11px] font-normal text-slate-600 tabular-nums">
+              {ramModules.length} DIMM(s)
+            </span>
+          )}
+        </div>
+        {ramModules.length === 0 ? (
+          <div className="p-4 text-slate-500">
+            Physical RAM module slots not exposed by this host/environment.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Slot</th>
+                  <th className="px-3 py-2 font-medium">Capacity / Type</th>
+                  <th className="px-3 py-2 font-medium">Speed</th>
+                  <th className="px-3 py-2 font-medium">Manufacturer / Part #</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
+                {ramModules.map((m, idx) => (
+                  <tr key={`${m.slot}-${idx}`}>
+                    <td className="px-3 py-2 font-semibold text-slate-900">{m.slot}</td>
+                    <td className="px-3 py-2 text-slate-800">
+                      {m.capacityGb} GB {m.memoryType}
+                    </td>
+                    <td className="px-3 py-2 text-slate-700">
+                      {m.speedMhz ? `${m.speedMhz} MHz` : 'N/A'}
+                    </td>
+                    <td className="px-3 py-2 text-slate-600">
+                      {m.manufacturer || 'N/A'}
+                      {m.partNumber ? ` · ${m.partNumber}` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Graphics / GPUs */}
+      {gpus.length > 0 && (
+        <section className="rounded-lg border border-slate-200 overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+            <Monitor className="w-4 h-4 text-blue-700" />
+            <span>Graphics Adapters ({gpus.length})</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 font-medium">GPU Name</th>
+                  <th className="px-3 py-2 font-medium">VRAM</th>
+                  <th className="px-3 py-2 font-medium">Driver Version</th>
+                  <th className="px-3 py-2 font-medium">Driver Date</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
+                {gpus.map((g, idx) => (
+                  <tr key={`${g.name}-${idx}`}>
+                    <td className="px-3 py-2 font-semibold text-slate-900">{g.name}</td>
+                    <td className="px-3 py-2 text-slate-700">
+                      {g.vramMb ? `${g.vramMb >= 1024 ? `${(g.vramMb / 1024).toFixed(1)} GB` : `${g.vramMb} MB`}` : 'N/A'}
+                    </td>
+                    <td className="px-3 py-2 text-slate-700">{g.driverVersion || 'N/A'}</td>
+                    <td className="px-3 py-2 text-slate-600">{g.driverDate || 'N/A'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* BIOS & Motherboard */}
+      <section className="rounded-lg border border-slate-200 p-4 space-y-3">
+        <div className="font-semibold text-slate-900">BIOS / Firmware &amp; System Board</div>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
+          <Field
+            label="BIOS Vendor / Version"
+            value={`${hw.biosVendor || 'N/A'} · ${hw.biosVersion || 'N/A'}`}
+          />
+          <Field label="BIOS Release Date" value={hw.biosReleaseDate || 'N/A'} />
+          <Field
+            label="Motherboard"
+            value={`${hw.boardManufacturer || 'N/A'} · ${hw.boardProduct || 'N/A'}`}
+          />
+          <Field label="Board Serial" value={hw.boardSerial || 'N/A'} />
+          <Field
+            label="Device Serial / System UUID"
+            value={`${asset.serialNumber}${hw.systemUuid ? ` / ${hw.systemUuid}` : ''}`}
+            breakAll
+          />
+          {hw.systemFamily && <Field label="System SKU / Family" value={hw.systemFamily} />}
+        </dl>
+      </section>
+
+      {/* Physical Storage Drives */}
+      {physicalDisks.length > 0 && (
+        <section className="rounded-lg border border-slate-200 overflow-hidden">
+          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+            <HardDrive className="w-4 h-4 text-blue-700" />
+            <span>Physical Storage Drives ({physicalDisks.length})</span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Model</th>
+                  <th className="px-3 py-2 font-medium">Type / Bus</th>
+                  <th className="px-3 py-2 font-medium text-right">Size</th>
+                  <th className="px-3 py-2 font-medium">Health / Serial</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
+                {physicalDisks.map((d, idx) => (
+                  <tr key={`${d.model}-${idx}`}>
+                    <td className="px-3 py-2 font-semibold text-slate-900">{d.model}</td>
+                    <td className="px-3 py-2 text-slate-700">
+                      {d.mediaType} · {d.busType}
+                    </td>
+                    <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                      {d.sizeGb} GB
+                    </td>
+                    <td className="px-3 py-2 text-slate-600">
+                      {d.healthStatus || 'N/A'}
+                      {d.serialNumber ? ` · ${d.serialNumber}` : ''}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Logical Disk Volumes */}
+      <section className="rounded-lg border border-slate-200 overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+          <HardDrive className="w-4 h-4 text-blue-700" />
+          <span>Logical Disk Volumes ({hw.disks.length})</span>
+        </div>
+        {hw.disks.length === 0 ? (
+          <div className="p-4 text-slate-500">No disk volume details reported.</div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Mount / Drive</th>
+                  <th className="px-3 py-2 font-medium">FS / Label</th>
+                  <th className="px-3 py-2 font-medium text-right">Used</th>
+                  <th className="px-3 py-2 font-medium text-right">Free</th>
+                  <th className="px-3 py-2 font-medium text-right">Total</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
+                {hw.disks.map((d, idx) => (
+                  <tr key={`${d.mount}-${idx}`}>
+                    <td className="px-3 py-2 font-semibold text-slate-900">{d.mount}</td>
+                    <td className="px-3 py-2 text-slate-600">
+                      {d.filesystem}
+                      {d.label ? ` · ${d.label}` : ''}
+                    </td>
+                    <td className="px-3 py-2 text-right text-slate-700">
+                      {d.usedGb} GB
+                      {typeof d.usedPercent === 'number' ? ` (${d.usedPercent}%)` : ''}
+                    </td>
+                    <td className="px-3 py-2 text-right text-emerald-700">{d.freeGb} GB</td>
+                    <td className="px-3 py-2 text-right font-semibold text-slate-900">
+                      {d.totalGb} GB
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      {/* Battery (if laptop/UPS) */}
+      {hw.battery && (
+        <section className="rounded-lg border border-slate-200 p-4 flex items-center justify-between gap-4">
+          <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+            <BatteryCharging className="w-4 h-4 text-blue-700" />
+            <span>Battery</span>
+          </div>
+          <div className="font-mono text-slate-800 tabular-nums">
+            {hw.battery.chargePercent !== null ? `${hw.battery.chargePercent}% · ` : ''}
+            {hw.battery.status}
+            {hw.battery.designCapacityMwh ? ` · ${hw.battery.designCapacityMwh} mWh design` : ''}
+          </div>
+        </section>
+      )}
+
+      {/* Network Interfaces */}
+      <section className="rounded-lg border border-slate-200 overflow-hidden">
+        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+          <Network className="w-4 h-4 text-blue-700" />
+          <span>Network Interfaces ({hw.networkInterfaces.length})</span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+              <tr>
+                <th className="px-3 py-2 font-medium">Interface</th>
+                <th className="px-3 py-2 font-medium">IP / Gateway</th>
+                <th className="px-3 py-2 font-medium">MAC / Link</th>
+                <th className="px-3 py-2 font-medium">Family / DNS</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
+              {hw.networkInterfaces.map((n, idx) => (
+                <tr key={`${n.name}-${n.ip}-${idx}`}>
+                  <td className="px-3 py-2 align-top">
+                    <div className="font-medium text-slate-900">
+                      {n.name}
+                      {n.internal ? ' (loopback)' : ''}
+                    </div>
+                    {n.description && (
+                      <div className="text-[10px] text-slate-500 max-w-[190px] truncate">
+                        {n.description}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 align-top text-slate-800">
+                    <div>{n.ip}</div>
+                    {n.gateway && <div className="text-[10px] text-slate-500">GW {n.gateway}</div>}
+                  </td>
+                  <td className="px-3 py-2 align-top text-slate-600">
+                    <div>{n.mac}</div>
+                    {(n.speedMbps || n.status) && (
+                      <div className="text-[10px] text-slate-500">
+                        {n.status || ''}
+                        {n.status && n.speedMbps ? ' · ' : ''}
+                        {n.speedMbps ? `${n.speedMbps} Mbps` : ''}
+                      </div>
+                    )}
+                  </td>
+                  <td className="px-3 py-2 align-top text-slate-500">
+                    <div>{n.family}</div>
+                    {n.dnsServers && n.dnsServers.length > 0 && (
+                      <div className="text-[10px] truncate max-w-[140px]">
+                        DNS {n.dnsServers.join(', ')}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <div className="text-[11px] text-slate-500">
+        Collected {formatShortDate(hw.collectedAt)} via {hw.collectionSources.join(' · ')}
+      </div>
+    </div>
+  );
+}

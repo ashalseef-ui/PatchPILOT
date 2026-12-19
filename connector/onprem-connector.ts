@@ -13,7 +13,6 @@
  *   npx tsx connector/onprem-connector.ts
  */
 
-import os from 'node:os';
 import { collectLocalHostInventory } from '../server/inventory.ts';
 
 const CONTROL_PLANE_URL = (process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\/$/, '');
@@ -42,14 +41,13 @@ async function apiRequest<T>(reqPath: string, method = 'GET', body?: unknown): P
 
 async function runManualReadOnlyScan(): Promise<void> {
   const inv = await collectLocalHostInventory();
-  const platform = os.platform();
 
   const hostTelemetry = {
     hostname: inv.hostname,
     ipAddresses: inv.primaryIps,
     macAddress: inv.primaryMac,
     serialNumber: inv.serialNumber,
-    assetType: platform === 'win32' ? ('Windows Desktop' as const) : ('Linux Server' as const),
+    assetType: inv.suggestedAssetType,
     manufacturer: inv.manufacturer,
     model: inv.model,
     osOrFirmwareVersion: inv.osOrFirmwareVersion,
@@ -59,8 +57,8 @@ async function runManualReadOnlyScan(): Promise<void> {
 
   await apiRequest('/api/connector/heartbeat', 'POST', {
     connectorId: CONNECTOR_ID,
-    version: '3.0.0-readonly',
-    capabilities: ['Manual Read-Only Scan', 'Hardware Inventory', 'Registry + On-Device Software'],
+    version: '4.0.0-readonly',
+    capabilities: ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software'],
     timestamp: new Date().toISOString(),
     hostTelemetry,
   });

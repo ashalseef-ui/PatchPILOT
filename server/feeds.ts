@@ -61,7 +61,7 @@ export async function discoverLiveLocalHost(
       ipAddresses: inv.primaryIps,
       macAddress: inv.primaryMac,
       serialNumber: inv.serialNumber,
-      assetType: inv.hardware.platform === 'win32' ? 'Windows Desktop' : 'Linux Server',
+      assetType: inv.suggestedAssetType,
       manufacturer: inv.manufacturer,
       model: inv.model,
       osOrFirmwareVersion: inv.osOrFirmwareVersion,
@@ -96,6 +96,8 @@ export async function discoverLiveLocalHost(
       assignedAt: now,
     });
   } else {
+    existing.hostname = inv.hostname;
+    existing.assetType = inv.suggestedAssetType;
     existing.ipAddresses = Array.from(new Set([...inv.primaryIps, ...existing.ipAddresses])).slice(
       0,
       4
@@ -103,15 +105,13 @@ export async function discoverLiveLocalHost(
     if (inv.primaryMac !== '00:00:00:00:00:00') {
       existing.macAddress = inv.primaryMac;
     }
-    if (!existing.serialNumber || existing.serialNumber.startsWith('AST-') || existing.serialNumber.startsWith('HOST-')) {
+    if (inv.serialNumber && !inv.serialNumber.startsWith('HOST-')) {
+      existing.serialNumber = inv.serialNumber;
+    } else if (!existing.serialNumber) {
       existing.serialNumber = inv.serialNumber;
     }
-    if (!existing.manufacturer || existing.manufacturer === 'Generic' || existing.manufacturer === 'Unknown') {
-      existing.manufacturer = inv.manufacturer;
-    }
-    if (!existing.model || existing.model === 'Managed Endpoint') {
-      existing.model = inv.model;
-    }
+    if (inv.manufacturer) existing.manufacturer = inv.manufacturer;
+    if (inv.model) existing.model = inv.model;
     existing.osOrFirmwareVersion = inv.osOrFirmwareVersion;
     existing.hardware = inv.hardware;
     existing.connectorId = 'local-host';
@@ -124,7 +124,7 @@ export async function discoverLiveLocalHost(
 
   // Replace installed software inventory with full read-only snapshot (both registry/package manager & on-device)
   db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== existing!.id);
-  const trackedPkgs: InstalledSoftware[] = inv.software.slice(0, 600).map((p) => ({
+  const trackedPkgs: InstalledSoftware[] = inv.software.slice(0, 2000).map((p) => ({
     id: `sw-${crypto.randomUUID().slice(0, 8)}`,
     assetId: existing!.id,
     name: p.name,
@@ -222,7 +222,7 @@ export function upsertConnectorHostAsset(
   let softwareCount = 0;
   if (Array.isArray(telemetry.packages) && telemetry.packages.length > 0) {
     db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== existing!.id);
-    const swRows: InstalledSoftware[] = telemetry.packages.slice(0, 600).map((p) => ({
+    const swRows: InstalledSoftware[] = telemetry.packages.slice(0, 2000).map((p) => ({
       id: `sw-${crypto.randomUUID().slice(0, 8)}`,
       assetId: existing!.id,
       name: String(p.name || 'package').slice(0, 120),

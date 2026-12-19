@@ -124,24 +124,35 @@ export function buildFullDatabaseExcelBuffer(
       eolDate: a.eolDate,
       discoveryError: a.discoveryError,
       cpuModel: a.hardware?.cpuModel ?? '',
+      cpuManufacturer: a.hardware?.cpuManufacturer ?? '',
+      cpuSocket: a.hardware?.cpuSocket ?? '',
       cpuCores: a.hardware?.cpuCores ?? '',
       cpuThreads: a.hardware?.cpuThreads ?? '',
       cpuSpeedMhz: a.hardware?.cpuSpeedMhz ?? '',
+      cpuMaxClockMhz: a.hardware?.cpuMaxClockMhz ?? '',
       architecture: a.hardware?.architecture ?? '',
       ramTotalMb: a.hardware?.ramTotalMb ?? '',
       ramTotalGb: a.hardware?.ramTotalGb ?? '',
+      ramAvailableGb: a.hardware?.ramAvailableGb ?? '',
+      chassisType: a.hardware?.chassisType ?? '',
+      domainOrWorkgroup: a.hardware?.domainOrWorkgroup ?? '',
       biosVendor: a.hardware?.biosVendor ?? '',
       biosVersion: a.hardware?.biosVersion ?? '',
       biosReleaseDate: a.hardware?.biosReleaseDate ?? '',
       boardManufacturer: a.hardware?.boardManufacturer ?? '',
       boardProduct: a.hardware?.boardProduct ?? '',
+      boardSerial: a.hardware?.boardSerial ?? '',
       systemUuid: a.hardware?.systemUuid ?? '',
       osName: a.hardware?.osName ?? '',
       osVersion: a.hardware?.osVersion ?? '',
+      osDisplayVersion: a.hardware?.osDisplayVersion ?? '',
       osBuild: a.hardware?.osBuild ?? '',
+      osInstallDate: a.hardware?.osInstallDate ?? '',
       kernelVersion: a.hardware?.kernelVersion ?? '',
       uptimeHours: a.hardware?.uptimeHours ?? '',
       virtualization: a.hardware?.virtualization ?? '',
+      batteryPercent: a.hardware?.battery?.chargePercent ?? '',
+      batteryStatus: a.hardware?.battery?.status ?? '',
       hardwareCollectedAt: a.hardware?.collectedAt ?? '',
       collectionSources: a.hardware?.collectionSources ?? [],
     })),
@@ -149,6 +160,9 @@ export function buildFullDatabaseExcelBuffer(
   );
 
   const diskRows: Array<Record<string, unknown>> = [];
+  const physDiskRows: Array<Record<string, unknown>> = [];
+  const ramModRows: Array<Record<string, unknown>> = [];
+  const gpuRows: Array<Record<string, unknown>> = [];
   const nicRows: Array<Record<string, unknown>> = [];
   for (const a of db.assets) {
     for (const d of a.hardware?.disks ?? []) {
@@ -156,11 +170,50 @@ export function buildFullDatabaseExcelBuffer(
         assetId: a.id,
         hostname: a.hostname,
         mount: d.mount,
+        label: d.label ?? '',
         device: d.device,
         filesystem: d.filesystem,
         totalGb: d.totalGb,
         usedGb: d.usedGb,
         freeGb: d.freeGb,
+        usedPercent: d.usedPercent ?? '',
+      });
+    }
+    for (const p of a.hardware?.physicalDisks ?? []) {
+      physDiskRows.push({
+        assetId: a.id,
+        hostname: a.hostname,
+        model: p.model,
+        mediaType: p.mediaType,
+        busType: p.busType,
+        sizeGb: p.sizeGb,
+        serialNumber: p.serialNumber ?? '',
+        healthStatus: p.healthStatus ?? '',
+        firmwareVersion: p.firmwareVersion ?? '',
+      });
+    }
+    for (const m of a.hardware?.ramModules ?? []) {
+      ramModRows.push({
+        assetId: a.id,
+        hostname: a.hostname,
+        slot: m.slot,
+        capacityGb: m.capacityGb,
+        speedMhz: m.speedMhz ?? '',
+        memoryType: m.memoryType,
+        manufacturer: m.manufacturer ?? '',
+        partNumber: m.partNumber ?? '',
+        serialNumber: m.serialNumber ?? '',
+      });
+    }
+    for (const g of a.hardware?.gpus ?? []) {
+      gpuRows.push({
+        assetId: a.id,
+        hostname: a.hostname,
+        name: g.name,
+        vendor: g.vendor ?? '',
+        vramMb: g.vramMb ?? '',
+        driverVersion: g.driverVersion ?? '',
+        driverDate: g.driverDate ?? '',
       });
     }
     for (const n of a.hardware?.networkInterfaces ?? []) {
@@ -168,14 +221,22 @@ export function buildFullDatabaseExcelBuffer(
         assetId: a.id,
         hostname: a.hostname,
         name: n.name,
+        description: n.description ?? '',
         ip: n.ip,
         mac: n.mac,
         family: n.family,
         internal: n.internal,
+        speedMbps: n.speedMbps ?? '',
+        status: n.status ?? '',
+        gateway: n.gateway ?? '',
+        dnsServers: n.dnsServers ?? [],
       });
     }
   }
   appendSheet(wb, 'Disks', diskRows, ['assetId', 'hostname', 'mount']);
+  appendSheet(wb, 'PhysicalDisks', physDiskRows, ['assetId', 'hostname', 'model']);
+  appendSheet(wb, 'MemoryModules', ramModRows, ['assetId', 'hostname', 'slot']);
+  appendSheet(wb, 'GPUs', gpuRows, ['assetId', 'hostname', 'name']);
   appendSheet(wb, 'NetworkInterfaces', nicRows, ['assetId', 'hostname', 'ip']);
 
   appendSheet(

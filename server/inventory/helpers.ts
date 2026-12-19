@@ -1,0 +1,464 @@
+import { execFile } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import type {
+  Asset,
+  AssetBatteryInfo,
+  AssetDiskVolume,
+  AssetGpuInfo,
+  AssetHardwareDetails,
+  AssetMemoryModule,
+  AssetNetworkInterface,
+  AssetPhysicalDisk,
+  SoftwareSourceCategory,
+} from '../../shared/types.ts';
+
+export const execFileAsync = promisify(execFile);
+
+export interface CollectedSoftwareItem {
+  name: string;
+  vendor: string;
+  version: string;
+  source: string;
+  sourceCategory: SoftwareSourceCategory;
+  architecture?: string;
+  installPath?: string;
+  sizeMb?: number;
+}
+
+export interface PlatformHardwareResult {
+  systemManufacturer: string | null;
+  systemModel: string | null;
+  systemFamily: string | null;
+  chassisType: string | null;
+  domainOrWorkgroup: string | null;
+  serialNumber: string | null;
+  systemUuid: string | null;
+  biosVendor: string | null;
+  biosVersion: string | null;
+  biosReleaseDate: string | null;
+  boardManufacturer: string | null;
+  boardProduct: string | null;
+  boardSerial: string | null;
+  cpuModel: string | null;
+  cpuManufacturer: string | null;
+  cpuSocket: string | null;
+  cpuCores: number | null;
+  cpuThreads: number | null;
+  cpuSpeedMhz: number | null;
+  cpuMaxClockMhz: number | null;
+  ramTotalMb: number | null;
+  ramTotalGb: number | null;
+  ramAvailableGb: number | null;
+  ramModules: AssetMemoryModule[];
+  physicalDisks: AssetPhysicalDisk[];
+  disks: AssetDiskVolume[];
+  gpus: AssetGpuInfo[];
+  battery: AssetBatteryInfo | null;
+  networkEnrichment: Array<{
+    name?: string;
+    description?: string;
+    mac?: string;
+    speedMbps?: number | null;
+    status?: string;
+    gateway?: string | null;
+    dnsServers?: string[];
+  }>;
+  osName: string;
+  osVersion: string;
+  osBuild: string | null;
+  osDisplayVersion: string | null;
+  osInstallDate: string | null;
+  kernelVersion: string;
+  virtualization: string | null;
+  sources: string[];
+  warnings: string[];
+}
+
+export interface FullDeviceInventory {
+  hostname: string;
+  primaryIps: string[];
+  primaryMac: string;
+  serialNumber: string;
+  manufacturer: string;
+  model: string;
+  suggestedAssetType: Asset['assetType'];
+  osOrFirmwareVersion: string;
+  hardware: AssetHardwareDetails;
+  software: CollectedSoftwareItem[];
+}
+
+export function cleanStr(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const s = String(value).trim();
+  if (!s || s === 'null' || s === 'undefined') return null;
+  return s;
+}
+
+export function isMeaningfulHardwareStr(value: string | null): value is string {
+  if (!value) return false;
+  const lower = value.toLowerCase();
+  return ![
+    'unknown',
+    'none',
+    'n/a',
+    'to be filled by o.e.m.',
+    'default string',
+    'system manufacturer',
+    'system product name',
+    'system serial number',
+    'not specified',
+    'not available',
+    '0',
+  ].includes(lower);
+}
+
+export function readTrimmedFile(filePath: string): string | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8').trim();
+    return raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ensureArray<T>(val: T | T[] | null | undefined): T[] {
+  if (val === null || val === undefined) return [];
+  return Array.isArray(val) ? val : [val];
+}
+
+export function normalizeDateString(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (!s) return null;
+  // Handle PowerShell ConvertTo-Json /Date(1612345678000)/ format
+  const msMatch = s.match(/\/Date\((-?\d+)/);
+  if (msMatch) {
+    const d = new Date(Number(msMatch[1]));
+    if (!Number.isNaN(d.getTime())) return d.toISOString().slice(0, 10);
+  }
+  // Handle CIM YYYYMMDDHHMMSS... format
+  const cimMatch = s.match(/^(\d{4})(\d{2})(\d{2})/);
+  if (cimMatch && !s.includes('-')) {
+    return `${cimMatch[1]}-${cimMatch[2]}-${cimMatch[3]}`;
+  }
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    return parsed.toISOString().slice(0, 10);
+  }
+  return s.slice(0, 32);
+}
+
+export function parseJsonSafe<T>(raw: string): T | null {
+  const cleaned = raw.replace(/^\uFEFF/, '').trim();
+  if (!cleaned) return null;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    // Attempt extracting JSON object/array if noisy warnings preceded stdout
+    const objStart = cleaned.indexOf('{');
+    const arrStart = cleaned.indexOf('[');
+    const start =
+      objStart >= 0 && arrStart >= 0
+        ? Math.min(objStart, arrStart)
+        : Math.max(objStart, arrStart);
+    if (start > 0) {
+      try {
+        return JSON.parse(cleaned.slice(start)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+export async function safeExecFile(
+  bin: string,
+  args: string[],
+  timeoutMs = 8000,
+  maxBuffer = 8 * 1024 * 1024
+): Promise<{ stdout: string; stderr: string; ok: boolean }> {
+  try {
+    const { stdout, stderr } = await execFileAsync(bin, args, {
+      timeout: timeoutMs,
+      maxBuffer,
+      windowsHide: true,
+    });
+    return { stdout: stdout || '', stderr: stderr || '', ok: true };
+  } catch (err) {
+    const e = err as { stdout?: unknown; stderr?: unknown };
+    return {
+      stdout: typeof e?.stdout === 'string' ? e.stdout : '',
+      stderr: typeof e?.stderr === 'string' ? e.stderr : '',
+      ok: false,
+    };
+  }
+}
+
+export function normalizeMac(mac: string | undefined | null): string {
+  if (!mac) return '';
+  return mac.toLowerCase().replace(/-/g, ':').trim();
+}
+
+export function collectNetworkInterfacesBase(): {
+  interfaces: AssetNetworkInterface[];
+  primaryIps: string[];
+  primaryMac: string;
+} {
+  const nets = os.networkInterfaces();
+  const interfaces: AssetNetworkInterface[] = [];
+  const primaryIps: string[] = [];
+  let primaryMac = '00:00:00:00:00:00';
+
+  for (const [name, entries] of Object.entries(nets)) {
+    if (!entries) continue;
+    for (const entry of entries) {
+      interfaces.push({
+        name,
+        ip: entry.address,
+        mac: entry.mac || '00:00:00:00:00:00',
+        family: entry.family,
+        internal: entry.internal,
+      });
+      if (entry.family === 'IPv4' && !entry.internal) {
+        primaryIps.push(entry.address);
+        if (entry.mac && entry.mac !== '00:00:00:00:00:00') {
+          primaryMac = entry.mac;
+        }
+      }
+    }
+  }
+  if (primaryIps.length === 0) {
+    primaryIps.push('127.0.0.1');
+  }
+  return { interfaces, primaryIps, primaryMac };
+}
+
+export function mergeNetworkEnrichment(
+  base: AssetNetworkInterface[],
+  enrichment: PlatformHardwareResult['networkEnrichment']
+): AssetNetworkInterface[] {
+  if (enrichment.length === 0) return base;
+  return base.map((nic) => {
+    const nicMac = normalizeMac(nic.mac);
+    const match = enrichment.find(
+      (e) =>
+        (e.mac && nicMac && normalizeMac(e.mac) === nicMac && nicMac !== '00:00:00:00:00:00') ||
+        (e.name && e.name.toLowerCase() === nic.name.toLowerCase())
+    );
+    if (!match) return nic;
+    return {
+      ...nic,
+      description: match.description || nic.description,
+      speedMbps: match.speedMbps ?? nic.speedMbps,
+      status: match.status || nic.status,
+      gateway: match.gateway ?? nic.gateway,
+      dnsServers: match.dnsServers && match.dnsServers.length > 0 ? match.dnsServers : nic.dnsServers,
+    };
+  });
+}
+
+export function detectVirtualizationFromStrings(
+  ...hints: Array<string | null | undefined>
+): string | null {
+  const combined = hints.filter(Boolean).join(' ').toLowerCase();
+  if (!combined) return null;
+  if (combined.includes('vmware')) return 'VMware';
+  if (combined.includes('virtualbox') || combined.includes('innotek') || combined.includes('vbox')) {
+    return 'VirtualBox';
+  }
+  if (combined.includes('kvm') || combined.includes('qemu')) return 'KVM / QEMU';
+  if (combined.includes('virtual machine') || combined.includes('hyper-v')) return 'Hyper-V';
+  if (combined.includes('parallels')) return 'Parallels';
+  if (combined.includes('xen')) return 'Xen';
+  if (combined.includes('amazon') || combined.includes('ec2')) return 'AWS EC2';
+  if (combined.includes('google compute')) return 'Google Compute Engine';
+  if (combined.includes('azure')) return 'Microsoft Azure';
+  if (os.platform() === 'linux' && fs.existsSync('/.dockerenv')) return 'Docker Container';
+  return null;
+}
+
+export function dedupeSoftware(items: CollectedSoftwareItem[], maxItems = 2000): CollectedSoftwareItem[] {
+  const seen = new Set<string>();
+  const out: CollectedSoftwareItem[] = [];
+  for (const item of items) {
+    const name = item.name.trim();
+    if (!name) continue;
+    const version = (item.version || 'Unknown').trim();
+    const key = `${name.toLowerCase()}|${version.toLowerCase()}|${item.sourceCategory}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      ...item,
+      name,
+      version,
+      vendor: (item.vendor || 'Unknown Publisher').trim(),
+    });
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+interface BinaryProbeSpec {
+  bin: string;
+  winBin?: string;
+  args: string[];
+  name: string;
+  vendor: string;
+  parseVersion: (out: string) => string;
+}
+
+const RUNTIME_PROBES: BinaryProbeSpec[] = [
+  {
+    bin: 'node',
+    args: ['--version'],
+    name: 'Node.js',
+    vendor: 'Node.js Foundation',
+    parseVersion: (s) => s.trim().replace(/^v/, ''),
+  },
+  {
+    bin: 'npm',
+    winBin: 'npm.cmd',
+    args: ['--version'],
+    name: 'npm CLI',
+    vendor: 'npm / GitHub',
+    parseVersion: (s) => s.trim(),
+  },
+  {
+    bin: 'python3',
+    winBin: 'python',
+    args: ['--version'],
+    name: 'Python',
+    vendor: 'Python Software Foundation',
+    parseVersion: (s) => s.replace(/^Python\s+/i, '').trim(),
+  },
+  {
+    bin: 'git',
+    args: ['--version'],
+    name: 'Git',
+    vendor: 'Git SCM',
+    parseVersion: (s) => s.replace(/^git version\s+/i, '').trim(),
+  },
+  {
+    bin: 'openssl',
+    args: ['version'],
+    name: 'OpenSSL',
+    vendor: 'OpenSSL Project',
+    parseVersion: (s) => s.split(/\s+/)[1] || s.trim(),
+  },
+  {
+    bin: 'curl',
+    winBin: 'curl.exe',
+    args: ['--version'],
+    name: 'curl',
+    vendor: 'cURL Project',
+    parseVersion: (s) => s.split(/\s+/)[1] || s.split('\n')[0].trim(),
+  },
+  {
+    bin: 'ssh',
+    winBin: 'ssh.exe',
+    args: ['-V'],
+    name: 'OpenSSH Client',
+    vendor: 'OpenBSD',
+    parseVersion: (s) => s.split(',')[0].trim(),
+  },
+  {
+    bin: 'docker',
+    args: ['--version'],
+    name: 'Docker CLI',
+    vendor: 'Docker Inc.',
+    parseVersion: (s) => s.replace(/^Docker version\s+/i, '').split(',')[0].trim(),
+  },
+  {
+    bin: 'java',
+    args: ['-version'],
+    name: 'Java Runtime',
+    vendor: 'OpenJDK / Oracle',
+    parseVersion: (s) => s.split('\n')[0].trim(),
+  },
+  {
+    bin: 'go',
+    args: ['version'],
+    name: 'Go Runtime',
+    vendor: 'Go Authors',
+    parseVersion: (s) => s.replace(/^go version\s+go/i, '').split(/\s+/)[0].trim(),
+  },
+  {
+    bin: 'winget',
+    winBin: 'winget.exe',
+    args: ['--version'],
+    name: 'Windows Package Manager (winget)',
+    vendor: 'Microsoft Corporation',
+    parseVersion: (s) => s.trim().replace(/^v/, ''),
+  },
+];
+
+export async function collectOnDeviceRuntimes(): Promise<CollectedSoftwareItem[]> {
+  const isWin = os.platform() === 'win32';
+  const results: CollectedSoftwareItem[] = [
+    {
+      name: 'Node.js Runtime (Host Process)',
+      vendor: 'Node.js Foundation',
+      version: process.version.replace(/^v/, ''),
+      architecture: process.arch,
+      installPath: process.execPath,
+      source: 'process.version',
+      sourceCategory: 'Runtime',
+    },
+  ];
+
+  const probes = await Promise.all(
+    RUNTIME_PROBES.map(async (spec) => {
+      if (spec.bin === 'winget' && !isWin) return null;
+      const bin = isWin && spec.winBin ? spec.winBin : spec.bin;
+      const res = await safeExecFile(bin, spec.args, 3000, 1024 * 1024);
+      const raw = `${res.stdout}\n${res.stderr}`.trim();
+      if (!raw || !res.ok) {
+        // ssh -V / java -version sometimes exit 0 on stderr; allow only if version text looks valid
+        if (!raw || (!res.stderr.includes('OpenSSH') && !res.stderr.includes('version "'))) {
+          return null;
+        }
+      }
+      const firstLine = raw.split(/\r?\n/)[0] || raw;
+      return {
+        name: spec.name,
+        vendor: spec.vendor,
+        version: spec.parseVersion(firstLine).slice(0, 80),
+        architecture: os.arch(),
+        source: `On-Device CLI (${bin})`,
+        sourceCategory: 'On-Device' as const,
+      };
+    })
+  );
+
+  for (const item of probes) {
+    if (item && item.version) results.push(item);
+  }
+
+  // Read-only /opt enumeration on POSIX systems
+  if (!isWin && fs.existsSync('/opt')) {
+    try {
+      const entries = fs.readdirSync('/opt', { withFileTypes: true });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) continue;
+        const fullPath = path.join('/opt', entry.name);
+        results.push({
+          name: entry.name,
+          vendor: 'On-Device (/opt)',
+          version: readTrimmedFile(path.join(fullPath, 'VERSION')) || 'Installed',
+          installPath: fullPath,
+          source: '/opt directory scan',
+          sourceCategory: 'On-Device',
+        });
+      }
+    } catch {
+      // Ignore permission errors in read-only mode
+    }
+  }
+
+  return results;
+}
