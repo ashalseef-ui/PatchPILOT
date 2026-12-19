@@ -1,8 +1,11 @@
 import {
   ArrowUpDown,
   Bookmark,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Download,
+  Layers,
   Plus,
   RefreshCw,
   Search,
@@ -10,8 +13,24 @@ import {
   Upload,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
-import type { Asset, AssetType, ConnectionMethod } from '../../shared/types.ts';
+import type {
+  Asset,
+  AssetType,
+  ConnectionMethod,
+  Criticality,
+  EnvironmentType,
+} from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
+import {
+  buildSoftwareCountMap,
+  downloadAssetsCsv,
+  filterAssets,
+  groupAssets,
+  sortAssets,
+  type AssetGroupByField,
+  type AssetSortField,
+} from '../utils/assetManagement.ts';
+import { AssetBulkBar } from './AssetBulkBar.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetsView({
@@ -23,7 +42,8 @@ export function AssetsView({
   onDiscover,
   onCreateAsset,
   onImportCsv,
-  onBulkAssignRing,
+  onBulkUpdateAssets,
+  onBulkDeleteAssets,
   onSaveFilter,
 }: {
   workspace: WorkspacePayload;
@@ -43,33 +63,38 @@ export function AssetsView({
       osOrFirmwareVersion?: string;
     }>
   ) => Promise<void>;
-  onBulkAssignRing: (assetIds: string[], ringId: string) => Promise<void>;
+  onBulkUpdateAssets: (payload: {
+    assetIds: string[];
+    groupTag?: string;
+    site?: string;
+    department?: string;
+    environment?: EnvironmentType;
+    criticality?: Criticality;
+    ringId?: string;
+    addTag?: string;
+  }) => Promise<void>;
+  onBulkDeleteAssets: (assetIds: string[]) => Promise<void>;
   onSaveFilter: (view: string, name: string, criteria: Record<string, string>) => Promise<void>;
 }) {
   const [search, setSearch] = useState(initialFilters?.search || '');
   const [typeFilter, setTypeFilter] = useState(initialFilters?.assetType || 'ALL');
+  const [groupFilter, setGroupFilter] = useState(initialFilters?.groupTag || 'ALL');
   const [siteFilter, setSiteFilter] = useState(initialFilters?.site || 'ALL');
   const [departmentFilter, setDepartmentFilter] = useState(initialFilters?.department || 'ALL');
+  const [envFilter, setEnvFilter] = useState(initialFilters?.environment || 'ALL');
+  const [critFilter, setCritFilter] = useState(initialFilters?.criticality || 'ALL');
   const [healthFilter, setHealthFilter] = useState(initialFilters?.health || 'ALL');
   const [supportFilter, setSupportFilter] = useState(initialFilters?.support || 'ALL');
-  const [sortBy, setSortBy] = useState<'hostname' | 'site' | 'criticality' | 'health'>('hostname');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
-  const [page, setPage] = useState(1);
-  const pageSize = 15;
 
-  useEffect(() => {
-    if (!initialFilters) return;
-    setSearch(initialFilters.search || '');
-    setTypeFilter(initialFilters.assetType || 'ALL');
-    setSiteFilter(initialFilters.site || 'ALL');
-    setDepartmentFilter(initialFilters.department || 'ALL');
-    setHealthFilter(initialFilters.health || 'ALL');
-    setSupportFilter(initialFilters.support || 'ALL');
-    setPage(1);
-  }, [initialFilters]);
+  const [sortBy, setSortBy] = useState<AssetSortField>('hostname');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const [groupBy, setGroupBy] = useState<AssetGroupByField>('none');
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
+
+  const [page, setPage] = useState(1);
+  const pageSize = 25;
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  const [bulkRingId, setBulkRingId] = useState('ring-pilot');
   const [busy, setBusy] = useState(false);
 
   const [showAddModal, setShowAddModal] = useState(false);
@@ -77,12 +102,39 @@ export function AssetsView({
 
   const [newHostname, setNewHostname] = useState('');
   const [newIp, setNewIp] = useState('');
-  const [newType, setNewType] = useState<AssetType>('Linux Server');
+  const [newType, setNewType] = useState<AssetType>('Windows Desktop');
+  const [newGroup, setNewGroup] = useState('');
   const [newSite, setNewSite] = useState('Primary Site');
-  const [newMethod, setNewMethod] = useState<ConnectionMethod>('SSH');
+  const [newMethod, setNewMethod] = useState<ConnectionMethod>('WMI / CIM');
   const [newOs, setNewOs] = useState('');
   const [csvText, setCsvText] = useState('');
 
+  useEffect(() => {
+    if (!initialFilters) return;
+    setSearch(initialFilters.search || '');
+    setTypeFilter(initialFilters.assetType || 'ALL');
+    setGroupFilter(initialFilters.groupTag || 'ALL');
+    setSiteFilter(initialFilters.site || 'ALL');
+    setDepartmentFilter(initialFilters.department || 'ALL');
+    setEnvFilter(initialFilters.environment || 'ALL');
+    setCritFilter(initialFilters.criticality || 'ALL');
+    setHealthFilter(initialFilters.health || 'ALL');
+    setSupportFilter(initialFilters.support || 'ALL');
+    setPage(1);
+  }, [initialFilters]);
+
+  const softwareCountMap = useMemo(
+    () => buildSoftwareCountMap(workspace.installedSoftware),
+    [workspace.installedSoftware]
+  );
+
+  const existingGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(workspace.assets.map((a) => a.groupTag?.trim()).filter(Boolean) as string[])
+      ).sort(),
+    [workspace.assets]
+  );
   const sites = useMemo(
     () => Array.from(new Set(workspace.assets.map((a) => a.site))).sort(),
     [workspace.assets]
@@ -99,88 +151,73 @@ export function AssetsView({
   const hasActiveFilters =
     Boolean(search.trim()) ||
     typeFilter !== 'ALL' ||
+    groupFilter !== 'ALL' ||
     siteFilter !== 'ALL' ||
     departmentFilter !== 'ALL' ||
+    envFilter !== 'ALL' ||
+    critFilter !== 'ALL' ||
     healthFilter !== 'ALL' ||
     supportFilter !== 'ALL';
 
   const resetAllFilters = () => {
     setSearch('');
     setTypeFilter('ALL');
+    setGroupFilter('ALL');
     setSiteFilter('ALL');
     setDepartmentFilter('ALL');
+    setEnvFilter('ALL');
+    setCritFilter('ALL');
     setHealthFilter('ALL');
     setSupportFilter('ALL');
     setPage(1);
   };
 
-  const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return workspace.assets
-      .filter((a) => {
-        if (
-          q &&
-          !a.hostname.toLowerCase().includes(q) &&
-          !a.ipAddresses.some((ip) => ip.includes(q)) &&
-          !a.osOrFirmwareVersion.toLowerCase().includes(q) &&
-          !a.department.toLowerCase().includes(q) &&
-          !a.serialNumber.toLowerCase().includes(q)
-        ) {
-          return false;
-        }
-        if (typeFilter !== 'ALL' && a.assetType !== typeFilter) return false;
-        if (siteFilter !== 'ALL' && a.site !== siteFilter) return false;
-        if (departmentFilter !== 'ALL' && a.department !== departmentFilter) return false;
-        if (healthFilter === 'UnreachableOrStale') {
-          if (a.connectorHealth !== 'Unreachable' && a.connectorHealth !== 'Stale') return false;
-        } else if (healthFilter !== 'ALL' && a.connectorHealth !== healthFilter) {
-          return false;
-        }
-        if (supportFilter === 'EOL') {
-          if (a.supportStatus !== 'End of Life' && a.supportStatus !== 'End of Support Soon') {
-            return false;
-          }
-        } else if (supportFilter === 'Supported' && a.supportStatus !== 'Supported') {
-          return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        const valA =
-          sortBy === 'hostname'
-            ? a.hostname
-            : sortBy === 'site'
-              ? a.site
-              : sortBy === 'criticality'
-                ? a.criticality
-                : a.connectorHealth;
-        const valB =
-          sortBy === 'hostname'
-            ? b.hostname
-            : sortBy === 'site'
-              ? b.site
-              : sortBy === 'criticality'
-                ? b.criticality
-                : b.connectorHealth;
-        return sortDir === 'asc' ? valA.localeCompare(valB) : valB.localeCompare(valA);
-      });
-  }, [
-    workspace.assets,
-    search,
-    typeFilter,
-    siteFilter,
-    departmentFilter,
-    healthFilter,
-    supportFilter,
-    sortBy,
-    sortDir,
-  ]);
+  const filtered = useMemo(
+    () =>
+      filterAssets(workspace.assets, workspace.installedSoftware, {
+        search,
+        assetType: typeFilter,
+        groupTag: groupFilter,
+        site: siteFilter,
+        department: departmentFilter,
+        environment: envFilter,
+        criticality: critFilter,
+        health: healthFilter,
+        support: supportFilter,
+      }),
+    [
+      workspace.assets,
+      workspace.installedSoftware,
+      search,
+      typeFilter,
+      groupFilter,
+      siteFilter,
+      departmentFilter,
+      envFilter,
+      critFilter,
+      healthFilter,
+      supportFilter,
+    ]
+  );
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const sorted = useMemo(
+    () => sortAssets(filtered, sortBy, sortDir, softwareCountMap),
+    [filtered, sortBy, sortDir, softwareCountMap]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const currentPage = Math.min(page, totalPages);
-  const pageItems = filtered.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+  const visibleAssets =
+    groupBy === 'none'
+      ? sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize)
+      : sorted;
 
-  const toggleSort = (col: typeof sortBy) => {
+  const groupedBuckets = useMemo(
+    () => groupAssets(visibleAssets, groupBy, workspace.rings),
+    [visibleAssets, groupBy, workspace.rings]
+  );
+
+  const toggleSort = (col: AssetSortField) => {
     if (sortBy === col) {
       setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
     } else {
@@ -193,24 +230,46 @@ export function AssetsView({
     setSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const toggleSelectPage = () => {
-    const pageIds = pageItems.map((a) => a.id);
-    const allSelected = pageIds.every((id) => selectedIds.includes(id));
-    if (allSelected) {
-      setSelectedIds((prev) => prev.filter((id) => !pageIds.includes(id)));
+  const toggleSelectMany = (ids: string[]) => {
+    const allIn = ids.length > 0 && ids.every((id) => selectedIds.includes(id));
+    if (allIn) {
+      setSelectedIds((prev) => prev.filter((id) => !ids.includes(id)));
     } else {
-      setSelectedIds((prev) => Array.from(new Set([...prev, ...pageIds])));
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...ids])));
     }
   };
 
+  const toggleGroupCollapse = (key: string) => {
+    setCollapsedGroups((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
   const savedAssetFilters = workspace.savedFilters.filter((f) => f.view === 'assets');
+  const allFilteredSelected =
+    sorted.length > 0 && sorted.every((a) => selectedIds.includes(a.id));
+
+  const SortHeader = ({ field, label }: { field: AssetSortField; label: string }) => (
+    <button
+      onClick={() => toggleSort(field)}
+      className={`inline-flex items-center gap-1 hover:text-slate-900 whitespace-nowrap ${
+        sortBy === field ? 'text-blue-700 font-semibold' : ''
+      }`}
+    >
+      <span>{label}</span>
+      <ArrowUpDown className="w-3 h-3 shrink-0" />
+    </button>
+  );
 
   return (
     <div className="space-y-4">
-      {/* Toolbar & Actions */}
+      {/* Toolbar: Saved Views + Manual Actions */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-slate-600">Saved views:</span>
+          <span className="text-xs font-medium text-slate-600">Views:</span>
           <button
             onClick={resetAllFilters}
             className="px-2.5 py-1 text-xs rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
@@ -223,10 +282,13 @@ export function AssetsView({
               onClick={() => {
                 setSearch(sf.criteria.search || '');
                 setTypeFilter(sf.criteria.assetType || 'ALL');
+                setGroupFilter(sf.criteria.groupTag || 'ALL');
+                setSiteFilter(sf.criteria.site || 'ALL');
                 setDepartmentFilter(sf.criteria.department || 'ALL');
+                setEnvFilter(sf.criteria.environment || 'ALL');
+                setCritFilter(sf.criteria.criticality || 'ALL');
                 setHealthFilter(sf.criteria.health || 'ALL');
                 setSupportFilter(sf.criteria.support || 'ALL');
-                setSiteFilter(sf.criteria.site || 'ALL');
                 setPage(1);
               }}
               className="px-2.5 py-1 text-xs rounded border border-slate-200 bg-white hover:bg-slate-50 text-slate-700"
@@ -244,215 +306,305 @@ export function AssetsView({
           )}
         </div>
 
-        {canOperate && (
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await onDiscoverLocal();
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
-            >
-              <Server className="w-3.5 h-3.5" />
-              <span>Discover Local Host</span>
-            </button>
-            <button
-              disabled={busy || workspace.assets.length === 0}
-              onClick={async () => {
-                setBusy(true);
-                try {
-                  await onDiscover(undefined);
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>Probe Fleet</span>
-            </button>
-            <button
-              onClick={() => setShowAddModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Register Asset</span>
-            </button>
-            <button
-              onClick={() => setShowCsvModal(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>CSV Import</span>
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => downloadAssetsCsv(sorted, softwareCountMap)}
+            disabled={sorted.length === 0}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Export CSV</span>
+          </button>
+          {canOperate && (
+            <>
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await onDiscoverLocal();
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+              >
+                <Server className="w-3.5 h-3.5" />
+                <span>Manual Scan Local Host</span>
+              </button>
+              <button
+                disabled={busy || workspace.assets.length === 0}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await onDiscover(undefined);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Manual Scan All</span>
+              </button>
+              <button
+                onClick={() => setShowAddModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Asset</span>
+              </button>
+              <button
+                onClick={() => setShowCsvModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>CSV Import</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 bg-white border border-slate-200 rounded-lg p-3.5">
-        <div className="lg:col-span-2 relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-          <input
-            type="text"
-            value={search}
+      {/* Filters + Grouping Controls */}
+      <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="lg:col-span-2 relative">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search host, IP, MAC, CPU, BIOS, OS, software/version, group, tag..."
+              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600"
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Layers className="w-4 h-4 text-slate-500 shrink-0" />
+            <select
+              aria-label="Group assets by"
+              value={groupBy}
+              onChange={(e) => {
+                setGroupBy(e.target.value as AssetGroupByField);
+                setCollapsedGroups(new Set());
+              }}
+              className="flex-1 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
+            >
+              <option value="none">Group: None (Flat Table)</option>
+              <option value="groupTag">Group by: Asset Group</option>
+              <option value="site">Group by: Site</option>
+              <option value="department">Group by: Department</option>
+              <option value="assetType">Group by: Asset Type</option>
+              <option value="osFamily">Group by: OS Family</option>
+              <option value="environment">Group by: Environment</option>
+              <option value="criticality">Group by: Criticality</option>
+              <option value="connectorHealth">Group by: Health</option>
+              <option value="ringId">Group by: Ring</option>
+            </select>
+          </div>
+          <button
+            onClick={() => {
+              const label = `${groupFilter !== 'ALL' ? groupFilter : siteFilter === 'ALL' ? 'All Sites' : siteFilter} / ${
+                typeFilter === 'ALL' ? 'All Types' : typeFilter
+              }`;
+              onSaveFilter('assets', label, {
+                search,
+                assetType: typeFilter,
+                groupTag: groupFilter,
+                site: siteFilter,
+                department: departmentFilter,
+                environment: envFilter,
+                criticality: critFilter,
+                health: healthFilter,
+                support: supportFilter,
+              });
+            }}
+            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 whitespace-nowrap"
+          >
+            <Bookmark className="w-3.5 h-3.5" />
+            <span>Save Filter View</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+          <select
+            aria-label="Filter by asset group"
+            value={groupFilter}
             onChange={(e) => {
-              setSearch(e.target.value);
+              setGroupFilter(e.target.value);
               setPage(1);
             }}
-            placeholder="Search hostname, IP, serial, OS/firmware..."
-            className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600"
-          />
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Groups</option>
+            <option value="__UNGROUPED__">Ungrouped</option>
+            {existingGroups.map((g) => (
+              <option key={g} value={g}>
+                {g}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by asset type"
+            value={typeFilter}
+            onChange={(e) => {
+              setTypeFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Types</option>
+            {assetTypes.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by site"
+            value={siteFilter}
+            onChange={(e) => {
+              setSiteFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Sites</option>
+            {sites.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by department"
+            value={departmentFilter}
+            onChange={(e) => {
+              setDepartmentFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Depts</option>
+            {departments.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by environment"
+            value={envFilter}
+            onChange={(e) => {
+              setEnvFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Envs</option>
+            <option value="Production">Production</option>
+            <option value="Staging">Staging</option>
+            <option value="Corporate">Corporate</option>
+            <option value="Lab">Lab</option>
+          </select>
+          <select
+            aria-label="Filter by criticality"
+            value={critFilter}
+            onChange={(e) => {
+              setCritFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Criticality</option>
+            <option value="Critical">Critical</option>
+            <option value="High">High</option>
+            <option value="Medium">Medium</option>
+            <option value="Low">Low</option>
+          </select>
+          <select
+            aria-label="Filter by connector health"
+            value={healthFilter}
+            onChange={(e) => {
+              setHealthFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Health</option>
+            <option value="Healthy">Healthy</option>
+            <option value="UnreachableOrStale">Unreachable/Stale</option>
+            <option value="Unreachable">Unreachable</option>
+            <option value="Stale">Stale</option>
+          </select>
+          <select
+            aria-label="Filter by lifecycle support status"
+            value={supportFilter}
+            onChange={(e) => {
+              setSupportFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Lifecycle</option>
+            <option value="Supported">Supported</option>
+            <option value="EOL">EOL / Soon</option>
+          </select>
         </div>
-        <select
-          aria-label="Filter by asset type"
-          value={typeFilter}
-          onChange={(e) => {
-            setTypeFilter(e.target.value);
-            setPage(1);
-          }}
-          className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-        >
-          <option value="ALL">All Asset Types</option>
-          {assetTypes.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by site"
-          value={siteFilter}
-          onChange={(e) => {
-            setSiteFilter(e.target.value);
-            setPage(1);
-          }}
-          className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-        >
-          <option value="ALL">All Sites</option>
-          {sites.map((s) => (
-            <option key={s} value={s}>
-              {s}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by department"
-          value={departmentFilter}
-          onChange={(e) => {
-            setDepartmentFilter(e.target.value);
-            setPage(1);
-          }}
-          className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-        >
-          <option value="ALL">All Departments</option>
-          {departments.map((d) => (
-            <option key={d} value={d}>
-              {d}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="Filter by connector health"
-          value={healthFilter}
-          onChange={(e) => {
-            setHealthFilter(e.target.value);
-            setPage(1);
-          }}
-          className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-        >
-          <option value="ALL">All Connector Health</option>
-          <option value="Healthy">Healthy</option>
-          <option value="UnreachableOrStale">Unreachable &amp; Stale</option>
-          <option value="Unreachable">Unreachable Only</option>
-          <option value="Stale">Stale Only</option>
-        </select>
-        <select
-          aria-label="Filter by lifecycle support status"
-          value={supportFilter}
-          onChange={(e) => {
-            setSupportFilter(e.target.value);
-            setPage(1);
-          }}
-          className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-        >
-          <option value="ALL">All Lifecycle States</option>
-          <option value="Supported">Supported Only</option>
-          <option value="EOL">EOL / Support Ending Soon</option>
-        </select>
-        <button
-          onClick={() => {
-            const label = `${siteFilter === 'ALL' ? 'All Sites' : siteFilter} / ${
-              typeFilter === 'ALL' ? 'All Types' : typeFilter
-            }`;
-            onSaveFilter('assets', label, {
-              search,
-              assetType: typeFilter,
-              site: siteFilter,
-              department: departmentFilter,
-              health: healthFilter,
-              support: supportFilter,
-            });
-          }}
-          className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 whitespace-nowrap"
-        >
-          <Bookmark className="w-3.5 h-3.5" />
-          <span>Save Filter</span>
-        </button>
       </div>
 
-      {/* Bulk Action Bar */}
-      {selectedIds.length > 0 && canOperate && (
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-blue-50 border border-blue-200 rounded-lg px-4 py-2.5 text-xs">
-          <span className="font-semibold text-blue-900 tabular-nums">
-            {selectedIds.length} asset(s) selected
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={bulkRingId}
-              onChange={(e) => setBulkRingId(e.target.value)}
-              className="rounded border border-blue-300 bg-white px-2 py-1 text-xs"
-            >
-              {workspace.rings.map((r) => (
-                <option key={r.id} value={r.id}>
-                  Ring: {r.name}
-                </option>
-              ))}
-            </select>
-            <button
-              onClick={async () => {
-                await onBulkAssignRing(selectedIds, bulkRingId);
-                setSelectedIds([]);
-              }}
-              className="px-3 py-1 rounded bg-blue-700 text-white font-medium hover:bg-blue-800"
-            >
-              Assign Ring
-            </button>
-            <button
-              onClick={async () => {
-                await onDiscover(selectedIds);
-                setSelectedIds([]);
-              }}
-              className="px-3 py-1 rounded border border-blue-300 bg-white text-blue-900 font-medium hover:bg-blue-100"
-            >
-              Probe Selected
-            </button>
-            <button
-              onClick={() => setSelectedIds([])}
-              className="px-2 py-1 text-slate-600 hover:text-slate-900"
-            >
-              Clear
-            </button>
-          </div>
-        </div>
+      {/* Modular Bulk Action Bar */}
+      {canOperate && (
+        <AssetBulkBar
+          selectedCount={selectedIds.length}
+          totalFilteredCount={sorted.length}
+          allFilteredSelected={allFilteredSelected}
+          existingGroups={existingGroups}
+          rings={workspace.rings}
+          busy={busy}
+          onSelectAllFiltered={() => setSelectedIds(sorted.map((a) => a.id))}
+          onClearSelection={() => setSelectedIds([])}
+          onScanSelected={async () => {
+            setBusy(true);
+            try {
+              await onDiscover(selectedIds);
+              setSelectedIds([]);
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onBulkUpdate={async (patch) => {
+            setBusy(true);
+            try {
+              await onBulkUpdateAssets({ assetIds: selectedIds, ...patch });
+            } finally {
+              setBusy(false);
+            }
+          }}
+          onExportSelected={() => {
+            const chosen = workspace.assets.filter((a) => selectedIds.includes(a.id));
+            downloadAssetsCsv(
+              chosen,
+              softwareCountMap,
+              `selected-assets-${new Date().toISOString().slice(0, 10)}.csv`
+            );
+          }}
+          onDeleteSelected={async () => {
+            setBusy(true);
+            try {
+              await onBulkDeleteAssets(selectedIds);
+              setSelectedIds([]);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
       )}
 
-      {/* Desktop Table */}
+      {/* Desktop Grouped / Flat Table */}
       <div className="hidden md:block rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-xs text-left">
@@ -461,51 +613,52 @@ export function AssetsView({
                 <th className="px-3 py-2.5 w-9">
                   <input
                     type="checkbox"
-                    aria-label="Select page assets"
+                    aria-label="Select visible assets"
                     checked={
-                      pageItems.length > 0 && pageItems.every((a) => selectedIds.includes(a.id))
+                      visibleAssets.length > 0 &&
+                      visibleAssets.every((a) => selectedIds.includes(a.id))
                     }
-                    onChange={toggleSelectPage}
+                    onChange={() => toggleSelectMany(visibleAssets.map((a) => a.id))}
                   />
                 </th>
                 <th className="px-3 py-2.5 font-medium">
-                  <button
-                    onClick={() => toggleSort('hostname')}
-                    className="inline-flex items-center gap-1 hover:text-slate-900"
-                  >
-                    <span>Hostname / IP</span>
-                    <ArrowUpDown className="w-3 h-3" />
-                  </button>
-                </th>
-                <th className="px-3 py-2.5 font-medium">Type &amp; Model</th>
-                <th className="px-3 py-2.5 font-medium">OS / Firmware</th>
-                <th className="px-3 py-2.5 font-medium">
-                  <button
-                    onClick={() => toggleSort('site')}
-                    className="inline-flex items-center gap-1 hover:text-slate-900"
-                  >
-                    <span>Site · Ring</span>
-                    <ArrowUpDown className="w-3 h-3" />
-                  </button>
+                  <SortHeader field="hostname" label="Hostname" />
                 </th>
                 <th className="px-3 py-2.5 font-medium">
-                  <button
-                    onClick={() => toggleSort('health')}
-                    className="inline-flex items-center gap-1 hover:text-slate-900"
-                  >
-                    <span>Health</span>
-                    <ArrowUpDown className="w-3 h-3" />
-                  </button>
+                  <SortHeader field="ip" label="IP" />
                 </th>
-                <th className="px-3 py-2.5 font-medium">Lifecycle</th>
-                <th className="px-3 py-2.5 font-medium">Last Scan</th>
+                <th className="px-3 py-2.5 font-medium">
+                  <SortHeader field="group" label="Group · Site" />
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  <SortHeader field="assetType" label="Type" />
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  <SortHeader field="os" label="OS / Build" />
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  <SortHeader field="ram" label="Hardware" />
+                </th>
+                <th className="px-3 py-2.5 font-medium text-right">
+                  <SortHeader field="softwareCount" label="Apps" />
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  <SortHeader field="health" label="Health" />
+                </th>
+                <th className="px-3 py-2.5 font-medium">
+                  <SortHeader field="lastScanAt" label="Last Scan" />
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
-              {pageItems.length === 0 ? (
+              {visibleAssets.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-8 text-center text-slate-500 space-y-2">
-                    <div>No assets match your active filters.</div>
+                  <td colSpan={10} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                    <div>
+                      {workspace.assets.length === 0
+                        ? 'No devices scanned yet. Click Manual Scan Local Host or run the read-only connector agent.'
+                        : 'No assets match your active filters.'}
+                    </div>
                     {hasActiveFilters && (
                       <button
                         onClick={resetAllFilters}
@@ -517,59 +670,129 @@ export function AssetsView({
                   </td>
                 </tr>
               ) : (
-                pageItems.map((asset) => {
-                  const ring = workspace.rings.find((r) => r.id === asset.ringId);
+                groupedBuckets.map((bucket) => {
+                  const isCollapsed = collapsedGroups.has(bucket.key);
+                  const bucketIds = bucket.assets.map((a) => a.id);
+                  const allBucketSelected =
+                    bucketIds.length > 0 && bucketIds.every((id) => selectedIds.includes(id));
+
                   return (
-                    <tr key={asset.id} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.includes(asset.id)}
-                          onChange={() => toggleSelect(asset.id)}
-                          aria-label={`Select ${asset.hostname}`}
-                        />
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => onSelectAsset(asset)}
-                            className="font-mono font-semibold text-blue-700 hover:underline"
-                          >
-                            {asset.hostname}
-                          </button>
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                          {asset.ipAddresses[0]} · {asset.department}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <div className="font-medium text-slate-900">{asset.assetType}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {asset.manufacturer} {asset.model}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-800 max-w-[200px] truncate">
-                        {asset.osOrFirmwareVersion}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-700">
-                        {asset.site} · {ring?.name ?? asset.ringId}
-                        <div className="text-[11px] text-slate-500">{asset.criticality}</div>
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <StatusBadge label={asset.connectorHealth} compact />
-                        {asset.discoveryError && (
-                          <div className="text-[11px] text-red-700 truncate max-w-[180px] mt-0.5">
-                            {asset.discoveryError}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <StatusBadge label={asset.supportStatus} compact />
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
-                        {formatShortDate(asset.lastScanAt)}
-                      </td>
-                    </tr>
+                    <React.Fragment key={bucket.key}>
+                      {groupBy !== 'none' && (
+                        <tr className="bg-slate-100/90 border-y border-slate-200">
+                          <td className="px-3 py-2">
+                            <input
+                              type="checkbox"
+                              aria-label={`Select group ${bucket.label}`}
+                              checked={allBucketSelected}
+                              onChange={() => toggleSelectMany(bucketIds)}
+                            />
+                          </td>
+                          <td colSpan={9} className="px-3 py-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleGroupCollapse(bucket.key)}
+                              className="inline-flex items-center gap-2 font-semibold text-slate-900 hover:text-blue-700"
+                            >
+                              {isCollapsed ? (
+                                <ChevronRight className="w-3.5 h-3.5" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              )}
+                              <span>{bucket.label}</span>
+                              <span className="font-mono text-[11px] font-normal text-slate-500 tabular-nums">
+                                ({bucket.assets.length})
+                              </span>
+                            </button>
+                          </td>
+                        </tr>
+                      )}
+                      {!isCollapsed &&
+                        bucket.assets.map((asset) => {
+                          const swCount = softwareCountMap.get(asset.id) || 0;
+                          return (
+                            <tr
+                              key={asset.id}
+                              className={`hover:bg-slate-50 ${
+                                selectedIds.includes(asset.id) ? 'bg-blue-50/40' : ''
+                              }`}
+                            >
+                              <td className="px-3 py-2.5">
+                                <input
+                                  type="checkbox"
+                                  checked={selectedIds.includes(asset.id)}
+                                  onChange={() => toggleSelect(asset.id)}
+                                  aria-label={`Select ${asset.hostname}`}
+                                />
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <button
+                                  onClick={() => onSelectAsset(asset)}
+                                  className="font-mono font-semibold text-blue-700 hover:underline text-left"
+                                >
+                                  {asset.hostname}
+                                </button>
+                                {(asset.tags || []).length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-0.5">
+                                    {(asset.tags || []).slice(0, 3).map((tag) => (
+                                      <span
+                                        key={tag}
+                                        className="rounded border border-slate-200 bg-slate-50 px-1 py-0 text-[10px] font-mono text-slate-600"
+                                      >
+                                        {tag}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 tabular-nums whitespace-nowrap">
+                                {asset.ipAddresses[0] || '-'}
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-700">
+                                <div className="font-medium text-slate-900">
+                                  {asset.groupTag || 'Ungrouped'}
+                                </div>
+                                <div className="text-[11px] text-slate-500">
+                                  {asset.site} · {asset.criticality}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-700 whitespace-nowrap">
+                                <div>{asset.assetType}</div>
+                                <div className="text-[11px] text-slate-500">{asset.environment}</div>
+                              </td>
+                              <td
+                                title={asset.osOrFirmwareVersion}
+                                className="px-3 py-2.5 font-mono text-[11px] text-slate-800 max-w-[190px] truncate"
+                              >
+                                {asset.osOrFirmwareVersion}
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 whitespace-nowrap tabular-nums">
+                                {asset.hardware ? (
+                                  <>
+                                    <div>
+                                      {asset.hardware.cpuThreads}T · {asset.hardware.ramTotalGb} GB
+                                    </div>
+                                    <div className="text-slate-500">
+                                      {asset.hardware.architecture}
+                                    </div>
+                                  </>
+                                ) : (
+                                  <span className="text-slate-400">Not scanned</span>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-800">
+                                {swCount}
+                              </td>
+                              <td className="px-3 py-2.5">
+                                <StatusBadge label={asset.connectorHealth} compact />
+                              </td>
+                              <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                                {formatShortDate(asset.lastScanAt)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </React.Fragment>
                   );
                 })
               )}
@@ -580,7 +803,7 @@ export function AssetsView({
 
       {/* Mobile Card Stack */}
       <div className="md:hidden space-y-2.5">
-        {pageItems.length === 0 ? (
+        {visibleAssets.length === 0 ? (
           <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
             <div>No assets match your active filters.</div>
             {hasActiveFilters && (
@@ -593,78 +816,89 @@ export function AssetsView({
             )}
           </div>
         ) : (
-          pageItems.map((asset) => {
-            const ring = workspace.rings.find((r) => r.id === asset.ringId);
-            return (
-              <div
-                key={asset.id}
-                className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(asset.id)}
-                      onChange={() => toggleSelect(asset.id)}
-                    />
-                    <button
-                      onClick={() => onSelectAsset(asset)}
-                      className="font-mono text-sm font-semibold text-blue-700 truncate"
-                    >
-                      {asset.hostname}
-                    </button>
+          groupedBuckets.map((bucket) => (
+            <div key={bucket.key} className="space-y-2">
+              {groupBy !== 'none' && (
+                <div className="px-2 pt-1 text-xs font-semibold text-slate-700">
+                  {bucket.label} ({bucket.assets.length})
+                </div>
+              )}
+              {bucket.assets.map((asset) => {
+                const swCount = softwareCountMap.get(asset.id) || 0;
+                return (
+                  <div
+                    key={asset.id}
+                    className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={selectedIds.includes(asset.id)}
+                          onChange={() => toggleSelect(asset.id)}
+                        />
+                        <button
+                          onClick={() => onSelectAsset(asset)}
+                          className="font-mono text-sm font-semibold text-blue-700 truncate"
+                        >
+                          {asset.hostname}
+                        </button>
+                      </div>
+                      <StatusBadge label={asset.connectorHealth} compact />
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      {asset.groupTag || 'Ungrouped'} · {asset.assetType} ·{' '}
+                      <span className="font-mono">{asset.ipAddresses[0]}</span>
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-800 truncate">
+                      {asset.osOrFirmwareVersion}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500 flex items-center gap-2 flex-wrap">
+                      {asset.hardware && (
+                        <span>
+                          {asset.hardware.cpuThreads}T · {asset.hardware.ramTotalGb} GB RAM
+                        </span>
+                      )}
+                      <span>{swCount} software items</span>
+                    </div>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <StatusBadge label={asset.connectorHealth} compact />
-                    {asset.supportStatus !== 'Supported' && (
-                      <StatusBadge label={asset.supportStatus} compact />
-                    )}
-                  </div>
-                </div>
-                <div className="text-xs text-slate-600">
-                  {asset.assetType} · {asset.site} · {ring?.name} ·{' '}
-                  <span className="font-mono">{asset.ipAddresses[0]}</span>
-                </div>
-                <div className="text-xs font-mono text-slate-800 truncate">
-                  {asset.osOrFirmwareVersion}
-                </div>
-                {asset.discoveryError && (
-                  <div className="text-[11px] text-red-700 font-mono">{asset.discoveryError}</div>
-                )}
-              </div>
-            );
-          })
+                );
+              })}
+            </div>
+          ))
         )}
       </div>
 
-      {/* Pagination */}
-      <div className="flex items-center justify-between text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-4 py-2.5">
-        <span className="tabular-nums">
-          Showing {(currentPage - 1) * pageSize + (pageItems.length ? 1 : 0)}–
-          {(currentPage - 1) * pageSize + pageItems.length} of {filtered.length} assets
-        </span>
-        <div className="flex items-center gap-1.5">
-          <button
-            disabled={currentPage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
-            className="p-1.5 rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
-          >
-            <ChevronLeft className="w-4 h-4" />
-          </button>
-          <span className="px-2 font-mono tabular-nums">
-            {currentPage} / {totalPages}
+      {/* Pagination (flat view) */}
+      {groupBy === 'none' && (
+        <div className="flex items-center justify-between text-xs text-slate-600 bg-white border border-slate-200 rounded-lg px-4 py-2.5">
+          <span className="tabular-nums">
+            Showing {(currentPage - 1) * pageSize + (visibleAssets.length ? 1 : 0)}–
+            {(currentPage - 1) * pageSize + visibleAssets.length} of {sorted.length} assets
           </span>
-          <button
-            disabled={currentPage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            className="p-1.5 rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
-          >
-            <ChevronRight className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              disabled={currentPage <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="p-1.5 rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+            <span className="px-2 font-mono tabular-nums">
+              {currentPage} / {totalPages}
+            </span>
+            <button
+              disabled={currentPage >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="p-1.5 rounded border border-slate-200 disabled:opacity-40 hover:bg-slate-50"
+            >
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Manual Asset Modal */}
+      {/* Register Asset Modal */}
       {showAddModal && (
         <div
           onClick={(e) => {
@@ -673,12 +907,10 @@ export function AssetsView({
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
           <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
-            <h3 className="text-base font-semibold text-slate-900">Register Infrastructure Asset</h3>
+            <h3 className="text-base font-semibold text-slate-900">Add Infrastructure Asset</h3>
             <p className="text-xs text-slate-500">
-              Probing <span className="font-mono">localhost</span> or{' '}
-              <span className="font-mono">127.0.0.1</span> inspects the PatchPilot server host
-              (use <span className="font-mono">host:port</span> to probe a specific TCP port, or
-              install the On-Premises Connector to inventory your own workstation).
+              Assets are tracked strictly in read-only inventory mode. Run the manual scanner on
+              each device to capture precise hardware, registry, and on-device software versions.
             </p>
             <div className="space-y-3 text-xs">
               <div>
@@ -692,7 +924,7 @@ export function AssetsView({
                       setNewMethod('Local Host Agent');
                     }
                   }}
-                  placeholder="e.g. prod-api-01 or localhost"
+                  placeholder="e.g. wks-finance-01 or localhost"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                 />
               </div>
@@ -700,16 +932,35 @@ export function AssetsView({
                 <label className="block font-medium text-slate-700 mb-1">IP / DNS Target *</label>
                 <input
                   value={newIp}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setNewIp(val);
-                    if (['localhost', '127.0.0.1', '::1'].includes(val.trim().toLowerCase())) {
-                      setNewMethod('Local Host Agent');
-                    }
-                  }}
-                  placeholder="e.g. 192.168.1.50, 127.0.0.1, or api.example.com"
+                  onChange={(e) => setNewIp(e.target.value)}
+                  placeholder="e.g. 192.168.1.50"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
                 />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Asset Group</label>
+                  <input
+                    list="add-group-suggestions"
+                    value={newGroup}
+                    onChange={(e) => setNewGroup(e.target.value)}
+                    placeholder="e.g. Finance PCs"
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                  <datalist id="add-group-suggestions">
+                    {existingGroups.map((g) => (
+                      <option key={g} value={g} />
+                    ))}
+                  </datalist>
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">Site</label>
+                  <input
+                    value={newSite}
+                    onChange={(e) => setNewSite(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                  />
+                </div>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <div>
@@ -720,9 +971,9 @@ export function AssetsView({
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
                   >
                     {[
-                      'Linux Server',
-                      'Windows Server',
                       'Windows Desktop',
+                      'Windows Server',
+                      'Linux Server',
                       'Network Switch',
                       'Firewall',
                       'Router',
@@ -739,18 +990,18 @@ export function AssetsView({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Connection Method</label>
+                  <label className="block font-medium text-slate-700 mb-1">Method</label>
                   <select
                     value={newMethod}
                     onChange={(e) => setNewMethod(e.target.value as ConnectionMethod)}
                     className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
                   >
                     {[
+                      'WMI / CIM',
+                      'AD / WinRM',
                       'SSH',
                       'Local Host Agent',
                       'Vendor REST API',
-                      'AD / WinRM',
-                      'WMI / CIM',
                       'SNMPv3',
                       'Manual / CSV',
                     ].map((m) => (
@@ -761,24 +1012,16 @@ export function AssetsView({
                   </select>
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Site</label>
-                  <input
-                    value={newSite}
-                    onChange={(e) => setNewSite(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">OS / Firmware</label>
-                  <input
-                    value={newOs}
-                    onChange={(e) => setNewOs(e.target.value)}
-                    placeholder="e.g. Ubuntu 24.04"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
-                  />
-                </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  OS / Firmware (optional)
+                </label>
+                <input
+                  value={newOs}
+                  onChange={(e) => setNewOs(e.target.value)}
+                  placeholder="Populated automatically after manual scan"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
               </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -798,10 +1041,12 @@ export function AssetsView({
                     assetType: newType,
                     connectionMethod: newMethod,
                     site: newSite,
-                    osOrFirmwareVersion: newOs || 'Unknown',
+                    groupTag: newGroup.trim() || undefined,
+                    osOrFirmwareVersion: newOs || 'Unscanned',
                   });
                   setNewHostname('');
                   setNewIp('');
+                  setNewGroup('');
                   setNewOs('');
                   setShowAddModal(false);
                 }}
@@ -825,13 +1070,17 @@ export function AssetsView({
           <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Import Assets via CSV</h3>
             <p className="text-xs text-slate-600">
-              Format: <span className="font-mono">hostname,ip,assetType,site,department,osOrFirmware</span>. Imported assets start as Stale/Unscanned until verified by a connectivity probe.
+              Format:{' '}
+              <span className="font-mono">
+                hostname,ip,assetType,site,department,osOrFirmware
+              </span>
+              . Imported assets stay Unscanned until you run a manual scan.
             </p>
             <textarea
               rows={5}
               value={csvText}
               onChange={(e) => setCsvText(e.target.value)}
-              placeholder="srv-app-01,192.168.10.20,Linux Server,Primary Site,Platform,Ubuntu 24.04 LTS"
+              placeholder="wks-acc-01,192.168.10.20,Windows Desktop,HQ,Accounting,Windows 11 Pro"
               className="w-full rounded-lg border border-slate-300 p-3 font-mono text-xs"
             />
             <div className="flex justify-end gap-2">
@@ -855,7 +1104,7 @@ export function AssetsView({
                       return {
                         hostname,
                         ip,
-                        assetType: (assetType as AssetType) || 'Windows Server',
+                        assetType: (assetType as AssetType) || 'Windows Desktop',
                         site,
                         department,
                         osOrFirmwareVersion,

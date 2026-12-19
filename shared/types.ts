@@ -98,6 +98,52 @@ export interface UserAccount {
   active: boolean;
 }
 
+export interface AssetDiskVolume {
+  mount: string;
+  device: string;
+  filesystem: string;
+  totalGb: number;
+  usedGb: number;
+  freeGb: number;
+}
+
+export interface AssetNetworkInterface {
+  name: string;
+  ip: string;
+  mac: string;
+  family: string;
+  internal: boolean;
+}
+
+export interface AssetHardwareDetails {
+  cpuModel: string;
+  cpuCores: number;
+  cpuThreads: number;
+  cpuSpeedMhz: number;
+  architecture: string;
+  ramTotalMb: number;
+  ramTotalGb: number;
+  disks: AssetDiskVolume[];
+  networkInterfaces: AssetNetworkInterface[];
+  biosVendor: string | null;
+  biosVersion: string | null;
+  biosReleaseDate: string | null;
+  boardManufacturer: string | null;
+  boardProduct: string | null;
+  systemUuid: string | null;
+  osName: string;
+  osVersion: string;
+  osBuild: string | null;
+  kernelVersion: string;
+  uptimeHours: number;
+  platform: string;
+  virtualization: string | null;
+  collectedAt: string;
+  collectionSources: string[];
+}
+
+export type SoftwareSourceCategory = 'Registry' | 'On-Device' | 'Package Manager' | 'Runtime';
+
 export interface Asset {
   id: string;
   hostname: string;
@@ -115,6 +161,9 @@ export interface Asset {
   criticality: Criticality;
   ringId: string;
   maintenanceGroup: string;
+  groupTag?: string;
+  tags?: string[];
+  hardware?: AssetHardwareDetails | null;
   lastDiscoveryAt: string | null;
   lastCheckInAt: string | null;
   lastScanAt: string | null;
@@ -136,6 +185,10 @@ export interface InstalledSoftware {
   version: string;
   installDate: string;
   source: string;
+  sourceCategory?: SoftwareSourceCategory;
+  architecture?: string;
+  installPath?: string;
+  sizeMb?: number;
 }
 
 export interface UpdateItem {
@@ -169,6 +222,19 @@ export interface UpdateItem {
   upgradePathNotes: string;
   supportStatus: SupportStatus;
   eolDate: string | null;
+}
+
+export interface StagedPatchFile {
+  id: string;
+  updateId: string | null;
+  externalId: string;
+  filename: string;
+  sizeBytes: number;
+  sha256: string;
+  sourceType: 'APT Collect' | 'HTTPS Fetch' | 'Uploaded' | 'Manual Local File';
+  sourceUrl?: string | null;
+  stagedAt: string;
+  verified: boolean;
 }
 
 export interface AssetUpdate {
@@ -320,6 +386,11 @@ export interface Job {
   maxRetries: number;
   timeoutSeconds: number;
   targetAssetIds?: string[];
+  stagedPatch?: {
+    filename: string;
+    sha256: string;
+    downloadPath: string;
+  } | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -390,6 +461,11 @@ export interface GovernanceSettings {
   alertOnKevMissing: boolean;
   alertOnDeploymentFailure: boolean;
   alertOnStaleConnector: boolean;
+  localPatchRepoPath: string;
+  preferLocalPatchRepo: boolean;
+  requireStagedPackageChecksum: boolean;
+  readOnlyMode: boolean;
+  manualScanOnly: boolean;
 }
 
 export interface AlertNotification {
@@ -473,6 +549,7 @@ export interface PatchPilotDatabase {
   assets: Asset[];
   installedSoftware: InstalledSoftware[];
   updates: UpdateItem[];
+  stagedPatches?: StagedPatchFile[];
   assetUpdates: AssetUpdate[];
   rings: DeploymentRing[];
   ringMembers: RingMember[];

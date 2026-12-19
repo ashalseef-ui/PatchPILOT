@@ -219,7 +219,16 @@ export default function App() {
     setMobileNavOpen(false);
   };
 
-  const activeNavTitle = NAV_ITEMS.find((n) => n.id === activeView)?.label || 'Dashboard';
+  const readOnlyMode = Boolean(workspace.settings.readOnlyMode);
+  const hiddenInReadOnly: NavView[] = ['deployments', 'approvals', 'maintenance'];
+  const visibleNavItems = readOnlyMode
+    ? NAV_ITEMS.filter((n) => !hiddenInReadOnly.includes(n.id))
+    : NAV_ITEMS;
+  const effectiveView: NavView =
+    readOnlyMode && hiddenInReadOnly.includes(activeView) ? 'assets' : activeView;
+
+  const activeNavTitle =
+    visibleNavItems.find((n) => n.id === effectiveView)?.label || 'Dashboard';
   const unackedAlertsCount = workspace.alerts.filter((a) => !a.acknowledged).length;
 
   return (
@@ -258,8 +267,8 @@ export default function App() {
         </div>
 
         <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-          {NAV_ITEMS.map((item) => {
-            const isActive = activeView === item.id;
+          {visibleNavItems.map((item) => {
+            const isActive = effectiveView === item.id;
             const badgeCount =
               item.id === 'approvals'
                 ? workspace.summary.pendingApprovalsCount
@@ -299,7 +308,8 @@ export default function App() {
         <div className="p-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
           <div className="font-medium text-slate-700 truncate">{workspace.settings.orgName}</div>
           <div className="tabular-nums">
-            {workspace.summary.totalAssets} managed assets · Live platform
+            {workspace.summary.totalAssets} assets ·{' '}
+            {readOnlyMode ? 'Read-Only Manual' : 'Live platform'}
           </div>
         </div>
       </aside>
@@ -320,6 +330,11 @@ export default function App() {
               <span className="hidden sm:inline text-slate-400">PatchPilot</span>
               <span className="hidden sm:inline text-slate-300">/</span>
               <h1 className="font-semibold text-slate-900 truncate">{activeNavTitle}</h1>
+              {readOnlyMode && (
+                <span className="hidden md:inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded border border-blue-200 bg-blue-50 text-blue-800 whitespace-nowrap shrink-0">
+                  Read-Only · Manual
+                </span>
+              )}
             </div>
           </div>
 
@@ -363,22 +378,22 @@ export default function App() {
                       const res = await api.discoverLocalHost();
                       await refreshWorkspace();
                       notify(
-                        `Discovered local host ${res.asset.hostname} (${res.softwareCount} packages inventoried).`
+                        `Read-only scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected).`
                       );
                     } else {
                       const res = await api.discoverAssets(undefined);
                       await refreshWorkspace();
                       notify(
-                        `Live probe complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
                       );
                     }
                   } catch (err) {
-                    notify(err instanceof Error ? err.message : 'Discovery failed', true);
+                    notify(err instanceof Error ? err.message : 'Manual scan failed', true);
                   }
                 }}
                 className="hidden sm:inline-flex items-center px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
               >
-                {workspace.assets.length === 0 ? 'Discover Local Host' : 'Run Live Probe'}
+                {workspace.assets.length === 0 ? 'Manual Scan Local Host' : 'Manual Scan All'}
               </button>
             )}
           </div>
@@ -404,7 +419,7 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
-          {activeView === 'dashboard' && (
+          {effectiveView === 'dashboard' && (
             <DashboardView
               workspace={workspace}
               canOperate={canOperate}
@@ -437,7 +452,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'assets' && (
+          {effectiveView === 'assets' && (
             <AssetsView
               workspace={workspace}
               canOperate={canOperate}
@@ -448,10 +463,10 @@ export default function App() {
                   const res = await api.discoverLocalHost();
                   await refreshWorkspace();
                   notify(
-                    `Discovered local host ${res.asset.hostname} (${res.softwareCount} live packages, ${res.matchedPairs} advisory match(es)).`
+                    `Read-only scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`
                   );
                 } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Local host discovery failed', true);
+                  notify(err instanceof Error ? err.message : 'Local host scan failed', true);
                 }
               }}
               onDiscover={async (ids) => {
@@ -459,17 +474,17 @@ export default function App() {
                   const res = await api.discoverAssets(ids);
                   await refreshWorkspace();
                   notify(
-                    `Live probe complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                    `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
                   );
                 } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Discovery failed', true);
+                  notify(err instanceof Error ? err.message : 'Scan failed', true);
                 }
               }}
               onCreateAsset={async (payload) => {
                 try {
                   await api.createAsset(payload);
                   await refreshWorkspace();
-                  notify('Asset registered as Stale/Unscanned until verified by connectivity probe.');
+                  notify('Asset registered as Stale/Unscanned until manually scanned.');
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Create failed', true);
                 }
@@ -483,13 +498,25 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'CSV import failed', true);
                 }
               }}
-              onBulkAssignRing={async (ids, ringId) => {
+              onBulkUpdateAssets={async (payload) => {
                 try {
-                  const res = await api.assignRing(ids, ringId);
+                  const res = await api.bulkUpdateAssets(payload);
                   await refreshWorkspace();
-                  notify(`Assigned ${res.updated} asset(s) to ${res.ringName} ring.`);
+                  notify(`Updated metadata for ${res.updatedCount} selected asset(s).`);
                 } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Assignment failed', true);
+                  notify(err instanceof Error ? err.message : 'Bulk update failed', true);
+                }
+              }}
+              onBulkDeleteAssets={async (assetIds) => {
+                try {
+                  const res = await api.bulkDeleteAssets(assetIds);
+                  await refreshWorkspace();
+                  if (selectedAssetId && assetIds.includes(selectedAssetId)) {
+                    setSelectedAssetId(null);
+                  }
+                  notify(`Removed ${res.deletedCount} asset(s) from inventory.`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Bulk delete failed', true);
                 }
               }}
               onSaveFilter={async (view, name, criteria) => {
@@ -500,7 +527,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'updates' && (
+          {effectiveView === 'updates' && (
             <UpdatesView
               workspace={workspace}
               canOperate={canOperate}
@@ -525,10 +552,55 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Import failed', true);
                 }
               }}
+              onScanPatchRepo={async () => {
+                try {
+                  const res = await api.scanPatchRepo();
+                  await refreshWorkspace();
+                  notify(
+                    `Scanned ${res.repoPath}: ${res.scannedCount} staged file(s), ${res.matchedCount} matched to updates.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Repository scan failed', true);
+                }
+              }}
+              onCollectRequiredPatches={async (updateIds) => {
+                try {
+                  const res = await api.collectRequiredPatches(updateIds);
+                  await refreshWorkspace();
+                  notify(
+                    `Required patches: ${res.alreadyStagedCount} already staged, ${res.downloadedCount} downloaded, ${res.awaitingManualIds.length} awaiting manual/URL staging.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Patch collection failed', true);
+                }
+              }}
+              onStagePatchFile={async (payload) => {
+                const res = await api.stagePatchFile(payload);
+                await refreshWorkspace();
+                notify(
+                  `Staged ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`
+                );
+              }}
+              onCollectPatchFromUrl={async (payload) => {
+                const res = await api.collectPatchFromUrl(payload);
+                await refreshWorkspace();
+                notify(
+                  `Downloaded & verified ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`
+                );
+              }}
+              onDeleteStagedPatch={async (id) => {
+                try {
+                  await api.deleteStagedPatch(id);
+                  await refreshWorkspace();
+                  notify('Removed staged patch file from local repository.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Delete failed', true);
+                }
+              }}
             />
           )}
 
-          {activeView === 'compliance' && (
+          {effectiveView === 'compliance' && (
             <ComplianceView
               workspace={workspace}
               canManageExclusions={canManageExclusions}
@@ -548,7 +620,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'deployments' && (
+          {effectiveView === 'deployments' && (
             <DeploymentsView
               workspace={workspace}
               canOperate={canOperate}
@@ -572,9 +644,10 @@ export default function App() {
             />
           )}
 
-          {activeView === 'approvals' && (
+          {effectiveView === 'approvals' && (
             <ApprovalsView
               workspace={workspace}
+              isAdmin={isAdmin}
               canApprove={canApprove}
               onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
               onDecide={async (id, decision, comment) => {
@@ -591,7 +664,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'maintenance' && (
+          {effectiveView === 'maintenance' && (
             <MaintenanceView
               workspace={workspace}
               canOperate={canOperate}
@@ -616,7 +689,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'reports' && (
+          {effectiveView === 'reports' && (
             <ReportsView
               workspace={workspace}
               onExportCsv={async (reportType, filters) => {
@@ -638,9 +711,9 @@ export default function App() {
             />
           )}
 
-          {activeView === 'audit' && <AuditLogView workspace={workspace} />}
+          {effectiveView === 'audit' && <AuditLogView workspace={workspace} />}
 
-          {activeView === 'connectors' && (
+          {effectiveView === 'connectors' && (
             <ConnectorsView
               workspace={workspace}
               isAdmin={isAdmin}
@@ -674,7 +747,7 @@ export default function App() {
             />
           )}
 
-          {activeView === 'settings' && (
+          {effectiveView === 'settings' && (
             <SettingsView
               workspace={workspace}
               isAdmin={isAdmin}
@@ -716,6 +789,26 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Account update failed', true);
                 }
               }}
+              onClearAll={async () => {
+                const { blob, filename, sheets } = await api.exportAllDataExcel();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+                await api.clearAllDatabase('CLEAR ALL');
+                setSelectedAssetId(null);
+                setSelectedUpdateId(null);
+                setSelectedDeploymentId(null);
+                await refreshWorkspace();
+                notify(
+                  `Exported ${filename} (${sheets} sheets) and cleared database to a clean baseline.`
+                );
+              }}
             />
           )}
         </main>
@@ -732,8 +825,8 @@ export default function App() {
           await refreshWorkspace();
           notify(
             res.discoveredCount > 0
-              ? 'Live asset scan succeeded.'
-              : 'Live connectivity probe confirmed asset unreachable.',
+              ? 'Manual read-only scan succeeded.'
+              : 'Manual scan confirmed asset unreachable.',
             res.unreachableCount > 0
           );
         }}
@@ -746,6 +839,15 @@ export default function App() {
               : res.errors[0] || 'Backup failed',
             res.created.length === 0
           );
+        }}
+        onUpdateAsset={async (assetId, patch) => {
+          try {
+            await api.updateAssetMetadata(assetId, patch);
+            await refreshWorkspace();
+            notify('Asset grouping & metadata updated.');
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Asset update failed', true);
+          }
         }}
         onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
         onSelectUpdate={(u) => {

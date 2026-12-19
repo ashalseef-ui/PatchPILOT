@@ -16,6 +16,7 @@ import type {
   UserAccount,
 } from '../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './adapters.ts';
+import { findVerifiedStagedPatchForUpdate } from './patchRepo.ts';
 import { createLiveDatabase } from './seed.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), 'data');
@@ -43,7 +44,13 @@ export function getDatabase(): PatchPilotDatabase {
           alertOnKevMissing: s.alertOnKevMissing ?? true,
           alertOnDeploymentFailure: s.alertOnDeploymentFailure ?? true,
           alertOnStaleConnector: s.alertOnStaleConnector ?? true,
+          localPatchRepoPath: s.localPatchRepoPath ?? './patch-repository',
+          preferLocalPatchRepo: s.preferLocalPatchRepo ?? true,
+          requireStagedPackageChecksum: s.requireStagedPackageChecksum ?? true,
+          readOnlyMode: s.readOnlyMode ?? true,
+          manualScanOnly: s.manualScanOnly ?? true,
         };
+        parsed.stagedPatches = parsed.stagedPatches ?? [];
         parsed.acknowledgedAlerts = parsed.acknowledgedAlerts ?? {};
         dbState = parsed;
         return dbState;
@@ -656,6 +663,17 @@ export async function runDeploymentExecution(
     return asset ? !isLocalHostAsset(asset) : false;
   });
 
+  const stagedMatch = db.settings.preferLocalPatchRepo
+    ? findVerifiedStagedPatchForUpdate(db, update.id)
+    : null;
+  const jobStagedPatch = stagedMatch
+    ? {
+        filename: stagedMatch.record.filename,
+        sha256: stagedMatch.record.sha256,
+        downloadPath: `/api/patch-repo/files/${encodeURIComponent(stagedMatch.record.filename)}`,
+      }
+    : null;
+
   // If targeting remote assets assigned to an Online On-Premises Connector, queue real job for connector polling
   if (hasRemoteTargets && primaryConnector && primaryConnector.status === 'Online') {
     deployment.status = 'Running';
@@ -681,6 +699,7 @@ export async function runDeploymentExecution(
       maxRetries: 3,
       timeoutSeconds: 900,
       targetAssetIds: targets.map((t) => t.assetId),
+      stagedPatch: jobStagedPatch,
       createdAt: nowStart,
       updatedAt: nowStart,
     });
@@ -692,7 +711,9 @@ export async function runDeploymentExecution(
       assetId: null,
       timestamp: nowStart,
       level: 'INFO',
-      message: `Queued job ${jobId} for On-Premises Connector ${primaryConnector.name} (${primaryConnector.site}) covering ${targets.length} target(s).`,
+      message: jobStagedPatch
+        ? `Queued job ${jobId} for ${primaryConnector.name} (${primaryConnector.site}) delivering from central local storage: ${jobStagedPatch.filename} (SHA-256 ${jobStagedPatch.sha256.slice(0, 12)}..., saving ${Math.max(0, targets.length - 1)} redundant WAN downloads).`
+        : `Queued job ${jobId} for On-Premises Connector ${primaryConnector.name} (${primaryConnector.site}) covering ${targets.length} target(s).`,
     });
 
     appendAudit(
@@ -725,6 +746,7 @@ export async function runDeploymentExecution(
     maxRetries: 3,
     timeoutSeconds: 900,
     targetAssetIds: targets.map((t) => t.assetId),
+    stagedPatch: jobStagedPatch,
     createdAt: nowStart,
     updatedAt: nowStart,
   });
@@ -839,7 +861,17 @@ export async function runDeploymentExecution(
     const batchOutcomes = await Promise.all(
       activeBatch.map(async ({ target, asset }) => {
         const adapter = resolveAdapterForAsset(asset);
-        const deployRes = await adapter.deploy(asset, update);
+        const deployRes = await adapter.deploy(
+          asset,
+          update,
+          stagedMatch
+            ? {
+                filename: stagedMatch.record.filename,
+                sha256: stagedMatch.record.sha256,
+                absolutePath: stagedMatch.absolutePath,
+              }
+            : null
+        );
         const verifyRes =
           deployRes.success && !deployRes.rebootTriggered
             ? await adapter.verify(asset, update)
@@ -1484,4 +1516,33 @@ export function sanitizeForExport(val: unknown): string {
   // Neutralize spreadsheet formula injection and wrap cleanly in CSV quotes
   const safe = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   return `"${safe.replace(/"/g, '""')}"`;
+}
+
+export function resetDatabase(
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+): PatchPilotDatabase {
+  const existingDb = getDatabase();
+  const preservedActor = existingDb.users.find((u) => u.id === actor.id && u.active) || null;
+  const fresh = createLiveDatabase();
+
+  // Keep the caller's active Administrator account so their session does not break after Clear All
+  if (preservedActor && !fresh.users.some((u) => u.id === preservedActor.id)) {
+    fresh.users.push({ ...preservedActor });
+  }
+
+  appendAudit(
+    fresh,
+    actor,
+    'DATABASE_CLEARED_AFTER_EXPORT',
+    'Database',
+    'global',
+    'PatchPilot Database',
+    `${existingDb.assets.length} assets, ${existingDb.installedSoftware.length} software, ${existingDb.updates.length} updates, ${existingDb.auditLog.length} audit events`,
+    'Cleared to fresh baseline',
+    'Administrator executed Clear All after exporting full Excel backup.'
+  );
+
+  dbState = fresh;
+  persistDatabase();
+  return fresh;
 }

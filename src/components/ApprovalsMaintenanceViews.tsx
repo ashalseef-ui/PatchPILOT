@@ -6,11 +6,13 @@ import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function ApprovalsView({
   workspace,
+  isAdmin,
   canApprove,
   onDecide,
   onSelectDeployment,
 }: {
   workspace: WorkspacePayload;
+  isAdmin: boolean;
   canApprove: boolean;
   onDecide: (approvalId: string, decision: 'Approved' | 'Rejected', comment: string) => Promise<void>;
   onSelectDeployment: (dep: Deployment) => void;
@@ -79,10 +81,9 @@ export function ApprovalsView({
           const dep = workspace.deployments.find((d) => d.id === apr.deploymentId);
           const upd = workspace.updates.find((u) => u.id === apr.updateId);
           const isRequester = apr.requestedByUserId === workspace.currentUser.id;
-          const alreadyDecided = apr.decisions.some(
-            (d) => d.approverUserId === workspace.currentUser.id
-          );
-          const selfBlocked = isRequester && apr.riskLevel !== 'Standard';
+          const alreadyDecided =
+            !isAdmin && apr.decisions.some((d) => d.approverUserId === workspace.currentUser.id);
+          const selfBlocked = !isAdmin && isRequester && apr.riskLevel !== 'Standard';
 
           return (
             <div

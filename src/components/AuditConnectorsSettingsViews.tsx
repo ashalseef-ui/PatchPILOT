@@ -4,11 +4,13 @@ import {
   Cable,
   ChevronLeft,
   ChevronRight,
+  Download,
   KeyRound,
   Plus,
   RefreshCw,
   Search,
   Settings as SettingsIcon,
+  Trash2,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import type {
@@ -345,10 +347,9 @@ export function ConnectorsView({
               --token=&quot;{issuedToken.token}&quot;
             </p>
             <p className="text-[11px] text-blue-900">
-              Expires {formatShortDate(issuedToken.expiresAt)}. Runs with zero external
-              dependencies on Linux, macOS, or Windows (or use{' '}
-              <span className="font-mono">npx tsx connector/onprem-connector.ts</span> inside this
-              repository) and automatically inventories the host it runs on.
+              Expires {formatShortDate(issuedToken.expiresAt)}. Runs one manual, read-only scan
+              (zero background polling) with zero external dependencies on Linux, macOS, or Windows
+              and sends hardware + registry/on-device software versions back to this console.
             </p>
           </div>
         )}
@@ -548,7 +549,7 @@ export function ConnectorsView({
               Configuration Backups ({workspace.configurationBackups.length})
             </h3>
           </div>
-          {canOperate && backupEligibleAssets.length > 0 && (
+          {canOperate && !workspace.settings.readOnlyMode && backupEligibleAssets.length > 0 && (
             <button
               onClick={() => onCaptureBackups(backupEligibleAssets.map((a) => a.id))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
@@ -638,6 +639,7 @@ export function SettingsView({
   onCreateCredentialRef,
   onCreateUser,
   onToggleUserActive,
+  onClearAll,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
@@ -655,6 +657,7 @@ export function SettingsView({
     department: string;
   }) => Promise<void>;
   onToggleUserActive: (id: string, active: boolean) => Promise<void>;
+  onClearAll: () => Promise<void>;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
   useEffect(() => {
@@ -670,6 +673,11 @@ export function SettingsView({
   const [userEmail, setUserEmail] = useState('');
   const [userRole, setUserRole] = useState<UserRole>('Operator');
   const [userDept, setUserDept] = useState('Operations');
+
+  const [clearModalOpen, setClearModalOpen] = useState(false);
+  const [clearConfirmInput, setClearConfirmInput] = useState('');
+  const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState<string | null>(null);
 
   return (
     <div className="space-y-6">
@@ -697,6 +705,42 @@ export function SettingsView({
               className="w-full max-w-md text-xs border border-slate-300 rounded px-2.5 py-1.5"
             />
           </div>
+          <label className="flex items-start gap-2.5 p-3 rounded border border-blue-200 bg-blue-50/50">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              disabled={!isAdmin}
+              checked={settings.readOnlyMode}
+              onChange={(e) =>
+                setSettings({ ...settings, readOnlyMode: e.target.checked })
+              }
+            />
+            <span>
+              <span className="font-semibold text-slate-900 block">Read-Only Inventory Mode</span>
+              <span className="text-[11px] text-slate-600">
+                Blocks scheduling, deployments, backups, and patch staging server-side while keeping
+                hardware/software scanning and asset management enabled.
+              </span>
+            </span>
+          </label>
+          <label className="flex items-start gap-2.5 p-3 rounded border border-blue-200 bg-blue-50/50">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              disabled={!isAdmin}
+              checked={settings.manualScanOnly}
+              onChange={(e) =>
+                setSettings({ ...settings, manualScanOnly: e.target.checked })
+              }
+            />
+            <span>
+              <span className="font-semibold text-slate-900 block">Manual Scan Only</span>
+              <span className="text-[11px] text-slate-600">
+                Disables automatic background scanning and polling; scans only run when triggered
+                manually.
+              </span>
+            </span>
+          </label>
           <label className="flex items-center gap-2.5 p-3 rounded border border-slate-200">
             <input
               type="checkbox"
@@ -822,6 +866,58 @@ export function SettingsView({
                 }
               />
               <span>Alert on unreachable assets &amp; degraded connectors</span>
+            </label>
+          </div>
+        </div>
+
+        <div className="border-t border-slate-200 pt-4 space-y-3 text-xs">
+          <div className="font-semibold text-slate-800">
+            Central Local Patch Storage &amp; Bandwidth Optimization
+          </div>
+          <p className="text-[11px] text-slate-500">
+            Collect or drop required patches once into a manual local storage directory so 500+
+            devices update from central storage instead of downloading separately over WAN.
+          </p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="md:col-span-2">
+              <label className="block text-[11px] text-slate-500 mb-1">
+                Manual Local Storage Path
+              </label>
+              <input
+                type="text"
+                disabled={!isAdmin}
+                value={settings.localPatchRepoPath}
+                placeholder="./patch-repository"
+                onChange={(e) =>
+                  setSettings({ ...settings, localPatchRepoPath: e.target.value })
+                }
+                className="w-full max-w-lg font-mono text-xs border border-slate-300 rounded px-2.5 py-1.5"
+              />
+              <div className="text-[11px] text-slate-500 font-mono mt-1">
+                Resolved path: {workspace.resolvedPatchRepoPath}
+              </div>
+            </div>
+            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={settings.preferLocalPatchRepo}
+                onChange={(e) =>
+                  setSettings({ ...settings, preferLocalPatchRepo: e.target.checked })
+                }
+              />
+              <span>Deliver updates from staged local patch storage first (save WAN bandwidth)</span>
+            </label>
+            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+              <input
+                type="checkbox"
+                disabled={!isAdmin}
+                checked={settings.requireStagedPackageChecksum}
+                onChange={(e) =>
+                  setSettings({ ...settings, requireStagedPackageChecksum: e.target.checked })
+                }
+              />
+              <span>Require SHA-256 checksum verification before delivering staged files</span>
             </label>
           </div>
         </div>
@@ -1042,6 +1138,119 @@ export function SettingsView({
           </table>
         </div>
       </section>
+
+      {/* Database Backup & Clear All */}
+      {isAdmin && (
+        <section className="rounded-lg border border-red-200 bg-white p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-red-700" />
+                <span>Database Backup &amp; Reset</span>
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Clear All first exports every database table to a multi-sheet Excel (
+                <span className="font-mono">.xlsx</span>) workbook and only wipes the database after
+                the download succeeds. Your active Administrator account and default rings are kept.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setClearConfirmInput('');
+                setClearError(null);
+                setClearModalOpen(true);
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg border border-red-300 bg-red-50 text-red-800 hover:bg-red-100 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Clear All</span>
+            </button>
+          </div>
+          <div className="text-[11px] text-slate-500 tabular-nums">
+            Current database: {workspace.assets.length} assets · {workspace.installedSoftware.length}{' '}
+            software items · {workspace.updates.length} updates · {workspace.auditLog.length} audit
+            events
+          </div>
+        </section>
+      )}
+
+      {clearModalOpen && (
+        <div
+          onClick={(e) => {
+            if (!clearBusy && e.target === e.currentTarget) setClearModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
+            <h3 className="text-base font-semibold text-slate-900">Export Excel &amp; Clear All</h3>
+            <p className="text-slate-600 leading-relaxed">
+              This will automatically download a full Excel backup (
+              <span className="font-mono">.xlsx</span>) of all assets, hardware specs, software
+              versions, updates, settings, and audit logs first. Only after the Excel export
+              completes will the database be cleared.
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Vaulted secret values are never included in exports (metadata only). If the Excel
+              export fails, no data will be deleted.
+            </p>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">
+                Type <span className="font-mono text-red-700">CLEAR ALL</span> to confirm
+              </label>
+              <input
+                type="text"
+                autoFocus
+                disabled={clearBusy}
+                value={clearConfirmInput}
+                onChange={(e) => setClearConfirmInput(e.target.value)}
+                placeholder="CLEAR ALL"
+                className="w-full font-mono text-xs rounded-lg border border-slate-300 px-3 py-2"
+              />
+            </div>
+            {clearError && (
+              <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+                {clearError}
+              </div>
+            )}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={clearBusy}
+                onClick={() => setClearModalOpen(false)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={clearBusy || clearConfirmInput.trim() !== 'CLEAR ALL'}
+                onClick={async () => {
+                  setClearBusy(true);
+                  setClearError(null);
+                  try {
+                    await onClearAll();
+                    setClearModalOpen(false);
+                    setClearConfirmInput('');
+                  } catch (err) {
+                    setClearError(
+                      err instanceof Error
+                        ? err.message
+                        : 'Export or reset failed. Database was not cleared.'
+                    );
+                  } finally {
+                    setClearBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 font-medium rounded-lg bg-red-700 text-white hover:bg-red-800 disabled:opacity-45"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{clearBusy ? 'Exporting & Clearing...' : 'Export Excel & Clear All'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -9,13 +9,20 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import type {
   Asset,
+  Criticality,
   Deployment,
+  EnvironmentType,
   UpdateItem,
 } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
+import {
+  AssetHardwareTab,
+  AssetMetadataEditor,
+  AssetSoftwareTab,
+} from './AssetDetailTabs.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetDetailDrawer({
@@ -25,6 +32,7 @@ export function AssetDetailDrawer({
   onClose,
   onDiscoverOne,
   onCaptureBackup,
+  onUpdateAsset,
   onOpenExclude,
   onSelectUpdate,
 }: {
@@ -34,12 +42,41 @@ export function AssetDetailDrawer({
   onClose: () => void;
   onDiscoverOne: (assetId: string) => Promise<void>;
   onCaptureBackup: (assetId: string) => Promise<void>;
+  onUpdateAsset: (
+    assetId: string,
+    patch: {
+      groupTag?: string;
+      site?: string;
+      department?: string;
+      owner?: string;
+      environment?: EnvironmentType;
+      criticality?: Criticality;
+      tags?: string[];
+    }
+  ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
   onSelectUpdate: (update: UpdateItem) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [activeTab, setActiveTab] = useState<'overview' | 'hardware' | 'software' | 'updates'>(
+    'overview'
+  );
+
+  useEffect(() => {
+    setActiveTab('overview');
+  }, [asset?.id]);
+
+  const existingGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(workspace.assets.map((a) => a.groupTag?.trim()).filter(Boolean) as string[])
+      ).sort(),
+    [workspace.assets]
+  );
+
   if (!asset) return null;
 
+  const isReadOnly = workspace.settings.readOnlyMode;
   const ring = workspace.rings.find((r) => r.id === asset.ringId);
   const connector = workspace.connectors.find((c) => c.id === asset.connectorId);
   const software = workspace.installedSoftware.filter((s) => s.assetId === asset.id);
@@ -53,6 +90,13 @@ export function AssetDetailDrawer({
     'Storage Array',
   ].includes(asset.assetType);
 
+  const regCount = software.filter(
+    (s) => s.sourceCategory === 'Registry' || s.sourceCategory === 'Package Manager'
+  ).length;
+  const deviceCount = software.filter(
+    (s) => !s.sourceCategory || s.sourceCategory === 'On-Device' || s.sourceCategory === 'Runtime'
+  ).length;
+
   return (
     <div
       onClick={(e) => {
@@ -60,7 +104,7 @@ export function AssetDetailDrawer({
       }}
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
     >
-      <div className="w-full sm:max-w-2xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
+      <div className="w-full sm:max-w-3xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
@@ -68,6 +112,11 @@ export function AssetDetailDrawer({
                 {asset.hostname}
               </h2>
               <StatusBadge label={asset.connectorHealth} />
+              {asset.groupTag && (
+                <span className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
+                  {asset.groupTag}
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {asset.assetType} · {asset.manufacturer} {asset.model} · {asset.site} ·{' '}
@@ -83,12 +132,36 @@ export function AssetDetailDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-6">
+        {/* Detail Tabs */}
+        <div className="flex items-center gap-1.5 px-5 py-2.5 border-b border-slate-200 bg-slate-50 overflow-x-auto">
+          {(
+            [
+              { id: 'overview', label: 'Overview & Grouping' },
+              { id: 'hardware', label: 'Hardware' },
+              { id: 'software', label: `Software (${software.length})` },
+              { id: 'updates', label: `Updates (${pairs.length})` },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap border transition-colors ${
+                activeTab === tab.id
+                  ? 'border-blue-200 bg-blue-50 text-blue-800'
+                  : 'border-transparent text-slate-600 hover:bg-white hover:text-slate-900'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
           {asset.discoveryError && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
               <div className="flex items-center gap-2 font-semibold">
                 <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
-                <span>Discovery / Reachability Error (Not Counted as Compliant)</span>
+                <span>Discovery / Reachability Note</span>
               </div>
               <p className="mt-1 text-xs font-mono text-red-800">{asset.discoveryError}</p>
             </div>
@@ -106,12 +179,12 @@ export function AssetDetailDrawer({
                     setBusy(false);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Run Live Scan</span>
+                <span>Manual Read-Only Scan</span>
               </button>
-              {supportsBackup && (
+              {supportsBackup && !isReadOnly && (
                 <button
                   disabled={busy}
                   onClick={async () => {
@@ -122,7 +195,7 @@ export function AssetDetailDrawer({
                       setBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                 >
                   <Archive className="w-3.5 h-3.5" />
                   <span>Capture Config Backup</span>
@@ -131,175 +204,166 @@ export function AssetDetailDrawer({
             </div>
           )}
 
-          {/* Device Identity & Governance */}
-          <section>
-            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
-              Device Inventory &amp; Governance
-            </h3>
-            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-sm border border-slate-200 rounded-lg p-4 bg-slate-50/60">
-              <div>
-                <dt className="text-xs text-slate-500">IP / MAC Address</dt>
-                <dd className="font-mono text-xs text-slate-900 mt-0.5 tabular-nums">
-                  {asset.ipAddresses.join(', ')} · {asset.macAddress}
-                </dd>
+          {activeTab === 'overview' && (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                  <div className="text-slate-500">CPU / RAM</div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                    {asset.hardware
+                      ? `${asset.hardware.cpuThreads}T · ${asset.hardware.ramTotalGb} GB`
+                      : 'Not scanned'}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                  <div className="text-slate-500">Disk Volumes</div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                    {asset.hardware ? asset.hardware.disks.length : 0}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                  <div className="text-slate-500">Registry / Pkg Mgr</div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                    {regCount}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                  <div className="text-slate-500">On-Device / Runtime</div>
+                  <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
+                    {deviceCount}
+                  </div>
+                </div>
               </div>
-              <div>
-                <dt className="text-xs text-slate-500">Serial Number</dt>
-                <dd className="font-mono text-xs text-slate-900 mt-0.5">{asset.serialNumber}</dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">OS / Firmware Version</dt>
-                <dd className="font-mono text-xs text-slate-900 mt-0.5">
-                  {asset.osOrFirmwareVersion}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Department &amp; Owner</dt>
-                <dd className="text-xs text-slate-900 mt-0.5">
-                  {asset.department} · {asset.owner}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Deployment Ring / Maintenance Group</dt>
-                <dd className="text-xs text-slate-900 mt-0.5">
-                  {ring?.name ?? asset.ringId} ·{' '}
-                  <span className="font-mono">{asset.maintenanceGroup}</span>
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Connection &amp; Connector</dt>
-                <dd className="text-xs text-slate-900 mt-0.5">
-                  {asset.connectionMethod} · {connector?.name ?? asset.connectorId}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Last Scan / Successful Update</dt>
-                <dd className="text-xs text-slate-900 mt-0.5 tabular-nums">
-                  {formatShortDate(asset.lastScanAt)} /{' '}
-                  {formatShortDate(asset.lastSuccessfulUpdateAt)}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-xs text-slate-500">Support &amp; EOL Status</dt>
-                <dd className="mt-0.5 flex items-center gap-2">
-                  <StatusBadge label={asset.supportStatus} compact />
-                  {asset.eolDate && (
-                    <span className="text-xs font-mono text-slate-600 tabular-nums">
-                      EOL {asset.eolDate}
-                    </span>
-                  )}
-                </dd>
-              </div>
-            </dl>
-          </section>
 
-          {/* Applicable Updates & Compliance Evidence */}
-          <section>
-            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
-              Update Compliance Assessment ({pairs.length})
-            </h3>
-            {pairs.length === 0 ? (
-              <p className="text-xs text-slate-500 border border-slate-200 rounded-lg p-4">
-                No update assessments recorded for this asset yet.
-              </p>
-            ) : (
-              <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
-                {pairs.map((au) => {
-                  const upd = workspace.updates.find((u) => u.id === au.updateId);
-                  if (!upd) return null;
-                  return (
-                    <div key={au.id} className="p-3 flex flex-col gap-1.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <button
-                          onClick={() => onSelectUpdate(upd)}
-                          className="text-left text-xs font-semibold text-blue-700 hover:underline"
-                        >
-                          <span className="font-mono">{upd.externalId}</span> — {upd.title}
-                        </button>
-                        <StatusBadge label={au.status} compact />
-                      </div>
-                      <p className="text-xs text-slate-600">{au.evidence}</p>
-                      <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-                        <span>
-                          Detected: <span className="font-mono">{au.detectedVersion ?? 'N/A'}</span>{' '}
-                          → Target: <span className="font-mono">{au.targetVersion ?? 'N/A'}</span>
-                        </span>
-                        {au.status !== 'Excluded' && au.status !== 'Compliant' && canOperate && (
-                          <button
-                            onClick={() => onOpenExclude(asset.id, upd.id)}
-                            className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 font-medium"
-                          >
-                            <ShieldBan className="w-3 h-3" />
-                            <span>Exclude</span>
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </section>
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-sm border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+                <div>
+                  <dt className="text-xs text-slate-500">IP / MAC Address</dt>
+                  <dd className="font-mono text-xs text-slate-900 mt-0.5 tabular-nums">
+                    {asset.ipAddresses.join(', ')} · {asset.macAddress}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Serial Number</dt>
+                  <dd className="font-mono text-xs text-slate-900 mt-0.5">{asset.serialNumber}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">OS / Exact Build</dt>
+                  <dd className="font-mono text-xs text-slate-900 mt-0.5">
+                    {asset.osOrFirmwareVersion}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Connection &amp; Connector</dt>
+                  <dd className="text-xs text-slate-900 mt-0.5">
+                    {asset.connectionMethod} · {connector?.name ?? asset.connectorId}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Deployment Ring / Maint. Group</dt>
+                  <dd className="text-xs text-slate-900 mt-0.5">
+                    {ring?.name ?? asset.ringId} ·{' '}
+                    <span className="font-mono">{asset.maintenanceGroup}</span>
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Last Manual Scan</dt>
+                  <dd className="text-xs text-slate-900 mt-0.5 tabular-nums">
+                    {formatShortDate(asset.lastScanAt)}
+                  </dd>
+                </div>
+              </dl>
 
-          {/* Installed Software */}
-          {software.length > 0 && (
-            <section>
-              <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
-                Installed Applications ({software.length})
-              </h3>
-              <div className="border border-slate-200 rounded-lg overflow-hidden">
-                <table className="w-full text-xs text-left">
-                  <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                    <tr>
-                      <th className="px-3 py-2 font-medium">Application</th>
-                      <th className="px-3 py-2 font-medium">Vendor</th>
-                      <th className="px-3 py-2 font-medium">Version</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-200">
-                    {software.map((sw) => (
-                      <tr key={sw.id}>
-                        <td className="px-3 py-2 font-medium text-slate-900">{sw.name}</td>
-                        <td className="px-3 py-2 text-slate-600">{sw.vendor}</td>
-                        <td className="px-3 py-2 font-mono text-slate-800 tabular-nums">
-                          {sw.version}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </section>
+              {canOperate && (
+                <AssetMetadataEditor
+                  key={asset.id}
+                  asset={asset}
+                  existingGroups={existingGroups}
+                  onSave={(patch) => onUpdateAsset(asset.id, patch)}
+                />
+              )}
+            </>
           )}
 
-          {/* Configuration Backups */}
-          {supportsBackup && (
-            <section>
-              <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
-                Configuration Backups ({backups.length})
-              </h3>
-              {backups.length === 0 ? (
-                <div className="border border-amber-200 bg-amber-50 rounded-lg p-3 text-xs text-amber-900">
-                  No recent verified configuration backup. Firmware deployment is blocked until a
-                  backup is captured.
-                </div>
-              ) : (
-                <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
-                  {backups.map((b) => (
-                    <div key={b.id} className="p-3 text-xs space-y-1">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-medium text-slate-900">{b.id}</span>
-                        <StatusBadge label={b.status} compact />
+          {activeTab === 'hardware' && <AssetHardwareTab asset={asset} />}
+
+          {activeTab === 'software' && <AssetSoftwareTab asset={asset} software={software} />}
+
+          {activeTab === 'updates' && (
+            <>
+              <section>
+                <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
+                  Update Compliance Assessment ({pairs.length})
+                </h3>
+                {pairs.length === 0 ? (
+                  <p className="text-xs text-slate-500 border border-slate-200 rounded-lg p-4">
+                    No update assessments recorded for this asset yet.
+                  </p>
+                ) : (
+                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
+                    {pairs.map((au) => {
+                      const upd = workspace.updates.find((u) => u.id === au.updateId);
+                      if (!upd) return null;
+                      return (
+                        <div key={au.id} className="p-3 flex flex-col gap-1.5">
+                          <div className="flex items-start justify-between gap-2">
+                            <button
+                              onClick={() => onSelectUpdate(upd)}
+                              className="text-left text-xs font-semibold text-blue-700 hover:underline"
+                            >
+                              <span className="font-mono">{upd.externalId}</span> — {upd.title}
+                            </button>
+                            <StatusBadge label={au.status} compact />
+                          </div>
+                          <p className="text-xs text-slate-600">{au.evidence}</p>
+                          <div className="flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+                            <span>
+                              Detected:{' '}
+                              <span className="font-mono">{au.detectedVersion ?? 'N/A'}</span> →
+                              Target: <span className="font-mono">{au.targetVersion ?? 'N/A'}</span>
+                            </span>
+                            {!isReadOnly &&
+                              au.status !== 'Excluded' &&
+                              au.status !== 'Compliant' &&
+                              canOperate && (
+                                <button
+                                  onClick={() => onOpenExclude(asset.id, upd.id)}
+                                  className="inline-flex items-center gap-1 text-slate-600 hover:text-slate-900 font-medium"
+                                >
+                                  <ShieldBan className="w-3 h-3" />
+                                  <span>Exclude</span>
+                                </button>
+                              )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </section>
+
+              {supportsBackup && backups.length > 0 && (
+                <section>
+                  <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
+                    Configuration Backups ({backups.length})
+                  </h3>
+                  <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
+                    {backups.map((b) => (
+                      <div key={b.id} className="p-3 text-xs space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono font-medium text-slate-900">{b.id}</span>
+                          <StatusBadge label={b.status} compact />
+                        </div>
+                        <p className="text-slate-600">{b.configSummary}</p>
+                        <p className="font-mono text-[11px] text-slate-500 truncate tabular-nums">
+                          SHA-256: {b.checksumSha256} · {b.sizeKb} KB ·{' '}
+                          {formatShortDate(b.createdAt)}
+                        </p>
                       </div>
-                      <p className="text-slate-600">{b.configSummary}</p>
-                      <p className="font-mono text-[11px] text-slate-500 truncate tabular-nums">
-                        SHA-256: {b.checksumSha256} · {b.sizeKb} KB · {formatShortDate(b.createdAt)}
-                      </p>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </section>
               )}
-            </section>
+            </>
           )}
         </div>
       </div>

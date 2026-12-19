@@ -25,12 +25,14 @@ import {
   getDatabase,
   hasRecentVerifiedBackup,
   persistDatabase,
+  resetDatabase,
   rollbackDeployment,
   runDeploymentExecution,
   sanitizeForExport,
   validateMaintenanceWindowEligibility,
   verifyRebootedDeployment,
 } from './server/engine.ts';
+import { buildFullDatabaseExcelBuffer } from './server/exportExcel.ts';
 import {
   assessAllAssetsAgainstUpdates,
   discoverLiveLocalHost,
@@ -38,6 +40,18 @@ import {
   upsertConnectorHostAsset,
   type HostTelemetryPayload,
 } from './server/feeds.ts';
+import {
+  collectRequiredPatchesToRepo,
+  computeFileSha256,
+  deleteStagedPatchFile,
+  downloadPatchFromVerifiedUrl,
+  ensurePatchRepoDir,
+  getRequiredPatchManifest,
+  resolvePatchRepoDir,
+  resolveSafeRepoFile,
+  scanLocalPatchRepository,
+  stagePatchBuffer,
+} from './server/patchRepo.ts';
 import {
   issueConnectorToken,
   signSessionToken,
@@ -82,14 +96,26 @@ function requireRole(allowedRoles: UserRole[]) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
     }
-    if (!allowedRoles.includes(req.user.role)) {
-      res.status(403).json({
-        error: `Access denied for role "${req.user.role}". Required role: ${allowedRoles.join(' or ')}.`,
-      });
+    if (req.user.role === 'Administrator' || allowedRoles.includes(req.user.role)) {
+      next();
       return;
     }
-    next();
+    res.status(403).json({
+      error: `Access denied for role "${req.user.role}". Required role: ${allowedRoles.join(' or ')}.`,
+    });
   };
+}
+
+function requireWritableMode(_req: AuthedRequest, res: Response, next: NextFunction): void {
+  const db = getDatabase();
+  if (db.settings.readOnlyMode) {
+    res.status(403).json({
+      error:
+        'Read-Only Inventory Mode is active. Scheduling, deployments, and device changes are disabled.',
+    });
+    return;
+  }
+  next();
 }
 
 function requireConnectorAuth(req: Request, res: Response, next: NextFunction): void {
@@ -116,7 +142,7 @@ function requireConnectorAuth(req: Request, res: Response, next: NextFunction): 
 async function createServer(): Promise<void> {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '35mb' }));
 
   // =========================================================================
   // Auth & Session Endpoints (HMAC Bearer Token held in React memory)
@@ -192,6 +218,15 @@ async function createServer(): Promise<void> {
       assets: db.assets,
       installedSoftware: db.installedSoftware,
       updates: db.updates,
+      stagedPatches: db.stagedPatches ?? [],
+      requiredPatchManifest: getRequiredPatchManifest(db),
+      resolvedPatchRepoPath: (() => {
+        try {
+          return resolvePatchRepoDir(db.settings.localPatchRepoPath);
+        } catch {
+          return db.settings.localPatchRepoPath;
+        }
+      })(),
       assetUpdates: db.assetUpdates,
       rings: db.rings,
       ringMembers: db.ringMembers,
@@ -481,6 +516,185 @@ async function createServer(): Promise<void> {
     }
   );
 
+  app.patch(
+    '/api/assets/:id',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const asset = db.assets.find((a) => a.id === req.params.id);
+      if (!asset) {
+        res.status(404).json({ error: 'Asset not found.' });
+        return;
+      }
+      const patch = (req.body || {}) as Partial<
+        Pick<
+          Asset,
+          | 'groupTag'
+          | 'tags'
+          | 'site'
+          | 'department'
+          | 'owner'
+          | 'environment'
+          | 'criticality'
+          | 'ringId'
+          | 'maintenanceGroup'
+          | 'assetType'
+        >
+      >;
+      const prev = `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}`;
+      if (typeof patch.groupTag === 'string') asset.groupTag = patch.groupTag.trim() || undefined;
+      if (Array.isArray(patch.tags)) {
+        asset.tags = Array.from(
+          new Set(
+            patch.tags
+              .map((t) => String(t).trim())
+              .filter(Boolean)
+              .slice(0, 20)
+          )
+        );
+      }
+      if (typeof patch.site === 'string' && patch.site.trim()) asset.site = patch.site.trim();
+      if (typeof patch.department === 'string' && patch.department.trim()) {
+        asset.department = patch.department.trim();
+      }
+      if (typeof patch.owner === 'string' && patch.owner.trim()) asset.owner = patch.owner.trim();
+      if (patch.environment) asset.environment = patch.environment;
+      if (patch.criticality) asset.criticality = patch.criticality;
+      if (typeof patch.maintenanceGroup === 'string' && patch.maintenanceGroup.trim()) {
+        asset.maintenanceGroup = patch.maintenanceGroup.trim();
+      }
+      if (patch.assetType) asset.assetType = patch.assetType;
+      if (patch.ringId && db.rings.some((r) => r.id === patch.ringId)) {
+        asset.ringId = patch.ringId;
+        const rm = db.ringMembers.find((m) => m.assetId === asset.id);
+        if (rm) {
+          rm.ringId = patch.ringId;
+          rm.assignedBy = 'Manual';
+          rm.assignedAt = new Date().toISOString();
+        }
+      }
+
+      appendAudit(
+        db,
+        actor,
+        'ASSET_METADATA_UPDATED',
+        'Asset',
+        asset.id,
+        asset.hostname,
+        prev,
+        `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}`,
+        'Asset inventory grouping/metadata updated (no device changes)'
+      );
+      persistDatabase();
+      res.json({ asset });
+    }
+  );
+
+  app.post(
+    '/api/assets/bulk-update',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { assetIds, groupTag, site, department, environment, criticality, ringId, addTag } = (
+        req.body || {}
+      ) as {
+        assetIds?: string[];
+        groupTag?: string;
+        site?: string;
+        department?: string;
+        environment?: Asset['environment'];
+        criticality?: Asset['criticality'];
+        ringId?: string;
+        addTag?: string;
+      };
+      if (!Array.isArray(assetIds) || assetIds.length === 0) {
+        res.status(400).json({ error: 'Select at least one asset to update.' });
+        return;
+      }
+
+      let updatedCount = 0;
+      const cleanTag = typeof addTag === 'string' ? addTag.trim() : '';
+      for (const id of assetIds) {
+        const asset = db.assets.find((a) => a.id === id);
+        if (!asset) continue;
+        if (typeof groupTag === 'string') {
+          asset.groupTag = groupTag.trim() || undefined;
+        }
+        if (typeof site === 'string' && site.trim()) asset.site = site.trim();
+        if (typeof department === 'string' && department.trim()) asset.department = department.trim();
+        if (environment) asset.environment = environment;
+        if (criticality) asset.criticality = criticality;
+        if (ringId && db.rings.some((r) => r.id === ringId)) {
+          asset.ringId = ringId;
+          const rm = db.ringMembers.find((m) => m.assetId === asset.id);
+          if (rm) {
+            rm.ringId = ringId;
+            rm.assignedBy = 'Manual';
+            rm.assignedAt = new Date().toISOString();
+          }
+        }
+        if (cleanTag) {
+          asset.tags = Array.from(new Set([...(asset.tags || []), cleanTag])).slice(0, 20);
+        }
+        updatedCount++;
+      }
+
+      appendAudit(
+        db,
+        actor,
+        'ASSET_BULK_UPDATED',
+        'AssetBatch',
+        'bulk-update',
+        `${updatedCount} asset(s)`,
+        'Prior metadata',
+        `group=${groupTag ?? '-'}, site=${site ?? '-'}, dept=${department ?? '-'}, tag=${cleanTag || '-'}`,
+        'Bulk asset grouping and metadata organization'
+      );
+      persistDatabase();
+      res.json({ updatedCount });
+    }
+  );
+
+  app.post(
+    '/api/assets/bulk-delete',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { assetIds } = (req.body || {}) as { assetIds?: string[] };
+      if (!Array.isArray(assetIds) || assetIds.length === 0) {
+        res.status(400).json({ error: 'Select at least one asset to remove.' });
+        return;
+      }
+      const idSet = new Set(assetIds);
+      const before = db.assets.length;
+      db.assets = db.assets.filter((a) => !idSet.has(a.id));
+      const deletedCount = before - db.assets.length;
+      db.installedSoftware = db.installedSoftware.filter((s) => !idSet.has(s.assetId));
+      db.assetUpdates = db.assetUpdates.filter((au) => !idSet.has(au.assetId));
+      db.ringMembers = db.ringMembers.filter((rm) => !idSet.has(rm.assetId));
+
+      appendAudit(
+        db,
+        actor,
+        'ASSET_BULK_REMOVED',
+        'AssetBatch',
+        'bulk-delete',
+        `${deletedCount} asset(s)`,
+        `${before} total assets`,
+        `${db.assets.length} total assets`,
+        'Removed selected assets from inventory catalog'
+      );
+      persistDatabase();
+      res.json({ deletedCount });
+    }
+  );
+
   // =========================================================================
   // Updates Catalog, Live Feeds & Metadata Import
   // =========================================================================
@@ -569,6 +783,245 @@ async function createServer(): Promise<void> {
       res.status(201).json({ update: item });
     }
   );
+
+  // =========================================================================
+  // Central Local Patch Storage & Staging Repository
+  // =========================================================================
+  app.post(
+    '/api/patch-repo/scan',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      try {
+        const result = scanLocalPatchRepository(db);
+        appendAudit(
+          db,
+          actor,
+          'PATCH_REPO_SCANNED',
+          'PatchRepository',
+          'local-repo',
+          result.repoPath,
+          'Prior index',
+          `${result.scannedCount} staged file(s), ${result.matchedCount} linked to updates`,
+          'Operator scanned configured local patch storage directory'
+        );
+        persistDatabase();
+        res.json({
+          ...result,
+          requiredPatchManifest: getRequiredPatchManifest(db),
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to scan local patch repository.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/patch-repo/collect',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { updateIds } = (req.body || {}) as { updateIds?: string[] };
+      try {
+        const result = await collectRequiredPatchesToRepo(db, updateIds);
+        appendAudit(
+          db,
+          actor,
+          'REQUIRED_PATCHES_COLLECTED',
+          'PatchRepository',
+          'local-repo',
+          result.repoPath,
+          'Pending collection',
+          `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.awaitingManualIds.length} awaiting file`,
+          'Collected required patch artifacts into central local storage'
+        );
+        persistDatabase();
+        res.json({
+          ...result,
+          stagedPatches: db.stagedPatches ?? [],
+          requiredPatchManifest: getRequiredPatchManifest(db),
+        });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to collect required patches.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/patch-repo/stage-file',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { filename, contentBase64, updateId, expectedSha256 } = (req.body || {}) as {
+        filename?: string;
+        contentBase64?: string;
+        updateId?: string | null;
+        expectedSha256?: string;
+      };
+      if (!filename || !contentBase64) {
+        res.status(400).json({ error: 'filename and contentBase64 are required.' });
+        return;
+      }
+      try {
+        const buffer = Buffer.from(contentBase64, 'base64');
+        if (buffer.byteLength === 0 || buffer.byteLength > 25 * 1024 * 1024) {
+          res.status(400).json({ error: 'File must be between 1 byte and 25 MB.' });
+          return;
+        }
+        const staged = stagePatchBuffer(
+          db,
+          filename,
+          buffer,
+          updateId || null,
+          'Uploaded',
+          null,
+          expectedSha256
+        );
+        appendAudit(
+          db,
+          actor,
+          'PATCH_ARTIFACT_STAGED',
+          'StagedPatchFile',
+          staged.id,
+          staged.filename,
+          'None',
+          `${staged.externalId} (SHA-256 ${staged.sha256.slice(0, 12)}...)`,
+          'Staged verified patch artifact into local repository'
+        );
+        persistDatabase();
+        res.status(201).json({ staged });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to stage local patch file.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/patch-repo/collect-url',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { url, updateId, filename, expectedSha256 } = (req.body || {}) as {
+        url?: string;
+        updateId?: string | null;
+        filename?: string;
+        expectedSha256?: string;
+      };
+      if (!url) {
+        res.status(400).json({ error: 'HTTPS vendor download url is required.' });
+        return;
+      }
+      try {
+        const staged = await downloadPatchFromVerifiedUrl(
+          db,
+          url,
+          updateId || null,
+          filename,
+          expectedSha256
+        );
+        appendAudit(
+          db,
+          actor,
+          'PATCH_ARTIFACT_DOWNLOADED',
+          'StagedPatchFile',
+          staged.id,
+          staged.filename,
+          'Remote vendor URL',
+          `${staged.externalId} (SHA-256 ${staged.sha256.slice(0, 12)}...)`,
+          'Downloaded and SHA-256 verified central patch artifact into local storage'
+        );
+        persistDatabase();
+        res.status(201).json({ staged });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to download remote patch artifact.',
+        });
+      }
+    }
+  );
+
+  app.delete(
+    '/api/patch-repo/:id',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const removed = deleteStagedPatchFile(db, req.params.id);
+      if (!removed) {
+        res.status(404).json({ error: 'Staged patch artifact not found.' });
+        return;
+      }
+      appendAudit(
+        db,
+        actor,
+        'PATCH_ARTIFACT_REMOVED',
+        'StagedPatchFile',
+        removed.id,
+        removed.filename,
+        `SHA-256 ${removed.sha256.slice(0, 12)}...`,
+        'Removed from local storage',
+        'Operator cleaned up staged patch artifact'
+      );
+      persistDatabase();
+      res.json({ ok: true, removed });
+    }
+  );
+
+  app.get('/api/patch-repo/files/:filename', (req: Request, res: Response) => {
+    // Allow either authenticated On-Premises Connector or authenticated console session
+    const connToken = req.headers['x-connector-token'];
+    const authHeader = req.headers.authorization;
+    const db = getDatabase();
+
+    let authorized = false;
+    if (typeof connToken === 'string' && verifyConnectorToken(connToken)) {
+      authorized = true;
+    } else if (authHeader && authHeader.startsWith('Bearer ')) {
+      const claims = verifySessionToken(authHeader.slice(7).trim());
+      if (claims && db.users.some((u) => u.id === claims.userId && u.active)) {
+        authorized = true;
+      }
+    }
+    if (!authorized) {
+      res.status(401).json({ error: 'Authentication required to fetch staged patch artifact.' });
+      return;
+    }
+
+    try {
+      const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
+      const safePath = resolveSafeRepoFile(repoDir, String(req.params.filename || ''));
+      if (!fs.existsSync(safePath)) {
+        res.status(404).json({ error: 'Staged patch file not found in local repository.' });
+        return;
+      }
+      const sha256 = computeFileSha256(safePath);
+      res.setHeader('X-Patch-Sha256', sha256);
+      res.sendFile(safePath);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Invalid staged patch request.',
+      });
+    }
+  });
 
   // =========================================================================
   // Compliance Matrix & Exclusions
@@ -761,6 +1214,7 @@ async function createServer(): Promise<void> {
     '/api/backups/capture',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -812,6 +1266,7 @@ async function createServer(): Promise<void> {
     '/api/maintenance-windows',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -860,6 +1315,7 @@ async function createServer(): Promise<void> {
     '/api/maintenance-windows/:id',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -916,6 +1372,7 @@ async function createServer(): Promise<void> {
     '/api/deployments',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -947,19 +1404,16 @@ async function createServer(): Promise<void> {
       }
 
       if (outsideWindowOverride) {
-        if (actor.role !== 'Administrator' && !overrideReason) {
+        if (actor.role !== 'Administrator') {
           res.status(403).json({
-            error: 'Outside-window override requires Administrator permission and a documented reason.',
-          });
-          return;
-        }
-        if (!overrideReason || overrideReason.trim().length < 8) {
-          res.status(400).json({
-            error: 'An explicit audit reason (min 8 chars) is required for outside-window override.',
+            error: 'Outside-window override requires Administrator permission.',
           });
           return;
         }
       }
+      const effectiveOverrideReason = outsideWindowOverride
+        ? overrideReason?.trim() || 'Administrator full-authority outside-window override'
+        : null;
 
       const candidateAssets =
         targetAssetIds && targetAssetIds.length > 0
@@ -1053,7 +1507,7 @@ async function createServer(): Promise<void> {
         requestedByUserId: actor.id,
         requestedByName: actor.name,
         outsideWindowOverride: Boolean(outsideWindowOverride),
-        overrideReason: overrideReason?.trim() || null,
+        overrideReason: effectiveOverrideReason,
         requirePreBackup: isFirmware,
         adapterMode,
         createdAt: new Date().toISOString(),
@@ -1109,12 +1563,12 @@ async function createServer(): Promise<void> {
         requestedAt: new Date().toISOString(),
         proposedTargetsSummary: candidateAssets.map((a) => a.hostname).join(', '),
         maintenanceWindowSummary: outsideWindowOverride
-          ? `OUTSIDE-WINDOW OVERRIDE (${overrideReason})`
+          ? `OUTSIDE-WINDOW OVERRIDE (${effectiveOverrideReason})`
           : mw
             ? `${mw.name} (${mw.dayOfWeek} ${mw.startTime}-${mw.endTime} ${mw.timezone})`
             : 'Immediate upon approval',
         rollbackPlan: deployment.rollbackPlan,
-        validationResults: `Risk: ${riskLevel} · Requires ${requiredApprovals} independent approval(s) · Unreachable targets in batch: ${
+        validationResults: `Risk: ${riskLevel} · Requires ${requiredApprovals} independent approval(s) (or Administrator authorization) · Unreachable targets in batch: ${
           candidateAssets.filter((a) => a.connectorHealth !== 'Healthy').length
         }`,
         decisions: [],
@@ -1130,7 +1584,7 @@ async function createServer(): Promise<void> {
         depName,
         'None',
         `Queued (${riskLevel}, ${requiredApprovals} approvals required)`,
-        outsideWindowOverride ? overrideReason!.trim() : `Scheduled for ${ring.name} ring`
+        outsideWindowOverride ? effectiveOverrideReason! : `Scheduled for ${ring.name} ring`
       );
       persistDatabase();
 
@@ -1159,8 +1613,11 @@ async function createServer(): Promise<void> {
         return;
       }
 
-      // Non-negotiable rule: Requester CANNOT approve their own high-risk / critical deployment!
+      const isAdmin = actor.role === 'Administrator';
+
+      // Segregation of duties applies to standard Approvers; Administrators hold full authority
       if (
+        !isAdmin &&
         decision === 'Approved' &&
         approval.requestedByUserId === actor.id &&
         approval.riskLevel !== 'Standard'
@@ -1172,7 +1629,7 @@ async function createServer(): Promise<void> {
         return;
       }
 
-      if (approval.decisions.some((d) => d.approverUserId === actor.id)) {
+      if (!isAdmin && approval.decisions.some((d) => d.approverUserId === actor.id)) {
         res.status(400).json({
           error:
             'You have already recorded a decision on this request. A second independent approver is required.',
@@ -1205,7 +1662,7 @@ async function createServer(): Promise<void> {
         }
       } else {
         const approveCount = approval.decisions.filter((d) => d.decision === 'Approved').length;
-        if (approveCount >= approval.requiredApprovals) {
+        if (isAdmin || approveCount >= approval.requiredApprovals) {
           approval.status = 'Approved';
           if (deployment) {
             deployment.pausedReason = null;
@@ -1247,6 +1704,7 @@ async function createServer(): Promise<void> {
     '/api/deployments/:id/execute',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -1318,6 +1776,7 @@ async function createServer(): Promise<void> {
     '/api/deployments/:id/reboot-verify',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -1334,6 +1793,7 @@ async function createServer(): Promise<void> {
     '/api/deployments/:id/rollback',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
@@ -1653,11 +2113,12 @@ async function createServer(): Promise<void> {
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
     res.setHeader('Content-Disposition', 'inline; filename="patchpilot-agent.mjs"');
     res.send(`#!/usr/bin/env node
-// PatchPilot Standalone Cross-Platform Host & Site Connector Agent (Zero External Dependencies)
+// PatchPilot Standalone READ-ONLY Manual Inventory Scanner (Zero External Dependencies)
+// Default mode runs a SINGLE manual hardware + software (registry & on-device) scan and exits.
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { promisify } from 'node:util';
 
 const execFileAsync = promisify(execFile);
@@ -1671,7 +2132,6 @@ const args = Object.fromEntries(
 const CONTROL_PLANE_URL = (args.url || process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\\/$/, '');
 const CONNECTOR_ID = args.id || process.env.PATCHPILOT_CONNECTOR_ID || '';
 const CONNECTOR_TOKEN = args.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
-const POLL_INTERVAL_MS = Number(args.interval || process.env.PATCHPILOT_POLL_MS || '15000');
 
 async function apiRequest(reqPath, method = 'GET', body) {
   const res = await fetch(\`\${CONTROL_PLANE_URL}\${reqPath}\`, {
@@ -1689,75 +2149,162 @@ async function apiRequest(reqPath, method = 'GET', body) {
   return res.json();
 }
 
-async function detectOsPretty() {
-  const platform = os.platform();
-  if (platform === 'linux') {
-    try {
-      if (fs.existsSync('/etc/os-release')) {
-        const text = fs.readFileSync('/etc/os-release', 'utf8');
-        const m = text.match(/^PRETTY_NAME="?(.*?)"?$/m);
-        if (m?.[1]) return \`\${m[1]} (Kernel \${os.release()})\`;
-      }
-    } catch {}
-  } else if (platform === 'darwin') {
-    try {
-      const { stdout } = await execFileAsync('sw_vers', ['-productVersion'], { timeout: 3000 });
-      return \`macOS \${stdout.trim()} (\${os.arch()})\`;
-    } catch {}
-  } else if (platform === 'win32') {
-    return \`Windows \${os.release()} (\${os.arch()})\`;
+function readTrimmed(filePath) {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8').trim();
+    return raw.length > 0 ? raw : null;
+  } catch {
+    return null;
   }
-  return \`\${os.type()} \${os.release()} (\${os.arch()})\`;
 }
 
-async function detectInstalledPackages() {
+async function detectOsDetails() {
   const platform = os.platform();
   if (platform === 'linux') {
-    try {
-      const { stdout } = await execFileAsync('dpkg-query', ['-W', '-f=\${Package}\\t\${Version}\\t\${Maintainer}\\n'], {
-        timeout: 5000,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-      return stdout.split('\\n').filter(Boolean).slice(0, 80).map((l) => {
-        const [name, version, vendor] = l.split('\\t');
-        return { name, version, vendor: (vendor || 'Linux Distro').replace(/<[^>]+>/g, '').trim() };
-      });
-    } catch {}
-    try {
-      const { stdout } = await execFileAsync('rpm', ['-qa', '--qf', '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{VENDOR}\\n'], {
-        timeout: 5000,
-        maxBuffer: 4 * 1024 * 1024,
-      });
-      return stdout.split('\\n').filter(Boolean).slice(0, 80).map((l) => {
-        const [name, version, vendor] = l.split('\\t');
-        return { name, version, vendor: vendor || 'RPM Package' };
-      });
-    } catch {}
-  } else if (platform === 'win32') {
+    const raw = readTrimmed('/etc/os-release') || '';
+    const map = {};
+    for (const line of raw.split('\\n')) {
+      const idx = line.indexOf('=');
+      if (idx > 0) map[line.slice(0, idx).trim()] = line.slice(idx + 1).trim().replace(/^"(.*)"$/, '$1');
+    }
+    return {
+      osName: map.PRETTY_NAME || map.NAME || os.type(),
+      osVersion: map.VERSION_ID || os.release(),
+      osBuild: map.BUILD_ID || map.VERSION_CODENAME || null,
+      kernelVersion: os.release(),
+    };
+  }
+  if (platform === 'win32') {
     try {
       const { stdout } = await execFileAsync(
         'powershell.exe',
-        ['-NoProfile', '-Command', 'Get-Package | Select-Object -First 60 Name,Version,ProviderName | ConvertTo-Json -Compress'],
-        { timeout: 8000 }
+        ['-NoProfile', '-NonInteractive', '-Command', '$os=Get-CimInstance Win32_OperatingSystem;$cv=Get-ItemProperty "HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion";[PSCustomObject]@{Caption=$os.Caption;Version=$os.Version;Build=$os.BuildNumber;UBR=$cv.UBR}|ConvertTo-Json -Compress'],
+        { timeout: 6000 }
       );
-      const parsed = JSON.parse(stdout || '[]');
-      const arr = Array.isArray(parsed) ? parsed : [parsed];
-      return arr.filter((x) => x?.Name).map((x) => ({
-        name: String(x.Name),
-        version: String(x.Version || 'Unknown'),
-        vendor: String(x.ProviderName || 'Windows'),
-      }));
+      const info = JSON.parse(stdout || '{}');
+      const build = info.UBR ? \`\${info.Build}.\${info.UBR}\` : info.Build || null;
+      return {
+        osName: String(info.Caption || 'Windows'),
+        osVersion: String(info.Version || os.release()),
+        osBuild: build ? String(build) : null,
+        kernelVersion: os.release(),
+      };
     } catch {}
   }
-  return [{ name: 'nodejs', vendor: 'Node.js Foundation', version: process.version.replace(/^v/, '') }];
+  if (platform === 'darwin') {
+    try {
+      const { stdout } = await execFileAsync('sw_vers', [], { timeout: 3000 });
+      const name = (stdout.match(/ProductName:\\s*(.+)/) || [])[1] || 'macOS';
+      const ver = (stdout.match(/ProductVersion:\\s*(.+)/) || [])[1] || os.release();
+      const build = (stdout.match(/BuildVersion:\\s*(.+)/) || [])[1] || null;
+      return { osName: name.trim(), osVersion: ver.trim(), osBuild: build ? build.trim() : null, kernelVersion: os.release() };
+    } catch {}
+  }
+  return { osName: os.type(), osVersion: os.release(), osBuild: null, kernelVersion: os.release() };
+}
+
+async function collectWindowsHardwareAndSoftware() {
+  const psHw = '$cs=Get-CimInstance Win32_ComputerSystem;$bios=Get-CimInstance Win32_BIOS;$bb=Get-CimInstance Win32_BaseBoard;$disks=@(Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3"|ForEach-Object{[PSCustomObject]@{device=$_.DeviceID;mount=$_.DeviceID;filesystem=[string]$_.FileSystem;totalGb=[math]::Round($_.Size/1GB,2);freeGb=[math]::Round($_.FreeSpace/1GB,2);usedGb=[math]::Round(($_.Size-$_.FreeSpace)/1GB,2)}});[PSCustomObject]@{manufacturer=$cs.Manufacturer;model=$cs.Model;biosVendor=$bios.Manufacturer;biosVersion=$bios.SMBIOSBIOSVersion;biosReleaseDate=[string]$bios.ReleaseDate;serial=$bios.SerialNumber;boardManufacturer=$bb.Manufacturer;boardProduct=$bb.Product;disks=$disks}|ConvertTo-Json -Compress -Depth 4';
+  let hwExtra = {};
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psHw], { timeout: 8000 });
+    hwExtra = JSON.parse(stdout || '{}');
+  } catch {}
+
+  const psSw = '$items=@();$paths=@(@{P="HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*";L="Registry (HKLM 64-bit)"},@{P="HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*";L="Registry (HKLM 32-bit)"},@{P="HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*";L="Registry (HKCU User)"});foreach($r in $paths){Get-ItemProperty -Path $r.P -ErrorAction SilentlyContinue|Where-Object{$_.DisplayName}|ForEach-Object{$items+=[PSCustomObject]@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;source=$r.L;sourceCategory="Registry"}}};Get-AppxPackage -ErrorAction SilentlyContinue|Select-Object -First 150|ForEach-Object{$items+=[PSCustomObject]@{name=[string]$_.Name;version=[string]$_.Version;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;architecture=[string]$_.Architecture;source="AppxPackage (On-Device)";sourceCategory="On-Device"}};Get-CimInstance Win32_QuickFixEngineering -ErrorAction SilentlyContinue|Select-Object -First 100|ForEach-Object{$items+=[PSCustomObject]@{name="Hotfix "+[string]$_.HotFixID;version=[string]$_.HotFixID;vendor="Microsoft";source="Win32_QuickFixEngineering";sourceCategory="On-Device"}};$items|ConvertTo-Json -Compress -Depth 3';
+  let software = [];
+  try {
+    const { stdout } = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psSw], { timeout: 15000, maxBuffer: 8 * 1024 * 1024 });
+    const parsed = JSON.parse(stdout || '[]');
+    software = (Array.isArray(parsed) ? parsed : [parsed]).filter((x) => x && x.name).slice(0, 600);
+  } catch {}
+  return { hwExtra, software };
+}
+
+async function collectPosixSoftware() {
+  const items = [];
+  const platform = os.platform();
+  if (platform === 'linux') {
+    try {
+      const { stdout } = await execFileAsync('dpkg-query', ['-W', '-f=\${Package}\\t\${Version}\\t\${Architecture}\\t\${Installed-Size}\\t\${Maintainer}\\n'], { timeout: 6000, maxBuffer: 8 * 1024 * 1024 });
+      for (const l of stdout.split('\\n').filter(Boolean)) {
+        const [name, version, architecture, sizeKb, vendor] = l.split('\\t');
+        items.push({
+          name,
+          version,
+          architecture: architecture || undefined,
+          sizeMb: Number(sizeKb) > 0 ? Number((Number(sizeKb) / 1024).toFixed(2)) : undefined,
+          vendor: (vendor || 'Linux Distro').replace(/<[^>]+>/g, '').trim(),
+          source: 'dpkg-query',
+          sourceCategory: 'Package Manager',
+        });
+      }
+    } catch {}
+    if (items.length === 0) {
+      try {
+        const { stdout } = await execFileAsync('rpm', ['-qa', '--qf', '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\n'], { timeout: 6000, maxBuffer: 8 * 1024 * 1024 });
+        for (const l of stdout.split('\\n').filter(Boolean)) {
+          const [name, version, architecture, vendor] = l.split('\\t');
+          items.push({ name, version, architecture, vendor: vendor || 'RPM', source: 'rpm', sourceCategory: 'Package Manager' });
+        }
+      } catch {}
+    }
+  } else if (platform === 'darwin') {
+    try {
+      const apps = fs.readdirSync('/Applications').filter((f) => f.endsWith('.app'));
+      for (const app of apps.slice(0, 150)) {
+        const plist = path.join('/Applications', app, 'Contents', 'Info.plist');
+        if (!fs.existsSync(plist)) continue;
+        try {
+          const { stdout } = await execFileAsync('defaults', ['read', plist, 'CFBundleShortVersionString'], { timeout: 2000 });
+          items.push({ name: app.replace(/\\.app$/, ''), version: stdout.trim(), vendor: 'macOS App', installPath: path.join('/Applications', app), source: '/Applications Info.plist', sourceCategory: 'On-Device' });
+        } catch {}
+      }
+    } catch {}
+  }
+  const probes = [
+    ['node', ['--version'], 'Node.js'],
+    ['python3', ['--version'], 'Python 3'],
+    ['git', ['--version'], 'Git'],
+    ['openssl', ['version'], 'OpenSSL'],
+    ['curl', ['--version'], 'curl'],
+    ['docker', ['--version'], 'Docker CLI'],
+  ];
+  for (const [bin, bArgs, label] of probes) {
+    try {
+      const { stdout, stderr } = await execFileAsync(bin, bArgs, { timeout: 2500 });
+      const first = (stdout || stderr || '').trim().split('\\n')[0];
+      if (first) items.unshift({ name: label, version: first.slice(0, 80), vendor: 'On-Device Runtime', source: \`On-Device CLI (\${bin})\`, sourceCategory: 'On-Device' });
+    } catch {}
+  }
+  return items.slice(0, 600);
+}
+
+async function collectDisksPosix() {
+  try {
+    const { stdout } = await execFileAsync('df', ['-P', '-k'], { timeout: 4000 });
+    return stdout.split('\\n').slice(1).map((l) => l.trim().split(/\\s+/)).filter((p) => p.length >= 6 && Number(p[1]) > 0 && p[0] !== 'tmpfs').slice(0, 16).map((p) => ({
+      device: p[0],
+      mount: p[5],
+      filesystem: 'POSIX',
+      totalGb: Number((Number(p[1]) / (1024 * 1024)).toFixed(2)),
+      usedGb: Number((Number(p[2]) / (1024 * 1024)).toFixed(2)),
+      freeGb: Number((Number(p[3]) / (1024 * 1024)).toFixed(2)),
+    }));
+  } catch {
+    return [];
+  }
 }
 
 async function collectTelemetry() {
   const nets = os.networkInterfaces();
   const ips = [];
+  const networkInterfaces = [];
   let mac = '00:00:00:00:00:00';
-  for (const entries of Object.values(nets)) {
+  for (const [name, entries] of Object.entries(nets)) {
     for (const e of entries || []) {
+      networkInterfaces.push({ name, ip: e.address, mac: e.mac || '00:00:00:00:00:00', family: e.family, internal: e.internal });
       if (e.family === 'IPv4' && !e.internal) {
         ips.push(e.address);
         if (e.mac && e.mac !== '00:00:00:00:00:00') mac = e.mac;
@@ -1766,63 +2313,84 @@ async function collectTelemetry() {
   }
   if (ips.length === 0) ips.push('127.0.0.1');
   const cpus = os.cpus();
-  const memGb = Math.max(1, Math.round(os.totalmem() / 1024 ** 3));
+  const ramTotalMb = Math.round(os.totalmem() / (1024 * 1024));
+  const ramTotalGb = Number((os.totalmem() / 1024 ** 3).toFixed(2));
   const platform = os.platform();
-  const assetType = platform === 'win32' ? 'Windows Desktop' : 'Linux Server';
+  const osInfo = await detectOsDetails();
+
+  let packages = [];
+  let hwExtra = {};
+  let disks = [];
+  if (platform === 'win32') {
+    const win = await collectWindowsHardwareAndSoftware();
+    packages = win.software;
+    hwExtra = win.hwExtra || {};
+    disks = Array.isArray(hwExtra.disks) ? hwExtra.disks : [];
+  } else {
+    packages = await collectPosixSoftware();
+    disks = await collectDisksPosix();
+  }
+
   return {
     hostname: os.hostname(),
     ipAddresses: ips,
     macAddress: mac,
-    assetType,
-    manufacturer: cpus[0]?.model?.includes('AMD') ? 'AMD' : cpus[0]?.model?.includes('Intel') ? 'Intel' : platform,
-    model: \`\${cpus[0]?.model?.trim() || os.arch()} · \${memGb} GB RAM\`,
-    osOrFirmwareVersion: await detectOsPretty(),
-    packages: await detectInstalledPackages(),
+    serialNumber: hwExtra.serial || readTrimmed('/sys/class/dmi/id/product_serial') || undefined,
+    assetType: platform === 'win32' ? 'Windows Desktop' : 'Linux Server',
+    manufacturer: hwExtra.manufacturer || readTrimmed('/sys/class/dmi/id/sys_vendor') || (cpus[0]?.model?.includes('AMD') ? 'AMD' : cpus[0]?.model?.includes('Intel') ? 'Intel' : platform),
+    model: hwExtra.model || readTrimmed('/sys/class/dmi/id/product_name') || \`\${cpus[0]?.model?.trim() || os.arch()} · \${ramTotalGb} GB RAM\`,
+    osOrFirmwareVersion: \`\${osInfo.osName} \${osInfo.osVersion}\${osInfo.osBuild ? \` (Build \${osInfo.osBuild})\` : ''}\`,
+    hardware: {
+      cpuModel: cpus[0]?.model?.trim() || os.arch(),
+      cpuCores: cpus.length,
+      cpuThreads: cpus.length,
+      cpuSpeedMhz: cpus[0]?.speed || 0,
+      architecture: os.arch(),
+      ramTotalMb,
+      ramTotalGb,
+      disks,
+      networkInterfaces,
+      biosVendor: hwExtra.biosVendor || readTrimmed('/sys/class/dmi/id/bios_vendor') || null,
+      biosVersion: hwExtra.biosVersion || readTrimmed('/sys/class/dmi/id/bios_version') || null,
+      biosReleaseDate: hwExtra.biosReleaseDate || readTrimmed('/sys/class/dmi/id/bios_date') || null,
+      boardManufacturer: hwExtra.boardManufacturer || readTrimmed('/sys/class/dmi/id/board_vendor') || null,
+      boardProduct: hwExtra.boardProduct || readTrimmed('/sys/class/dmi/id/board_name') || null,
+      systemUuid: readTrimmed('/sys/class/dmi/id/product_uuid') || null,
+      osName: osInfo.osName,
+      osVersion: osInfo.osVersion,
+      osBuild: osInfo.osBuild,
+      kernelVersion: osInfo.kernelVersion,
+      uptimeHours: Number((os.uptime() / 3600).toFixed(1)),
+      platform,
+      virtualization: null,
+      collectedAt: new Date().toISOString(),
+      collectionSources: platform === 'win32' ? ['Windows Registry (HKLM/HKCU)', 'AppxPackage', 'Win32_QFE', 'CIM Hardware'] : ['Package Manager', 'On-Device CLI Probes', 'OS/DMI'],
+    },
+    packages,
   };
 }
 
-function signResultPayload(payload) {
-  const canonical = JSON.stringify({
-    jobId: payload.jobId,
-    connectorId: payload.connectorId,
-    status: payload.status,
-    completedAt: payload.completedAt,
-    summary: payload.summary,
-  });
-  return crypto.createHmac('sha256', CONNECTOR_TOKEN).update(canonical).digest('hex');
-}
-
-async function pollOnce() {
+async function runManualReadOnlyScan() {
   const hostTelemetry = await collectTelemetry();
   await apiRequest('/api/connector/heartbeat', 'POST', {
     connectorId: CONNECTOR_ID,
-    version: '2.6.0',
-    capabilities: ['Local Host Agent', 'AD / WinRM', 'WMI / CIM', 'SNMPv3', 'SSH', 'Vendor REST API'],
+    version: '3.0.0-readonly',
+    capabilities: ['Manual Read-Only Scan', 'Hardware Inventory', 'Registry + On-Device Software'],
     timestamp: new Date().toISOString(),
     hostTelemetry,
   });
-
-  const { jobs } = await apiRequest('/api/connector/jobs', 'GET');
-  for (const job of jobs || []) {
-    const resultPayload = {
-      jobId: job.id,
-      connectorId: CONNECTOR_ID,
-      status: 'Completed',
-      completedAt: new Date().toISOString(),
-      summary: \`Connector \${hostTelemetry.hostname} executed \${job.jobType} (idempotencyKey=\${job.idempotencyKey}, packages=\${hostTelemetry.packages.length})\`,
-    };
-    const signature = signResultPayload(resultPayload);
-    await apiRequest(\`/api/connector/jobs/\${job.id}/result\`, 'POST', { ...resultPayload, signature });
-  }
+  console.log(\`Manual read-only scan uploaded for \${hostTelemetry.hostname}: \${hostTelemetry.packages.length} software entries, \${hostTelemetry.hardware.ramTotalGb} GB RAM, \${hostTelemetry.hardware.cpuCores} CPU threads.\`);
 }
 
 if (!CONNECTOR_ID || !CONNECTOR_TOKEN) {
   console.error('Set PATCHPILOT_CONNECTOR_ID and PATCHPILOT_CONNECTOR_TOKEN (or pass --id=... --token=...).');
   process.exit(1);
 }
-console.log(\`PatchPilot Agent \${CONNECTOR_ID} -> \${CONTROL_PLANE_URL}\`);
-pollOnce().catch((e) => console.error('Poll error:', e.message));
-setInterval(() => pollOnce().catch((e) => console.error('Poll error:', e.message)), POLL_INTERVAL_MS);
+console.log(\`PatchPilot Read-Only Manual Scanner (\${CONNECTOR_ID}) -> \${CONTROL_PLANE_URL}\`);
+runManualReadOnlyScan().catch((e) => {
+  console.error('Scan error:', e.message);
+  process.exit(1);
+});
 `);
   });
 
@@ -1931,8 +2499,26 @@ setInterval(() => pollOnce().catch((e) => console.error('Poll error:', e.message
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      const patch = (req.body || {}) as Partial<typeof db.settings>;
+      if (typeof patch.localPatchRepoPath === 'string') {
+        try {
+          resolvePatchRepoDir(patch.localPatchRepoPath);
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid local patch storage path.',
+          });
+          return;
+        }
+      }
       const prev = JSON.stringify(db.settings);
-      db.settings = { ...db.settings, ...req.body };
+      db.settings = { ...db.settings, ...patch };
+      if (typeof patch.localPatchRepoPath === 'string') {
+        try {
+          scanLocalPatchRepository(db);
+        } catch {
+          // Directory will be initialized on first scan/collection
+        }
+      }
       appendAudit(
         db,
         actor,
@@ -1946,6 +2532,66 @@ setInterval(() => pollOnce().catch((e) => console.error('Poll error:', e.message
       );
       persistDatabase();
       res.json({ settings: db.settings });
+    }
+  );
+
+  app.get(
+    '/api/admin/export-all-excel',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { buffer, filename, sheetCount } = buildFullDatabaseExcelBuffer(
+        db,
+        `${actor.name} (${actor.email})`
+      );
+      appendAudit(
+        db,
+        actor,
+        'DATABASE_FULL_EXCEL_EXPORTED',
+        'Database',
+        'global',
+        filename,
+        `${db.assets.length} assets, ${db.installedSoftware.length} software`,
+        `${sheetCount} worksheets (${buffer.byteLength} bytes)`,
+        'Administrator exported full database Excel backup'
+      );
+      persistDatabase();
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('X-Export-Filename', filename);
+      res.setHeader('X-Export-Sheets', String(sheetCount));
+      res.send(buffer);
+    }
+  );
+
+  app.post(
+    '/api/admin/clear-all',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const actor = req.user!;
+      const body = (req.body || {}) as { confirmText?: string; exportVerified?: boolean };
+      if (body.confirmText !== 'CLEAR ALL') {
+        res.status(400).json({ error: 'Confirmation phrase must equal "CLEAR ALL".' });
+        return;
+      }
+      if (!body.exportVerified) {
+        res.status(400).json({
+          error: 'Full Excel export must complete before clearing the database.',
+        });
+        return;
+      }
+      resetDatabase(actor);
+      res.json({
+        ok: true,
+        clearedAt: new Date().toISOString(),
+        preservedAdminId: actor.id,
+      });
     }
   );
 

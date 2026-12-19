@@ -1,40 +1,35 @@
-import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
-import { promisify } from 'node:util';
 import type {
   Asset,
+  AssetHardwareDetails,
   AssetUpdate,
   InstalledSoftware,
   PatchPilotDatabase,
+  SoftwareSourceCategory,
   UpdateItem,
 } from '../shared/types.ts';
-
-const execFileAsync = promisify(execFile);
-
-function readOsPrettyName(): string {
-  try {
-    if (fs.existsSync('/etc/os-release')) {
-      const content = fs.readFileSync('/etc/os-release', 'utf8');
-      const m = content.match(/^PRETTY_NAME="?(.*?)"?$/m);
-      if (m?.[1]) return `${m[1]} (Kernel ${os.release()})`;
-    }
-  } catch {
-    // Fallback
-  }
-  return `${os.type()} ${os.release()} (${os.arch()})`;
-}
+import { collectLocalHostInventory } from './inventory.ts';
 
 export interface HostTelemetryPayload {
   hostname: string;
   ipAddresses?: string[];
   macAddress?: string;
+  serialNumber?: string;
   osOrFirmwareVersion?: string;
   assetType?: Asset['assetType'];
   manufacturer?: string;
   model?: string;
-  packages?: Array<{ name: string; vendor: string; version: string }>;
+  hardware?: AssetHardwareDetails | null;
+  packages?: Array<{
+    name: string;
+    vendor: string;
+    version: string;
+    source?: string;
+    sourceCategory?: SoftwareSourceCategory;
+    architecture?: string;
+    installPath?: string;
+    sizeMb?: number;
+  }>;
 }
 
 export async function discoverLiveLocalHost(
@@ -46,57 +41,7 @@ export async function discoverLiveLocalHost(
   created: boolean;
 }> {
   const now = new Date().toISOString();
-  const hostname = os.hostname();
-  const nets = os.networkInterfaces();
-  const ipv4s: string[] = [];
-  let macAddress = '00:00:00:00:00:00';
-
-  for (const entries of Object.values(nets)) {
-    if (!entries) continue;
-    for (const entry of entries) {
-      if (entry.family === 'IPv4' && !entry.internal) {
-        ipv4s.push(entry.address);
-        if (entry.mac && entry.mac !== '00:00:00:00:00:00') {
-          macAddress = entry.mac;
-        }
-      }
-    }
-  }
-  if (ipv4s.length === 0) {
-    ipv4s.push('127.0.0.1');
-  }
-
-  const osPretty = readOsPrettyName();
-  const cpus = os.cpus();
-  const cpuModel = cpus[0]?.model?.trim() || `${os.arch()} Virtual CPU`;
-  const memGb = Math.max(1, Math.round(os.totalmem() / 1024 ** 3));
-
-  let pkgs: Array<{ name: string; vendor: string; version: string }> = [];
-  try {
-    const { stdout } = await execFileAsync(
-      'dpkg-query',
-      ['-W', '-f=${Package}\t${Version}\t${Maintainer}\n'],
-      { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }
-    );
-    pkgs = stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [name, version, maintainer] = line.split('\t');
-        const vendor =
-          (maintainer || 'OS Distribution').replace(/<[^>]+>/g, '').trim() || 'OS Distribution';
-        return { name, vendor, version };
-      });
-  } catch {
-    pkgs = [
-      {
-        name: 'nodejs',
-        vendor: 'Node.js Foundation',
-        version: process.version.replace(/^v/, ''),
-      },
-    ];
-  }
+  const inv = await collectLocalHostInventory();
 
   let existing =
     targetAsset ??
@@ -104,27 +49,22 @@ export async function discoverLiveLocalHost(
       (a) =>
         a.connectionMethod === 'Local Host Agent' ||
         a.connectorId === 'local-host' ||
-        a.hostname.toLowerCase() === hostname.toLowerCase() ||
+        a.hostname.toLowerCase() === inv.hostname.toLowerCase() ||
         a.hostname.toLowerCase() === 'localhost'
     );
   const created = !existing;
-  const manufacturer = cpus[0]?.model?.includes('AMD')
-    ? 'AMD'
-    : cpus[0]?.model?.includes('Intel')
-      ? 'Intel'
-      : os.platform();
 
   if (!existing) {
     existing = {
       id: `ast-local-${crypto.randomUUID().slice(0, 8)}`,
-      hostname,
-      ipAddresses: ipv4s,
-      macAddress,
-      serialNumber: `HOST-${crypto.createHash('sha256').update(hostname).digest('hex').slice(0, 8).toUpperCase()}`,
-      assetType: 'Linux Server',
-      manufacturer,
-      model: `${cpuModel} · ${memGb} GB RAM`,
-      osOrFirmwareVersion: osPretty,
+      hostname: inv.hostname,
+      ipAddresses: inv.primaryIps,
+      macAddress: inv.primaryMac,
+      serialNumber: inv.serialNumber,
+      assetType: inv.hardware.platform === 'win32' ? 'Windows Desktop' : 'Linux Server',
+      manufacturer: inv.manufacturer,
+      model: inv.model,
+      osOrFirmwareVersion: inv.osOrFirmwareVersion,
       site: 'Local Control Plane',
       department: 'Platform Operations',
       owner: db.users[0]?.name || 'System Administrator',
@@ -132,6 +72,9 @@ export async function discoverLiveLocalHost(
       criticality: 'High',
       ringId: 'ring-pilot',
       maintenanceGroup: 'MG-LOCAL-HOST',
+      groupTag: 'Control Plane',
+      tags: ['local-host', 'read-only-scan'],
+      hardware: inv.hardware,
       lastDiscoveryAt: now,
       lastCheckInAt: now,
       lastScanAt: now,
@@ -153,15 +96,24 @@ export async function discoverLiveLocalHost(
       assignedAt: now,
     });
   } else {
-    existing.ipAddresses = Array.from(new Set([...ipv4s, ...existing.ipAddresses])).slice(0, 4);
-    existing.macAddress = macAddress !== '00:00:00:00:00:00' ? macAddress : existing.macAddress;
-    if (!existing.manufacturer || existing.manufacturer === 'Generic') {
-      existing.manufacturer = manufacturer;
+    existing.ipAddresses = Array.from(new Set([...inv.primaryIps, ...existing.ipAddresses])).slice(
+      0,
+      4
+    );
+    if (inv.primaryMac !== '00:00:00:00:00:00') {
+      existing.macAddress = inv.primaryMac;
+    }
+    if (!existing.serialNumber || existing.serialNumber.startsWith('AST-') || existing.serialNumber.startsWith('HOST-')) {
+      existing.serialNumber = inv.serialNumber;
+    }
+    if (!existing.manufacturer || existing.manufacturer === 'Generic' || existing.manufacturer === 'Unknown') {
+      existing.manufacturer = inv.manufacturer;
     }
     if (!existing.model || existing.model === 'Managed Endpoint') {
-      existing.model = `${cpuModel} · ${memGb} GB RAM`;
+      existing.model = inv.model;
     }
-    existing.osOrFirmwareVersion = osPretty;
+    existing.osOrFirmwareVersion = inv.osOrFirmwareVersion;
+    existing.hardware = inv.hardware;
     existing.connectorId = 'local-host';
     existing.lastDiscoveryAt = now;
     existing.lastCheckInAt = now;
@@ -170,29 +122,21 @@ export async function discoverLiveLocalHost(
     existing.discoveryError = null;
   }
 
-  // Replace installed software inventory for this asset with fresh dpkg-query snapshot (top 80 packages + runtime)
+  // Replace installed software inventory with full read-only snapshot (both registry/package manager & on-device)
   db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== existing!.id);
-  const trackedPkgs: InstalledSoftware[] = pkgs.slice(0, 80).map((p) => ({
+  const trackedPkgs: InstalledSoftware[] = inv.software.slice(0, 600).map((p) => ({
     id: `sw-${crypto.randomUUID().slice(0, 8)}`,
     assetId: existing!.id,
     name: p.name,
     vendor: p.vendor,
     version: p.version,
     installDate: now,
-    source: 'dpkg-query',
+    source: p.source,
+    sourceCategory: p.sourceCategory,
+    architecture: p.architecture,
+    installPath: p.installPath,
+    sizeMb: p.sizeMb,
   }));
-  // Ensure Node.js runtime version is recorded cleanly
-  if (!trackedPkgs.some((p) => p.name.toLowerCase() === 'nodejs')) {
-    trackedPkgs.unshift({
-      id: `sw-${crypto.randomUUID().slice(0, 8)}`,
-      assetId: existing.id,
-      name: 'nodejs',
-      vendor: 'Node.js Foundation',
-      version: process.version.replace(/^v/, ''),
-      installDate: now,
-      source: 'process.version',
-    });
-  }
   db.installedSoftware.push(...trackedPkgs);
 
   return { asset: existing, softwareCount: trackedPkgs.length, created };
@@ -223,7 +167,9 @@ export function upsertConnectorHostAsset(
       hostname,
       ipAddresses: ips,
       macAddress: telemetry.macAddress || '00:00:00:00:00:00',
-      serialNumber: `CONN-${crypto.createHash('sha256').update(`${connectorId}:${hostname}`).digest('hex').slice(0, 8).toUpperCase()}`,
+      serialNumber:
+        telemetry.serialNumber ||
+        `CONN-${crypto.createHash('sha256').update(`${connectorId}:${hostname}`).digest('hex').slice(0, 8).toUpperCase()}`,
       assetType: telemetry.assetType || 'Linux Server',
       manufacturer: telemetry.manufacturer || 'Endpoint',
       model: telemetry.model || 'Managed Endpoint',
@@ -235,6 +181,9 @@ export function upsertConnectorHostAsset(
       criticality: 'High',
       ringId: 'ring-pilot',
       maintenanceGroup: `MG-${site.toUpperCase().replace(/[^A-Z0-9]+/g, '-').slice(0, 12)}`,
+      groupTag: site,
+      tags: ['connector-scan', 'read-only'],
+      hardware: telemetry.hardware ?? null,
       lastDiscoveryAt: now,
       lastCheckInAt: now,
       lastScanAt: now,
@@ -258,9 +207,11 @@ export function upsertConnectorHostAsset(
   } else {
     existing.ipAddresses = ips;
     if (telemetry.macAddress) existing.macAddress = telemetry.macAddress;
+    if (telemetry.serialNumber) existing.serialNumber = telemetry.serialNumber;
     if (telemetry.osOrFirmwareVersion) existing.osOrFirmwareVersion = telemetry.osOrFirmwareVersion;
     if (telemetry.manufacturer) existing.manufacturer = telemetry.manufacturer;
     if (telemetry.model) existing.model = telemetry.model;
+    if (telemetry.hardware) existing.hardware = telemetry.hardware;
     existing.lastDiscoveryAt = now;
     existing.lastCheckInAt = now;
     existing.lastScanAt = now;
@@ -271,14 +222,18 @@ export function upsertConnectorHostAsset(
   let softwareCount = 0;
   if (Array.isArray(telemetry.packages) && telemetry.packages.length > 0) {
     db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== existing!.id);
-    const swRows: InstalledSoftware[] = telemetry.packages.slice(0, 80).map((p) => ({
+    const swRows: InstalledSoftware[] = telemetry.packages.slice(0, 600).map((p) => ({
       id: `sw-${crypto.randomUUID().slice(0, 8)}`,
       assetId: existing!.id,
-      name: String(p.name || 'package').slice(0, 100),
-      vendor: String(p.vendor || 'OS / Vendor').slice(0, 100),
-      version: String(p.version || '0').slice(0, 60),
+      name: String(p.name || 'package').slice(0, 120),
+      vendor: String(p.vendor || 'OS / Vendor').slice(0, 120),
+      version: String(p.version || '0').slice(0, 80),
       installDate: now,
-      source: 'On-Premises Connector',
+      source: String(p.source || 'On-Premises Connector').slice(0, 80),
+      sourceCategory: p.sourceCategory || 'On-Device',
+      architecture: p.architecture ? String(p.architecture).slice(0, 32) : undefined,
+      installPath: p.installPath ? String(p.installPath).slice(0, 240) : undefined,
+      sizeMb: typeof p.sizeMb === 'number' && Number.isFinite(p.sizeMb) ? p.sizeMb : undefined,
     }));
     db.installedSoftware.push(...swRows);
     softwareCount = swRows.length;

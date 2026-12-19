@@ -21,9 +21,21 @@ import type {
   PromotionGateReport,
   RingMember,
   SavedFilter,
+  StagedPatchFile,
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
+
+export interface RequiredPatchManifestRow {
+  updateId: string;
+  externalId: string;
+  title: string;
+  vendor: string;
+  severity: UpdateItem['severity'];
+  knownExploited: boolean;
+  affectedAssets: number;
+  stagedFile: StagedPatchFile | null;
+}
 
 export interface WorkspacePayload {
   summary: DashboardSummary;
@@ -31,6 +43,9 @@ export interface WorkspacePayload {
   assets: Asset[];
   installedSoftware: InstalledSoftware[];
   updates: UpdateItem[];
+  stagedPatches: StagedPatchFile[];
+  requiredPatchManifest: RequiredPatchManifestRow[];
+  resolvedPatchRepoPath: string;
   assetUpdates: AssetUpdate[];
   rings: DeploymentRing[];
   ringMembers: RingMember[];
@@ -116,6 +131,47 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ rows }),
     }),
+  updateAssetMetadata: (
+    id: string,
+    patch: Partial<
+      Pick<
+        Asset,
+        | 'groupTag'
+        | 'tags'
+        | 'site'
+        | 'department'
+        | 'owner'
+        | 'environment'
+        | 'criticality'
+        | 'ringId'
+        | 'maintenanceGroup'
+        | 'assetType'
+      >
+    >
+  ) =>
+    apiFetch<{ asset: Asset }>(`/api/assets/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(patch),
+    }),
+  bulkUpdateAssets: (payload: {
+    assetIds: string[];
+    groupTag?: string;
+    site?: string;
+    department?: string;
+    environment?: Asset['environment'];
+    criticality?: Asset['criticality'];
+    ringId?: string;
+    addTag?: string;
+  }) =>
+    apiFetch<{ updatedCount: number }>('/api/assets/bulk-update', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  bulkDeleteAssets: (assetIds: string[]) =>
+    apiFetch<{ deletedCount: number }>('/api/assets/bulk-delete', {
+      method: 'POST',
+      body: JSON.stringify({ assetIds }),
+    }),
   syncLiveFeeds: () =>
     apiFetch<{
       importedCount: number;
@@ -129,6 +185,47 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  scanPatchRepo: () =>
+    apiFetch<{
+      repoPath: string;
+      scannedCount: number;
+      matchedCount: number;
+      stagedPatches: StagedPatchFile[];
+    }>('/api/patch-repo/scan', { method: 'POST' }),
+  collectRequiredPatches: (updateIds?: string[]) =>
+    apiFetch<{
+      repoPath: string;
+      requiredCount: number;
+      alreadyStagedCount: number;
+      downloadedCount: number;
+      awaitingManualIds: string[];
+      notes: string[];
+    }>('/api/patch-repo/collect', {
+      method: 'POST',
+      body: JSON.stringify({ updateIds }),
+    }),
+  stagePatchFile: (payload: {
+    filename: string;
+    contentBase64: string;
+    updateId?: string | null;
+    expectedSha256?: string;
+  }) =>
+    apiFetch<{ staged: StagedPatchFile }>('/api/patch-repo/stage-file', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  collectPatchFromUrl: (payload: {
+    url: string;
+    updateId?: string | null;
+    filename?: string;
+    expectedSha256?: string;
+  }) =>
+    apiFetch<{ staged: StagedPatchFile }>('/api/patch-repo/collect-url', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteStagedPatch: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/patch-repo/${id}`, { method: 'DELETE' }),
   createExclusion: (payload: {
     assetId: string;
     updateId: string;
@@ -257,6 +354,31 @@ export const api = {
     apiFetch<{ savedFilter: SavedFilter }>('/api/saved-filters', {
       method: 'POST',
       body: JSON.stringify({ view, name, criteria }),
+    }),
+  exportAllDataExcel: async (): Promise<{ blob: Blob; filename: string; sheets: number }> => {
+    const headers = new Headers();
+    if (memoryBearerToken) {
+      headers.set('Authorization', `Bearer ${memoryBearerToken}`);
+    }
+    const res = await fetch('/api/admin/export-all-excel', { method: 'GET', headers });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || `Excel export failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    if (!blob || blob.size === 0) {
+      throw new Error('Excel export returned an empty file. Database was not cleared.');
+    }
+    const filename =
+      res.headers.get('X-Export-Filename') ||
+      `patchpilot-full-backup-${new Date().toISOString().slice(0, 10)}.xlsx`;
+    const sheets = Number(res.headers.get('X-Export-Sheets') || 0);
+    return { blob, filename, sheets };
+  },
+  clearAllDatabase: (confirmText: string) =>
+    apiFetch<{ ok: boolean; clearedAt: string; preservedAdminId: string }>('/api/admin/clear-all', {
+      method: 'POST',
+      body: JSON.stringify({ confirmText, exportVerified: true }),
     }),
 };
 

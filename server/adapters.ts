@@ -46,12 +46,22 @@ export interface VerificationResult {
   error?: string;
 }
 
+export interface StagedLocalPatchRef {
+  filename: string;
+  sha256: string;
+  absolutePath: string;
+}
+
 export interface DeviceAdapter {
   readonly name: string;
   supports(asset: Asset): boolean;
   discover(asset: Asset): Promise<DiscoveryResult>;
   captureBackup?(asset: Asset, triggeredBy: string): Promise<BackupResult>;
-  deploy(asset: Asset, update: UpdateItem): Promise<DeploymentExecutionResult>;
+  deploy(
+    asset: Asset,
+    update: UpdateItem,
+    stagedPatch?: StagedLocalPatchRef | null
+  ): Promise<DeploymentExecutionResult>;
   verify(asset: Asset, update: UpdateItem): Promise<VerificationResult>;
 }
 
@@ -263,13 +273,51 @@ export class LocalHostAdapter implements DeviceAdapter {
     };
   }
 
-  async deploy(asset: Asset, update: UpdateItem): Promise<DeploymentExecutionResult> {
+  async deploy(
+    asset: Asset,
+    update: UpdateItem,
+    stagedPatch?: StagedLocalPatchRef | null
+  ): Promise<DeploymentExecutionResult> {
     const logs: Array<{ level: 'INFO' | 'WARN' | 'ERROR'; message: string }> = [
       {
         level: 'INFO',
         message: `Inspecting local host ${asset.hostname} (${readOsReleasePretty()}) for ${update.externalId}`,
       },
     ];
+
+    if (stagedPatch) {
+      logs.push({
+        level: 'INFO',
+        message: `Staged local repository file verified: ${stagedPatch.filename} (SHA-256 ${stagedPatch.sha256.slice(0, 12)}...)`,
+      });
+      if (stagedPatch.filename.toLowerCase().endsWith('.deb')) {
+        try {
+          await execFileAsync('dpkg', ['-i', stagedPatch.absolutePath], { timeout: 30000 });
+          logs.push({
+            level: 'INFO',
+            message: `Installed ${stagedPatch.filename} directly from local repository without WAN download.`,
+          });
+          return {
+            success: true,
+            rebootTriggered: update.rebootRequired,
+            verifiedInstalled: false,
+            adapterName: this.name,
+            logs,
+          };
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'dpkg local install failed';
+          logs.push({ level: 'ERROR', message: `Local repository install failed: ${msg}` });
+          return {
+            success: false,
+            rebootTriggered: false,
+            verifiedInstalled: false,
+            adapterName: this.name,
+            logs,
+            error: msg,
+          };
+        }
+      }
+    }
 
     const packages = await queryLocalInstalledPackages();
     const matchedPkg = packages.find(

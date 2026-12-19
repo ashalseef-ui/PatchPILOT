@@ -1,8 +1,24 @@
-import { DownloadCloud, Plus, Search } from 'lucide-react';
+import {
+  CheckCircle2,
+  DownloadCloud,
+  FolderOpen,
+  HardDriveDownload,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
-import { StatusBadge } from './StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
 
 export function UpdatesView({
   workspace,
@@ -10,13 +26,34 @@ export function UpdatesView({
   onSelectUpdate,
   onSyncFeeds,
   onImportUpdate,
+  onScanPatchRepo,
+  onCollectRequiredPatches,
+  onStagePatchFile,
+  onCollectPatchFromUrl,
+  onDeleteStagedPatch,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
   onSyncFeeds: () => Promise<void>;
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
+  onScanPatchRepo: () => Promise<void>;
+  onCollectRequiredPatches: (updateIds?: string[]) => Promise<void>;
+  onStagePatchFile: (payload: {
+    filename: string;
+    contentBase64: string;
+    updateId?: string | null;
+    expectedSha256?: string;
+  }) => Promise<void>;
+  onCollectPatchFromUrl: (payload: {
+    url: string;
+    updateId?: string | null;
+    filename?: string;
+    expectedSha256?: string;
+  }) => Promise<void>;
+  onDeleteStagedPatch: (id: string) => Promise<void>;
 }) {
+  const [activeTab, setActiveTab] = useState<'catalog' | 'repo'>('catalog');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [severityFilter, setSeverityFilter] = useState('ALL');
@@ -31,6 +68,27 @@ export function UpdatesView({
   const [sev, setSev] = useState<Severity>('Important');
   const [cvss, setCvss] = useState('7.5');
   const [targetVer, setTargetVer] = useState('');
+
+  // Local Patch Storage state
+  const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | null>(null);
+  const [showStageModal, setShowStageModal] = useState(false);
+  const [stageMode, setStageMode] = useState<'file' | 'url'>('file');
+  const [stageUpdateId, setStageUpdateId] = useState('');
+  const [stageUrl, setStageUrl] = useState('');
+  const [stageFilename, setStageFilename] = useState('');
+  const [stageExpectedSha, setStageExpectedSha] = useState('');
+  const [stageFileObj, setStageFileObj] = useState<File | null>(null);
+  const [stageFormError, setStageFormError] = useState<string | null>(null);
+
+  const stagedByUpdateId = useMemo(() => {
+    const map = new Map<string, WorkspacePayload['stagedPatches'][number]>();
+    for (const s of workspace.stagedPatches) {
+      if (s.updateId && s.verified && !map.has(s.updateId)) {
+        map.set(s.updateId, s);
+      }
+    }
+    return map;
+  }, [workspace.stagedPatches]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -61,249 +119,758 @@ export function UpdatesView({
     setKevOnly(false);
   };
 
+  const openStageModalFor = (preselectedUpdateId = '') => {
+    setStageUpdateId(preselectedUpdateId);
+    setStageUrl('');
+    setStageFilename('');
+    setStageExpectedSha('');
+    setStageFileObj(null);
+    setStageFormError(null);
+    setShowStageModal(true);
+  };
+
+  const readFileBase64 = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Failed to read selected file.'));
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        const commaIdx = result.indexOf(',');
+        resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleStageSubmit = async () => {
+    setStageFormError(null);
+    const linkedId = stageUpdateId || null;
+    const expectedSha = stageExpectedSha.trim() || undefined;
+
+    if (stageMode === 'file') {
+      if (!stageFileObj) {
+        setStageFormError('Choose a patch/installer file to stage.');
+        return;
+      }
+      if (stageFileObj.size > 25 * 1024 * 1024) {
+        setStageFormError(
+          'Browser upload limit is 25 MB. For larger ISOs/packages, copy them directly into the local repository folder and click Scan Local Folder.'
+        );
+        return;
+      }
+      setRepoBusy('stage');
+      try {
+        const contentBase64 = await readFileBase64(stageFileObj);
+        await onStagePatchFile({
+          filename: stageFileObj.name,
+          contentBase64,
+          updateId: linkedId,
+          expectedSha256: expectedSha,
+        });
+        setShowStageModal(false);
+      } catch (err) {
+        setStageFormError(err instanceof Error ? err.message : 'Staging failed');
+      } finally {
+        setRepoBusy(null);
+      }
+      return;
+    }
+
+    if (!stageUrl.trim()) {
+      setStageFormError('Enter an HTTPS vendor package URL.');
+      return;
+    }
+    setRepoBusy('stage');
+    try {
+      await onCollectPatchFromUrl({
+        url: stageUrl.trim(),
+        updateId: linkedId,
+        filename: stageFilename.trim() || undefined,
+        expectedSha256: expectedSha,
+      });
+      setShowStageModal(false);
+    } catch (err) {
+      setStageFormError(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setRepoBusy(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3.5">
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 flex-1">
-          <div className="sm:col-span-2 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search KB, CVE, vendor, firmware..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
-            />
-          </div>
-          <select
-            aria-label="Filter by update type"
-            value={typeFilter}
-            onChange={(e) => setTypeFilter(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+      {/* Sub-navigation Tabs */}
+      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setActiveTab('catalog')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+              activeTab === 'catalog'
+                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                : 'bg-white text-slate-600 border-transparent hover:bg-slate-100'
+            }`}
           >
-            <option value="ALL">All Update Types</option>
-            <option value="OS Patch">OS Patch</option>
-            <option value="Application Update">Application Update</option>
-            <option value="Driver">Driver</option>
-            <option value="Firmware">Firmware</option>
-            <option value="Config Backup">Config Backup</option>
-          </select>
-          <select
-            aria-label="Filter by severity"
-            value={severityFilter}
-            onChange={(e) => setSeverityFilter(e.target.value)}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+            Update Catalog ({workspace.updates.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('repo')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+              activeTab === 'repo'
+                ? 'bg-blue-50 text-blue-800 border-blue-200'
+                : 'bg-white text-slate-600 border-transparent hover:bg-slate-100'
+            }`}
           >
-            <option value="ALL">All Severities</option>
-            <option value="Critical">Critical</option>
-            <option value="Important">Important</option>
-            <option value="Moderate">Moderate</option>
-            <option value="Low">Low</option>
-          </select>
+            <FolderOpen className="w-3.5 h-3.5" />
+            <span>Local Patch Storage ({workspace.stagedPatches.length})</span>
+          </button>
         </div>
-
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={kevOnly}
-              onChange={(e) => setKevOnly(e.target.checked)}
-            />
-            <span>Known Exploited Only</span>
-          </label>
-          {hasActiveFilters && (
-            <button
-              onClick={resetFilters}
-              className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 whitespace-nowrap"
-            >
-              Reset Filters
-            </button>
-          )}
-          {canOperate && (
-            <>
-              <button
-                disabled={syncing}
-                onClick={async () => {
-                  setSyncing(true);
-                  try {
-                    await onSyncFeeds();
-                  } finally {
-                    setSyncing(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
-              >
-                <DownloadCloud className="w-3.5 h-3.5" />
-                <span>{syncing ? 'Syncing Feeds...' : 'Sync Live CISA/MSRC Feeds'}</span>
-              </button>
-              <button
-                onClick={() => setShowImport(true)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Import Advisory</span>
-              </button>
-            </>
-          )}
+        <div className="text-[11px] text-slate-500 font-mono truncate max-w-full">
+          Repo: {workspace.resolvedPatchRepoPath}
         </div>
       </div>
 
-      {/* Desktop Table */}
-      <div className="hidden md:block rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-              <tr>
-                <th className="px-3 py-2.5 font-medium">Bulletin / ID</th>
-                <th className="px-3 py-2.5 font-medium">Update Title &amp; CVEs</th>
-                <th className="px-3 py-2.5 font-medium">Type &amp; Vendor</th>
-                <th className="px-3 py-2.5 font-medium">Severity / CVSS</th>
-                <th className="px-3 py-2.5 font-medium">Prerequisites / Reboot</th>
-                <th className="px-3 py-2.5 font-medium text-right">Compliance</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
-                    <div>No updates match your active filters.</div>
-                    {hasActiveFilters && (
-                      <button
-                        onClick={resetFilters}
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                      >
-                        Reset Filters
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((upd) => {
-                  const pairs = workspace.assetUpdates.filter((au) => au.updateId === upd.id);
-                  const compliant = pairs.filter((p) => p.status === 'Compliant').length;
-                  const applicable = pairs.filter(
-                    (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
-                  ).length;
-                  return (
-                    <tr key={upd.id} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5 align-top">
-                        <button
-                          onClick={() => onSelectUpdate(upd)}
-                          className="font-mono font-semibold text-blue-700 hover:underline"
-                        >
-                          {upd.externalId}
-                        </button>
-                        <div className="mt-1 flex flex-wrap gap-1">
-                          <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-mono text-slate-600 whitespace-nowrap shrink-0">
-                            {upd.source}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 align-top max-w-sm">
-                        <button
-                          onClick={() => onSelectUpdate(upd)}
-                          className="font-medium text-slate-900 hover:text-blue-700 text-left"
-                        >
-                          {upd.title}
-                        </button>
-                        {upd.cves.length > 0 && (
-                          <div className="font-mono text-[11px] text-slate-500 mt-0.5">
-                            {upd.cves.join(', ')}
-                          </div>
+      {activeTab === 'catalog' ? (
+        <>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 flex-1">
+              <div className="sm:col-span-2 relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search KB, CVE, vendor, firmware..."
+                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
+                />
+              </div>
+              <select
+                aria-label="Filter by update type"
+                value={typeFilter}
+                onChange={(e) => setTypeFilter(e.target.value)}
+                className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+              >
+                <option value="ALL">All Update Types</option>
+                <option value="OS Patch">OS Patch</option>
+                <option value="Application Update">Application Update</option>
+                <option value="Driver">Driver</option>
+                <option value="Firmware">Firmware</option>
+                <option value="Config Backup">Config Backup</option>
+              </select>
+              <select
+                aria-label="Filter by severity"
+                value={severityFilter}
+                onChange={(e) => setSeverityFilter(e.target.value)}
+                className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+              >
+                <option value="ALL">All Severities</option>
+                <option value="Critical">Critical</option>
+                <option value="Important">Important</option>
+                <option value="Moderate">Moderate</option>
+                <option value="Low">Low</option>
+              </select>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={kevOnly}
+                  onChange={(e) => setKevOnly(e.target.checked)}
+                />
+                <span>Known Exploited Only</span>
+              </label>
+              {hasActiveFilters && (
+                <button
+                  onClick={resetFilters}
+                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+                >
+                  Reset Filters
+                </button>
+              )}
+              {canOperate && (
+                <>
+                  <button
+                    disabled={syncing}
+                    onClick={async () => {
+                      setSyncing(true);
+                      try {
+                        await onSyncFeeds();
+                      } finally {
+                        setSyncing(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <DownloadCloud className="w-3.5 h-3.5" />
+                    <span>{syncing ? 'Syncing Feeds...' : 'Sync Live CISA/MSRC Feeds'}</span>
+                  </button>
+                  <button
+                    onClick={() => setShowImport(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Import Advisory</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Desktop Table */}
+          <div className="hidden md:block rounded-lg border border-slate-200 bg-white overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5 font-medium">Bulletin / ID</th>
+                    <th className="px-3 py-2.5 font-medium">Update Title &amp; CVEs</th>
+                    <th className="px-3 py-2.5 font-medium">Type &amp; Vendor</th>
+                    <th className="px-3 py-2.5 font-medium">Severity / CVSS</th>
+                    <th className="px-3 py-2.5 font-medium">Prerequisites / Reboot</th>
+                    <th className="px-3 py-2.5 font-medium text-right">Compliance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filtered.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                        <div>No updates match your active filters.</div>
+                        {hasActiveFilters && (
+                          <button
+                            onClick={resetFilters}
+                            className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                          >
+                            Reset Filters
+                          </button>
                         )}
-                      </td>
-                      <td className="px-3 py-2.5 align-top text-slate-700">
-                        <div>{upd.updateType}</div>
-                        <div className="text-[11px] text-slate-500">{upd.vendor}</div>
-                      </td>
-                      <td className="px-3 py-2.5 align-top">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          <StatusBadge label={upd.severity} compact />
-                          {upd.knownExploited && (
-                            <StatusBadge label="KEV" toneOverride="danger" compact />
-                          )}
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-600 mt-0.5 tabular-nums">
-                          CVSS {upd.cvssScore.toFixed(1)} · {upd.downloadSizeMb} MB
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 align-top text-[11px] text-slate-600">
-                        <div>{upd.rebootRequired ? 'Reboot required' : 'No reboot'}</div>
-                        {upd.prerequisites.length > 0 && (
-                          <div className="font-mono text-amber-800">
-                            Prereq: {upd.prerequisites.join(', ')}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-3 py-2.5 align-top text-right font-mono tabular-nums">
-                        <div className="font-semibold text-slate-900">
-                          {compliant}/{applicable}
-                        </div>
-                        <div className="text-[11px] text-slate-500">verified</div>
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  ) : (
+                    filtered.map((upd) => {
+                      const pairs = workspace.assetUpdates.filter((au) => au.updateId === upd.id);
+                      const compliant = pairs.filter((p) => p.status === 'Compliant').length;
+                      const applicable = pairs.filter(
+                        (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
+                      ).length;
+                      const staged = stagedByUpdateId.get(upd.id);
+                      return (
+                        <tr key={upd.id} className="hover:bg-slate-50">
+                          <td className="px-3 py-2.5 align-top">
+                            <button
+                              onClick={() => onSelectUpdate(upd)}
+                              className="font-mono font-semibold text-blue-700 hover:underline"
+                            >
+                              {upd.externalId}
+                            </button>
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-mono text-slate-600 whitespace-nowrap shrink-0">
+                                {upd.source}
+                              </span>
+                              {staged && (
+                                <span
+                                  title={`Staged: ${staged.filename}`}
+                                  className="inline-flex items-center gap-1 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-800 whitespace-nowrap shrink-0"
+                                >
+                                  Staged Locally
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 align-top max-w-sm">
+                            <button
+                              onClick={() => onSelectUpdate(upd)}
+                              className="font-medium text-slate-900 hover:text-blue-700 text-left"
+                            >
+                              {upd.title}
+                            </button>
+                            {upd.cves.length > 0 && (
+                              <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                                {upd.cves.join(', ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 align-top text-slate-700">
+                            <div>{upd.updateType}</div>
+                            <div className="text-[11px] text-slate-500">{upd.vendor}</div>
+                          </td>
+                          <td className="px-3 py-2.5 align-top">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <StatusBadge label={upd.severity} compact />
+                              {upd.knownExploited && (
+                                <StatusBadge label="KEV" toneOverride="danger" compact />
+                              )}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-600 mt-0.5 tabular-nums">
+                              CVSS {upd.cvssScore.toFixed(1)} · {upd.downloadSizeMb} MB
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 align-top text-[11px] text-slate-600">
+                            <div>{upd.rebootRequired ? 'Reboot required' : 'No reboot'}</div>
+                            {upd.prerequisites.length > 0 && (
+                              <div className="font-mono text-amber-800">
+                                Prereq: {upd.prerequisites.join(', ')}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 align-top text-right font-mono tabular-nums">
+                            <div className="font-semibold text-slate-900">
+                              {compliant}/{applicable}
+                            </div>
+                            <div className="text-[11px] text-slate-500">verified</div>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
 
-      {/* Mobile Cards */}
-      <div className="md:hidden space-y-2.5">
-        {filtered.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
-            <div>No updates match your active filters.</div>
-            {hasActiveFilters && (
-              <button
-                onClick={resetFilters}
-                className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
-              >
-                Reset Filters
-              </button>
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-2.5">
+            {filtered.length === 0 ? (
+              <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+                <div>No updates match your active filters.</div>
+                {hasActiveFilters && (
+                  <button
+                    onClick={resetFilters}
+                    className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
+                  >
+                    Reset Filters
+                  </button>
+                )}
+              </div>
+            ) : (
+              filtered.map((upd) => {
+                const pairs = workspace.assetUpdates.filter((au) => au.updateId === upd.id);
+                const compliant = pairs.filter((p) => p.status === 'Compliant').length;
+                const applicable = pairs.filter(
+                  (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
+                ).length;
+                const staged = stagedByUpdateId.get(upd.id);
+                return (
+                  <button
+                    key={upd.id}
+                    onClick={() => onSelectUpdate(upd)}
+                    className="w-full text-left rounded-lg border border-slate-200 bg-white p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-xs font-semibold text-blue-700">
+                        {upd.externalId}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        {staged && (
+                          <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
+                            Staged Locally
+                          </span>
+                        )}
+                        <StatusBadge label={upd.severity} compact />
+                        {upd.knownExploited && (
+                          <StatusBadge label="KEV" toneOverride="danger" compact />
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-xs font-medium text-slate-900">{upd.title}</div>
+                    <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
+                      <span>{upd.updateType}</span>
+                      <span>·</span>
+                      <span>{upd.vendor}</span>
+                      <span>·</span>
+                      <span className="font-mono tabular-nums">CVSS {upd.cvssScore.toFixed(1)}</span>
+                      <span>·</span>
+                      <span className="font-mono tabular-nums text-slate-700">
+                        {compliant}/{applicable} verified
+                      </span>
+                      <span className="font-mono text-slate-500">{upd.source}</span>
+                    </div>
+                  </button>
+                );
+              })
             )}
           </div>
-        ) : (
-          filtered.map((upd) => {
-            const pairs = workspace.assetUpdates.filter((au) => au.updateId === upd.id);
-            const compliant = pairs.filter((p) => p.status === 'Compliant').length;
-            const applicable = pairs.filter(
-              (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
-            ).length;
-            return (
+        </>
+      ) : (
+        <div className="space-y-4">
+          {/* Central Local Patch Storage Toolbar */}
+          <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-blue-700" />
+                <span>Central Local Patch Storage</span>
+              </div>
+              <p className="text-xs text-slate-600">
+                Download or place required patch installers once into{' '}
+                <span className="font-mono text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
+                  {workspace.resolvedPatchRepoPath}
+                </span>
+                . Connectors cache verified SHA-256 files once per site instead of 500+ separate WAN
+                downloads.
+              </p>
+            </div>
+            {canOperate && (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  disabled={repoBusy !== null}
+                  onClick={async () => {
+                    setRepoBusy('scan');
+                    try {
+                      await onScanPatchRepo();
+                    } finally {
+                      setRepoBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{repoBusy === 'scan' ? 'Scanning...' : 'Scan Local Folder'}</span>
+                </button>
+                <button
+                  disabled={repoBusy !== null || workspace.requiredPatchManifest.length === 0}
+                  onClick={async () => {
+                    setRepoBusy('collect');
+                    try {
+                      await onCollectRequiredPatches();
+                    } finally {
+                      setRepoBusy(null);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                >
+                  <HardDriveDownload className="w-3.5 h-3.5" />
+                  <span>
+                    {repoBusy === 'collect' ? 'Collecting...' : 'Collect Required Patches'}
+                  </span>
+                </button>
+                <button
+                  disabled={repoBusy !== null}
+                  onClick={() => openStageModalFor('')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Stage File / URL</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Required Patches Manifest */}
+          <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold text-slate-900">
+                  Required Patches Manifest ({workspace.requiredPatchManifest.length})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Updates currently required across managed endpoints (Pending, Approved, Scheduled,
+                  Failed, or Reboot required).
+                </p>
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Update ID &amp; Title</th>
+                    <th className="px-3 py-2 font-medium">Severity</th>
+                    <th className="px-3 py-2 font-medium">Affected Assets</th>
+                    <th className="px-3 py-2 font-medium">Local Storage Status</th>
+                    <th className="px-3 py-2 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {workspace.requiredPatchManifest.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                        No pending updates currently require staging. Sync live feeds and discover
+                        hosts to populate the manifest.
+                      </td>
+                    </tr>
+                  ) : (
+                    workspace.requiredPatchManifest.map((row) => (
+                      <tr key={row.updateId} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5 align-top">
+                          <div className="font-mono font-semibold text-slate-900">
+                            {row.externalId}
+                          </div>
+                          <div className="text-slate-700">{row.title}</div>
+                          <div className="text-[11px] text-slate-500">{row.vendor}</div>
+                        </td>
+                        <td className="px-3 py-2.5 align-top">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <StatusBadge label={row.severity} compact />
+                            {row.knownExploited && (
+                              <StatusBadge label="KEV" toneOverride="danger" compact />
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-2.5 align-top font-mono tabular-nums text-slate-800">
+                          {row.affectedAssets} endpoint(s)
+                        </td>
+                        <td className="px-3 py-2.5 align-top">
+                          {row.stagedFile ? (
+                            <div className="space-y-0.5">
+                              <div className="inline-flex items-center gap-1 text-emerald-800 font-medium">
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span className="font-mono">{row.stagedFile.filename}</span>
+                              </div>
+                              <div className="font-mono text-[11px] text-slate-500">
+                                SHA-256 {row.stagedFile.sha256.slice(0, 12)}… ·{' '}
+                                {formatBytes(row.stagedFile.sizeBytes)}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="text-amber-800 font-medium">
+                              Awaiting local package
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 align-top text-right">
+                          {canOperate && (
+                            <button
+                              onClick={() => openStageModalFor(row.updateId)}
+                              className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
+                            >
+                              {row.stagedFile ? 'Replace' : 'Stage'}
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Staged Files on Disk */}
+          <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+            <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+              <h3 className="text-xs font-semibold text-slate-900">
+                Staged Patch Files on Disk ({workspace.stagedPatches.length})
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                Every file in <span className="font-mono">{workspace.resolvedPatchRepoPath}</span>{' '}
+                is indexed with a live SHA-256 digest and served strictly to authenticated
+                operators and site connectors.
+              </p>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Filename</th>
+                    <th className="px-3 py-2 font-medium">Linked Update</th>
+                    <th className="px-3 py-2 font-medium">Size</th>
+                    <th className="px-3 py-2 font-medium">SHA-256</th>
+                    <th className="px-3 py-2 font-medium">Source &amp; Staged At</th>
+                    <th className="px-3 py-2 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {workspace.stagedPatches.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
+                        No patch packages staged yet. Click Collect Required Patches, Stage File /
+                        URL, or drop packages into {workspace.resolvedPatchRepoPath} and Scan Local
+                        Folder.
+                      </td>
+                    </tr>
+                  ) : (
+                    workspace.stagedPatches.map((file) => (
+                      <tr key={file.id} className="hover:bg-slate-50">
+                        <td className="px-3 py-2.5 align-top font-mono font-semibold text-slate-900">
+                          {file.filename}
+                        </td>
+                        <td className="px-3 py-2.5 align-top font-mono text-slate-700">
+                          {file.externalId || 'Unlinked'}
+                        </td>
+                        <td className="px-3 py-2.5 align-top font-mono tabular-nums text-slate-700">
+                          {formatBytes(file.sizeBytes)}
+                        </td>
+                        <td
+                          title={file.sha256}
+                          className="px-3 py-2.5 align-top font-mono text-[11px] text-slate-600"
+                        >
+                          {file.sha256.slice(0, 12)}…
+                        </td>
+                        <td className="px-3 py-2.5 align-top text-[11px] text-slate-600">
+                          <div className="font-medium text-slate-800">{file.sourceType}</div>
+                          <div>{formatShortDate(file.stagedAt)}</div>
+                        </td>
+                        <td className="px-3 py-2.5 align-top text-right">
+                          {canOperate && (
+                            <button
+                              onClick={() => onDeleteStagedPatch(file.id)}
+                              aria-label={`Delete staged file ${file.filename}`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* Stage Patch File / URL Modal */}
+      {showStageModal && (
+        <div
+          onClick={(e) => {
+            if (e.target === e.currentTarget && repoBusy !== 'stage') setShowStageModal(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+        >
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3.5 shadow-xl text-xs">
+            <h3 className="text-base font-semibold text-slate-900">
+              Stage Patch to Central Local Storage
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
               <button
-                key={upd.id}
-                onClick={() => onSelectUpdate(upd)}
-                className="w-full text-left rounded-lg border border-slate-200 bg-white p-3.5 space-y-2"
+                type="button"
+                onClick={() => {
+                  setStageMode('file');
+                  setStageFormError(null);
+                }}
+                className={`px-3 py-2 rounded-lg border font-medium ${
+                  stageMode === 'file'
+                    ? 'border-blue-600 bg-blue-50 text-blue-800'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-mono text-xs font-semibold text-blue-700">
-                    {upd.externalId}
-                  </span>
-                  <div className="flex items-center gap-1.5">
-                    <StatusBadge label={upd.severity} compact />
-                    {upd.knownExploited && <StatusBadge label="KEV" toneOverride="danger" compact />}
-                  </div>
-                </div>
-                <div className="text-xs font-medium text-slate-900">{upd.title}</div>
-                <div className="text-[11px] text-slate-500 flex items-center gap-2 flex-wrap">
-                  <span>{upd.updateType}</span>
-                  <span>·</span>
-                  <span>{upd.vendor}</span>
-                  <span>·</span>
-                  <span className="font-mono tabular-nums">CVSS {upd.cvssScore.toFixed(1)}</span>
-                  <span>·</span>
-                  <span className="font-mono tabular-nums text-slate-700">
-                    {compliant}/{applicable} verified
-                  </span>
-                  <span className="font-mono text-slate-500">{upd.source}</span>
-                </div>
+                Upload Local File
               </button>
-            );
-          })
-        )}
-      </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setStageMode('url');
+                  setStageFormError(null);
+                }}
+                className={`px-3 py-2 rounded-lg border font-medium ${
+                  stageMode === 'url'
+                    ? 'border-blue-600 bg-blue-50 text-blue-800'
+                    : 'border-slate-300 bg-white text-slate-700'
+                }`}
+              >
+                Fetch HTTPS URL
+              </button>
+            </div>
+
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">
+                Link to Advisory / Update (optional)
+              </label>
+              <select
+                value={stageUpdateId}
+                onChange={(e) => setStageUpdateId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+              >
+                <option value="">Auto-match by filename</option>
+                {workspace.updates.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.externalId} — {u.title}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {stageMode === 'file' ? (
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">
+                  Installer / Package File (.deb, .msi, .msu, .bin, .tar.gz)
+                </label>
+                <input
+                  type="file"
+                  onChange={(e) => {
+                    setStageFileObj(e.target.files?.[0] ?? null);
+                    setStageFormError(null);
+                  }}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
+                />
+                {stageFileObj && (
+                  <div className="mt-1 font-mono text-[11px] text-slate-600">
+                    Selected: {stageFileObj.name} ({formatBytes(stageFileObj.size)})
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Verified Vendor HTTPS URL
+                  </label>
+                  <input
+                    type="url"
+                    value={stageUrl}
+                    onChange={(e) => setStageUrl(e.target.value)}
+                    placeholder="https://download.vendor.com/patches/security-update.deb"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    Save As Filename (optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={stageFilename}
+                    onChange={(e) => setStageFilename(e.target.value)}
+                    placeholder="Defaults to URL filename"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                  />
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">
+                Expected SHA-256 Checksum (optional)
+              </label>
+              <input
+                type="text"
+                value={stageExpectedSha}
+                onChange={(e) => setStageExpectedSha(e.target.value)}
+                placeholder="64-character hex digest for strict verification"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
+              />
+            </div>
+
+            {stageFormError && (
+              <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
+                {stageFormError}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={repoBusy === 'stage'}
+                onClick={() => setShowStageModal(false)}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={repoBusy === 'stage'}
+                onClick={handleStageSubmit}
+                className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
+              >
+                {repoBusy === 'stage'
+                  ? 'Staging...'
+                  : stageMode === 'file'
+                    ? 'Upload & Verify'
+                    : 'Download & Verify'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Import Update Metadata Modal */}
       {showImport && (

@@ -525,6 +525,37 @@ export function DeploymentsView({
                     </option>
                   ))}
                 </select>
+                {(() => {
+                  const staged = workspace.stagedPatches.find(
+                    (s) => s.updateId === schedUpdateId && s.verified
+                  );
+                  if (!schedUpdateId) return null;
+                  if (staged) {
+                    return (
+                      <div className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900 space-y-0.5">
+                        <div className="font-semibold">
+                          Staged in Central Local Repository ({staged.filename})
+                        </div>
+                        <div className="font-mono text-[11px] text-emerald-800">
+                          SHA-256 {staged.sha256.slice(0, 16)}… · Devices pull from central cache
+                          instead of downloading individually over WAN
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div className="mt-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700 space-y-0.5">
+                      <div className="font-medium">
+                        Not yet staged in{' '}
+                        <span className="font-mono">{workspace.resolvedPatchRepoPath}</span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Stage the installer under Updates → Local Patch Storage to avoid per-device
+                        WAN downloads.
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div>
@@ -615,11 +646,7 @@ export function DeploymentsView({
                 Cancel
               </button>
               <button
-                disabled={
-                  busy ||
-                  Boolean(selectedWindowBlockedReason) ||
-                  (outsideOverride && overrideReason.trim().length < 8)
-                }
+                disabled={busy || Boolean(selectedWindowBlockedReason)}
                 onClick={async () => {
                   setBusy(true);
                   try {
