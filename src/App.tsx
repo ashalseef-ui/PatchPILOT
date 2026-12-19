@@ -2,7 +2,6 @@ import {
   Activity,
   Bell,
   Cable,
-  CalendarClock,
   Check,
   CheckSquare,
   ExternalLink,
@@ -13,10 +12,7 @@ import {
   LogOut,
   Menu,
   PackageCheck,
-  Radar,
-  ScrollText,
   Settings,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -37,40 +33,48 @@ import {
 import { ApprovalsView, MaintenanceView } from './components/ApprovalsMaintenanceViews.tsx';
 import { AssetsView } from './components/AssetsView.tsx';
 import { AuditLogView } from './components/AuditLogView.tsx';
-import { ConnectorsView } from './components/ConnectorsView.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { ComplianceView } from './components/ComplianceView.tsx';
+import { ConnectorsView } from './components/ConnectorsView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
 import { DeploymentsView } from './components/DeploymentsView.tsx';
-import { DomainScanView } from './components/DomainScanView.tsx';
 import {
   AssetDetailDrawer,
   DeploymentDetailDrawer,
   UpdateDetailDrawer,
 } from './components/DetailDrawers.tsx';
+import { DomainScanView } from './components/DomainScanView.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
+import { SectionTabs } from './components/ui/SectionTabs.tsx';
 
-const NAV_ITEMS: Array<{
-  id: NavView;
+type PrimaryView =
+  | 'dashboard'
+  | 'assets'
+  | 'updates'
+  | 'compliance'
+  | 'deployments'
+  | 'reports'
+  | 'connectors'
+  | 'settings';
+
+const PRIMARY_NAV: Array<{
+  id: PrimaryView;
   label: string;
   Icon: React.ComponentType<{ className?: string }>;
+  group: 'core' | 'system';
 }> = [
-  { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
-  { id: 'assets', label: 'Assets', Icon: HardDrive },
-  { id: 'domain-scan', label: 'Domain Scan', Icon: Radar },
-  { id: 'updates', label: 'Updates', Icon: PackageCheck },
-  { id: 'compliance', label: 'Compliance', Icon: CheckSquare },
-  { id: 'deployments', label: 'Deployments', Icon: GitBranch },
-  { id: 'approvals', label: 'Approvals', Icon: ShieldCheck },
-  { id: 'maintenance', label: 'Maintenance', Icon: CalendarClock },
-  { id: 'reports', label: 'Reports', Icon: FileBarChart2 },
-  { id: 'audit', label: 'Audit Log', Icon: ScrollText },
-  { id: 'connectors', label: 'Connectors', Icon: Cable },
-  { id: 'settings', label: 'Settings', Icon: Settings },
+  { id: 'dashboard', label: 'Overview', Icon: LayoutDashboard, group: 'core' },
+  { id: 'assets', label: 'Assets', Icon: HardDrive, group: 'core' },
+  { id: 'updates', label: 'Updates', Icon: PackageCheck, group: 'core' },
+  { id: 'compliance', label: 'Compliance', Icon: CheckSquare, group: 'core' },
+  { id: 'deployments', label: 'Deployments', Icon: GitBranch, group: 'core' },
+  { id: 'reports', label: 'Reports', Icon: FileBarChart2, group: 'system' },
+  { id: 'connectors', label: 'Connectors', Icon: Cable, group: 'system' },
+  { id: 'settings', label: 'Settings', Icon: Settings, group: 'system' },
 ];
 
 export default function App() {
@@ -79,7 +83,12 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [activeView, setActiveView] = useState<NavView>('dashboard');
+  const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
+  const [assetsTab, setAssetsTab] = useState<'inventory' | 'domain' | 'cidr'>('inventory');
+  const [deploymentsTab, setDeploymentsTab] = useState<'rollouts' | 'approvals' | 'maintenance'>(
+    'rollouts'
+  );
+  const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
   const [viewFilterHint, setViewFilterHint] = useState<Record<string, string> | undefined>(
     undefined
   );
@@ -282,49 +291,108 @@ export default function App() {
 
   const navigateTo = (view: NavView, filterHint?: Record<string, string>) => {
     setViewFilterHint(filterHint);
-    setActiveView(view);
+    if (view === 'domain-scan') {
+      setActiveView('assets');
+      setAssetsTab(filterHint?.tab === 'cidr' ? 'cidr' : 'domain');
+    } else if (view === 'approvals') {
+      setActiveView('deployments');
+      setDeploymentsTab('approvals');
+    } else if (view === 'maintenance') {
+      setActiveView('deployments');
+      setDeploymentsTab('maintenance');
+    } else if (view === 'audit') {
+      setActiveView('reports');
+      setReportsTab('audit');
+    } else {
+      if (view === 'assets') setAssetsTab('inventory');
+      if (view === 'deployments') setDeploymentsTab('rollouts');
+      if (view === 'reports') setReportsTab('exports');
+      setActiveView(view as PrimaryView);
+    }
     setMobileNavOpen(false);
   };
 
   const readOnlyMode = Boolean(workspace.settings.readOnlyMode);
-  const hiddenInReadOnly: NavView[] = ['deployments', 'approvals', 'maintenance'];
   const visibleNavItems = readOnlyMode
-    ? NAV_ITEMS.filter((n) => !hiddenInReadOnly.includes(n.id))
-    : NAV_ITEMS;
-  const effectiveView: NavView =
-    readOnlyMode && hiddenInReadOnly.includes(activeView) ? 'assets' : activeView;
+    ? PRIMARY_NAV.filter((n) => n.id !== 'deployments')
+    : PRIMARY_NAV;
+  const effectiveView: PrimaryView =
+    readOnlyMode && activeView === 'deployments' ? 'assets' : activeView;
+
+  const coreNav = visibleNavItems.filter((n) => n.group === 'core');
+  const systemNav = visibleNavItems.filter((n) => n.group === 'system');
 
   const activeNavTitle =
-    visibleNavItems.find((n) => n.id === effectiveView)?.label || 'Dashboard';
+    visibleNavItems.find((n) => n.id === effectiveView)?.label || 'Overview';
   const unackedAlertsCount = workspace.alerts.filter((a) => !a.acknowledged).length;
 
+  const renderNavItem = (item: (typeof PRIMARY_NAV)[number]) => {
+    const isActive = effectiveView === item.id;
+    const badgeCount =
+      item.id === 'deployments'
+        ? workspace.summary.pendingApprovalsCount + workspace.summary.failedDeployments.length
+        : 0;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => navigateTo(item.id)}
+        className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
+          isActive
+            ? 'bg-slate-100 text-slate-900'
+            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+        }`}
+      >
+        <span className="flex items-center gap-2.5">
+          <item.Icon
+            className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-700' : 'text-slate-400'}`}
+          />
+          <span>{item.label}</span>
+        </span>
+        {badgeCount > 0 && (
+          <span
+            className={`font-mono text-[11px] tabular-nums ${
+              workspace.summary.failedDeployments.length > 0
+                ? 'text-red-700 font-semibold'
+                : 'text-blue-700 font-medium'
+            }`}
+          >
+            {badgeCount}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex">
+    <div className="min-h-screen bg-[#f7f8fa] text-slate-900 flex">
       {/* Mobile Sidebar Backdrop */}
       {mobileNavOpen && (
         <div
           onClick={() => setMobileNavOpen(false)}
-          className="fixed inset-0 z-40 bg-slate-900/40 lg:hidden"
+          className="fixed inset-0 z-40 bg-slate-900/35 lg:hidden"
         />
       )}
 
       {/* Left Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-60 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-56 bg-white border-r border-slate-200 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="h-14 px-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+        <div className="h-14 px-4 flex items-center justify-between shrink-0">
           <button
+            type="button"
             onClick={() => navigateTo('dashboard')}
             className="flex items-center gap-2 text-left whitespace-nowrap shrink-0"
           >
-            <Activity className="w-5 h-5 text-blue-700" />
+            <Activity className="w-4.5 h-4.5 text-blue-700" />
             <span className="font-display text-base font-bold tracking-tight text-slate-900">
               PatchPilot
             </span>
           </button>
           <button
+            type="button"
             onClick={() => setMobileNavOpen(false)}
             aria-label="Close navigation"
             className="lg:hidden p-1.5 rounded text-slate-500 hover:bg-slate-100"
@@ -333,139 +401,75 @@ export default function App() {
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto p-2.5 space-y-0.5">
-          {visibleNavItems.map((item) => {
-            const isActive = effectiveView === item.id;
-            const badgeCount =
-              item.id === 'approvals'
-                ? workspace.summary.pendingApprovalsCount
-                : item.id === 'deployments'
-                  ? workspace.summary.failedDeployments.length
-                  : 0;
-            return (
-              <button
-                key={item.id}
-                onClick={() => navigateTo(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
-                  isActive
-                    ? 'bg-blue-50 text-blue-800 border border-blue-200'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-transparent'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <item.Icon
-                    className={`w-4 h-4 shrink-0 ${isActive ? 'text-blue-700' : 'text-slate-500'}`}
-                  />
-                  <span>{item.label}</span>
-                </span>
-                {badgeCount > 0 && (
-                  <span
-                    className={`font-mono text-[11px] tabular-nums ${
-                      item.id === 'deployments' ? 'text-red-700 font-semibold' : 'text-blue-700'
-                    }`}
-                  >
-                    {badgeCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
+        <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-6">
+          <div className="space-y-0.5">{coreNav.map(renderNavItem)}</div>
+          <div className="space-y-0.5 pt-4 border-t border-slate-100">
+            {systemNav.map(renderNavItem)}
+          </div>
         </nav>
 
-        <div className="p-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
-          <div className="font-medium text-slate-700 truncate">{workspace.tenant.name}</div>
-          <div className="tabular-nums">
+        <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 space-y-0.5">
+          <div className="font-medium text-slate-800 truncate">{workspace.tenant.name}</div>
+          <div className="tabular-nums text-[11px] text-slate-400">
             {workspace.usage.usedAssets}/{workspace.usage.assetQuota} assets ·{' '}
             {workspace.usage.planTier}
-          </div>
-          <div className="tabular-nums text-[10px] text-slate-400">
-            {workspace.usage.usedSeats}/{workspace.usage.seatQuota} seats ·{' '}
-            {readOnlyMode ? 'Read-Only Manual' : 'Managed'}
           </div>
         </div>
       </aside>
 
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Bar (3-zone contract: Breadcrumb / Role Switcher / Primary Action) */}
-        <header className="sticky top-0 z-30 h-14 bg-white border-b border-slate-200 px-4 lg:px-6 flex items-center justify-between gap-4">
+        {/* Minimalist Top Bar */}
+        <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
+              type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100"
+              className="lg:hidden p-2 -ml-2 rounded-md text-slate-600 hover:bg-slate-100"
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="hidden sm:inline text-slate-400">PatchPilot</span>
-              <span className="hidden sm:inline text-slate-300">/</span>
-              <h1 className="font-semibold text-slate-900 truncate">{activeNavTitle}</h1>
-              {readOnlyMode && (
-                <span className="hidden md:inline text-[11px] font-medium text-blue-700 whitespace-nowrap shrink-0">
-                  · Read-Only Manual
-                </span>
-              )}
-            </div>
+            <h1 className="font-display text-sm font-semibold text-slate-900 truncate whitespace-nowrap">
+              {activeNavTitle}
+            </h1>
+            {readOnlyMode && (
+              <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap shrink-0">
+                Read-only
+              </span>
+            )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
-            {/* Authenticated User Badge & Sign Out (no passwordless role switching) */}
-            <div className="hidden md:flex items-center gap-2 text-xs border border-slate-200 bg-slate-50 rounded-lg px-2.5 py-1.5">
-              <div className="text-right leading-tight">
-                <div className="font-medium text-slate-900">{workspace.currentUser.name}</div>
-                <div className="text-[10px] text-slate-500">{workspace.currentUser.role}</div>
-              </div>
-            </div>
-            {!authStatus?.authDisabled && (
-              <button
-                onClick={handleSignOut}
-                aria-label="Sign out"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                <span className="hidden sm:inline">Sign Out</span>
-              </button>
-            )}
-
+          <div className="flex items-center gap-4 shrink-0">
             <button
+              type="button"
               onClick={() => setAlertsOpen(true)}
               aria-label="Open operational alerts"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Bell className="w-4 h-4 text-slate-600 shrink-0" />
+              <Bell className="w-4 h-4 shrink-0" />
               <span className="hidden sm:inline">Alerts</span>
               {unackedAlertsCount > 0 && (
-                <span className="font-mono text-[11px] font-semibold px-1.5 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 tabular-nums">
+                <span className="font-mono text-[11px] font-semibold text-red-700 tabular-nums">
                   {unackedAlertsCount}
                 </span>
               )}
             </button>
 
-            {canOperate && (
+            <div className="hidden md:block text-right leading-tight">
+              <div className="text-xs font-medium text-slate-900">{workspace.currentUser.name}</div>
+              <div className="text-[11px] text-slate-400">{workspace.currentUser.role}</div>
+            </div>
+
+            {!authStatus?.authDisabled && (
               <button
-                onClick={async () => {
-                  try {
-                    if (workspace.assets.length === 0) {
-                      const res = await api.discoverLocalHost();
-                      await refreshWorkspace();
-                      notify(
-                        `Read-only scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected).`
-                      );
-                    } else {
-                      const res = await api.discoverAssets(undefined);
-                      await refreshWorkspace();
-                      notify(
-                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
-                      );
-                    }
-                  } catch (err) {
-                    notify(err instanceof Error ? err.message : 'Manual scan failed', true);
-                  }
-                }}
-                className="hidden sm:inline-flex items-center px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
+                type="button"
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
               >
-                {workspace.assets.length === 0 ? 'Manual Scan Local Host' : 'Manual Scan All'}
+                <LogOut className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                <span className="hidden sm:inline">Sign out</span>
               </button>
             )}
           </div>
@@ -526,121 +530,135 @@ export default function App() {
           )}
 
           {effectiveView === 'assets' && (
-            <AssetsView
-              workspace={workspace}
-              canOperate={canOperate}
-              initialFilters={viewFilterHint}
-              onSelectAsset={(a) => setSelectedAssetId(a.id)}
-              onDiscoverLocal={async () => {
-                try {
-                  const res = await api.discoverLocalHost();
-                  await refreshWorkspace();
-                  notify(
-                    `Read-only scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Local host scan failed', true);
-                }
-              }}
-              onDiscover={async (ids) => {
-                try {
-                  const res = await api.discoverAssets(ids);
-                  await refreshWorkspace();
-                  notify(
-                    `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Scan failed', true);
-                }
-              }}
-              onCreateAsset={async (payload) => {
-                try {
-                  await api.createAsset(payload);
-                  await refreshWorkspace();
-                  notify('Asset registered as Stale/Unscanned until manually scanned.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Create failed', true);
-                }
-              }}
-              onImportCsv={async (rows) => {
-                try {
-                  const res = await api.importAssetsCsv(rows);
-                  await refreshWorkspace();
-                  notify(`Imported ${res.importedCount} asset(s) via CSV.`);
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'CSV import failed', true);
-                }
-              }}
-              onBulkUpdateAssets={async (payload) => {
-                try {
-                  const res = await api.bulkUpdateAssets(payload);
-                  await refreshWorkspace();
-                  const skipped = res.skippedCount ?? 0;
-                  notify(
-                    skipped > 0
-                      ? `Updated metadata for ${res.updatedCount} asset(s); skipped ${skipped} missing asset ID(s).`
-                      : `Updated metadata for ${res.updatedCount} selected asset(s).`,
-                    skipped > 0
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Bulk update failed', true);
-                }
-              }}
-              onBulkDeleteAssets={async (assetIds) => {
-                try {
-                  const res = await api.bulkDeleteAssets(assetIds);
-                  await refreshWorkspace();
-                  if (selectedAssetId && assetIds.includes(selectedAssetId)) {
-                    setSelectedAssetId(null);
-                  }
-                  const skipped = res.skippedCount ?? 0;
-                  notify(
-                    skipped > 0
-                      ? `Removed ${res.deletedCount} asset(s); skipped ${skipped} missing asset ID(s).`
-                      : `Removed ${res.deletedCount} asset(s) from inventory.`,
-                    skipped > 0
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Bulk delete failed', true);
-                }
-              }}
-              onAutoGroupAssets={async (payload) => {
-                try {
-                  const res = await api.autoGroupAssets(payload);
-                  await refreshWorkspace();
-                  const issues: string[] = [];
-                  if (res.skippedCount > 0) issues.push(`${res.skippedCount} skipped`);
-                  if (res.conflictCount > 0) issues.push(`${res.conflictCount} conflict(s)`);
-                  notify(
-                    issues.length > 0
-                      ? `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel} (${issues.join(', ')}).`
-                      : `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`,
-                    issues.length > 0
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Auto-grouping failed', true);
-                  throw err;
-                }
-              }}
-              onSaveFilter={async (view, name, criteria) => {
-                await api.saveFilter(view, name, criteria);
-                await refreshWorkspace();
-                notify(`Saved filter "${name}".`);
-              }}
-              onRefreshWorkspace={refreshWorkspace}
-              onNotify={notify}
-            />
-          )}
-
-          {effectiveView === 'domain-scan' && (
-            <DomainScanView
-              canOperate={canOperate}
-              initialProfiles={workspace.discoveryProfiles || []}
-              onImported={refreshWorkspace}
-              onRefreshWorkspace={refreshWorkspace}
-              onNotify={notify}
-              onOpenAssets={() => navigateTo('assets')}
-            />
+            <div className="space-y-5">
+              <SectionTabs
+                ariaLabel="Assets sections"
+                active={assetsTab}
+                onChange={setAssetsTab}
+                tabs={[
+                  { id: 'inventory', label: 'Inventory', count: workspace.assets.length },
+                  { id: 'domain', label: 'Domain Scan' },
+                  { id: 'cidr', label: 'CIDR Scan' },
+                ]}
+              />
+              {assetsTab === 'inventory' ? (
+                <AssetsView
+                  workspace={workspace}
+                  canOperate={canOperate}
+                  initialFilters={viewFilterHint}
+                  onSelectAsset={(a) => setSelectedAssetId(a.id)}
+                  onDiscoverLocal={async () => {
+                    try {
+                      const res = await api.discoverLocalHost();
+                      await refreshWorkspace();
+                      notify(
+                        `Read-only scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Local host scan failed', true);
+                    }
+                  }}
+                  onDiscover={async (ids) => {
+                    try {
+                      const res = await api.discoverAssets(ids);
+                      await refreshWorkspace();
+                      notify(
+                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Scan failed', true);
+                    }
+                  }}
+                  onCreateAsset={async (payload) => {
+                    try {
+                      await api.createAsset(payload);
+                      await refreshWorkspace();
+                      notify('Asset registered as Stale/Unscanned until manually scanned.');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Create failed', true);
+                    }
+                  }}
+                  onImportCsv={async (rows) => {
+                    try {
+                      const res = await api.importAssetsCsv(rows);
+                      await refreshWorkspace();
+                      notify(`Imported ${res.importedCount} asset(s) via CSV.`);
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'CSV import failed', true);
+                    }
+                  }}
+                  onBulkUpdateAssets={async (payload) => {
+                    try {
+                      const res = await api.bulkUpdateAssets(payload);
+                      await refreshWorkspace();
+                      const skipped = res.skippedCount ?? 0;
+                      notify(
+                        skipped > 0
+                          ? `Updated metadata for ${res.updatedCount} asset(s); skipped ${skipped} missing asset ID(s).`
+                          : `Updated metadata for ${res.updatedCount} selected asset(s).`,
+                        skipped > 0
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Bulk update failed', true);
+                    }
+                  }}
+                  onBulkDeleteAssets={async (assetIds) => {
+                    try {
+                      const res = await api.bulkDeleteAssets(assetIds);
+                      await refreshWorkspace();
+                      if (selectedAssetId && assetIds.includes(selectedAssetId)) {
+                        setSelectedAssetId(null);
+                      }
+                      const skipped = res.skippedCount ?? 0;
+                      notify(
+                        skipped > 0
+                          ? `Removed ${res.deletedCount} asset(s); skipped ${skipped} missing asset ID(s).`
+                          : `Removed ${res.deletedCount} asset(s) from inventory.`,
+                        skipped > 0
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Bulk delete failed', true);
+                    }
+                  }}
+                  onAutoGroupAssets={async (payload) => {
+                    try {
+                      const res = await api.autoGroupAssets(payload);
+                      await refreshWorkspace();
+                      const issues: string[] = [];
+                      if (res.skippedCount > 0) issues.push(`${res.skippedCount} skipped`);
+                      if (res.conflictCount > 0) issues.push(`${res.conflictCount} conflict(s)`);
+                      notify(
+                        issues.length > 0
+                          ? `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel} (${issues.join(', ')}).`
+                          : `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`,
+                        issues.length > 0
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Auto-grouping failed', true);
+                      throw err;
+                    }
+                  }}
+                  onSaveFilter={async (view, name, criteria) => {
+                    await api.saveFilter(view, name, criteria);
+                    await refreshWorkspace();
+                    notify(`Saved filter "${name}".`);
+                  }}
+                  onRefreshWorkspace={refreshWorkspace}
+                  onNotify={notify}
+                />
+              ) : (
+                <DomainScanView
+                  key={assetsTab}
+                  kind={assetsTab === 'cidr' ? 'subnet' : 'ad'}
+                  canOperate={canOperate}
+                  initialProfiles={workspace.discoveryProfiles || []}
+                  onImported={refreshWorkspace}
+                  onRefreshWorkspace={refreshWorkspace}
+                  onNotify={notify}
+                  onOpenAssets={() => setAssetsTab('inventory')}
+                />
+              )}
+            </div>
           )}
 
           {effectiveView === 'updates' && (
@@ -728,6 +746,7 @@ export default function App() {
             <ComplianceView
               workspace={workspace}
               canManageExclusions={canManageExclusions}
+              canRevokeExclusions={canApprove}
               initialFilters={viewFilterHint}
               onSelectAsset={(a) => setSelectedAssetId(a.id)}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
@@ -745,103 +764,134 @@ export default function App() {
           )}
 
           {effectiveView === 'deployments' && (
-            <DeploymentsView
-              workspace={workspace}
-              canOperate={canOperate}
-              isAdmin={isAdmin}
-              preselectedUpdateId={schedulePreselectedUpdateId}
-              onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
-              onRefresh={refreshWorkspace}
-              onNotify={notify}
-              onCreateDeployment={async (payload) => {
-                try {
-                  const res = await api.createDeployment(payload);
-                  setSchedulePreselectedUpdateId(null);
-                  await refreshWorkspace();
-                  notify(
-                    `Deployment "${res.deployment.name}" queued — awaiting ${res.approval.requiredApprovals} approval(s).`
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Schedule failed', true);
-                }
-              }}
-            />
-          )}
-
-          {effectiveView === 'approvals' && (
-            <ApprovalsView
-              workspace={workspace}
-              isAdmin={isAdmin}
-              canApprove={canApprove}
-              onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
-              onDecide={async (id, decision, comment) => {
-                try {
-                  const res = await api.decideApproval(id, decision, comment);
-                  await refreshWorkspace();
-                  notify(
-                    `Approval ${res.approval.status} (${res.approval.decisions.length}/${res.approval.requiredApprovals}).`
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Decision rejected', true);
-                }
-              }}
-            />
-          )}
-
-          {effectiveView === 'maintenance' && (
-            <MaintenanceView
-              workspace={workspace}
-              canOperate={canOperate}
-              onCreateWindow={async (payload) => {
-                try {
-                  await api.createMaintenanceWindow(payload);
-                  await refreshWorkspace();
-                  notify('Maintenance window created.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Create window failed', true);
-                }
-              }}
-              onUpdateWindow={async (id, patch) => {
-                try {
-                  await api.updateMaintenanceWindow(id, patch);
-                  await refreshWorkspace();
-                  notify('Maintenance window updated.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Update window failed', true);
-                }
-              }}
-            />
+            <div className="space-y-5">
+              <SectionTabs
+                ariaLabel="Deployments sections"
+                active={deploymentsTab}
+                onChange={setDeploymentsTab}
+                tabs={[
+                  { id: 'rollouts', label: 'Rollouts', count: workspace.deployments.length },
+                  {
+                    id: 'approvals',
+                    label: 'Approvals',
+                    count: workspace.summary.pendingApprovalsCount,
+                  },
+                  {
+                    id: 'maintenance',
+                    label: 'Maintenance',
+                    count: workspace.maintenanceWindows.length,
+                  },
+                ]}
+              />
+              {deploymentsTab === 'rollouts' && (
+                <DeploymentsView
+                  workspace={workspace}
+                  canOperate={canOperate}
+                  isAdmin={isAdmin}
+                  preselectedUpdateId={schedulePreselectedUpdateId}
+                  onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                  onRefresh={refreshWorkspace}
+                  onNotify={notify}
+                  onCreateDeployment={async (payload) => {
+                    try {
+                      const res = await api.createDeployment(payload);
+                      setSchedulePreselectedUpdateId(null);
+                      await refreshWorkspace();
+                      notify(
+                        `Deployment "${res.deployment.name}" queued — awaiting ${res.approval.requiredApprovals} approval(s).`
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Schedule failed', true);
+                    }
+                  }}
+                />
+              )}
+              {deploymentsTab === 'approvals' && (
+                <ApprovalsView
+                  workspace={workspace}
+                  isAdmin={isAdmin}
+                  canApprove={canApprove}
+                  onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                  onDecide={async (id, decision, comment) => {
+                    try {
+                      const res = await api.decideApproval(id, decision, comment);
+                      await refreshWorkspace();
+                      notify(
+                        `Approval ${res.approval.status} (${res.approval.decisions.length}/${res.approval.requiredApprovals}).`
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Decision rejected', true);
+                    }
+                  }}
+                />
+              )}
+              {deploymentsTab === 'maintenance' && (
+                <MaintenanceView
+                  workspace={workspace}
+                  canOperate={canOperate}
+                  onCreateWindow={async (payload) => {
+                    try {
+                      await api.createMaintenanceWindow(payload);
+                      await refreshWorkspace();
+                      notify('Maintenance window created.');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Create window failed', true);
+                    }
+                  }}
+                  onUpdateWindow={async (id, patch) => {
+                    try {
+                      await api.updateMaintenanceWindow(id, patch);
+                      await refreshWorkspace();
+                      notify('Maintenance window updated.');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Update window failed', true);
+                    }
+                  }}
+                />
+              )}
+            </div>
           )}
 
           {effectiveView === 'reports' && (
-            <ReportsView
-              workspace={workspace}
-              onExportCsv={async (reportType, filters) => {
-                try {
-                  const res = await api.exportReportCsv(reportType, filters);
-                  const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8;' });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = res.filename;
-                  a.click();
-                  URL.revokeObjectURL(url);
-                  await refreshWorkspace();
-                  notify(`Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).`);
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Export failed', true);
-                }
-              }}
-            />
-          )}
-
-          {effectiveView === 'audit' && (
-            <AuditLogView
-              workspace={workspace}
-              isAdmin={isAdmin}
-              onRefreshWorkspace={refreshWorkspace}
-              onNotify={notify}
-            />
+            <div className="space-y-5">
+              <SectionTabs
+                ariaLabel="Reports sections"
+                active={reportsTab}
+                onChange={setReportsTab}
+                tabs={[
+                  { id: 'exports', label: 'Exports' },
+                  { id: 'audit', label: 'Audit Log', count: workspace.totalAuditCount },
+                ]}
+              />
+              {reportsTab === 'exports' ? (
+                <ReportsView
+                  workspace={workspace}
+                  onExportCsv={async (reportType, filters) => {
+                    try {
+                      const res = await api.exportReportCsv(reportType, filters);
+                      const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8;' });
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = res.filename;
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      await refreshWorkspace();
+                      notify(`Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).`);
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Export failed', true);
+                    }
+                  }}
+                />
+              ) : (
+                <AuditLogView
+                  workspace={workspace}
+                  isAdmin={isAdmin}
+                  onRefreshWorkspace={refreshWorkspace}
+                  onNotify={notify}
+                />
+              )}
+            </div>
           )}
 
           {effectiveView === 'connectors' && (
@@ -1027,6 +1077,7 @@ export default function App() {
         onScheduleDeployment={(updateId) => {
           setSelectedUpdateId(null);
           setSchedulePreselectedUpdateId(updateId);
+          setDeploymentsTab('rollouts');
           setActiveView('deployments');
         }}
       />

@@ -552,6 +552,10 @@ export function DeploymentDetailDrawer({
   const [rollbackReason, setRollbackReason] = useState<string>('');
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    setRollbackReason('');
+  }, [deployment?.id]);
+
   if (!deployment) return null;
   const update = workspace.updates.find((u) => u.id === deployment.updateId);
   const approval = workspace.approvals.find((a) => a.deploymentId === deployment.id);
@@ -561,6 +565,7 @@ export function DeploymentDetailDrawer({
   const rebootPendingTargets = targets.filter((t) => t.status === 'Reboot Required');
   const canRollback =
     canOperate &&
+    !workspace.settings.readOnlyMode &&
     targets.some(
       (t) =>
         t.status === 'Succeeded' ||

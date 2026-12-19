@@ -343,22 +343,19 @@ export function AssetsView({
 
   return (
     <div className="space-y-4">
-      {/* Compact Fleet & Grouping Summary Strip */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 bg-white border border-slate-200 rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden">
+      {/* Compact Fleet Summary & Quick Filters */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 px-1">
         <button
           type="button"
           onClick={resetAllFilters}
-          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+          className="hover:text-slate-900 tabular-nums transition-colors"
         >
-          <div className="text-[11px] font-medium text-slate-500">Total Assets</div>
-          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
-            {summary.total}
-          </div>
-          <div className="text-[10px] text-slate-500 tabular-nums">
-            Showing {sorted.length} filtered
-          </div>
+          <span className="font-semibold text-slate-900">{summary.total}</span> total
+          {sorted.length !== summary.total && (
+            <span className="text-slate-400"> ({sorted.length} shown)</span>
+          )}
         </button>
-
+        <span aria-hidden="true" className="text-slate-200">·</span>
         <button
           type="button"
           onClick={() => {
@@ -367,74 +364,54 @@ export function AssetsView({
             setCollapsedGroups(new Set());
             setPage(1);
           }}
-          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+          className="hover:text-slate-900 tabular-nums transition-colors"
         >
-          <div className="text-[11px] font-medium text-slate-500">Grouped Coverage</div>
-          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
-            {summary.groupedPct}%
-          </div>
-          <div className="text-[10px] text-slate-500 tabular-nums">
-            {summary.grouped} in {existingGroups.length} group(s)
-          </div>
+          <span className="font-semibold text-slate-900">{summary.groupedPct}%</span> grouped ({existingGroups.length})
         </button>
-
+        <span aria-hidden="true" className="text-slate-200">·</span>
         <button
           type="button"
           onClick={() => {
             setGroupFilter(groupFilter === '__UNGROUPED__' ? 'ALL' : '__UNGROUPED__');
             setPage(1);
           }}
-          className={`px-4 py-3 text-left transition-colors ${
-            groupFilter === '__UNGROUPED__' ? 'bg-amber-50' : 'hover:bg-slate-50'
+          className={`tabular-nums transition-colors ${
+            groupFilter === '__UNGROUPED__'
+              ? 'text-amber-700 font-semibold underline underline-offset-4'
+              : summary.ungrouped > 0
+                ? 'text-amber-700 hover:underline'
+                : 'hover:text-slate-900'
           }`}
         >
-          <div className="text-[11px] font-medium text-slate-500">Ungrouped</div>
-          <div
-            className={`mt-0.5 text-lg font-semibold font-mono tabular-nums ${
-              summary.ungrouped > 0 ? 'text-amber-700' : 'text-slate-900'
-            }`}
-          >
-            {summary.ungrouped}
-          </div>
-          <div className="text-[10px] text-slate-500">
-            {summary.ungrouped > 0 ? 'Click to isolate' : 'All organized'}
-          </div>
+          <span className="font-semibold">{summary.ungrouped}</span> ungrouped
         </button>
-
+        <span aria-hidden="true" className="text-slate-200">·</span>
         <button
           type="button"
           onClick={() => {
             setGroupBy('subnet24');
             setCollapsedGroups(new Set());
           }}
-          className={`px-4 py-3 text-left transition-colors ${
-            groupBy === 'subnet24' ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+          className={`tabular-nums transition-colors ${
+            groupBy === 'subnet24' ? 'text-blue-700 font-semibold underline underline-offset-4' : 'hover:text-slate-900'
           }`}
         >
-          <div className="text-[11px] font-medium text-slate-500">Subnets (/24)</div>
-          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
-            {summary.uniqueSubnets}
-          </div>
-          <div className="text-[10px] text-slate-500">Click to group by /24</div>
+          <span className="font-semibold text-slate-900">{summary.uniqueSubnets}</span> subnets
         </button>
-
+        <span aria-hidden="true" className="text-slate-200">·</span>
         <button
           type="button"
           onClick={() => {
             setGroupBy('domain');
             setCollapsedGroups(new Set());
           }}
-          className={`px-4 py-3 text-left transition-colors ${
-            groupBy === 'domain' ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+          className={`tabular-nums transition-colors ${
+            groupBy === 'domain' ? 'text-blue-700 font-semibold underline underline-offset-4' : 'hover:text-slate-900'
           }`}
         >
-          <div className="text-[11px] font-medium text-slate-500">Domains / Workgroups</div>
-          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
-            {summary.uniqueDomains}
-          </div>
-          <div className="text-[10px] text-slate-500">Click to group by domain</div>
+          <span className="font-semibold text-slate-900">{summary.uniqueDomains}</span> domains
         </button>
-
+        <span aria-hidden="true" className="text-slate-200">·</span>
         <button
           type="button"
           onClick={() => {
@@ -443,21 +420,15 @@ export function AssetsView({
             );
             setPage(1);
           }}
-          className={`px-4 py-3 text-left transition-colors ${
-            healthFilter === 'UnreachableOrStale' ? 'bg-rose-50' : 'hover:bg-slate-50'
+          className={`tabular-nums transition-colors ${
+            healthFilter === 'UnreachableOrStale'
+              ? 'text-red-700 font-semibold underline underline-offset-4'
+              : summary.attention > 0
+                ? 'text-red-700 hover:underline'
+                : 'text-emerald-700 hover:underline'
           }`}
         >
-          <div className="text-[11px] font-medium text-slate-500">Needs Attention</div>
-          <div
-            className={`mt-0.5 text-lg font-semibold font-mono tabular-nums ${
-              summary.attention > 0 ? 'text-rose-700' : 'text-emerald-700'
-            }`}
-          >
-            {summary.attention}
-          </div>
-          <div className="text-[10px] text-slate-500 tabular-nums">
-            {summary.healthy} healthy
-          </div>
+          <span className="font-semibold">{summary.attention}</span> need attention
         </button>
       </div>
 
@@ -1218,6 +1189,7 @@ export function AssetsView({
                       <div className="flex items-center gap-2 min-w-0">
                         <input
                           type="checkbox"
+                          aria-label={`Select ${asset.hostname}`}
                           checked={selectedIds.includes(asset.id)}
                           onChange={() => toggleSelect(asset.id)}
                         />
@@ -1416,27 +1388,34 @@ export function AssetsView({
                 Cancel
               </button>
               <button
-                disabled={!newHostname.trim() || !newIp.trim()}
+                disabled={busy || !newHostname.trim() || !newIp.trim()}
                 onClick={async () => {
-                  if (!newHostname.trim() || !newIp.trim()) return;
-                  await onCreateAsset({
-                    hostname: newHostname.trim(),
-                    ipAddresses: [newIp.trim()],
-                    assetType: newType,
-                    connectionMethod: newMethod,
-                    site: newSite,
-                    groupTag: newGroup.trim() || undefined,
-                    osOrFirmwareVersion: newOs || 'Unscanned',
-                  });
-                  setNewHostname('');
-                  setNewIp('');
-                  setNewGroup('');
-                  setNewOs('');
-                  setShowAddModal(false);
+                  if (busy || !newHostname.trim() || !newIp.trim()) return;
+                  setBusy(true);
+                  try {
+                    await onCreateAsset({
+                      hostname: newHostname.trim(),
+                      ipAddresses: [newIp.trim()],
+                      assetType: newType,
+                      connectionMethod: newMethod,
+                      site: newSite,
+                      groupTag: newGroup.trim() || undefined,
+                      osOrFirmwareVersion: newOs || 'Unscanned',
+                    });
+                    setNewHostname('');
+                    setNewIp('');
+                    setNewGroup('');
+                    setNewOs('');
+                    setShowAddModal(false);
+                  } catch (err) {
+                    onNotify?.(err instanceof Error ? err.message : 'Failed to save asset', true);
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
-                Save Asset
+                {busy ? 'Saving...' : 'Save Asset'}
               </button>
             </div>
           </div>
@@ -1475,16 +1454,26 @@ export function AssetsView({
                 Cancel
               </button>
               <button
-                disabled={!csvText.trim()}
+                disabled={busy || !csvText.trim()}
                 onClick={async () => {
-                  const rows = csvText
+                  if (busy) return;
+                  const lines = csvText
                     .split('\n')
                     .map((l) => l.trim())
-                    .filter(Boolean)
-                    .map((line) => {
+                    .filter(Boolean);
+                  const rows = lines
+                    .map((line, idx) => {
                       const [hostname, ip, assetType, site, department, osOrFirmwareVersion] = line
                         .split(',')
                         .map((s) => s.trim());
+                      if (
+                        idx === 0 &&
+                        hostname.toLowerCase() === 'hostname' &&
+                        (ip || '').toLowerCase().startsWith('ip')
+                      ) {
+                        return null;
+                      }
+                      if (!hostname || !ip) return null;
                       return {
                         hostname,
                         ip,
@@ -1493,14 +1482,26 @@ export function AssetsView({
                         department,
                         osOrFirmwareVersion,
                       };
-                    });
-                  if (rows.length === 0) return;
-                  await onImportCsv(rows);
-                  setShowCsvModal(false);
+                    })
+                    .filter((r): r is NonNullable<typeof r> => r !== null);
+                  if (rows.length === 0) {
+                    onNotify?.('No valid rows found (each row requires hostname,ip).', true);
+                    return;
+                  }
+                  setBusy(true);
+                  try {
+                    await onImportCsv(rows);
+                    setCsvText('');
+                    setShowCsvModal(false);
+                  } catch (err) {
+                    onNotify?.(err instanceof Error ? err.message : 'CSV import failed', true);
+                  } finally {
+                    setBusy(false);
+                  }
                 }}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
-                Import CSV
+                {busy ? 'Importing...' : 'Import CSV'}
               </button>
             </div>
           </div>

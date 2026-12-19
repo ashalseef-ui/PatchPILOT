@@ -19,6 +19,7 @@ import type {
 import { api, type WorkspacePayload } from "../api.ts";
 import { formatShortDate, StatusBadge } from "./StatusBadge.tsx";
 import { TenantSaasSettings } from "./TenantSaasSettings.tsx";
+import { SectionTabs } from "./ui/SectionTabs.tsx";
 
 export function SettingsView({
   workspace,
@@ -90,28 +91,44 @@ export function SettingsView({
 
   const [managedModalOpen, setManagedModalOpen] = useState(false);
   const [managedAck, setManagedAck] = useState(false);
+  const [activeTab, setActiveTab] = useState<'general' | 'alerts' | 'access' | 'vault' | 'workspace'>('general');
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   return (
     <div className="space-y-6">
-      <TenantSaasSettings
-        workspace={workspace}
-        isAdmin={isAdmin}
-        onUpdated={onRefreshWorkspace}
-        onNotify={onNotify}
+      <SectionTabs
+        ariaLabel="Settings sections"
+        active={activeTab}
+        onChange={setActiveTab}
+        tabs={[
+          { id: 'general', label: 'General' },
+          { id: 'alerts', label: 'Alerts' },
+          { id: 'access', label: 'Access', count: workspace.users.length },
+          { id: 'vault', label: 'Vault', count: workspace.credentialRefs.length },
+          { id: 'workspace', label: 'Workspace' },
+        ]}
       />
 
+      {activeTab === 'workspace' && (
+        <TenantSaasSettings
+          workspace={workspace}
+          isAdmin={isAdmin}
+          onUpdated={onRefreshWorkspace}
+          onNotify={onNotify}
+        />
+      )}
+
       {/* Governance Policies */}
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+      {activeTab === 'general' && (
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-5">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <SettingsIcon className="w-4 h-4 text-blue-700" />
-            <span>Governance &amp; Compliance Policy</span>
+            <span>Governance &amp; Safety Policy</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Enforced server-side across approvals, backups, failure auto-pause, and asset
-            freshness.
+            Enforced server-side across approvals, backups, failure auto-pause, and asset freshness.
           </p>
         </div>
 
@@ -259,9 +276,31 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="border-t border-slate-200 pt-4 space-y-3 text-xs">
+        <p className="text-xs text-slate-500 border-t border-slate-100 pt-3">
+          Staged patch storage path and SHA-256 verification settings are managed in{' '}
+          <span className="font-medium text-slate-700">Updates → Storage</span>.
+        </p>
+
+        {isAdmin && (
+          <button
+            onClick={() => onUpdateSettings(settings)}
+            className="px-4 py-2 text-xs font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800"
+          >
+            Save policy settings
+          </button>
+        )}
+      </section>
+      )}
+
+      {activeTab === 'alerts' && (
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="font-semibold text-slate-800">Alerting &amp; Notification Channels</div>
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">Alerting &amp; Notifications</h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Configure outbound email digests and HTTPS webhooks for security and rollout events.
+              </p>
+            </div>
             {settings.alertLastDispatchStatus && (
               <span className="text-[11px] font-mono text-slate-600">
                 Last webhook: {settings.alertLastDispatchStatus}
@@ -393,105 +432,22 @@ export function SettingsView({
               <span>Alert on unreachable assets &amp; degraded connectors</span>
             </label>
           </div>
-        </div>
-
-        <div className="border-t border-slate-200 pt-4 space-y-3 text-xs">
-          <div className="font-semibold text-slate-800">
-            Central Local Patch Storage &amp; Bandwidth Optimization
-          </div>
-          <p className="text-[11px] text-slate-500">
-            Collect or drop required patches once into a manual local storage directory so 500+
-            devices update from central storage instead of downloading separately over WAN.
-          </p>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div className="md:col-span-2">
-              <label className="block text-[11px] text-slate-500 mb-1">
-                Manual Local Storage Path
-              </label>
-              <input
-                type="text"
-                disabled={!isAdmin}
-                value={settings.localPatchRepoPath}
-                placeholder="./patch-repository"
-                onChange={(e) =>
-                  setSettings({ ...settings, localPatchRepoPath: e.target.value })
-                }
-                className="w-full max-w-lg font-mono text-xs border border-slate-300 rounded px-2.5 py-1.5"
-              />
-              <div className="text-[11px] text-slate-500 font-mono mt-1">
-                Resolved path: {workspace.resolvedPatchRepoPath}
-                {workspace.patchRepoHealth && (
-                  <>
-                    {' · '}
-                    <span
-                      className={
-                        workspace.patchRepoHealth.error || !workspace.patchRepoHealth.writable
-                          ? 'text-red-700 font-semibold'
-                          : 'text-emerald-700 font-semibold'
-                      }
-                    >
-                      {workspace.patchRepoHealth.error
-                        ? workspace.patchRepoHealth.error
-                        : workspace.patchRepoHealth.exists
-                          ? `Writable (${workspace.patchRepoHealth.fileCount} file(s))`
-                          : 'Will be created on save'}
-                    </span>
-                  </>
-                )}
-              </div>
-            </div>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={Boolean(settings.requireCentralRepoOnly) || settings.preferLocalPatchRepo}
-                onChange={(e) =>
-                  setSettings({ ...settings, preferLocalPatchRepo: e.target.checked })
-                }
-              />
-              <span>Deliver updates from staged local patch storage first (save WAN bandwidth)</span>
-            </label>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={Boolean(settings.requireCentralRepoOnly)}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    requireCentralRepoOnly: e.target.checked,
-                    preferLocalPatchRepo: e.target.checked ? true : settings.preferLocalPatchRepo,
-                  })
-                }
-              />
-              <span>Require central repository artifact before updating any device</span>
-            </label>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200 md:col-span-2">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={settings.requireStagedPackageChecksum}
-                onChange={(e) =>
-                  setSettings({ ...settings, requireStagedPackageChecksum: e.target.checked })
-                }
-              />
-              <span>Require SHA-256 checksum verification before delivering staged files</span>
-            </label>
-          </div>
-        </div>
-
         {isAdmin && (
-          <button
-            onClick={() => onUpdateSettings(settings)}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
-          >
-            Save Policy Settings
-          </button>
+          <div className="pt-2">
+            <button
+              onClick={() => onUpdateSettings(settings)}
+              className="px-4 py-2 text-xs font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800"
+            >
+              Save alert settings
+            </button>
+          </div>
         )}
       </section>
+      )}
 
       {/* Restricted Credential References */}
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+      {activeTab === 'vault' && (
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
         <div>
           <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-blue-700" />
@@ -535,10 +491,11 @@ export function SettingsView({
               className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
             />
             <button
+              disabled={!credName.trim() || !credSecret}
               onClick={async () => {
-                if (!credName || !credSecret) return;
+                if (!credName.trim() || !credSecret) return;
                 await onCreateCredentialRef({
-                  name: credName,
+                  name: credName.trim(),
                   protocol: credProtocol,
                   scope: credScope,
                   secretMaterial: credSecret,
@@ -547,7 +504,7 @@ export function SettingsView({
                 setCredScope('');
                 setCredSecret('');
               }}
-              className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800"
+              className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-45"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Store Ref</span>
@@ -752,9 +709,11 @@ export function SettingsView({
           </table>
         </div>
       </section>
+      )}
 
       {/* Role-Based Access Directory */}
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+      {activeTab === 'access' && (
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
         <div>
           <h3 className="text-sm font-semibold text-slate-900">
             Authorized Accounts &amp; RBAC Matrix
@@ -933,8 +892,14 @@ export function SettingsView({
                             <Edit3 className="w-3 h-3" />
                           </button>
                           <button
+                            disabled={u.id === workspace.currentUser.id && u.active}
+                            title={
+                              u.id === workspace.currentUser.id && u.active
+                                ? 'Cannot deactivate your own active session'
+                                : undefined
+                            }
                             onClick={() => onToggleUserActive(u.id, !u.active)}
-                            className="px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
+                            className="px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
                           >
                             {u.active ? 'Deactivate' : 'Activate'}
                           </button>
@@ -968,10 +933,11 @@ export function SettingsView({
           </table>
         </div>
       </section>
+      )}
 
       {/* Database Backup & Clear All */}
-      {isAdmin && (
-        <section className="rounded-lg border border-red-200 bg-white p-4 space-y-3">
+      {activeTab === 'general' && isAdmin && (
+        <section className="rounded-lg border border-red-200 bg-white p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">

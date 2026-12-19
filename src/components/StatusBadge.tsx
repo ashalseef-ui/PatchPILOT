@@ -12,15 +12,18 @@ import React from 'react';
 
 type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
-const TONE_STYLES: Record<Tone, string> = {
-  success: 'bg-emerald-50 text-emerald-800 border-emerald-200',
-  warning: 'bg-amber-50 text-amber-800 border-amber-200',
-  danger: 'bg-red-50 text-red-800 border-red-200',
-  info: 'bg-blue-50 text-blue-800 border-blue-200',
-  neutral: 'bg-slate-100 text-slate-700 border-slate-200',
+const TONE_TEXT: Record<Tone, string> = {
+  success: 'text-emerald-700',
+  warning: 'text-amber-700',
+  danger: 'text-red-700',
+  info: 'text-blue-700',
+  neutral: 'text-slate-500',
 };
 
-function resolveTone(status: string): { tone: Tone; Icon: React.ComponentType<{ className?: string }> } {
+function resolveTone(status: string): {
+  tone: Tone;
+  Icon: React.ComponentType<{ className?: string }>;
+} {
   const s = status.toLowerCase();
   if (
     s === 'compliant' ||
@@ -30,7 +33,9 @@ function resolveTone(status: string): { tone: Tone; Icon: React.ComponentType<{ 
     s === 'approved' ||
     s === 'online' ||
     s === 'verified' ||
-    s === 'supported'
+    s === 'supported' ||
+    s === 'persisted' ||
+    s === 'active'
   ) {
     return { tone: 'success', Icon: CheckCircle2 };
   }
@@ -42,7 +47,8 @@ function resolveTone(status: string): { tone: Tone; Icon: React.ComponentType<{ 
     s === 'rejected' ||
     s === 'end of life' ||
     s === 'offline' ||
-    s === 'rolled back'
+    s === 'rolled back' ||
+    s === 'missing'
   ) {
     return { tone: 'danger', Icon: XCircle };
   }
@@ -82,6 +88,10 @@ function resolveTone(status: string): { tone: Tone; Icon: React.ComponentType<{ 
   return { tone: 'neutral', Icon: PauseCircle };
 }
 
+/**
+ * Unboxed semantic status label — conveys state via crisp color + accessible
+ * icon + explicit text without cluttered bordered pill enclosures.
+ */
 export function StatusBadge({
   label,
   toneOverride,
@@ -96,11 +106,11 @@ export function StatusBadge({
   const Icon = resolved.Icon;
   return (
     <span
-      className={`inline-flex items-center gap-1 rounded border font-medium whitespace-nowrap shrink-0 ${
-        compact ? 'px-1.5 py-0.5 text-[11px]' : 'px-2 py-0.5 text-xs'
-      } ${TONE_STYLES[tone]}`}
+      className={`inline-flex items-center gap-1 font-medium whitespace-nowrap shrink-0 ${
+        compact ? 'text-[11px]' : 'text-xs'
+      } ${TONE_TEXT[tone]}`}
     >
-      <Icon className="w-3 h-3 shrink-0" aria-hidden="true" />
+      <Icon className={compact ? 'w-3 h-3 shrink-0' : 'w-3.5 h-3.5 shrink-0'} aria-hidden="true" />
       <span>{label}</span>
     </span>
   );

@@ -217,13 +217,30 @@ function inferAssetType(osHint: string, openPorts: number[]): AssetType {
   return 'Windows Desktop';
 }
 
+function isLinkLocalIpv4(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number);
+  return a === 169 && b === 254;
+}
+
+function isRoutableLocalInterfaceIpv4(ip: string): boolean {
+  const [a, b] = ip.split('.').map(Number);
+  if (a === 0 || a === 127 || a >= 224) return false; // unspecified, loopback, multicast/reserved
+  if (a === 169 && b === 254) return false; // link-local / cloud metadata interfaces
+  return true;
+}
+
 function suggestLocalCidrs(): string[] {
   const nets = os.networkInterfaces();
   const cidrs = new Set<string>();
   for (const entries of Object.values(nets)) {
     if (!entries) continue;
     for (const entry of entries) {
-      if (entry.family === 'IPv4' && !entry.internal && isValidIpv4(entry.address)) {
+      if (
+        entry.family === 'IPv4' &&
+        !entry.internal &&
+        isValidIpv4(entry.address) &&
+        isRoutableLocalInterfaceIpv4(entry.address)
+      ) {
         if (entry.cidr && /^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(entry.cidr)) {
           const [, prefixStr] = entry.cidr.split('/');
           const prefix = Number(prefixStr);
@@ -825,6 +842,20 @@ export async function scanDomainAndNetwork(
 
       totalTargetsChecked += scanRes.checkedCount;
       if (scanRes.aborted) aborted = true;
+
+      if (!aborted && scanRes.checkedCount > 0 && hostMap.size === 0) {
+        const hasLinkLocalTarget = spans.some(
+          (s) => isLinkLocalIpv4(intToIp(s.start)) || isLinkLocalIpv4(intToIp(s.end))
+        );
+        if (hasLinkLocalTarget) {
+          warnings.push(
+            'The target includes link-local (169.254.x.x) addresses, which are typically virtual or metadata interfaces rather than LAN endpoints. Enter your real private subnet (e.g., 192.168.1.0/24 or 10.0.0.0/24).'
+          );
+        }
+        warnings.push(
+          `No reachable hosts answered on TCP ports ${ports.join(', ')} from this server (${os.platform()} / ${os.hostname()}). Make sure the server running PatchPilot has direct network access to the target subnet, or run PatchPilot / an on-prem connector inside your LAN.`
+        );
+      }
     } else if (mode === 'subnet') {
       throw new Error(
         'Provide an IPv4 CIDR, IP range, or address (e.g. 192.168.1.0/24 or 10.0.0.0/16) for Network Subnet scan.'

@@ -247,17 +247,12 @@ export function InteractiveBarChart({
       {data.map((d) => {
         const pctWidth = Math.max(0, Math.min(100, (d.value / topVal) * 100));
         const isHovered = hoveredKey === d.key;
-        return (
-          <button
-            key={d.key}
-            type="button"
-            onMouseEnter={() => setHoveredKey(d.key)}
-            onMouseLeave={() => setHoveredKey(null)}
-            onClick={() => onSelect?.(d)}
-            className={`w-full text-left group rounded px-2 py-1.5 -mx-2 transition-colors ${
-              isHovered ? 'bg-slate-50' : ''
-            } ${onSelect ? 'cursor-pointer' : 'cursor-default'}`}
-          >
+        const isInteractive = Boolean(onSelect);
+        const rowClass = `w-full text-left group rounded px-2 py-1.5 -mx-2 transition-colors ${
+          isHovered ? 'bg-slate-50' : ''
+        } ${isInteractive ? 'cursor-pointer' : 'cursor-default'}`;
+        const barContent = (
+          <>
             <div className="flex items-center justify-between gap-3 text-xs mb-1">
               <span className="font-medium text-slate-800 truncate group-hover:text-blue-700 transition-colors">
                 {d.label}
@@ -280,7 +275,28 @@ export function InteractiveBarChart({
                 }}
               />
             </div>
+          </>
+        );
+        return isInteractive ? (
+          <button
+            key={d.key}
+            type="button"
+            onMouseEnter={() => setHoveredKey(d.key)}
+            onMouseLeave={() => setHoveredKey(null)}
+            onClick={() => onSelect?.(d)}
+            className={rowClass}
+          >
+            {barContent}
           </button>
+        ) : (
+          <div
+            key={d.key}
+            onMouseEnter={() => setHoveredKey(d.key)}
+            onMouseLeave={() => setHoveredKey(null)}
+            className={rowClass}
+          >
+            {barContent}
+          </div>
         );
       })}
     </div>
@@ -583,7 +599,12 @@ export function StackedSegmentBar({
             .filter((s) => s.value > 0)
             .map((s) => {
               const pct = (s.value / total) * 100;
-              return (
+              const segStyle = {
+                width: `${pct}%`,
+                backgroundColor: s.color,
+                opacity: hoveredKey && hoveredKey !== s.key ? 0.45 : 1,
+              };
+              return onSelect ? (
                 <button
                   key={s.key}
                   type="button"
@@ -593,13 +614,19 @@ export function StackedSegmentBar({
                   onMouseLeave={() => setHoveredKey(null)}
                   onFocus={() => setHoveredKey(s.key)}
                   onBlur={() => setHoveredKey(null)}
-                  onClick={() => onSelect?.(s)}
-                  style={{
-                    width: `${pct}%`,
-                    backgroundColor: s.color,
-                    opacity: hoveredKey && hoveredKey !== s.key ? 0.45 : 1,
-                  }}
-                  className={`h-full transition-opacity ${onSelect ? 'cursor-pointer' : 'cursor-default'}`}
+                  onClick={() => onSelect(s)}
+                  style={segStyle}
+                  className="h-full transition-opacity cursor-pointer"
+                />
+              ) : (
+                <div
+                  key={s.key}
+                  title={`${s.label}: ${fmt(s.value)}`}
+                  aria-label={`${s.label}: ${fmt(s.value)}`}
+                  onMouseEnter={() => setHoveredKey(s.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                  style={segStyle}
+                  className="h-full transition-opacity"
                 />
               );
             })}

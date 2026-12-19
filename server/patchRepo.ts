@@ -216,6 +216,8 @@ function isPrivateOrLoopbackIp(ip: string): boolean {
   if (parts[0] === 169 && parts[1] === 254) return true;
   if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
   if (parts[0] === 192 && parts[1] === 168) return true;
+  if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
+  if (parts[0] >= 224) return true;
   return false;
 }
 
@@ -224,8 +226,9 @@ export async function validateSafeHttpsUrl(rawUrl: string): Promise<URL> {
   if (parsed.protocol !== 'https:') {
     throw new Error('Only HTTPS vendor URLs are permitted for remote patch downloads.');
   }
-  const host = parsed.hostname.toLowerCase();
-  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+  const rawHost = parsed.hostname.toLowerCase();
+  const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
+  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new Error('Loopback and internal hostnames are blocked for remote patch downloads.');
   }
   if (net.isIP(host)) {
@@ -439,7 +442,10 @@ export async function downloadPatchFromVerifiedUrl(
   expectedSha256?: string
 ): Promise<StagedPatchFile> {
   const url = await validateSafeHttpsUrl(rawUrl);
-  const res = await fetch(url.toString(), { signal: AbortSignal.timeout(30000) });
+  const res = await fetch(url.toString(), {
+    redirect: 'error',
+    signal: AbortSignal.timeout(30000),
+  });
   if (!res.ok) {
     throw new Error(`Remote vendor download failed: HTTP ${res.status}`);
   }

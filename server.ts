@@ -7,6 +7,7 @@ import type { Request, Response, NextFunction } from 'express';
 import type {
   ApprovalRequest,
   Asset,
+  AssetType,
   AssetUpdate,
   AssetUpdateStatus,
   DeploymentTarget,
@@ -168,6 +169,53 @@ function attachBypassedAdmin(req: AuthedRequest, res: Response, next: NextFuncti
     req.tenantId = tenant.id;
     next();
   });
+}
+
+const VALID_USER_ROLES: UserRole[] = [
+  'Administrator',
+  'Operator',
+  'Approver',
+  'Auditor',
+  'Read-only user',
+];
+const VALID_SSO_PROVIDERS: TenantRecord['ssoConfig']['provider'][] = [
+  'OIDC',
+  'Azure AD / Entra ID',
+  'Okta',
+  'Google Workspace',
+  'SAML (Planned)',
+];
+const VALID_ASSET_TYPES: AssetType[] = [
+  'Linux Server',
+  'Windows Server',
+  'Windows Desktop',
+  'Network Switch',
+  'Firewall',
+  'Router',
+  'Wireless AP',
+  'Storage Array',
+  'Hypervisor',
+  'UPS',
+  'Backup Appliance',
+];
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function upsertRingMember(db: ReturnType<typeof getDatabase>, assetId: string, ringId: string): void {
+  const existing = db.ringMembers.find((m) => m.assetId === assetId);
+  const now = new Date().toISOString();
+  if (existing) {
+    existing.ringId = ringId;
+    existing.assignedBy = 'Manual';
+    existing.assignedAt = now;
+  } else {
+    db.ringMembers.push({
+      id: `rm-${crypto.randomUUID().slice(0, 8)}`,
+      ringId,
+      assetId,
+      assignedBy: 'Manual',
+      assignedAt: now,
+    });
+  }
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -1162,14 +1210,42 @@ async function createServer(): Promise<void> {
         defaultRole?: UserRole;
       };
       if (typeof body.enabled === 'boolean') tenant.ssoConfig.enabled = body.enabled;
-      if (body.provider) tenant.ssoConfig.provider = body.provider;
-      if (typeof body.issuerUrl === 'string') tenant.ssoConfig.issuerUrl = body.issuerUrl.trim();
+      if (typeof body.provider !== 'undefined') {
+        if (!VALID_SSO_PROVIDERS.includes(body.provider)) {
+          res.status(400).json({ error: 'Invalid SSO provider value.' });
+          return;
+        }
+        tenant.ssoConfig.provider = body.provider;
+      }
+      if (typeof body.issuerUrl === 'string') {
+        const trimmedIssuer = body.issuerUrl.trim();
+        if (trimmedIssuer) {
+          let parsedIssuer: URL;
+          try {
+            parsedIssuer = new URL(trimmedIssuer);
+          } catch {
+            res.status(400).json({ error: 'OIDC Issuer URL must be a valid absolute URL.' });
+            return;
+          }
+          if (parsedIssuer.protocol !== 'https:') {
+            res.status(400).json({ error: 'OIDC Issuer URL must use HTTPS.' });
+            return;
+          }
+        }
+        tenant.ssoConfig.issuerUrl = trimmedIssuer;
+      }
       if (typeof body.clientId === 'string') tenant.ssoConfig.clientId = body.clientId.trim();
       if (typeof body.domainHint === 'string') {
         tenant.ssoConfig.domainHint = body.domainHint.trim().toLowerCase();
       }
       if (typeof body.enforceSso === 'boolean') tenant.ssoConfig.enforceSso = body.enforceSso;
-      if (body.defaultRole) tenant.ssoConfig.defaultRole = body.defaultRole;
+      if (typeof body.defaultRole !== 'undefined') {
+        if (!VALID_USER_ROLES.includes(body.defaultRole)) {
+          res.status(400).json({ error: 'Invalid default SSO role.' });
+          return;
+        }
+        tenant.ssoConfig.defaultRole = body.defaultRole;
+      }
       if (typeof body.clientSecret === 'string' && body.clientSecret.trim()) {
         storeVaultSecret(`sso:${tenant.id}`, body.clientSecret.trim(), tenant.id);
         tenant.ssoConfig.hasClientSecret = true;
@@ -1420,11 +1496,21 @@ async function createServer(): Promise<void> {
       const actor = req.user!;
       const tenantId = req.tenantId!;
       const body = (req.body || {}) as Partial<DomainScanRequest>;
+      const mode = body.mode || 'both';
+      if (mode !== 'ad' && mode !== 'subnet' && mode !== 'both') {
+        res.status(400).json({ error: 'Invalid domain scan mode.' });
+        return;
+      }
+      const cidrTrimmed = typeof body.cidr === 'string' ? body.cidr.trim() : '';
+      if (mode === 'subnet' && !cidrTrimmed) {
+        res.status(400).json({ error: 'Provide a CIDR range (for example 192.168.1.0/24) for subnet discovery.' });
+        return;
+      }
       const reqPayload: DomainScanRequest = {
-        mode: body.mode || 'both',
+        mode,
         domain: typeof body.domain === 'string' ? body.domain : undefined,
         ouFilter: typeof body.ouFilter === 'string' ? body.ouFilter : undefined,
-        cidr: typeof body.cidr === 'string' ? body.cidr : undefined,
+        cidr: cidrTrimmed || undefined,
         maxHosts: body.maxHosts,
         probePorts: body.probePorts,
         ports: Array.isArray(body.ports) ? body.ports : undefined,
@@ -1854,19 +1940,24 @@ async function createServer(): Promise<void> {
 
       const imported: Asset[] = [];
       for (const r of rows.slice(0, 100)) {
-        if (!r.hostname || !r.ip) continue;
+        if (typeof r.hostname !== 'string' || typeof r.ip !== 'string') continue;
+        const cleanHostname = r.hostname.trim();
+        const cleanIp = r.ip.trim();
+        if (!cleanHostname || !cleanIp) continue;
+        const safeAssetType: AssetType =
+          r.assetType && VALID_ASSET_TYPES.includes(r.assetType) ? r.assetType : 'Linux Server';
         const asset: Asset = {
           id: `ast-${crypto.randomUUID().slice(0, 8)}`,
-          hostname: r.hostname.trim(),
-          ipAddresses: [r.ip.trim()],
+          hostname: cleanHostname,
+          ipAddresses: [cleanIp],
           macAddress: '00:00:00:00:00:00',
           serialNumber: `CSV-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
-          assetType: r.assetType || 'Linux Server',
-          manufacturer: r.manufacturer || 'Unknown',
-          model: r.model || 'CSV Imported Device',
-          osOrFirmwareVersion: r.osOrFirmwareVersion || 'Unscanned',
-          site: r.site || 'Primary Site',
-          department: r.department || 'IT Operations',
+          assetType: safeAssetType,
+          manufacturer: typeof r.manufacturer === 'string' && r.manufacturer.trim() ? r.manufacturer.trim() : 'Unknown',
+          model: typeof r.model === 'string' && r.model.trim() ? r.model.trim() : 'CSV Imported Device',
+          osOrFirmwareVersion: typeof r.osOrFirmwareVersion === 'string' && r.osOrFirmwareVersion.trim() ? r.osOrFirmwareVersion.trim() : 'Unscanned',
+          site: typeof r.site === 'string' && r.site.trim() ? r.site.trim() : 'Primary Site',
+          department: typeof r.department === 'string' && r.department.trim() ? r.department.trim() : 'IT Operations',
           owner: actor.name,
           environment: 'Production',
           criticality: 'Medium',
@@ -1884,14 +1975,9 @@ async function createServer(): Promise<void> {
           eolDate: null,
           credentialRefId: null,
         };
+        applySavedAutoGroupRules(db.autoGroupRules ?? [], [asset], true);
         db.assets.unshift(asset);
-        db.ringMembers.push({
-          id: `rm-${crypto.randomUUID().slice(0, 8)}`,
-          ringId: asset.ringId,
-          assetId: asset.id,
-          assignedBy: 'Manual',
-          assignedAt: new Date().toISOString(),
-        });
+        upsertRingMember(db, asset.id, asset.ringId);
         imported.push(asset);
       }
       assessAllAssetsAgainstUpdates(db);
@@ -1965,12 +2051,7 @@ async function createServer(): Promise<void> {
       if (patch.assetType) asset.assetType = patch.assetType;
       if (patch.ringId && db.rings.some((r) => r.id === patch.ringId)) {
         asset.ringId = patch.ringId;
-        const rm = db.ringMembers.find((m) => m.assetId === asset.id);
-        if (rm) {
-          rm.ringId = patch.ringId;
-          rm.assignedBy = 'Manual';
-          rm.assignedAt = new Date().toISOString();
-        }
+        upsertRingMember(db, asset.id, patch.ringId);
       }
 
       appendAudit(
@@ -2036,12 +2117,7 @@ async function createServer(): Promise<void> {
         if (criticality) asset.criticality = criticality;
         if (ringId && db.rings.some((r) => r.id === ringId)) {
           asset.ringId = ringId;
-          const rm = db.ringMembers.find((m) => m.assetId === asset.id);
-          if (rm) {
-            rm.ringId = ringId;
-            rm.assignedBy = 'Manual';
-            rm.assignedAt = new Date().toISOString();
-          }
+          upsertRingMember(db, asset.id, ringId);
         }
         if (cleanTag) {
           asset.tags = Array.from(new Set([...(asset.tags || []), cleanTag])).slice(0, 20);
@@ -2109,6 +2185,11 @@ async function createServer(): Promise<void> {
       db.installedSoftware = db.installedSoftware.filter((s) => !idSet.has(s.assetId));
       db.assetUpdates = db.assetUpdates.filter((au) => !idSet.has(au.assetId));
       db.ringMembers = db.ringMembers.filter((rm) => !idSet.has(rm.assetId));
+      for (const exc of db.exclusions) {
+        if (exc.active && idSet.has(exc.assetId)) {
+          exc.active = false;
+        }
+      }
 
       appendAudit(
         db,
@@ -2289,7 +2370,13 @@ async function createServer(): Promise<void> {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const name = decodeURIComponent(req.params.name).trim();
+      let name = '';
+      try {
+        name = decodeURIComponent(String(req.params.name || '')).trim();
+      } catch {
+        res.status(400).json({ error: 'Invalid URL encoding in group name.' });
+        return;
+      }
       if (!name) {
         res.status(400).json({ error: 'Group name is required.' });
         return;
@@ -2815,51 +2902,73 @@ async function createServer(): Promise<void> {
   );
 
   app.get('/api/patch-repo/files/:filename', (req: Request, res: Response) => {
-    // Allow either authenticated On-Premises Connector or authenticated console session
+    // Allow either active On-Premises Connector or active console session, scoped strictly to the token's tenant
     const connToken = req.headers['x-connector-token'];
     const authHeader = req.headers.authorization;
-    const db = getDatabase();
+    let resolvedTenantId: string | null = null;
 
-    let authorized = false;
-    if (typeof connToken === 'string' && verifyConnectorToken(connToken)) {
-      authorized = true;
+    if (typeof connToken === 'string' && connToken.trim()) {
+      const claims = verifyConnectorToken(connToken.trim());
+      if (
+        claims &&
+        verifyConnectorRegistration(claims.connectorId, claims.tenantId, claims.tokenVersion)
+      ) {
+        const tenant = getTenantById(claims.tenantId);
+        if (tenant && tenant.subscriptionStatus !== 'Suspended') {
+          resolvedTenantId = claims.tenantId;
+        }
+      }
     } else if (authHeader && authHeader.startsWith('Bearer ')) {
       const claims = verifySessionToken(authHeader.slice(7).trim());
-      if (claims && db.users.some((u) => u.id === claims.userId && u.active)) {
-        authorized = true;
+      if (claims && !isSessionJtiRevoked(claims.jti)) {
+        const tenant = getTenantById(claims.tenantId);
+        if (tenant && tenant.subscriptionStatus !== 'Suspended') {
+          const tenantDb = getTenantDatabase(claims.tenantId);
+          const user = tenantDb.users.find((u) => u.id === claims.userId && u.active);
+          if (user) {
+            const cred = getUserCredential(claims.tenantId, user.id);
+            if (!cred || claims.tokenVersion === cred.tokenVersion) {
+              resolvedTenantId = claims.tenantId;
+            }
+          }
+        }
       }
     }
-    if (!authorized) {
+
+    if (!resolvedTenantId) {
       res.status(401).json({ error: 'Authentication required to fetch staged patch artifact.' });
       return;
     }
 
-    try {
-      const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
-      const safePath = resolveSafeRepoFile(repoDir, String(req.params.filename || ''));
-      if (!fs.existsSync(safePath)) {
-        res.status(404).json({ error: 'Staged patch file not found in local repository.' });
-        return;
-      }
-      const sha256 = computeFileSha256(safePath);
-      if (db.settings.requireStagedPackageChecksum) {
-        const indexed = (db.stagedPatches ?? []).find(
-          (s) => s.filename === path.basename(safePath)
-        );
-        if (indexed && indexed.sha256 !== sha256) {
-          res.status(409).json({
-            error: `SHA-256 mismatch for staged artifact ${indexed.filename}; re-stage or re-scan the central repository before serving.`,
-          });
+    runInTenantContext(resolvedTenantId, () => {
+      try {
+        const db = getDatabase();
+        const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
+        const safePath = resolveSafeRepoFile(repoDir, String(req.params.filename || ''));
+        if (!fs.existsSync(safePath)) {
+          res.status(404).json({ error: 'Staged patch file not found in local repository.' });
           return;
         }
+        const sha256 = computeFileSha256(safePath);
+        if (db.settings.requireStagedPackageChecksum) {
+          const indexed = (db.stagedPatches ?? []).find(
+            (s) => s.filename === path.basename(safePath)
+          );
+          if (indexed && indexed.sha256 !== sha256) {
+            res.status(409).json({
+              error: `SHA-256 mismatch for staged artifact ${indexed.filename}; re-stage or re-scan the central repository before serving.`,
+            });
+            return;
+          }
+        }
+        res.setHeader('X-Patch-Sha256', sha256);
+        res.sendFile(safePath);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Invalid staged patch request.',
+        });
       }
-      res.setHeader('X-Patch-Sha256', sha256);
-      res.sendFile(safePath);
-    } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Invalid staged patch request.',
-      });
-    }
+    });
   });
 
   // =========================================================================
@@ -3022,12 +3131,7 @@ async function createServer(): Promise<void> {
         if (asset) {
           const prevRing = db.rings.find((r) => r.id === asset.ringId)?.name ?? asset.ringId;
           asset.ringId = ringId;
-          const rm = db.ringMembers.find((m) => m.assetId === aid);
-          if (rm) {
-            rm.ringId = ringId;
-            rm.assignedBy = 'Manual';
-            rm.assignedAt = new Date().toISOString();
-          }
+          upsertRingMember(db, aid, ringId);
           appendAudit(
             db,
             actor,
@@ -4427,6 +4531,14 @@ async function createServer(): Promise<void> {
         res.status(400).json({ error: 'name, email, and role are required.' });
         return;
       }
+      if (!VALID_USER_ROLES.includes(role)) {
+        res.status(400).json({ error: 'Invalid user role.' });
+        return;
+      }
+      if (!EMAIL_PATTERN.test(email.trim())) {
+        res.status(400).json({ error: 'Provide a valid email address.' });
+        return;
+      }
       if (!password || password.length < 8) {
         res.status(400).json({ error: 'Initial password must be at least 8 characters.' });
         return;
@@ -4490,6 +4602,10 @@ async function createServer(): Promise<void> {
         name?: string;
         department?: string;
       };
+      if (typeof role !== 'undefined' && !VALID_USER_ROLES.includes(role)) {
+        res.status(400).json({ error: 'Invalid user role.' });
+        return;
+      }
       if (
         (active === false || (role && role !== 'Administrator')) &&
         target.role === 'Administrator'
@@ -4841,6 +4957,11 @@ async function createServer(): Promise<void> {
     process.env.NODE_ENV === 'production' ||
     (import.meta.url.includes('dist-server') &&
       fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')));
+
+  // Return structured JSON 404 for unknown API endpoints instead of falling through to SPA HTML
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
 
   if (!isProductionBundle) {
     const { createServer: createViteServer } = await import('vite');

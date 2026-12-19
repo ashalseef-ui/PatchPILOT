@@ -244,24 +244,34 @@ export function ReportsView({
   const filteredExclusions = useMemo(() => {
     const assetIds = new Set(filteredAssets.map((a) => a.id));
     const updateMap = new Map(workspace.updates.map((u) => [u.id, u]));
+    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
+    const toTs = dateTo ? new Date(`${dateTo}T23:59:59Z`).getTime() : null;
     return workspace.exclusions.filter((ex) => {
       if (!assetIds.has(ex.assetId)) return false;
       const upd = updateMap.get(ex.updateId);
       if (severity !== 'ALL' && upd?.severity !== severity) return false;
       if (updateType !== 'ALL' && upd?.updateType !== updateType) return false;
+      const ts = new Date(ex.createdAt).getTime();
+      if (fromTs && ts < fromTs) return false;
+      if (toTs && ts > toTs) return false;
       return true;
     });
-  }, [filteredAssets, workspace.updates, workspace.exclusions, severity, updateType]);
+  }, [filteredAssets, workspace.updates, workspace.exclusions, severity, updateType, dateFrom, dateTo]);
 
   const filteredApprovals = useMemo(() => {
     const updateMap = new Map(workspace.updates.map((u) => [u.id, u]));
+    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
+    const toTs = dateTo ? new Date(`${dateTo}T23:59:59Z`).getTime() : null;
     return workspace.approvals.filter((ap) => {
       const upd = updateMap.get(ap.updateId);
       if (severity !== 'ALL' && upd?.severity !== severity) return false;
       if (updateType !== 'ALL' && upd?.updateType !== updateType) return false;
+      const ts = new Date(ap.requestedAt).getTime();
+      if (fromTs && ts < fromTs) return false;
+      if (toTs && ts > toTs) return false;
       return true;
     });
-  }, [workspace.approvals, workspace.updates, severity, updateType]);
+  }, [workspace.approvals, workspace.updates, severity, updateType, dateFrom, dateTo]);
 
   const activeFilterPayload = {
     site,

@@ -77,6 +77,7 @@ export function UpdatesView({
   const [sev, setSev] = useState<Severity>('Important');
   const [cvss, setCvss] = useState('7.5');
   const [targetVer, setTargetVer] = useState('');
+  const [importing, setImporting] = useState(false);
 
   // Local Patch Storage state
   const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | 'config' | null>(null);
@@ -1143,25 +1144,33 @@ export function UpdatesView({
                 Cancel
               </button>
               <button
-                disabled={!extId.trim() || !title.trim()}
+                disabled={importing || !extId.trim() || !title.trim()}
                 onClick={async () => {
-                  if (!extId.trim() || !title.trim()) return;
-                  await onImportUpdate({
-                    externalId: extId.trim(),
-                    title: title.trim(),
-                    updateType: uType,
-                    vendor: vendor || 'Custom Vendor',
-                    severity: sev,
-                    cvssScore: Number(cvss) || 7.0,
-                    targetVersion: targetVer || '1.0.0',
-                  });
-                  setExtId('');
-                  setTitle('');
-                  setShowImport(false);
+                  if (importing || !extId.trim() || !title.trim()) return;
+                  setImporting(true);
+                  try {
+                    await onImportUpdate({
+                      externalId: extId.trim(),
+                      title: title.trim(),
+                      updateType: uType,
+                      vendor: vendor || 'Custom Vendor',
+                      severity: sev,
+                      cvssScore: Number(cvss) || 7.0,
+                      targetVersion: targetVer || '1.0.0',
+                    });
+                    setExtId('');
+                    setTitle('');
+                    setVendor('');
+                    setCvss('7.5');
+                    setTargetVer('');
+                    setShowImport(false);
+                  } finally {
+                    setImporting(false);
+                  }
                 }}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
-                Import Metadata
+                {importing ? 'Importing...' : 'Import Metadata'}
               </button>
             </div>
           </div>

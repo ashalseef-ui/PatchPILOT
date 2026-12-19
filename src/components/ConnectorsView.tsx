@@ -57,6 +57,7 @@ export function ConnectorsView({
   const [connHost, setConnHost] = useState('');
   const [jobConnFilter, setJobConnFilter] = useState('ALL');
   const [jobStateFilter, setJobStateFilter] = useState('ALL');
+  const [busyConn, setBusyConn] = useState<string | null>(null);
 
   const isLocalPreviewUrl = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(
     agentBaseUrl.trim()
@@ -111,27 +112,37 @@ export function ConnectorsView({
               className="rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
             />
             <button
-              disabled={!connName.trim() || !connSite.trim()}
+              disabled={!connName.trim() || !connSite.trim() || busyConn === 'register'}
               onClick={async () => {
-                if (!connName.trim() || !connSite.trim()) return;
-                const res = await onRegisterConnector({
-                  name: connName.trim(),
-                  site: connSite.trim(),
-                  hostname: connHost.trim() || undefined,
-                });
-                setIssuedToken({
-                  connectorId: res.connector.id,
-                  token: res.token,
-                  expiresAt: res.expiresAt,
-                });
-                setConnName('');
-                setConnSite('');
-                setConnHost('');
+                if (!connName.trim() || !connSite.trim() || busyConn === 'register') return;
+                setBusyConn('register');
+                try {
+                  const res = await onRegisterConnector({
+                    name: connName.trim(),
+                    site: connSite.trim(),
+                    hostname: connHost.trim() || undefined,
+                  });
+                  setIssuedToken({
+                    connectorId: res.connector.id,
+                    token: res.token,
+                    expiresAt: res.expiresAt,
+                  });
+                  setConnName('');
+                  setConnSite('');
+                  setConnHost('');
+                } catch (err) {
+                  onNotify?.(
+                    err instanceof Error ? err.message : 'Connector registration failed',
+                    true
+                  );
+                } finally {
+                  setBusyConn(null);
+                }
               }}
               className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-45 whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Register Connector</span>
+              <span>{busyConn === 'register' ? 'Registering...' : 'Register Connector'}</span>
             </button>
           </div>
         )}
@@ -321,15 +332,26 @@ export function ConnectorsView({
                             <Edit3 className="w-3 h-3" />
                           </button>
                           <button
+                            disabled={busyConn === c.id}
                             onClick={async () => {
-                              const res = await onRotateToken(c.id);
-                              setIssuedToken({
-                                connectorId: c.id,
-                                token: res.token,
-                                expiresAt: res.expiresAt,
-                              });
+                              setBusyConn(c.id);
+                              try {
+                                const res = await onRotateToken(c.id);
+                                setIssuedToken({
+                                  connectorId: c.id,
+                                  token: res.token,
+                                  expiresAt: res.expiresAt,
+                                });
+                              } catch (err) {
+                                onNotify?.(
+                                  err instanceof Error ? err.message : 'Token rotation failed',
+                                  true
+                                );
+                              } finally {
+                                setBusyConn(null);
+                              }
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-45"
                           >
                             <RefreshCw className="w-3 h-3" />
                             <span>Rotate</span>

@@ -23,6 +23,7 @@ const ALL_STATUSES: AssetUpdateStatus[] = [
 export function ComplianceView({
   workspace,
   canManageExclusions,
+  canRevokeExclusions,
   initialFilters,
   onSelectAsset,
   onSelectUpdate,
@@ -31,6 +32,7 @@ export function ComplianceView({
 }: {
   workspace: WorkspacePayload;
   canManageExclusions: boolean;
+  canRevokeExclusions: boolean;
   initialFilters?: Record<string, string>;
   onSelectAsset: (asset: Asset) => void;
   onSelectUpdate: (update: UpdateItem) => void;
@@ -302,7 +304,8 @@ export function ComplianceView({
                           <div>Verified: {formatShortDate(au.verifiedAt)}</div>
                         </td>
                         <td className="px-3 py-2.5 text-right">
-                          {canManageExclusions &&
+                          {!workspace.settings.readOnlyMode &&
+                            canManageExclusions &&
                             au.status !== 'Excluded' &&
                             au.status !== 'Compliant' && (
                               <button
@@ -362,7 +365,8 @@ export function ComplianceView({
                         {upd.externalId} · {upd.severity}
                         {upd.knownExploited ? ' · KEV' : ''}
                       </button>
-                      {canManageExclusions &&
+                      {!workspace.settings.readOnlyMode &&
+                        canManageExclusions &&
                         au.status !== 'Excluded' &&
                         au.status !== 'Compliant' && (
                           <button
@@ -458,7 +462,7 @@ export function ComplianceView({
                         />
                       </td>
                       <td className="px-3 py-2.5 text-right">
-                        {ex.active && canManageExclusions && (
+                        {ex.active && canRevokeExclusions && (
                           <button
                             onClick={() => onRevokeExclusion(ex.id)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"

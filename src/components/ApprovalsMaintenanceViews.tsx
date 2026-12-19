@@ -182,6 +182,7 @@ export function ApprovalsView({
                             setBusyId(apr.id);
                             try {
                               await onDecide(apr.id, 'Approved', comments[apr.id] || 'Approved');
+                              setComments((prev) => ({ ...prev, [apr.id]: '' }));
                             } finally {
                               setBusyId(null);
                             }
@@ -197,6 +198,7 @@ export function ApprovalsView({
                             setBusyId(apr.id);
                             try {
                               await onDecide(apr.id, 'Rejected', comments[apr.id] || 'Rejected');
+                              setComments((prev) => ({ ...prev, [apr.id]: '' }));
                             } finally {
                               setBusyId(null);
                             }
@@ -245,6 +247,7 @@ export function MaintenanceView({
   const [editingBlackoutId, setEditingBlackoutId] = useState<string | null>(null);
   const [blackoutDraft, setBlackoutDraft] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
 
   return (
     <div className="space-y-4">
@@ -346,6 +349,7 @@ export function MaintenanceView({
                       className="flex-1 min-w-0 rounded border border-slate-300 px-2 py-1 font-mono text-[11px]"
                     />
                     <button
+                      disabled={busyId === mw.id}
                       onClick={async () => {
                         setBusyId(mw.id);
                         try {
@@ -360,7 +364,7 @@ export function MaintenanceView({
                           setBusyId(null);
                         }
                       }}
-                      className="px-2 py-1 rounded bg-blue-700 text-white font-medium"
+                      className="px-2 py-1 rounded bg-blue-700 text-white font-medium disabled:opacity-50"
                     >
                       Save
                     </button>
@@ -508,30 +512,35 @@ export function MaintenanceView({
                 Cancel
               </button>
               <button
-                disabled={!name.trim()}
+                disabled={!name.trim() || creating}
                 onClick={async () => {
-                  if (!name.trim()) return;
-                  await onCreateWindow({
-                    name: name.trim(),
-                    assetGroup,
-                    dayOfWeek,
-                    startTime,
-                    endTime,
-                    timezone,
-                    sequencingStrategy: seq,
-                    maxConcurrentJobs: Number(maxConc) || 4,
-                    failureThresholdPercent: Number(threshold) || 20,
-                    blackoutDates: blackouts
-                      .split(',')
-                      .map((s) => s.trim())
-                      .filter(Boolean),
-                  });
-                  setName('');
-                  setShowCreate(false);
+                  if (!name.trim() || creating) return;
+                  setCreating(true);
+                  try {
+                    await onCreateWindow({
+                      name: name.trim(),
+                      assetGroup,
+                      dayOfWeek,
+                      startTime,
+                      endTime,
+                      timezone,
+                      sequencingStrategy: seq,
+                      maxConcurrentJobs: Number(maxConc) || 4,
+                      failureThresholdPercent: Number(threshold) || 20,
+                      blackoutDates: blackouts
+                        .split(',')
+                        .map((s) => s.trim())
+                        .filter(Boolean),
+                    });
+                    setName('');
+                    setShowCreate(false);
+                  } finally {
+                    setCreating(false);
+                  }
                 }}
                 className="px-4 py-2 font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
-                Create Window
+                {creating ? 'Creating...' : 'Create Window'}
               </button>
             </div>
           </div>

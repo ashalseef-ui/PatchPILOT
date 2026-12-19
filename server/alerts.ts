@@ -16,7 +16,7 @@ export function isSmtpConfigured(): boolean {
 export async function validateAlertWebhookUrl(rawUrl: string): Promise<string> {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
-  const parsed = await validateSafeHttpsUrl(trimmed);
+  const parsed = await validateSafeHttpsUrl(trimmed, 'Alert Webhook URL');
   return parsed.toString();
 }
 
@@ -81,6 +81,7 @@ export async function dispatchAlertWebhook(
         'User-Agent': 'PatchPilot-Alert-Dispatcher/1.0',
       },
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
 

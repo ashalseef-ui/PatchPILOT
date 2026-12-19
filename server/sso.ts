@@ -27,19 +27,23 @@ function isBlockedIpv6(ip: string): boolean {
   return false;
 }
 
-export async function validateSafeHttpsUrl(rawUrl: string): Promise<URL> {
+function stripIpv6Brackets(host: string): string {
+  return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+}
+
+export async function validateSafeHttpsUrl(rawUrl: string, label = 'OIDC Issuer URL'): Promise<URL> {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    throw new Error('Issuer URL must be a valid absolute URL.');
+    throw new Error(`${label} must be a valid absolute URL.`);
   }
   if (parsed.protocol !== 'https:') {
-    throw new Error('OIDC Issuer URL must use HTTPS.');
+    throw new Error(`${label} must use HTTPS.`);
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = stripIpv6Brackets(parsed.hostname.toLowerCase());
   if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
-    throw new Error('Issuer URL host is not allowed.');
+    throw new Error(`${label} host is not allowed.`);
   }
   if (net.isIPv4(host) && isBlockedIpv4(host)) {
     throw new Error('Private, loopback, or metadata IP addresses are not allowed.');
@@ -48,22 +52,22 @@ export async function validateSafeHttpsUrl(rawUrl: string): Promise<URL> {
     throw new Error('Private or loopback IPv6 addresses are not allowed.');
   }
 
+  let records: Array<{ address: string; family: number }>;
   try {
-    const records = await dns.lookup(host, { all: true });
-    if (records.length === 0) {
-      throw new Error('Unable to resolve issuer hostname.');
+    records = await dns.lookup(host, { all: true });
+  } catch {
+    throw new Error(`Unable to resolve hostname for ${label}.`);
+  }
+  if (records.length === 0) {
+    throw new Error(`Unable to resolve hostname for ${label}.`);
+  }
+  for (const r of records) {
+    if (r.family === 4 && isBlockedIpv4(r.address)) {
+      throw new Error(`${label} hostname resolves to a restricted private address.`);
     }
-    for (const r of records) {
-      if (r.family === 4 && isBlockedIpv4(r.address)) {
-        throw new Error('Issuer hostname resolves to a restricted private address.');
-      }
-      if (r.family === 6 && isBlockedIpv6(r.address)) {
-        throw new Error('Issuer hostname resolves to a restricted private address.');
-      }
+    if (r.family === 6 && isBlockedIpv6(r.address)) {
+      throw new Error(`${label} hostname resolves to a restricted private address.`);
     }
-  } catch (err) {
-    if (err instanceof Error && err.message.includes('restricted')) throw err;
-    throw new Error('Unable to resolve issuer hostname for OIDC discovery.');
   }
   return parsed;
 }
@@ -75,11 +79,12 @@ export async function testOidcDiscovery(issuerUrl: string): Promise<{
   tokenEndpoint: string;
   jwksUri: string;
 }> {
-  const safeBase = await validateSafeHttpsUrl(issuerUrl);
+  const safeBase = await validateSafeHttpsUrl(issuerUrl, 'OIDC Issuer URL');
   const discoveryUrl = `${safeBase.toString().replace(/\/+$/, '')}/.well-known/openid-configuration`;
   const res = await fetch(discoveryUrl, {
     method: 'GET',
     headers: { Accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) {

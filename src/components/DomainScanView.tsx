@@ -6,6 +6,7 @@ import {
   Globe,
   HardDrive,
   History,
+  Network,
   Radar,
   RefreshCw,
   Search,
@@ -20,7 +21,6 @@ import type {
   DomainContextInfo,
   DomainDiscoveredHost,
   DomainScanJobRecord,
-  DomainScanMode,
   DomainScanRequest,
   DomainScanResult,
 } from '../../shared/types.ts';
@@ -38,6 +38,7 @@ function parsePortsInput(text: string): number[] | undefined {
 }
 
 export function DomainScanView({
+  kind,
   canOperate,
   initialProfiles = [],
   onImported,
@@ -45,6 +46,7 @@ export function DomainScanView({
   onNotify,
   onOpenAssets,
 }: {
+  kind: 'ad' | 'subnet';
   canOperate: boolean;
   initialProfiles?: DiscoveryProfile[];
   onImported: () => Promise<void>;
@@ -52,10 +54,10 @@ export function DomainScanView({
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenAssets: () => void;
 }) {
+  const isDomain = kind === 'ad';
   const [context, setContext] = useState<DomainContextInfo | null>(null);
   const [loadingContext, setLoadingContext] = useState(true);
 
-  const [mode, setMode] = useState<DomainScanMode>('both');
   const [domainInput, setDomainInput] = useState('');
   const [manualDomainOverride, setManualDomainOverride] = useState(false);
   const [ouFilter, setOuFilter] = useState('');
@@ -65,7 +67,7 @@ export function DomainScanView({
   const [timeoutMs, setTimeoutMs] = useState(400);
   const [concurrency, setConcurrency] = useState(4);
   const [delayMs, setDelayMs] = useState(50);
-  const [probePorts, setProbePorts] = useState(false);
+  const [probePorts, setProbePorts] = useState(!isDomain);
   const [includeDisabled, setIncludeDisabled] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
@@ -95,32 +97,52 @@ export function DomainScanView({
     setProfiles(initialProfiles);
   }, [initialProfiles]);
 
-  const detectDomain = async (notifyOnSuccess = false) => {
+  const scopedProfiles = useMemo(
+    () => profiles.filter((p) => p.request.mode === kind || p.request.mode === 'both'),
+    [profiles, kind]
+  );
+
+  const scopedHistory = useMemo(
+    () => scanHistory.filter((job) => job.request.mode === kind || job.request.mode === 'both'),
+    [scanHistory, kind]
+  );
+
+  const detectContext = async (notifyOnSuccess = false) => {
     setLoadingContext(true);
     try {
       const info = await api.getDomainInfo();
       setContext(info);
-      if (info.isDomainJoined) {
-        setMode('ad');
-        setProbePorts(false);
+      if (isDomain && info.isDomainJoined) {
         if (!manualDomainOverride) setDomainInput('');
         setDefaultSite((prev) => prev || info.domainOrWorkgroup);
-      } else {
-        setMode('subnet');
-        setProbePorts(true);
       }
-      if (info.suggestedCidrs.length > 0) {
-        setCidrInput(info.suggestedCidrs.join(', '));
+      if (!isDomain && info.suggestedCidrs.length > 0) {
+        setCidrInput((prev) => prev || info.suggestedCidrs.join(', '));
       }
       if (notifyOnSuccess) {
-        onNotify(
-          info.isDomainJoined
-            ? `Auto-detected AD domain: ${info.domainOrWorkgroup}`
-            : `Host is not AD-joined (${info.domainOrWorkgroup}). Switched to Network Subnet mode.`
-        );
+        if (isDomain) {
+          onNotify(
+            info.isDomainJoined
+              ? `Detected AD domain: ${info.domainOrWorkgroup}`
+              : `This host is not joined to an Active Directory domain (${info.domainOrWorkgroup}).`
+          );
+        } else {
+          onNotify(
+            info.suggestedCidrs.length > 0
+              ? `Detected local subnet(s): ${info.suggestedCidrs.join(', ')}`
+              : 'No routable local subnets detected. Enter a CIDR range manually.'
+          );
+        }
       }
     } catch (err) {
-      onNotify(err instanceof Error ? err.message : 'Unable to detect domain info', true);
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : isDomain
+            ? 'Unable to detect domain info'
+            : 'Unable to detect local subnets',
+        true
+      );
     } finally {
       setLoadingContext(false);
     }
@@ -140,8 +162,9 @@ export function DomainScanView({
   const refreshJobHistory = async () => {
     try {
       const res = await api.getDomainScanJobs();
-      setScanHistory(res.jobs || []);
-      return res.jobs || [];
+      const jobs = res.jobs || [];
+      setScanHistory(jobs);
+      return jobs;
     } catch {
       return [];
     }
@@ -190,17 +213,18 @@ export function DomainScanView({
         clearTimers();
         setScanning(false);
         await refreshJobHistory();
+        const label = isDomain ? 'Domain scan' : 'CIDR scan';
         if (job.status === 'Completed' && job.result) {
           setSelectedIds(
             new Set(job.result.hosts.filter((h) => !h.alreadyInInventory).map((h) => h.id))
           );
           onNotify(
-            `Domain scan complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable).`
+            `${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable).`
           );
         } else if (job.status === 'Cancelled') {
-          onNotify('Domain scan cancelled.');
+          onNotify(`${label} cancelled.`);
         } else if (job.status === 'Failed') {
-          const msg = job.error || 'Domain scan failed.';
+          const msg = job.error || `${label} failed.`;
           setScanError(msg);
           onNotify(msg, true);
         }
@@ -209,11 +233,12 @@ export function DomainScanView({
   };
 
   useEffect(() => {
-    detectDomain(false);
+    detectContext(false);
     (async () => {
       const jobs = await refreshJobHistory();
-      if (jobs.length > 0) {
-        const latest = jobs[0];
+      const matching = jobs.filter((j) => j.request.mode === kind || j.request.mode === 'both');
+      if (matching.length > 0) {
+        const latest = matching[0];
         await loadJobDetails(latest.id, true);
         if (latest.status === 'Running') {
           startPollingJob(latest.id, latest.startedAt);
@@ -224,49 +249,50 @@ export function DomainScanView({
       clearTimers();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [kind]);
 
   const buildCurrentRequest = (): DomainScanRequest => {
     const trimmedMax = maxHostsInput.trim();
     const parsedMax = trimmedMax === '' ? 0 : Math.max(0, Math.floor(Number(trimmedMax) || 0));
+    const shouldProbe = isDomain ? probePorts : true;
     return {
-      mode,
-      domain:
-        mode === 'subnet' || !manualDomainOverride
-          ? undefined
-          : domainInput.trim() || undefined,
-      ouFilter: mode === 'subnet' ? undefined : ouFilter.trim() || undefined,
-      cidr: mode === 'ad' ? undefined : cidrInput.trim() || undefined,
+      mode: kind,
+      domain: isDomain && manualDomainOverride ? domainInput.trim() || undefined : undefined,
+      ouFilter: isDomain ? ouFilter.trim() || undefined : undefined,
+      cidr: isDomain ? undefined : cidrInput.trim() || undefined,
       maxHosts: parsedMax,
-      probePorts: mode === 'ad' ? probePorts : true,
-      ports: (mode === 'ad' ? probePorts : true) ? parsePortsInput(portsInput) : undefined,
+      probePorts: shouldProbe,
+      ports: shouldProbe ? parsePortsInput(portsInput) : undefined,
       timeoutMs,
       concurrency,
       delayMs,
-      includeDisabled,
+      includeDisabled: isDomain ? includeDisabled : false,
     };
   };
 
   const applyProfile = (profile: DiscoveryProfile) => {
     const req = profile.request;
-    setMode(req.mode || 'both');
-    if (req.domain) {
-      setManualDomainOverride(true);
-      setDomainInput(req.domain);
+    if (isDomain) {
+      if (req.domain) {
+        setManualDomainOverride(true);
+        setDomainInput(req.domain);
+      } else {
+        setManualDomainOverride(false);
+        setDomainInput('');
+      }
+      setOuFilter(req.ouFilter || '');
+      setProbePorts(Boolean(req.probePorts));
+      setIncludeDisabled(req.includeDisabled !== false);
     } else {
-      setManualDomainOverride(false);
-      setDomainInput('');
+      setCidrInput(req.cidr || '');
+      setProbePorts(true);
     }
-    setOuFilter(req.ouFilter || '');
-    setCidrInput(req.cidr || '');
     setMaxHostsInput(req.maxHosts && req.maxHosts > 0 ? String(req.maxHosts) : '');
-    setProbePorts(Boolean(req.probePorts));
     setPortsInput(req.ports?.length ? req.ports.join(', ') : DEFAULT_PORTS_TEXT);
     setTimeoutMs(req.timeoutMs || 400);
     setConcurrency(req.concurrency || 4);
     setDelayMs(req.delayMs ?? 50);
-    setIncludeDisabled(req.includeDisabled !== false);
-    onNotify(`Loaded discovery profile "${profile.name}".`);
+    onNotify(`Loaded profile "${profile.name}".`);
   };
 
   const handleSaveProfile = async () => {
@@ -278,7 +304,7 @@ export function DomainScanView({
       setProfiles((prev) => [res.profile, ...prev]);
       setNewProfileName('');
       await onRefreshWorkspace?.();
-      onNotify(`Saved discovery profile "${res.profile.name}".`);
+      onNotify(`Saved ${isDomain ? 'domain' : 'CIDR'} profile "${res.profile.name}".`);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to save profile', true);
     } finally {
@@ -308,6 +334,13 @@ export function DomainScanView({
   };
 
   const handleRunScan = async () => {
+    if (!isDomain && !cidrInput.trim()) {
+      const msg =
+        'Enter an IPv4 CIDR, IP range, or host IP (e.g. 192.168.1.0/24 or 10.0.0.1-50) before running a CIDR scan.';
+      setScanError(msg);
+      onNotify(msg, true);
+      return;
+    }
     clearTimers();
     setScanning(true);
     setScanError(null);
@@ -319,9 +352,18 @@ export function DomainScanView({
       setActiveJobMeta(job);
       await refreshJobHistory();
       startPollingJob(jobId, job.startedAt);
-      onNotify('Background domain scan started — results persist even if you refresh this tab.');
+      onNotify(
+        isDomain
+          ? 'Background domain scan started — results persist even if you refresh this tab.'
+          : 'Background CIDR scan started — results persist even if you refresh this tab.'
+      );
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Domain scan failed to start.';
+      const message =
+        err instanceof Error
+          ? err.message
+          : isDomain
+            ? 'Domain scan failed to start.'
+            : 'CIDR scan failed to start.';
       setScanError(message);
       setScanning(false);
       onNotify(message, true);
@@ -408,11 +450,17 @@ export function DomainScanView({
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
           <h2 className="font-display text-lg font-bold text-slate-900 flex items-center gap-2">
-            <Radar className="w-5 h-5 text-blue-700" />
-            <span>Domain &amp; Network Discovery Scan</span>
+            {isDomain ? (
+              <Globe className="w-5 h-5 text-blue-700" />
+            ) : (
+              <Network className="w-5 h-5 text-blue-700" />
+            )}
+            <span>{isDomain ? 'Active Directory Domain Scan' : 'CIDR & Network Subnet Scan'}</span>
           </h2>
           <p className="text-xs text-slate-600 mt-0.5 max-w-2xl">
-            Manual, read-only discovery with no host or subnet limits. Enumerate an entire Active Directory domain (paged, zero RSAT required on Windows) and/or scan multiple IPv4 CIDRs, ranges, or single hosts with customizable ports.
+            {isDomain
+              ? 'Read-only, paged Active Directory computer enumeration using LDAP/RootDSE (no RSAT required on Windows). Filter by OU or include disabled computer accounts.'
+              : 'Read-only IPv4 discovery for CIDRs, IP ranges, or single host addresses over selected TCP management ports.'}
           </p>
         </div>
         <button
@@ -424,142 +472,205 @@ export function DomainScanView({
         </button>
       </div>
 
-      {/* Host Domain Context Strip */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-        <div>
-          <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
-            Host Platform
-          </div>
-          <div className="font-medium text-slate-900 mt-0.5 font-mono">
-            {loadingContext ? 'Detecting…' : context?.platform || 'Unknown'}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
-            Detected Domain / Workgroup
-          </div>
-          <div className="font-medium text-slate-900 mt-0.5 truncate">
-            {loadingContext ? 'Detecting…' : context?.domainOrWorkgroup || 'Not detected'}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
-            Active Directory Status
-          </div>
-          <div
-            className={`font-semibold mt-0.5 ${
-              context?.adAvailable ? 'text-emerald-700' : 'text-amber-700'
-            }`}
-          >
-            {loadingContext
-              ? 'Checking…'
-              : context?.adAvailable
-                ? 'AD-Joined (LDAP Ready)'
-                : 'Use Subnet Mode'}
-          </div>
-        </div>
-        <div>
-          <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
-            Detected Local Subnets
-          </div>
-          <div className="font-mono text-slate-900 mt-0.5 truncate">
-            {loadingContext
-              ? 'Detecting…'
-              : context?.suggestedCidrs?.length
-                ? context.suggestedCidrs.join(', ')
-                : 'Enter CIDR or IP range'}
-          </div>
-        </div>
-      </div>
-
-      {/* Discovery Configuration Form */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+      {/* Dedicated Context Strip */}
+      {isDomain ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900">Scan Parameters</h3>
-            <p className="text-[11px] text-slate-500">
-              Leave Max Hosts empty (or 0) to scan every AD object and every address in your target ranges.
-            </p>
+            <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
+              Host Platform
+            </div>
+            <div className="font-medium text-slate-900 mt-0.5 font-mono">
+              {loadingContext ? 'Detecting…' : context?.platform || 'Unknown'}
+            </div>
           </div>
-          <SegmentedToggle<DomainScanMode>
-            value={mode}
-            onChange={(next) => {
-              setMode(next);
-              if (next === 'ad') setProbePorts(false);
-              else setProbePorts(true);
-            }}
-            options={[
-              { value: 'ad', label: 'AD Domain' },
-              { value: 'subnet', label: 'Network Subnet' },
-              { value: 'both', label: 'Both' },
-            ]}
-          />
+          <div>
+            <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
+              Detected Domain / Workgroup
+            </div>
+            <div className="font-medium text-slate-900 mt-0.5 truncate">
+              {loadingContext ? 'Detecting…' : context?.domainOrWorkgroup || 'Not detected'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
+              Active Directory Status
+            </div>
+            <div
+              className={`font-semibold mt-0.5 ${
+                context?.adAvailable ? 'text-emerald-700' : 'text-amber-700'
+              }`}
+            >
+              {loadingContext
+                ? 'Checking…'
+                : context?.adAvailable
+                  ? 'AD-Joined (LDAP Ready)'
+                  : 'Not AD-Joined'}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-slate-200 bg-white p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+          <div>
+            <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
+              Host Platform
+            </div>
+            <div className="font-medium text-slate-900 mt-0.5 font-mono">
+              {loadingContext ? 'Detecting…' : context?.platform || 'Unknown'}
+            </div>
+          </div>
+          <div className="sm:col-span-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
+                Detected Local Subnets
+              </span>
+              <button
+                type="button"
+                onClick={() => detectContext(true)}
+                disabled={loadingContext}
+                className="text-[11px] text-blue-700 hover:underline disabled:opacity-50"
+              >
+                Re-detect
+              </button>
+            </div>
+            {loadingContext ? (
+              <div className="font-mono text-slate-500 mt-0.5">Detecting…</div>
+            ) : context?.suggestedCidrs?.length ? (
+              <div className="flex flex-wrap gap-1.5 mt-1">
+                {context.suggestedCidrs.map((cidr) => (
+                  <button
+                    key={cidr}
+                    type="button"
+                    onClick={() =>
+                      setCidrInput((prev) => {
+                        const existing = prev
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        if (existing.includes(cidr)) return prev;
+                        return [...existing, cidr].join(', ');
+                      })
+                    }
+                    className="font-mono text-[11px] px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-800 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-800"
+                  >
+                    + {cidr}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="text-slate-500 mt-0.5">
+                None detected — enter one or more CIDR blocks or IP ranges below.
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Context Warning Banner */}
+      {!loadingContext && isDomain && context && !context.adAvailable && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900 flex items-start gap-2">
+          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+          <span>
+            This server (<span className="font-mono">{context.platform}</span>) is not joined to an Active Directory domain, so AD LDAP discovery cannot run here. For AD discovery, run PatchPilot on a domain-joined Windows host or deploy an on-prem connector under <span className="font-semibold">Connectors</span>.
+          </span>
+        </div>
+      )}
+      {!loadingContext && !isDomain && (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 flex items-start gap-2">
+          <Radar className="w-4 h-4 shrink-0 mt-0.5 text-slate-500" />
+          <span>
+            CIDR scans probe only hosts reachable on the network from this server. To discover an isolated corporate LAN, run PatchPilot inside that network or connect an edge agent under <span className="font-semibold">Connectors</span>.
+          </span>
+        </div>
+      )}
+
+      {/* Dedicated Scan Configuration Form */}
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <div className="border-b border-slate-100 pb-3">
+          <h3 className="text-sm font-semibold text-slate-900">
+            {isDomain ? 'Domain Scan Parameters' : 'CIDR Scan Parameters'}
+          </h3>
+          <p className="text-[11px] text-slate-500 mt-0.5">
+            {isDomain
+              ? 'Leave Max Hosts blank (or 0) to enumerate every computer object in Active Directory.'
+              : 'Leave Max Hosts blank (or 0) to scan every IP address across your target CIDRs and ranges.'}
+          </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
-          {mode !== 'subnet' && (
-            <>
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="font-medium text-slate-700">AD Domain</label>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() => detectDomain(true)}
-                      disabled={loadingContext}
-                      className="text-blue-700 hover:underline disabled:opacity-50"
-                    >
-                      Re-detect
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setManualDomainOverride((v) => !v);
-                        if (manualDomainOverride) setDomainInput('');
-                      }}
-                      className="text-slate-500 hover:text-slate-800 hover:underline"
-                    >
-                      {manualDomainOverride ? 'Use Auto' : 'Custom'}
-                    </button>
-                  </div>
+        {isDomain ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-xs">
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="font-medium text-slate-700">AD Domain</label>
+                <div className="flex items-center gap-2 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => detectContext(true)}
+                    disabled={loadingContext}
+                    className="text-blue-700 hover:underline disabled:opacity-50"
+                  >
+                    Re-detect
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setManualDomainOverride((v) => !v);
+                      if (manualDomainOverride) setDomainInput('');
+                    }}
+                    className="text-slate-500 hover:text-slate-800 hover:underline"
+                  >
+                    {manualDomainOverride ? 'Use Auto' : 'Custom'}
+                  </button>
                 </div>
-                {manualDomainOverride ? (
-                  <input
-                    type="text"
-                    value={domainInput}
-                    onChange={(e) => setDomainInput(e.target.value)}
-                    placeholder="corp.example.com"
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
-                  />
-                ) : (
-                  <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-800 truncate">
-                    {loadingContext
-                      ? 'Auto-detecting…'
-                      : context?.isDomainJoined
-                        ? `${context.domainOrWorkgroup} (auto)`
-                        : 'Auto-detect via RootDSE'}
-                  </div>
-                )}
               </div>
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">
-                  OU / Base DN Filter (Optional)
-                </label>
+              {manualDomainOverride ? (
                 <input
                   type="text"
-                  value={ouFilter}
-                  onChange={(e) => setOuFilter(e.target.value)}
-                  placeholder="e.g. OU=Workstations or full DN"
+                  value={domainInput}
+                  onChange={(e) => setDomainInput(e.target.value)}
+                  placeholder="corp.example.com"
                   className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
                 />
-              </div>
-            </>
-          )}
-
-          {mode !== 'ad' && (
-            <div className={mode === 'subnet' ? 'md:col-span-2 lg:col-span-3' : ''}>
+              ) : (
+                <div className="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-mono text-slate-800 truncate">
+                  {loadingContext
+                    ? 'Auto-detecting…'
+                    : context?.isDomainJoined
+                      ? `${context.domainOrWorkgroup} (auto)`
+                      : 'Auto-detect via RootDSE'}
+                </div>
+              )}
+            </div>
+            <div>
               <label className="block font-medium text-slate-700 mb-1">
-                IPv4 CIDRs / IP Ranges (comma-separated, any prefix)
+                OU / Base DN Filter (Optional)
+              </label>
+              <input
+                type="text"
+                value={ouFilter}
+                onChange={(e) => setOuFilter(e.target.value)}
+                placeholder="e.g. OU=Workstations or full DN"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 mb-1">
+                Max Hosts (blank = Unlimited)
+              </label>
+              <input
+                type="number"
+                min={0}
+                value={maxHostsInput}
+                onChange={(e) => setMaxHostsInput(e.target.value)}
+                placeholder="Unlimited"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              />
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs">
+            <div className="md:col-span-6">
+              <label className="block font-medium text-slate-700 mb-1">
+                IPv4 CIDRs / IP Ranges (comma-separated)
               </label>
               <input
                 type="text"
@@ -569,60 +680,9 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
               />
             </div>
-          )}
-
-          <div>
-            <label className="block font-medium text-slate-700 mb-1">
-              Max Hosts (blank = Unlimited)
-            </label>
-            <input
-              type="number"
-              min={0}
-              value={maxHostsInput}
-              onChange={(e) => setMaxHostsInput(e.target.value)}
-              placeholder="Unlimited"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 text-xs">
-          <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={probePorts}
-              onChange={(e) => setProbePorts(e.target.checked)}
-              className="rounded border-slate-300"
-            />
-            <span>Probe read-only TCP management ports</span>
-          </label>
-
-          {mode !== 'subnet' && (
-            <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={includeDisabled}
-                onChange={(e) => setIncludeDisabled(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              <span>Include disabled AD computer accounts</span>
-            </label>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setShowAdvanced((v) => !v)}
-            className="text-blue-700 hover:underline font-medium"
-          >
-            {showAdvanced ? 'Hide Advanced Options' : 'Advanced Ports & Tuning'}
-          </button>
-        </div>
-
-        {showAdvanced && (
-          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2 border-t border-slate-100 text-xs">
-            <div className="md:col-span-5">
+            <div className="md:col-span-4">
               <label className="block font-medium text-slate-700 mb-1">
-                TCP Ports (sequential per host, comma-separated)
+                TCP Ports (comma-separated)
               </label>
               <input
                 type="text"
@@ -634,8 +694,75 @@ export function DomainScanView({
             </div>
             <div className="md:col-span-2">
               <label className="block font-medium text-slate-700 mb-1">
-                Timeout (ms)
+                Max Hosts
               </label>
+              <input
+                type="number"
+                min={0}
+                value={maxHostsInput}
+                onChange={(e) => setMaxHostsInput(e.target.value)}
+                placeholder="Unlimited"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          {isDomain && (
+            <>
+              <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={includeDisabled}
+                  onChange={(e) => setIncludeDisabled(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Include disabled AD computer accounts</span>
+              </label>
+              <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={probePorts}
+                  onChange={(e) => setProbePorts(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Verify reachability on TCP ports</span>
+              </label>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => setShowAdvanced((v) => !v)}
+            className="text-blue-700 hover:underline font-medium"
+          >
+            {showAdvanced
+              ? 'Hide Tuning Options'
+              : isDomain
+                ? 'Ports & Tuning Options'
+                : 'Advanced Tuning Options'}
+          </button>
+        </div>
+
+        {showAdvanced && (
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-4 pt-2 border-t border-slate-100 text-xs">
+            {isDomain && (
+              <div className="md:col-span-5">
+                <label className="block font-medium text-slate-700 mb-1">
+                  TCP Ports (sequential per host, comma-separated)
+                </label>
+                <input
+                  type="text"
+                  value={portsInput}
+                  onChange={(e) => setPortsInput(e.target.value)}
+                  placeholder={DEFAULT_PORTS_TEXT}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                />
+              </div>
+            )}
+            <div className={isDomain ? 'md:col-span-2' : 'md:col-span-4'}>
+              <label className="block font-medium text-slate-700 mb-1">Timeout (ms)</label>
               <input
                 type="number"
                 min={150}
@@ -648,10 +775,8 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
-            <div className="md:col-span-2">
-              <label className="block font-medium text-slate-700 mb-1">
-                Workers (1–32)
-              </label>
+            <div className={isDomain ? 'md:col-span-2' : 'md:col-span-4'}>
+              <label className="block font-medium text-slate-700 mb-1">Workers (1–32)</label>
               <input
                 type="number"
                 min={1}
@@ -663,7 +788,7 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
-            <div className="md:col-span-3">
+            <div className={isDomain ? 'md:col-span-3' : 'md:col-span-4'}>
               <label className="block font-medium text-slate-700 mb-1">
                 Pacing Delay (ms / host)
               </label>
@@ -683,7 +808,7 @@ export function DomainScanView({
         )}
 
         <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5">
-          Strictly read-only with no files, services, or registry changes on remote endpoints and gentle pacing ({concurrency} workers, {delayMs}ms delay, sequential port checks). Standard OS/EDR telemetry and PatchPilot audit logs remain active and unmodified.
+          Strictly read-only with no changes on remote endpoints ({concurrency} workers, {delayMs}ms delay). All discovery jobs are recorded in the audit log.
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
@@ -693,7 +818,7 @@ export function DomainScanView({
                 <input
                   value={newProfileName}
                   onChange={(e) => setNewProfileName(e.target.value)}
-                  placeholder="Save parameters as profile…"
+                  placeholder={isDomain ? 'Save domain profile…' : 'Save CIDR profile…'}
                   className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs w-48"
                 />
                 <button
@@ -726,7 +851,13 @@ export function DomainScanView({
               className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-              <span>{scanning ? 'Running in Background…' : 'Run Manual Domain Scan'}</span>
+              <span>
+                {scanning
+                  ? 'Running in Background…'
+                  : isDomain
+                    ? 'Run Domain Scan'
+                    : 'Run CIDR Scan'}
+              </span>
             </button>
           </div>
         </div>
@@ -737,7 +868,9 @@ export function DomainScanView({
             <div className="flex items-center justify-between gap-2">
               <div className="font-semibold flex items-center gap-2">
                 <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700" />
-                <span>Background discovery job running</span>
+                <span>
+                  {isDomain ? 'Background domain scan running' : 'Background CIDR scan running'}
+                </span>
               </div>
               <span className="font-mono tabular-nums text-[11px] flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5" />
@@ -748,20 +881,23 @@ export function DomainScanView({
               <div className="h-full w-2/5 bg-blue-600 animate-pulse rounded" />
             </div>
             <div className="text-[11px] text-blue-800">
-              Job ID <span className="font-mono">{activeJobId?.slice(0, 12)}</span> · Mode:{' '}
-              <span className="font-mono">{activeJobMeta?.request.mode || mode}</span> · Safe to refresh or leave this tab — results persist automatically.
+              Job ID <span className="font-mono">{activeJobId?.slice(0, 12)}</span> ·{' '}
+              {activeJobMeta?.request.cidr ? (
+                <span className="font-mono">{activeJobMeta.request.cidr} · </span>
+              ) : null}
+              Safe to refresh or leave this tab — results persist automatically.
             </div>
           </div>
         )}
 
-        {/* Saved Discovery Profiles */}
-        {profiles.length > 0 && (
+        {/* Saved Profiles for this scan type */}
+        {scopedProfiles.length > 0 && (
           <div className="border-t border-slate-100 pt-3 space-y-2">
             <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Saved Discovery Profiles
+              {isDomain ? 'Saved Domain Profiles' : 'Saved CIDR Profiles'}
             </div>
             <div className="flex flex-wrap gap-2">
-              {profiles.map((p) => (
+              {scopedProfiles.map((p) => (
                 <div
                   key={p.id}
                   className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 overflow-hidden text-xs"
@@ -770,7 +906,11 @@ export function DomainScanView({
                     type="button"
                     onClick={() => applyProfile(p)}
                     className="px-2.5 py-1 font-medium text-slate-800 hover:bg-blue-50 hover:text-blue-800"
-                    title={`Mode: ${p.request.mode}${p.request.cidr ? ` · ${p.request.cidr}` : ''}`}
+                    title={
+                      isDomain
+                        ? `Domain: ${p.request.domain || 'Auto'}${p.request.ouFilter ? ` · ${p.request.ouFilter}` : ''}`
+                        : `CIDR: ${p.request.cidr || 'None'}`
+                    }
                   >
                     {p.name}
                   </button>
@@ -804,15 +944,17 @@ export function DomainScanView({
         )}
       </section>
 
-      {/* Persistent Scan Job History */}
-      {scanHistory.length > 0 && (
+      {/* Scoped Scan Job History */}
+      {scopedHistory.length > 0 && (
         <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
           <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
             <History className="w-4 h-4 text-slate-500" />
-            <span>Recent Scan History ({scanHistory.length})</span>
+            <span>
+              {isDomain ? 'Recent Domain Scans' : 'Recent CIDR Scans'} ({scopedHistory.length})
+            </span>
           </div>
           <div className="flex flex-wrap gap-2">
-            {scanHistory.slice(0, 8).map((job) => {
+            {scopedHistory.slice(0, 8).map((job) => {
               const selected = activeJobId === job.id;
               return (
                 <button
@@ -831,7 +973,11 @@ export function DomainScanView({
                   }`}
                 >
                   <div className="font-semibold flex items-center gap-1.5">
-                    <span className="font-mono uppercase">{job.request.mode}</span>
+                    <span className="font-mono">
+                      {!isDomain && job.request.cidr
+                        ? job.request.cidr
+                        : job.request.domain || (job.request.mode === 'both' ? 'COMBINED' : 'AD')}
+                    </span>
                     <span
                       className={
                         job.status === 'Completed'
@@ -923,7 +1069,9 @@ export function DomainScanView({
                   <input
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
-                    placeholder="Filter hostname, IP, OS, OU…"
+                    placeholder={
+                      isDomain ? 'Filter hostname, IP, OS, OU…' : 'Filter hostname, IP, OS…'
+                    }
                     className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-56"
                   />
                 </div>
@@ -983,8 +1131,19 @@ export function DomainScanView({
             </div>
 
             {filteredHosts.length === 0 ? (
-              <div className="p-10 text-center text-xs text-slate-500">
-                No discovered hosts match the active filter.
+              <div className="p-10 text-center space-y-1">
+                <div className="text-xs font-semibold text-slate-700">
+                  {result.totalFound === 0
+                    ? 'No reachable hosts found'
+                    : 'No discovered hosts match the active filter'}
+                </div>
+                <p className="text-[11px] text-slate-500 max-w-md mx-auto">
+                  {result.totalFound === 0
+                    ? isDomain
+                      ? 'No Active Directory computer objects were returned. Verify the server is domain-joined with LDAP access to a domain controller.'
+                      : 'None of the checked addresses answered on the selected TCP ports from this server. Verify routing to the target subnet or use an on-prem connector.'
+                    : 'Clear the search box or switch the scope filter above to view all discovered hosts.'}
+                </p>
               </div>
             ) : (
               <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
@@ -1008,7 +1167,7 @@ export function DomainScanView({
                       <th className="px-3 py-2.5 font-semibold">Hostname</th>
                       <th className="px-3 py-2.5 font-semibold">IPv4</th>
                       <th className="px-3 py-2.5 font-semibold">OS / Role Hint</th>
-                      <th className="px-3 py-2.5 font-semibold">OU / Group</th>
+                      {isDomain && <th className="px-3 py-2.5 font-semibold">OU / Group</th>}
                       <th className="px-3 py-2.5 font-semibold">Open Ports</th>
                       <th className="px-3 py-2.5 font-semibold">Source</th>
                       <th className="px-3 py-2.5 font-semibold">Status</th>
@@ -1028,6 +1187,7 @@ export function DomainScanView({
                           <td className="px-4 py-2.5" onClick={(e) => e.stopPropagation()}>
                             <input
                               type="checkbox"
+                              aria-label={`Select ${h.hostname}`}
                               checked={checked}
                               onChange={() => toggleHost(h.id)}
                             />
@@ -1053,7 +1213,7 @@ export function DomainScanView({
                               </div>
                             )}
                           </td>
-                          <td className="px-3 py-2.5 text-slate-600">{h.ouGroup}</td>
+                          {isDomain && <td className="px-3 py-2.5 text-slate-600">{h.ouGroup}</td>}
                           <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
                             {h.openPorts.length > 0 ? h.openPorts.join(', ') : '—'}
                           </td>
@@ -1081,10 +1241,25 @@ export function DomainScanView({
         </section>
       ) : (
         <section className="rounded-lg border border-dashed border-slate-300 bg-white p-10 text-center space-y-2">
-          <Radar className="w-8 h-8 text-slate-300 mx-auto" />
-          <div className="text-sm font-semibold text-slate-800">Ready for unlimited manual domain discovery</div>
+          {isDomain ? (
+            <Globe className="w-8 h-8 text-slate-300 mx-auto" />
+          ) : (
+            <Network className="w-8 h-8 text-slate-300 mx-auto" />
+          )}
+          <div className="text-sm font-semibold text-slate-800">
+            {isDomain ? 'Ready for Active Directory domain scan' : 'Ready for CIDR & subnet scan'}
+          </div>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
-            Click <span className="font-medium text-slate-700">Run Manual Domain Scan</span> to enumerate every Active Directory computer object or scan any combination of IPv4 CIDRs, ranges, and ports.
+            {isDomain ? (
+              <>
+                Click <span className="font-medium text-slate-700">Run Domain Scan</span> to enumerate Active Directory computer objects with optional OU filtering.
+              </>
+            ) : (
+              <>
+                Enter one or more IPv4 CIDRs or IP ranges above, then click{' '}
+                <span className="font-medium text-slate-700">Run CIDR Scan</span>.
+              </>
+            )}
           </p>
         </section>
       )}

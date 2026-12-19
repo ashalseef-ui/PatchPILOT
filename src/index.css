@@ -10,8 +10,10 @@
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f8fafc;
+    background-color: #f7f8fa;
     color: #0f172a;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   h1,
@@ -19,11 +21,33 @@
   h3,
   h4 {
     font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  button:not(:disabled),
+  a[href],
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  *:focus-visible {
+    outline: 2px solid rgb(29 78 216 / 0.35);
+    outline-offset: 2px;
   }
 }
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
 @media print {
@@ -36,6 +60,7 @@
     padding: 0 !important;
     margin: 0 !important;
     overflow: visible !important;
+    max-width: none !important;
   }
   body {
     background: #ffffff !important;

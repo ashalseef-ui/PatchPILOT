@@ -342,6 +342,8 @@ export function DeploymentsView({
                       : `Captured ${res.created.length} verified configuration backup(s).`,
                     res.created.length === 0 && res.errors.length > 0
                   );
+                } catch (err) {
+                  onNotify(err instanceof Error ? err.message : 'Backup capture failed', true);
                 } finally {
                   setBusy(false);
                 }
@@ -652,7 +654,12 @@ export function DeploymentsView({
                 Cancel
               </button>
               <button
-                disabled={busy || Boolean(selectedWindowBlockedReason)}
+                disabled={
+                  busy ||
+                  !schedUpdateId ||
+                  Boolean(selectedWindowBlockedReason) ||
+                  (outsideOverride && !overrideReason.trim())
+                }
                 onClick={async () => {
                   setBusy(true);
                   try {
