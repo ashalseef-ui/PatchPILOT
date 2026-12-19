@@ -1,22 +1,32 @@
 import {
-  AlertOctagon,
   AlertTriangle,
   ArrowRight,
-  CalendarClock,
-  CheckSquare,
-  DownloadCloud,
+  Cpu,
   HardDrive,
-  ShieldAlert,
-  WifiOff,
+  Radar,
+  RefreshCw,
+  ScanSearch,
+  Server,
+  ShieldCheck,
 } from 'lucide-react';
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { Asset, Deployment, UpdateItem } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
+import {
+  type AreaPoint,
+  type ChartDatum,
+  InteractiveAreaChart,
+  InteractiveBarChart,
+  InteractiveDonutChart,
+  RadialGauge,
+  SegmentedToggle,
+} from './ui/DashboardCharts.tsx';
 
 export type NavView =
   | 'dashboard'
   | 'assets'
+  | 'domain-scan'
   | 'updates'
   | 'compliance'
   | 'deployments'
@@ -26,6 +36,26 @@ export type NavView =
   | 'audit'
   | 'connectors'
   | 'settings';
+
+const PALETTE = ['#1d4ed8', '#0284c7', '#0d9488', '#4f46e5', '#d97706', '#475569', '#059669'];
+
+const SOURCE_COLORS: Record<string, string> = {
+  Registry: '#1d4ed8',
+  'Package Manager': '#0d9488',
+  'On-Device': '#4f46e5',
+  Runtime: '#d97706',
+};
+
+function formatCapacity(gb: number): string {
+  if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
+  return `${Math.round(gb)} GB`;
+}
+
+function getShortOs(asset: Asset): string {
+  const raw = asset.hardware?.osName || asset.osOrFirmwareVersion || 'Unknown';
+  const cleaned = raw.replace(/^Microsoft\s+/i, '').trim();
+  return cleaned.length > 28 ? `${cleaned.slice(0, 27)}…` : cleaned;
+}
 
 export function DashboardView({
   workspace,
@@ -46,539 +76,576 @@ export function DashboardView({
   onSelectUpdate: (update: UpdateItem) => void;
   onSelectDeployment: (dep: Deployment) => void;
 }) {
-  const { summary } = workspace;
-  const [busyAction, setBusyAction] = useState<'local' | 'feeds' | null>(null);
+  const { summary, assets, installedSoftware, settings } = workspace;
+  const readOnlyMode = Boolean(settings.readOnlyMode);
 
-  const eolAssets = workspace.assets.filter(
-    (a) => a.supportStatus === 'End of Life' || a.supportStatus === 'End of Support Soon'
+  const [scanningLocal, setScanningLocal] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [breakdownMode, setBreakdownMode] = useState<'group' | 'os' | 'type' | 'site'>('group');
+  const [trendMode, setTrendMode] = useState<'storage' | 'memory' | 'compliance'>(
+    summary.trend30Days.length > 1 && summary.applicableNonExcludedPairs > 0 ? 'compliance' : 'storage'
   );
-  const unreachableOrStaleAssets = workspace.assets.filter(
-    (a) => a.connectorHealth === 'Unreachable' || a.connectorHealth === 'Stale'
+  const [highlightTab, setHighlightTab] = useState<'attention' | 'storage' | 'critical'>(
+    summary.oldestUnpatchedCritical.length > 0 ? 'critical' : 'attention'
   );
 
-  // Compliance trend SVG geometry
-  const trend = summary.trend30Days;
-  const width = 620;
-  const height = 160;
-  const padX = 28;
-  const padY = 18;
-  const points = trend.map((pt, i) => {
-    const x =
-      trend.length === 1
-        ? width / 2
-        : padX + (i / Math.max(1, trend.length - 1)) * (width - padX * 2);
-    const y = padY + (1 - pt.compliancePercent / 100) * (height - padY * 2);
-    return { x, y, pt };
-  });
-  const polylinePoints = points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-  const areaPoints =
-    points.length > 1
-      ? `${points[0].x.toFixed(1)},${height - padY} ${polylinePoints} ${points[
-          points.length - 1
-        ].x.toFixed(1)},${height - padY}`
-      : '';
+  // Real hardware & software aggregates computed directly from live inventory
+  const analytics = useMemo(() => {
+    const totalAssets = assets.length;
+    const hardwareScannedCount = assets.filter((a) => Boolean(a.hardware)).length;
+    const hardwareCoveragePct =
+      totalAssets > 0 ? Math.round((hardwareScannedCount / totalAssets) * 100) : null;
+    const reachabilityPct =
+      totalAssets > 0 ? Math.round((summary.reachableAssets / totalAssets) * 100) : null;
 
-  const needsBootstrap = workspace.assets.length === 0 || workspace.updates.length === 0;
+    let totalRamGb = 0;
+    let totalCores = 0;
+    let totalDiskGb = 0;
+    let usedDiskGb = 0;
+    let totalLogicalVolumes = 0;
+    let totalPhysicalDisks = 0;
+
+    const highDiskVolumes: Array<{
+      asset: Asset;
+      mount: string;
+      label?: string;
+      usedPct: number;
+      usedGb: number;
+      totalGb: number;
+    }> = [];
+
+    for (const a of assets) {
+      if (!a.hardware) continue;
+      totalRamGb += a.hardware.ramTotalGb || 0;
+      totalCores += a.hardware.cpuCores || 0;
+      totalPhysicalDisks += a.hardware.physicalDisks?.length || 0;
+      for (const d of a.hardware.disks || []) {
+        if (!d.totalGb || d.totalGb <= 0) continue;
+        totalDiskGb += d.totalGb;
+        usedDiskGb += d.usedGb || 0;
+        totalLogicalVolumes++;
+        const usedPct =
+          typeof d.usedPercent === 'number'
+            ? d.usedPercent
+            : Math.round(((d.usedGb || 0) / d.totalGb) * 100);
+        if (usedPct >= 75) {
+          highDiskVolumes.push({
+            asset: a,
+            mount: d.mount,
+            label: d.label,
+            usedPct,
+            usedGb: d.usedGb,
+            totalGb: d.totalGb,
+          });
+        }
+      }
+    }
+
+    highDiskVolumes.sort((a, b) => b.usedPct - a.usedPct);
+    const fleetDiskUsedPct =
+      totalDiskGb > 0 ? Math.round((usedDiskGb / totalDiskGb) * 100) : null;
+
+    const totalSoftware = installedSoftware.length;
+    const verifiedVersionCount = installedSoftware.filter(
+      (s) => s.version && !['unknown', 'installed', 'n/a', ''].includes(s.version.toLowerCase().trim())
+    ).length;
+    const softwareVersionPct =
+      totalSoftware > 0 ? Math.round((verifiedVersionCount / totalSoftware) * 100) : null;
+
+    // Software provenance breakdown
+    const sourceCounts = new Map<string, number>();
+    for (const s of installedSoftware) {
+      const cat = s.sourceCategory || 'On-Device';
+      sourceCounts.set(cat, (sourceCounts.get(cat) || 0) + 1);
+    }
+    const softwareSourceData: ChartDatum[] = Array.from(sourceCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .map(([cat, count]) => ({
+        key: cat,
+        label: cat,
+        value: count,
+        color: SOURCE_COLORS[cat] || '#64748b',
+      }));
+
+    // Fleet breakdown helpers
+    const buildCountData = (keyFn: (a: Asset) => string): ChartDatum[] => {
+      const counts = new Map<string, number>();
+      for (const a of assets) {
+        const k = keyFn(a) || 'Unassigned';
+        counts.set(k, (counts.get(k) || 0) + 1);
+      }
+      return Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 7)
+        .map(([label, value], i) => ({
+          key: label,
+          label,
+          value,
+          secondary: totalAssets > 0 ? `${Math.round((value / totalAssets) * 100)}%` : undefined,
+          color: PALETTE[i % PALETTE.length],
+        }));
+    };
+
+    const byGroup = buildCountData((a) => a.groupTag || 'Ungrouped');
+    const byOs = buildCountData(getShortOs);
+    const byType = buildCountData((a) => a.assetType);
+    const bySite = buildCountData((a) => a.site || 'Primary Site');
+
+    // Device capacity bar datasets
+    const deviceStorageData: ChartDatum[] = assets
+      .filter((a) => a.hardware && a.hardware.disks.length > 0)
+      .map((a) => {
+        const tot = a.hardware!.disks.reduce((s, d) => s + (d.totalGb || 0), 0);
+        const used = a.hardware!.disks.reduce((s, d) => s + (d.usedGb || 0), 0);
+        const pct = tot > 0 ? Math.round((used / tot) * 100) : 0;
+        return {
+          key: a.id,
+          label: a.hostname,
+          value: pct,
+          secondary: `${formatCapacity(used)} / ${formatCapacity(tot)}`,
+          color: pct >= 85 ? '#dc2626' : pct >= 70 ? '#d97706' : '#16a34a',
+        };
+      })
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 8);
+
+    const deviceMemoryData: ChartDatum[] = assets
+      .filter((a) => a.hardware && a.hardware.ramTotalGb > 0)
+      .map((a) => ({
+        key: a.id,
+        label: a.hostname,
+        value: Number(a.hardware!.ramTotalGb.toFixed(1)),
+        secondary: `${a.hardware!.cpuCores} cores`,
+        color: '#0284c7',
+      }))
+      .sort((a, b) => b.value - a.value)
+      .slice(0, 8);
+
+    const attentionAssets = assets.filter(
+      (a) => a.connectorHealth !== 'Healthy' || !a.hardware
+    );
+
+    const trendPoints: AreaPoint[] = summary.trend30Days.map((p) => ({
+      label: p.date.slice(5),
+      value: p.compliancePercent,
+      meta: `${p.compliantPairs} compliant · ${p.nonCompliantPairs} open`,
+    }));
+
+    return {
+      hardwareScannedCount,
+      hardwareCoveragePct,
+      reachabilityPct,
+      totalRamGb,
+      totalCores,
+      totalDiskGb,
+      usedDiskGb,
+      totalLogicalVolumes,
+      totalPhysicalDisks,
+      fleetDiskUsedPct,
+      highDiskVolumes,
+      totalSoftware,
+      verifiedVersionCount,
+      softwareVersionPct,
+      softwareSourceData,
+      byGroup,
+      byOs,
+      byType,
+      bySite,
+      deviceStorageData,
+      deviceMemoryData,
+      attentionAssets,
+      trendPoints,
+    };
+  }, [assets, installedSoftware, summary]);
+
+  const activeBreakdownData =
+    breakdownMode === 'group'
+      ? analytics.byGroup
+      : breakdownMode === 'os'
+        ? analytics.byOs
+        : breakdownMode === 'type'
+          ? analytics.byType
+          : analytics.bySite;
+
+  const handleLocalScan = async () => {
+    setScanningLocal(true);
+    try {
+      await onDiscoverLocal();
+    } finally {
+      setScanningLocal(false);
+    }
+  };
+
+  const handleSync = async () => {
+    setSyncing(true);
+    try {
+      await onSyncFeeds();
+    } finally {
+      setSyncing(false);
+    }
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Live Workspace Onboarding when fleet or feeds have not been initialized yet */}
-      {needsBootstrap && (
-        <section className="rounded-lg border border-blue-200 bg-blue-50/70 p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-sm font-semibold text-slate-900">
-                Initialize Live Infrastructure Telemetry
-              </h2>
-              <p className="text-xs text-slate-600 mt-0.5">
-                Start by discovering this host&apos;s real OS &amp; Debian package inventory, syncing live
-                CISA KEV and Microsoft MSRC security feeds, or registering an asset/connector.
-              </p>
+    <div className="space-y-5">
+      {/* Compact Header & Manual Action Bar */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg font-bold text-slate-900">
+            Fleet Inventory &amp; Health Overview
+          </h2>
+          <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+            {summary.totalAssets} managed asset(s) · {analytics.totalSoftware.toLocaleString()} inventoried software &amp; runtime item(s)
+            {analytics.totalRamGb > 0 ? ` · ${analytics.totalRamGb.toFixed(0)} GB RAM` : ''}
+            {analytics.totalDiskGb > 0 ? ` · ${formatCapacity(analytics.totalDiskGb)} storage` : ''}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {canOperate && (
+            <>
+              <button
+                type="button"
+                disabled={scanningLocal}
+                onClick={handleLocalScan}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <ScanSearch className={`w-3.5 h-3.5 ${scanningLocal ? 'animate-spin' : ''}`} />
+                <span>{scanningLocal ? 'Scanning…' : 'Scan Local Host'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigate('domain-scan')}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <Radar className="w-3.5 h-3.5 text-blue-700" />
+                <span>Domain Scan</span>
+              </button>
+              <button
+                type="button"
+                disabled={syncing}
+                onClick={handleSync}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 text-slate-500 ${syncing ? 'animate-spin' : ''}`} />
+                <span>{syncing ? 'Syncing…' : 'Sync Feeds'}</span>
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => onNavigate('assets')}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <span>Open Assets</span>
+            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
+          </button>
+        </div>
+      </div>
+
+      {/* First-Run Clean Empty State Callout */}
+      {assets.length === 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="text-sm font-semibold text-slate-900">
+              No devices scanned yet — start with a manual read-only scan
             </div>
+            <p className="text-xs text-slate-600 max-w-2xl">
+              Scan this computer locally to capture exact CPU, DIMM RAM, physical/logical disks, GPUs, BIOS, network interfaces, and installed Registry/On-Device software versions — or run a Domain Scan to discover Active Directory and LAN hosts.
+            </p>
           </div>
           {canOperate && (
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-2 shrink-0">
               <button
-                disabled={busyAction !== null}
-                onClick={async () => {
-                  setBusyAction('local');
-                  try {
-                    await onDiscoverLocal();
-                  } finally {
-                    setBusyAction(null);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                type="button"
+                disabled={scanningLocal}
+                onClick={handleLocalScan}
+                className="px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap"
               >
-                <HardDrive className="w-3.5 h-3.5" />
-                <span>
-                  {busyAction === 'local' ? 'Inspecting Host...' : 'Discover Local Host'}
-                </span>
+                Scan This Host
               </button>
               <button
-                disabled={busyAction !== null}
-                onClick={async () => {
-                  setBusyAction('feeds');
-                  try {
-                    await onSyncFeeds();
-                  } finally {
-                    setBusyAction(null);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border border-blue-300 bg-white text-blue-900 hover:bg-blue-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                type="button"
+                onClick={() => onNavigate('domain-scan')}
+                className="px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
               >
-                <DownloadCloud className="w-3.5 h-3.5" />
-                <span>
-                  {busyAction === 'feeds'
-                    ? 'Syncing Live Feeds...'
-                    : 'Sync Live CISA KEV & MSRC Feeds'}
-                </span>
-              </button>
-              <button
-                onClick={() => onNavigate('assets')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <span>Register / Import Assets</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => onNavigate('connectors')}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <span>Register Site Connector</span>
+                Domain Scan
               </button>
             </div>
           )}
         </section>
       )}
 
-      {/* Failed / Paused Deployments prominently at the top of the page */}
-      {summary.failedDeployments.length > 0 && (
-        <section className="rounded-lg border border-red-200 bg-red-50/70 p-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3">
-            <div className="flex items-center gap-2">
-              <AlertOctagon className="w-5 h-5 text-red-700 shrink-0" />
-              <h2 className="text-sm font-semibold text-red-950">
-                Attention Required: Failed &amp; Paused Deployments ({summary.failedDeployments.length})
-              </h2>
-            </div>
-            <button
-              onClick={() => onNavigate('deployments')}
-              className="text-xs font-medium text-red-800 hover:underline inline-flex items-center gap-1 self-start sm:self-auto"
-            >
-              <span>Inspect all deployments</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-            {summary.failedDeployments.map((dep) => (
-              <button
-                key={dep.id}
-                onClick={() => onSelectDeployment(dep)}
-                className="text-left rounded-lg border border-red-200 bg-white p-3 hover:border-red-300 transition-colors"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-900 truncate">{dep.name}</span>
-                  <StatusBadge label={dep.status} compact />
-                </div>
-                <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                  {dep.pausedReason || dep.validationSummary}
-                </p>
-                <div className="text-[11px] text-slate-500 mt-1.5 tabular-nums">
-                  Verified: {dep.successCount} · Failed: {dep.failureCount} · Requested by{' '}
-                  {dep.requestedByName}
-                </div>
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* 4-Column Primary KPI Strip */}
+      {/* Interactive KPI Gauges Row (4 balanced radial gauges) */}
       <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <button
-          onClick={() => onNavigate('compliance')}
-          className="text-left rounded-lg border border-slate-200 bg-white p-4 hover:border-blue-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Verified Compliance</span>
-            <CheckSquare className="w-4 h-4 text-blue-700" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900 tabular-nums">
-              {summary.overallCompliancePercent}%
-            </span>
-            <span className="text-xs text-slate-500 tabular-nums">
-              ({summary.compliantPairs}/{summary.applicableNonExcludedPairs} verified)
-            </span>
-          </div>
-          <div className="mt-2 text-xs text-slate-600 tabular-nums">
-            Excludes {summary.excludedPairs} approved exclusions · Unreachable hosts never counted
-          </div>
-        </button>
+        <RadialGauge
+          title="Fleet Reachability"
+          value={analytics.reachabilityPct}
+          unit="%"
+          subtitle={
+            summary.reachableAssets === summary.totalAssets ? 'All Online' : `${summary.unreachableAssets + summary.staleAssets} attention`
+          }
+          detailLine={`${summary.reachableAssets} of ${summary.totalAssets} assets responding`}
+          onClick={() => onNavigate('assets')}
+        />
 
-        <button
-          onClick={() => onNavigate('compliance', { severity: 'Critical', status: 'Pending' })}
-          className="text-left rounded-lg border border-slate-200 bg-white p-4 hover:border-blue-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Missing Critical &amp; KEV</span>
-            <ShieldAlert className="w-4 h-4 text-red-700" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-red-700 tabular-nums">
-              {summary.missingCriticalCount}
-            </span>
-            <span className="text-xs text-slate-600 tabular-nums">
-              ({summary.missingKevCount} known-exploited)
-            </span>
-          </div>
-          <div className="mt-2 text-xs text-slate-600">
-            Drill down to Critical unpatched asset/update pairs
-          </div>
-        </button>
+        {summary.applicableNonExcludedPairs > 0 && !readOnlyMode ? (
+          <RadialGauge
+            title="Verified Compliance"
+            value={summary.overallCompliancePercent}
+            unit="%"
+            subtitle={
+              summary.missingKevCount > 0 ? `${summary.missingKevCount} KEV open` : 'Assessed pairs'
+            }
+            detailLine={`${summary.compliantPairs}/${summary.applicableNonExcludedPairs} compliant (${summary.excludedPairs} excl.)`}
+            onClick={() => onNavigate('compliance')}
+          />
+        ) : (
+          <RadialGauge
+            title="Hardware Coverage"
+            value={analytics.hardwareCoveragePct}
+            unit="%"
+            subtitle={
+              analytics.hardwareScannedCount === summary.totalAssets ? 'Fully Scanned' : 'Pending detail'
+            }
+            detailLine={`${analytics.hardwareScannedCount} of ${summary.totalAssets} with hardware specs`}
+            tone="blue"
+            onClick={() => onNavigate('assets')}
+          />
+        )}
 
-        <button
-          onClick={() => onNavigate('assets', { health: 'UnreachableOrStale' })}
-          className="text-left rounded-lg border border-slate-200 bg-white p-4 hover:border-blue-300 transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Unreachable &amp; Stale Assets</span>
-            <WifiOff className="w-4 h-4 text-amber-700" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-amber-700 tabular-nums">
-              {summary.unreachableAssets + summary.staleAssets}
-            </span>
-            <span className="text-xs text-slate-500 tabular-nums">
-              of {summary.totalAssets} total ({summary.unreachableAssets} unreachable,{' '}
-              {summary.staleAssets} stale)
-            </span>
-          </div>
-          <div className="mt-2 text-xs text-slate-600">
-            {summary.eolAssets} End-of-Life / Support Ending Soon systems
-          </div>
-        </button>
+        <RadialGauge
+          title="Software Version Precision"
+          value={analytics.softwareVersionPct}
+          unit="%"
+          subtitle={`${analytics.totalSoftware.toLocaleString()} items`}
+          detailLine={`${analytics.verifiedVersionCount.toLocaleString()} exact versions verified`}
+          tone="emerald"
+          onClick={() => onNavigate('assets')}
+        />
 
+        <RadialGauge
+          title="Fleet Storage Used"
+          value={analytics.fleetDiskUsedPct}
+          unit="%"
+          subtitle={
+            analytics.highDiskVolumes.length > 0
+              ? `${analytics.highDiskVolumes.length} vol ≥75%`
+              : 'Healthy headroom'
+          }
+          detailLine={
+            analytics.totalDiskGb > 0
+              ? `${formatCapacity(analytics.usedDiskGb)} used of ${formatCapacity(analytics.totalDiskGb)}`
+              : 'No volumes scanned yet'
+          }
+          invertTone
+          onClick={() => setHighlightTab('storage')}
+        />
+      </section>
+
+      {/* Secondary Compact Hardware & Risk Metrics Strip */}
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-medium text-slate-500">Total Memory</div>
+            <div className="font-display text-lg font-bold text-slate-900 tabular-nums">
+              {analytics.totalRamGb > 0 ? `${analytics.totalRamGb.toFixed(1)} GB` : '—'}
+            </div>
+          </div>
+          <Cpu className="w-5 h-5 text-slate-300 shrink-0" />
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-medium text-slate-500">Compute Cores</div>
+            <div className="font-display text-lg font-bold text-slate-900 tabular-nums">
+              {analytics.totalCores > 0 ? analytics.totalCores.toLocaleString() : '—'}
+            </div>
+          </div>
+          <Server className="w-5 h-5 text-slate-300 shrink-0" />
+        </div>
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center justify-between gap-3">
+          <div>
+            <div className="text-[11px] font-medium text-slate-500">Disk Drives / Volumes</div>
+            <div className="font-display text-lg font-bold text-slate-900 tabular-nums">
+              {analytics.totalPhysicalDisks || analytics.totalLogicalVolumes
+                ? `${analytics.totalPhysicalDisks} / ${analytics.totalLogicalVolumes}`
+                : '—'}
+            </div>
+          </div>
+          <HardDrive className="w-5 h-5 text-slate-300 shrink-0" />
+        </div>
         <button
-          onClick={() => onNavigate('approvals')}
-          className="text-left rounded-lg border border-slate-200 bg-white p-4 hover:border-blue-300 transition-colors"
+          type="button"
+          onClick={() => onNavigate(summary.missingCriticalCount > 0 ? 'compliance' : 'updates')}
+          className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
         >
-          <div className="flex items-center justify-between text-xs text-slate-500">
-            <span>Approvals &amp; Windows</span>
-            <CalendarClock className="w-4 h-4 text-blue-700" />
+          <div>
+            <div className="text-[11px] font-medium text-slate-500">
+              {summary.missingCriticalCount > 0 ? 'Open Critical Advisories' : 'Tracked Advisories'}
+            </div>
+            <div
+              className={`font-display text-lg font-bold tabular-nums ${
+                summary.missingCriticalCount > 0 ? 'text-red-700' : 'text-slate-900'
+              }`}
+            >
+              {summary.missingCriticalCount > 0
+                ? summary.missingCriticalCount
+                : workspace.updates.length}
+            </div>
           </div>
-          <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900 tabular-nums">
-              {summary.pendingApprovalsCount}
-            </span>
-            <span className="text-xs text-slate-600">pending approvals</span>
-          </div>
-          <div className="mt-2 text-xs text-slate-600 tabular-nums">
-            {summary.upcomingWindowsCount} active maintenance windows ·{' '}
-            {summary.activeDeployments.length} active jobs
-          </div>
+          {summary.missingCriticalCount > 0 ? (
+            <AlertTriangle className="w-5 h-5 text-red-400 shrink-0" />
+          ) : (
+            <ShieldCheck className="w-5 h-5 text-slate-300 shrink-0" />
+          )}
         </button>
       </section>
 
-      {/* Compliance Trend + Compliance by Severity & Site */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="xl:col-span-7 rounded-lg border border-slate-200 bg-white p-4">
-          <div className="flex items-center justify-between mb-3">
+      {/* Primary Interactive Charts Row */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900">
-                Verified Compliance Trend
-              </h3>
-              <p className="text-xs text-slate-500">
-                Records live daily compliance snapshots as assets and updates are assessed
+              <h3 className="text-sm font-semibold text-slate-900">Fleet Distribution</h3>
+              <p className="text-[11px] text-slate-500">
+                Click any bar to filter matching assets in Inventory
               </p>
             </div>
-            <span className="text-xs font-mono text-slate-600 tabular-nums">
-              Current: {summary.overallCompliancePercent}%
-            </span>
+            <SegmentedToggle
+              value={breakdownMode}
+              onChange={setBreakdownMode}
+              options={[
+                { value: 'group', label: 'Group' },
+                { value: 'os', label: 'OS' },
+                { value: 'type', label: 'Type' },
+                { value: 'site', label: 'Site' },
+              ]}
+            />
           </div>
-          {trend.length === 0 ? (
-            <div className="h-44 flex items-center justify-center rounded border border-slate-200 bg-slate-50 text-xs text-slate-500 px-4 text-center">
-              No compliance snapshots recorded yet. Discover assets and sync vulnerability feeds to
-              begin tracking live compliance history.
+
+          <InteractiveBarChart
+            data={activeBreakdownData}
+            emptyMessage="Run a manual local or domain scan to populate fleet distribution."
+            onSelect={(d) => {
+              if (breakdownMode === 'site') onNavigate('assets', { site: d.label });
+              else if (breakdownMode === 'type') onNavigate('assets', { assetType: d.label });
+              else if (breakdownMode === 'group') {
+                onNavigate('assets', { groupTag: d.label === 'Ungrouped' ? '' : d.label });
+              } else onNavigate('assets', { search: d.label.replace(/…$/, '') });
+            }}
+          />
+        </div>
+
+        <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900">Software Discovery Sources</h3>
+            <p className="text-[11px] text-slate-500">
+              Hover a slice or legend row to inspect source share
+            </p>
+          </div>
+          <InteractiveDonutChart
+            data={analytics.softwareSourceData}
+            centerLabel="total items"
+            emptyMessage="No software items collected yet. Run a manual device scan."
+          />
+        </div>
+      </section>
+
+      {/* Secondary Graphs + Actionable Operational Queue */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">
+                {trendMode === 'storage'
+                  ? 'Disk Utilization by Device'
+                  : trendMode === 'memory'
+                    ? 'Installed Memory by Device'
+                    : '30-Day Compliance Trend'}
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                {trendMode === 'compliance'
+                  ? 'Historical verified compliance across assessed asset-update pairs'
+                  : 'Click a device bar to inspect full hardware details'}
+              </p>
             </div>
-          ) : (
-            <div className="w-full overflow-x-auto">
-              <svg
-                viewBox={`0 0 ${width} ${height}`}
-                className="w-full h-44 min-w-[420px]"
-                role="img"
-                aria-label="Verified compliance trend chart"
-              >
-                {[25, 50, 75, 100].map((pct) => {
-                  const y = padY + (1 - pct / 100) * (height - padY * 2);
-                  return (
-                    <g key={pct}>
-                      <line
-                        x1={padX}
-                        y1={y}
-                        x2={width - padX}
-                        y2={y}
-                        stroke="#E2E8F0"
-                        strokeDasharray="3 3"
-                      />
-                      <text
-                        x={4}
-                        y={y + 3}
-                        fontSize="10"
-                        fill="#64748B"
-                        className="font-mono tabular-nums"
-                      >
-                        {pct}%
-                      </text>
-                    </g>
-                  );
-                })}
-                {areaPoints && <polygon points={areaPoints} fill="rgba(29, 78, 216, 0.08)" />}
-                {polylinePoints && trend.length > 1 && (
-                  <polyline
-                    fill="none"
-                    stroke="#1D4ED8"
-                    strokeWidth="2"
-                    points={polylinePoints}
-                  />
-                )}
-                {points.map((p, idx) =>
-                  idx % 5 === 0 || idx === points.length - 1 ? (
-                    <g key={p.pt.date}>
-                      <circle cx={p.x} cy={p.y} r="3.5" fill="#1D4ED8" />
-                      <text
-                        x={p.x}
-                        y={height - 2}
-                        textAnchor="middle"
-                        fontSize="9"
-                        fill="#64748B"
-                        className="font-mono"
-                      >
-                        {p.pt.date.slice(5)}
-                      </text>
-                    </g>
-                  ) : null
-                )}
-              </svg>
-            </div>
+            <SegmentedToggle
+              value={trendMode}
+              onChange={setTrendMode}
+              options={[
+                { value: 'storage', label: 'Storage %' },
+                { value: 'memory', label: 'RAM GB' },
+                { value: 'compliance', label: 'Compliance' },
+              ]}
+            />
+          </div>
+
+          {trendMode === 'storage' && (
+            <InteractiveBarChart
+              data={analytics.deviceStorageData}
+              valueUnit="%"
+              maxValue={100}
+              emptyMessage="No logical disk volumes reported yet."
+              onSelect={(d) => {
+                const asset = assets.find((a) => a.id === d.key);
+                if (asset) onSelectAsset(asset);
+              }}
+            />
+          )}
+
+          {trendMode === 'memory' && (
+            <InteractiveBarChart
+              data={analytics.deviceMemoryData}
+              valueUnit=" GB"
+              emptyMessage="No memory telemetry reported yet."
+              onSelect={(d) => {
+                const asset = assets.find((a) => a.id === d.key);
+                if (asset) onSelectAsset(asset);
+              }}
+            />
+          )}
+
+          {trendMode === 'compliance' && (
+            <InteractiveAreaChart
+              points={analytics.trendPoints}
+              unit="%"
+              color="#1d4ed8"
+              emptyMessage="Sync security feeds and run scans to generate compliance history."
+            />
           )}
         </div>
 
-        <div className="xl:col-span-5 rounded-lg border border-slate-200 bg-white p-4">
-          <h3 className="text-sm font-semibold text-slate-900 mb-3">Compliance by Severity</h3>
-          <div className="space-y-3">
-            {summary.complianceBySeverity.map((row) => (
-              <button
-                key={row.label}
-                onClick={() => onNavigate('compliance', { severity: row.label })}
-                className="w-full text-left group"
-              >
-                <div className="flex items-center justify-between text-xs mb-1">
-                  <span className="font-medium text-slate-800 group-hover:text-blue-700">
-                    {row.label}
-                  </span>
-                  <span className="font-mono text-slate-600 tabular-nums">
-                    {row.percent}% · {row.compliant} ok / {row.nonCompliant} gap
-                    {row.excluded > 0 ? ` / ${row.excluded} excl` : ''}
-                  </span>
-                </div>
-                <div className="w-full h-2 bg-slate-100 rounded overflow-hidden">
-                  <div
-                    className={`h-full ${
-                      row.label === 'Critical'
-                        ? 'bg-red-600'
-                        : row.label === 'Important'
-                          ? 'bg-amber-500'
-                          : 'bg-blue-600'
-                    }`}
-                    style={{ width: `${row.percent}%` }}
-                  />
-                </div>
-              </button>
-            ))}
+        <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-slate-900">Action Queue</h3>
+            <SegmentedToggle
+              value={highlightTab}
+              onChange={setHighlightTab}
+              options={[
+                { value: 'attention', label: `Attention (${analytics.attentionAssets.length})` },
+                { value: 'storage', label: `Disk ≥75% (${analytics.highDiskVolumes.length})` },
+                { value: 'critical', label: `CVEs (${summary.oldestUnpatchedCritical.length})` },
+              ]}
+            />
           </div>
 
-          <div className="mt-5 pt-4 border-t border-slate-200">
-            <h4 className="text-xs font-semibold text-slate-700 mb-2">Compliance by Site</h4>
-            {summary.complianceBySite.length === 0 ? (
-              <div className="text-xs text-slate-500">No assessed site metrics yet.</div>
-            ) : (
-              <div className="grid grid-cols-2 gap-2">
-                {summary.complianceBySite.map((s) => (
-                  <button
-                    key={s.label}
-                    onClick={() => onNavigate('assets', { site: s.label })}
-                    className="text-left rounded border border-slate-200 px-2.5 py-2 hover:border-blue-300"
-                  >
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-800 truncate">{s.label}</span>
-                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
-                        {s.percent}%
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-500 tabular-nums">
-                      {s.compliant}/{s.total} pairs
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </section>
-
-      {/* Department, Asset Type, OS Breakdown */}
-      <section className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        {[
-          {
-            title: 'Compliance by Asset Type',
-            rows: summary.complianceByAssetType,
-            filterKey: 'assetType',
-          },
-          {
-            title: 'Compliance by Department',
-            rows: summary.complianceByDepartment,
-            filterKey: 'department',
-          },
-          {
-            title: 'Compliance by OS / Firmware',
-            rows: summary.complianceByOs,
-            filterKey: 'search',
-          },
-        ].map((panel) => (
-          <div key={panel.title} className="rounded-lg border border-slate-200 bg-white p-4">
-            <h3 className="text-sm font-semibold text-slate-900 mb-3">{panel.title}</h3>
-            {panel.rows.length === 0 ? (
-              <div className="text-xs text-slate-500">No assessed inventory pairs yet.</div>
-            ) : (
-              <div className="space-y-2.5">
-                {panel.rows.slice(0, 6).map((r) => (
-                  <button
-                    key={r.label}
-                    onClick={() => onNavigate('assets', { [panel.filterKey]: r.label })}
-                    className="w-full text-left flex items-center justify-between text-xs hover:text-blue-700"
-                  >
-                    <span className="truncate pr-2 text-slate-700">{r.label}</span>
-                    <span className="font-mono text-slate-900 tabular-nums shrink-0">
-                      {r.percent}% ({r.compliant}/{r.total})
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        ))}
-      </section>
-
-      {/* Oldest Unpatched Critical Vulnerabilities + Unreachable & EOL Systems */}
-      <section className="grid grid-cols-1 xl:grid-cols-12 gap-4">
-        <div className="xl:col-span-7 rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-            <h3 className="text-sm font-semibold text-slate-900">
-              Oldest Unpatched Critical Vulnerabilities
-            </h3>
-            <button
-              onClick={() => onNavigate('compliance', { severity: 'Critical' })}
-              className="text-xs text-blue-700 hover:underline font-medium"
-            >
-              View all in matrix
-            </button>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Asset</th>
-                  <th className="px-3 py-2 font-medium">Update / KEV</th>
-                  <th className="px-3 py-2 font-medium text-right">Age</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {summary.oldestUnpatchedCritical.length === 0 ? (
-                  <tr>
-                    <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
-                      No unpatched Critical vulnerabilities currently detected.
-                    </td>
-                  </tr>
-                ) : (
-                  summary.oldestUnpatchedCritical.slice(0, 8).map((item) => (
-                    <tr key={item.assetUpdateId} className="hover:bg-slate-50">
-                      <td className="px-3 py-2">
-                        <button
-                          onClick={() => {
-                            const a = workspace.assets.find((x) => x.id === item.assetId);
-                            if (a) onSelectAsset(a);
-                          }}
-                          className="font-mono font-medium text-blue-700 hover:underline"
-                        >
-                          {item.hostname}
-                        </button>
-                        <div className="text-[11px] text-slate-500">{item.site}</div>
-                      </td>
-                      <td className="px-3 py-2">
-                        <button
-                          onClick={() => {
-                            const u = workspace.updates.find((x) => x.id === item.updateId);
-                            if (u) onSelectUpdate(u);
-                          }}
-                          className="font-mono text-slate-900 hover:underline"
-                        >
-                          {item.externalId}
-                        </button>
-                        {item.knownExploited && (
-                          <span className="ml-1.5 text-[10px] font-semibold text-red-700">KEV</span>
-                        )}
-                        <div className="text-[11px] text-slate-500 truncate max-w-[220px]">
-                          {item.title}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">
-                        {item.ageDays}d
-                      </td>
-                      <td className="px-3 py-2">
-                        <StatusBadge label={item.status} compact />
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="xl:col-span-5 space-y-4">
-          <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Unreachable &amp; Stale Devices ({unreachableOrStaleAssets.length})
-              </h3>
-              <button
-                onClick={() => onNavigate('assets', { health: 'UnreachableOrStale' })}
-                className="text-xs text-blue-700 hover:underline font-medium"
-              >
-                Filter assets
-              </button>
-            </div>
-            <div className="divide-y divide-slate-200">
-              {unreachableOrStaleAssets.length === 0 ? (
-                <div className="px-4 py-4 text-xs text-slate-500">
-                  No unreachable or stale devices detected.
+          {highlightTab === 'attention' && (
+            <div className="divide-y divide-slate-100 text-xs max-h-[260px] overflow-y-auto">
+              {analytics.attentionAssets.length === 0 ? (
+                <div className="py-8 text-center text-slate-500">
+                  All tracked devices are reachable with hardware details collected.
                 </div>
               ) : (
-                unreachableOrStaleAssets.map((a) => (
+                analytics.attentionAssets.slice(0, 10).map((a) => (
                   <button
                     key={a.id}
+                    type="button"
                     onClick={() => onSelectAsset(a)}
-                    className="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-start justify-between gap-2"
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-mono font-semibold text-slate-900">
-                        {a.hostname}
-                      </div>
+                      <div className="font-medium text-slate-900 truncate">{a.hostname}</div>
                       <div className="text-[11px] text-slate-500 truncate">
-                        {a.discoveryError || 'Check-in overdue'}
+                        {a.hardware ? a.discoveryError || a.connectorHealth : 'Hardware specs not yet scanned'}
                       </div>
                     </div>
                     <StatusBadge label={a.connectorHealth} compact />
@@ -586,87 +653,95 @@ export function DashboardView({
                 ))
               )}
             </div>
-          </div>
+          )}
 
-          <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
-                <AlertTriangle className="w-4 h-4 text-amber-600" />
-                <span>Unsupported &amp; End-of-Life ({eolAssets.length})</span>
-              </h3>
-              <button
-                onClick={() => onNavigate('assets', { support: 'EOL' })}
-                className="text-xs text-blue-700 hover:underline font-medium"
-              >
-                Inventory
-              </button>
-            </div>
-            <div className="divide-y divide-slate-200">
-              {eolAssets.length === 0 ? (
-                <div className="px-4 py-4 text-xs text-slate-500">
-                  No End-of-Life assets flagged.
+          {highlightTab === 'storage' && (
+            <div className="divide-y divide-slate-100 text-xs max-h-[260px] overflow-y-auto">
+              {analytics.highDiskVolumes.length === 0 ? (
+                <div className="py-8 text-center text-slate-500">
+                  No scanned disk volumes are at or above 75% utilization.
                 </div>
               ) : (
-                eolAssets.map((a) => (
+                analytics.highDiskVolumes.slice(0, 10).map((v, i) => (
                   <button
-                    key={a.id}
-                    onClick={() => onSelectAsset(a)}
-                    className="w-full text-left px-4 py-2.5 hover:bg-slate-50 flex items-center justify-between gap-2"
+                    key={`${v.asset.id}-${v.mount}-${i}`}
+                    type="button"
+                    onClick={() => onSelectAsset(v.asset)}
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-mono font-semibold text-slate-900">
-                        {a.hostname}
+                      <div className="font-medium text-slate-900 truncate">
+                        {v.asset.hostname} · <span className="font-mono">{v.mount}</span>
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate">
-                        {a.osOrFirmwareVersion} · EOL {a.eolDate}
-                      </div>
-                    </div>
-                    <StatusBadge label={a.supportStatus} compact />
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <div className="px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-              <h3 className="text-sm font-semibold text-slate-900">
-                Upcoming Maintenance Windows
-              </h3>
-              <button
-                onClick={() => onNavigate('maintenance')}
-                className="text-xs text-blue-700 hover:underline font-medium"
-              >
-                Schedule
-              </button>
-            </div>
-            <div className="divide-y divide-slate-200">
-              {workspace.maintenanceWindows.length === 0 ? (
-                <div className="px-4 py-4 text-xs text-slate-500">
-                  No maintenance windows configured yet.
-                </div>
-              ) : (
-                workspace.maintenanceWindows.slice(0, 3).map((mw) => (
-                  <button
-                    key={mw.id}
-                    onClick={() => onNavigate('maintenance')}
-                    className="w-full text-left px-4 py-2.5 text-xs flex items-center justify-between gap-2 hover:bg-slate-50"
-                  >
-                    <div>
-                      <div className="font-medium text-slate-900">{mw.name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {mw.dayOfWeek} {mw.startTime}–{mw.endTime} ({mw.timezone}) ·{' '}
-                        {mw.sequencingStrategy}
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {formatCapacity(v.usedGb)} / {formatCapacity(v.totalGb)}
+                        {v.label ? ` · ${v.label}` : ''}
                       </div>
                     </div>
-                    <span className="font-mono text-[11px] text-slate-600 tabular-nums shrink-0">
-                      {formatShortDate(mw.nextRunAt)}
+                    <span
+                      className={`font-mono font-semibold tabular-nums shrink-0 ${
+                        v.usedPct >= 85 ? 'text-red-700' : 'text-amber-700'
+                      }`}
+                    >
+                      {Math.round(v.usedPct)}%
                     </span>
                   </button>
                 ))
               )}
             </div>
-          </div>
+          )}
+
+          {highlightTab === 'critical' && (
+            <div className="divide-y divide-slate-100 text-xs max-h-[260px] overflow-y-auto">
+              {summary.oldestUnpatchedCritical.length === 0 ? (
+                <div className="py-8 text-center text-slate-500">
+                  No unpatched critical advisories matched against current inventory.
+                </div>
+              ) : (
+                summary.oldestUnpatchedCritical.slice(0, 10).map((item) => (
+                  <button
+                    key={item.assetUpdateId}
+                    type="button"
+                    onClick={() => {
+                      const upd = workspace.updates.find((u) => u.id === item.updateId);
+                      if (upd) onSelectUpdate(upd);
+                    }}
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-900 truncate">
+                        <span className="font-mono text-red-700">{item.externalId}</span> · {item.hostname}
+                      </div>
+                      <div className="text-[11px] text-slate-500 truncate">{item.title}</div>
+                    </div>
+                    <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                      {item.ageDays}d
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          {/* Optional Active / Failed Deployments footer only when not in read-only mode */}
+          {!readOnlyMode && summary.failedDeployments.length > 0 && (
+            <div className="pt-2 border-t border-slate-100 space-y-1.5">
+              <div className="text-[11px] font-semibold text-red-700">Failed Deployments</div>
+              {summary.failedDeployments.slice(0, 2).map((dep) => (
+                <button
+                  key={dep.id}
+                  type="button"
+                  onClick={() => onSelectDeployment(dep)}
+                  className="w-full flex items-center justify-between text-xs text-left hover:underline"
+                >
+                  <span className="truncate font-medium text-slate-800">{dep.name}</span>
+                  <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                    {formatShortDate(dep.createdAt)}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </section>
     </div>

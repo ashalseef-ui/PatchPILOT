@@ -56,6 +56,21 @@
   "configurationBackups": [],
   "auditLog": [
     {
+      "id": "aud-35a38756",
+      "timestamp": "2026-12-19T08:24:04.064Z",
+      "actorUserId": "usr-admin",
+      "actorName": "System Administrator",
+      "actorRole": "Administrator",
+      "action": "USER_SESSION_STARTED",
+      "targetType": "User",
+      "targetId": "usr-admin",
+      "targetLabel": "System Administrator (Administrator)",
+      "previousValue": "Signed out",
+      "newValue": "Active session (Administrator)",
+      "reason": "User authenticated into PatchPilot console",
+      "correlationId": "corr-acc8d99e"
+    },
+    {
       "id": "aud-fd455dd1",
       "timestamp": "2026-12-19T07:39:35.480Z",
       "actorUserId": "usr-admin",
@@ -88,7 +103,9 @@
     "alertOnStaleConnector": true,
     "localPatchRepoPath": "./patch-repository",
     "preferLocalPatchRepo": true,
-    "requireStagedPackageChecksum": true
+    "requireStagedPackageChecksum": true,
+    "readOnlyMode": true,
+    "manualScanOnly": true
   },
   "trendHistory": [],
   "acknowledgedAlerts": {}

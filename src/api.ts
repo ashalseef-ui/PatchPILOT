@@ -12,6 +12,10 @@ import type {
   Deployment,
   DeploymentRing,
   DeploymentTarget,
+  DomainContextInfo,
+  DomainDiscoveredHost,
+  DomainScanRequest,
+  DomainScanResult,
   Exclusion,
   GovernanceSettings,
   InstalledSoftware,
@@ -113,6 +117,21 @@ export const api = {
       matchedPairs: number;
       timestamp: string;
     }>('/api/assets/discover', { method: 'POST', body: JSON.stringify({ assetIds }) }),
+  getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),
+  runDomainScan: (payload: DomainScanRequest) =>
+    apiFetch<DomainScanResult>('/api/assets/domain-scan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  importDomainHosts: (payload: {
+    hosts: DomainDiscoveredHost[];
+    defaultSite?: string;
+    defaultDepartment?: string;
+  }) =>
+    apiFetch<{ createdCount: number; updatedCount: number }>('/api/assets/domain-import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   createAsset: (payload: Partial<Asset>) =>
     apiFetch<{ asset: Asset }>('/api/assets', { method: 'POST', body: JSON.stringify(payload) }),
   importAssetsCsv: (

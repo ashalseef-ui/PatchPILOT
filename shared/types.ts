@@ -627,3 +627,58 @@ export interface PatchPilotDatabase {
   trendHistory: ComplianceTrendPoint[];
   acknowledgedAlerts?: Record<string, { by: string; at: string }>;
 }
+
+export type DomainScanMode = 'ad' | 'subnet' | 'both';
+
+export interface DomainContextInfo {
+  platform: string;
+  hostname: string;
+  domainOrWorkgroup: string;
+  isDomainJoined: boolean;
+  adAvailable: boolean;
+  suggestedCidrs: string[];
+  detectedAt: string;
+}
+
+export interface DomainDiscoveredHost {
+  id: string;
+  hostname: string;
+  fqdn: string | null;
+  ip: string | null;
+  osHint: string;
+  osVersion: string | null;
+  suggestedAssetType: AssetType;
+  ouGroup: string;
+  distinguishedName: string | null;
+  domain: string | null;
+  lastLogon: string | null;
+  openPorts: number[];
+  reachable: boolean;
+  source: 'AD Directory' | 'LAN Subnet Probe' | 'AD + LAN Probe';
+  alreadyInInventory: boolean;
+  existingAssetId: string | null;
+}
+
+export interface DomainScanRequest {
+  mode: DomainScanMode;
+  domain?: string;
+  ouFilter?: string;
+  cidr?: string;
+  maxHosts?: number;
+  probePorts?: boolean;
+}
+
+export interface DomainScanResult {
+  mode: DomainScanMode;
+  domainQueried: string | null;
+  cidrScanned: string | null;
+  hosts: DomainDiscoveredHost[];
+  totalFound: number;
+  reachableCount: number;
+  newCount: number;
+  existingCount: number;
+  durationMs: number;
+  warnings: string[];
+  scannedAt: string;
+}
+

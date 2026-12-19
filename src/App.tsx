@@ -12,6 +12,7 @@ import {
   LayoutDashboard,
   Menu,
   PackageCheck,
+  Radar,
   ScrollText,
   Settings,
   ShieldCheck,
@@ -31,6 +32,7 @@ import {
 import { ComplianceView } from './components/ComplianceView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
 import { DeploymentsView } from './components/DeploymentsView.tsx';
+import { DomainScanView } from './components/DomainScanView.tsx';
 import {
   AssetDetailDrawer,
   DeploymentDetailDrawer,
@@ -47,6 +49,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Dashboard', Icon: LayoutDashboard },
   { id: 'assets', label: 'Assets', Icon: HardDrive },
+  { id: 'domain-scan', label: 'Domain Scan', Icon: Radar },
   { id: 'updates', label: 'Updates', Icon: PackageCheck },
   { id: 'compliance', label: 'Compliance', Icon: CheckSquare },
   { id: 'deployments', label: 'Deployments', Icon: GitBranch },
@@ -331,8 +334,8 @@ export default function App() {
               <span className="hidden sm:inline text-slate-300">/</span>
               <h1 className="font-semibold text-slate-900 truncate">{activeNavTitle}</h1>
               {readOnlyMode && (
-                <span className="hidden md:inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded border border-blue-200 bg-blue-50 text-blue-800 whitespace-nowrap shrink-0">
-                  Read-Only · Manual
+                <span className="hidden md:inline text-[11px] font-medium text-blue-700 whitespace-nowrap shrink-0">
+                  · Read-Only Manual
                 </span>
               )}
             </div>
@@ -524,6 +527,15 @@ export default function App() {
                 await refreshWorkspace();
                 notify(`Saved filter "${name}".`);
               }}
+            />
+          )}
+
+          {effectiveView === 'domain-scan' && (
+            <DomainScanView
+              canOperate={canOperate}
+              onImported={refreshWorkspace}
+              onNotify={notify}
+              onOpenAssets={() => navigateTo('assets')}
             />
           )}
 

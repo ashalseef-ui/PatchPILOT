@@ -10,6 +10,8 @@ import type {
   AssetUpdate,
   AssetUpdateStatus,
   DeploymentTarget,
+  DomainDiscoveredHost,
+  DomainScanRequest,
   UpdateItem,
   UserAccount,
   UserRole,
@@ -33,6 +35,7 @@ import {
   verifyRebootedDeployment,
 } from './server/engine.ts';
 import { buildStandaloneReadOnlyAgentScript } from './server/connectorAgent.ts';
+import { detectLocalDomainContext, scanDomainAndNetwork } from './server/domainScan.ts';
 import { buildFullDatabaseExcelBuffer } from './server/exportExcel.ts';
 import {
   assessAllAssetsAgainstUpdates,
@@ -351,6 +354,191 @@ async function createServer(): Promise<void> {
         matchedPairs,
         timestamp: new Date().toISOString(),
       });
+    }
+  );
+
+  // =========================================================================
+  // Manual Read-Only Active Directory & LAN Domain Scan
+  // =========================================================================
+  app.get(
+    '/api/assets/domain-info',
+    requireAuth,
+    requireRole(['Administrator', 'Operator', 'Auditor', 'Read-only user']),
+    async (_req, res) => {
+      try {
+        const info = await detectLocalDomainContext();
+        res.json(info);
+      } catch (err) {
+        res.status(500).json({
+          error: err instanceof Error ? err.message : 'Failed to detect domain context.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/assets/domain-scan',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const body = (req.body || {}) as Partial<DomainScanRequest>;
+      try {
+        const result = await scanDomainAndNetwork(
+          {
+            mode: body.mode || 'both',
+            domain: typeof body.domain === 'string' ? body.domain : undefined,
+            ouFilter: typeof body.ouFilter === 'string' ? body.ouFilter : undefined,
+            cidr: typeof body.cidr === 'string' ? body.cidr : undefined,
+            maxHosts: body.maxHosts,
+            probePorts: body.probePorts,
+          },
+          db.assets
+        );
+        appendAudit(
+          db,
+          actor,
+          'DOMAIN_SCAN_EXECUTED',
+          'Discovery',
+          'domain-scan',
+          result.domainQueried || result.cidrScanned || result.mode,
+          'Manual trigger',
+          `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)`,
+          'Manual read-only domain and/or subnet discovery scan'
+        );
+        persistDatabase();
+        res.json(result);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Domain scan failed.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/assets/domain-import',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { hosts, defaultSite, defaultDepartment } = (req.body || {}) as {
+        hosts?: DomainDiscoveredHost[];
+        defaultSite?: string;
+        defaultDepartment?: string;
+      };
+      if (!Array.isArray(hosts) || hosts.length === 0) {
+        res.status(400).json({ error: 'Select at least one discovered host to import.' });
+        return;
+      }
+
+      const now = new Date().toISOString();
+      let createdCount = 0;
+      let updatedCount = 0;
+
+      for (const h of hosts.slice(0, 256)) {
+        const cleanHost = String(h.hostname || '').trim();
+        if (!cleanHost) continue;
+        const cleanIp = h.ip ? String(h.ip).trim() : null;
+        const shortHost = cleanHost.toLowerCase().split('.')[0];
+
+        const existing = db.assets.find(
+          (a) =>
+            a.hostname.toLowerCase() === cleanHost.toLowerCase() ||
+            a.hostname.toLowerCase().split('.')[0] === shortHost ||
+            (cleanIp && a.ipAddresses.includes(cleanIp))
+        );
+
+        const sourceTag = h.source.toLowerCase().includes('ad') ? 'domain-scan' : 'lan-scan';
+        const openPorts = Array.isArray(h.openPorts) ? h.openPorts : [];
+        const connMethod: Asset['connectionMethod'] = openPorts.includes(5985)
+          ? 'AD / WinRM'
+          : openPorts.includes(22)
+            ? 'SSH'
+            : h.source.includes('AD')
+              ? 'WMI / CIM'
+              : 'Manual / CSV';
+
+        if (existing) {
+          if (cleanIp && !existing.ipAddresses.includes(cleanIp)) {
+            existing.ipAddresses = [...existing.ipAddresses, cleanIp];
+          }
+          if (!existing.groupTag && h.ouGroup) existing.groupTag = h.ouGroup;
+          if ((!existing.osOrFirmwareVersion || existing.osOrFirmwareVersion === 'Unknown' || existing.osOrFirmwareVersion === 'Unscanned') && h.osHint) {
+            existing.osOrFirmwareVersion = h.osVersion ? `${h.osHint} (${h.osVersion})` : h.osHint;
+          }
+          existing.tags = Array.from(new Set([...(existing.tags || []), sourceTag, 'read-only'])).slice(0, 20);
+          existing.lastDiscoveryAt = now;
+          if (h.reachable) {
+            existing.connectorHealth = 'Healthy';
+            existing.lastCheckInAt = now;
+            existing.discoveryError = null;
+          }
+          updatedCount++;
+          continue;
+        }
+
+        const newAsset: Asset = {
+          id: `ast-${crypto.randomUUID().slice(0, 8)}`,
+          hostname: cleanHost,
+          ipAddresses: cleanIp ? [cleanIp] : [],
+          macAddress: '00:00:00:00:00:00',
+          serialNumber: `DISC-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
+          assetType: h.suggestedAssetType || 'Windows Desktop',
+          manufacturer: h.osHint.toLowerCase().includes('windows') ? 'Microsoft / PC' : 'Discovered Host',
+          model: h.source,
+          osOrFirmwareVersion: h.osVersion ? `${h.osHint} (${h.osVersion})` : h.osHint || 'Unscanned',
+          site: defaultSite?.trim() || h.domain || 'Primary Site',
+          department: defaultDepartment?.trim() || 'IT Operations',
+          owner: actor.name,
+          environment: 'Corporate',
+          criticality: h.suggestedAssetType === 'Windows Server' || h.suggestedAssetType === 'Linux Server' ? 'High' : 'Medium',
+          ringId: db.rings[0]?.id || 'ring-test',
+          maintenanceGroup: 'MG-DEFAULT',
+          groupTag: h.ouGroup || 'Domain Discovered',
+          tags: [sourceTag, 'read-only'],
+          lastDiscoveryAt: now,
+          lastCheckInAt: h.reachable ? now : null,
+          lastScanAt: null,
+          lastSuccessfulUpdateAt: null,
+          connectionMethod: connMethod,
+          connectorId: db.connectors[0]?.id || 'local-host',
+          connectorHealth: h.reachable ? 'Healthy' : 'Stale',
+          discoveryError: h.reachable
+            ? 'Discovered via Domain Scan — pending full hardware/software read-only scan'
+            : 'Discovered in AD directory — host currently offline or ports filtered',
+          supportStatus: 'Supported',
+          eolDate: null,
+          credentialRefId: null,
+        };
+        db.assets.unshift(newAsset);
+        db.ringMembers.push({
+          id: `rm-${crypto.randomUUID().slice(0, 8)}`,
+          ringId: newAsset.ringId,
+          assetId: newAsset.id,
+          assignedBy: 'Manual',
+          assignedAt: now,
+        });
+        createdCount++;
+      }
+
+      assessAllAssetsAgainstUpdates(db);
+      appendAudit(
+        db,
+        actor,
+        'DOMAIN_HOSTS_IMPORTED',
+        'AssetBatch',
+        'domain-import',
+        `${createdCount + updatedCount} host(s)`,
+        'Domain scan preview',
+        `${createdCount} created, ${updatedCount} updated`,
+        'Imported selected discovered hosts from manual read-only domain scan'
+      );
+      persistDatabase();
+
+      res.status(201).json({ createdCount, updatedCount });
     }
   );
 
