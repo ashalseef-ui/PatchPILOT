@@ -14,7 +14,7 @@ import {
   isMeaningfulHardwareStr,
   normalizeDateString,
   parseJsonSafe,
-  safeExecFile,
+  runPowerShellPlain,
   type CollectedSoftwareItem,
   type PlatformHardwareResult,
 } from './helpers.ts';
@@ -334,15 +334,8 @@ $items | ConvertTo-Json -Compress -Depth 3
 `;
 
 async function runPowerShell(script: string, timeoutMs = 20000): Promise<{ stdout: string; shell: string | null }> {
-  // Use UTF-16LE -EncodedCommand to eliminate quoting/escaping glitches across Windows 10/11
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  for (const shell of ['powershell.exe', 'pwsh.exe']) {
-    const res = await safeExecFile(
-      shell,
-      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-      timeoutMs,
-      12 * 1024 * 1024
-    );
+  for (const shell of ['powershell.exe', 'pwsh.exe'] as const) {
+    const res = await runPowerShellPlain(shell, script, timeoutMs, 12 * 1024 * 1024);
     if (res.stdout.trim()) {
       return { stdout: res.stdout, shell };
     }

@@ -16,13 +16,19 @@ import {
   ensureArray,
   normalizeDateString,
   parseJsonSafe,
+  runPowerShellPlain,
   safeExecFile,
 } from './inventory/helpers.ts';
 
-const DOMAIN_REGEX = /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
-const SAFE_OU_REGEX = /^[a-zA-Z0-9\s=.,_-]{1,160}$/;
+const DOMAIN_REGEX =
+  /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
-const READ_ONLY_PROBE_PORTS = [445, 5985, 3389, 22, 443, 80] as const;
+export const DEFAULT_READ_ONLY_PORTS = [445, 5985, 3389, 22, 443];
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function isValidIpv4(ip: string): boolean {
   const parts = ip.split('.');
@@ -36,7 +42,7 @@ function isValidIpv4(ip: string): boolean {
 
 function ipToInt(ip: string): number {
   const [a, b, c, d] = ip.split('.').map(Number);
-  return (((a << 24) | (b << 16) | (c << 8) | d) >>> 0);
+  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
 }
 
 function intToIp(num: number): string {
@@ -48,35 +54,111 @@ function intToIp(num: number): string {
   ].join('.');
 }
 
-export function expandIpv4Cidr(cidrInput: string, maxHosts: number): string[] {
-  const trimmed = cidrInput.trim();
-  const match = trimmed.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
-  if (!match) {
-    throw new Error('Invalid CIDR format. Use IPv4 CIDR notation such as 192.168.1.0/24 or 10.0.0.0/28.');
-  }
-  const ip = match[1];
-  const prefix = Number(match[2]);
-  if (!isValidIpv4(ip)) {
-    throw new Error('Invalid IPv4 address in CIDR.');
-  }
-  if (prefix < 22 || prefix > 32) {
-    throw new Error('CIDR prefix must be between /22 and /32 for safe manual discovery.');
+interface IpSpan {
+  start: number;
+  end: number; // inclusive
+}
+
+/**
+ * Parses one or more IPv4 targets separated by commas, semicolons, whitespace, or newlines:
+ * - CIDR notation of any prefix /1 to /32 (e.g. 10.0.0.0/16, 192.168.1.0/24, 127.0.0.1/32)
+ * - IPv4 ranges (e.g. 192.168.1.10-192.168.1.250 or 192.168.1.10-50)
+ * - Single IPv4 addresses (e.g. 192.168.1.5)
+ * Uses integer spans instead of materializing huge string arrays in memory.
+ */
+export function parseIpv4TargetSpans(rawInput: string): IpSpan[] {
+  const tokens = rawInput
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+
+  if (tokens.length === 0) {
+    throw new Error(
+      'Enter at least one IPv4 CIDR (e.g. 192.168.1.0/24), IP range (e.g. 192.168.1.1-192.168.1.254), or IP address.'
+    );
   }
 
-  const totalAddresses = 2 ** (32 - prefix);
-  const baseInt = (ipToInt(ip) & ((prefix === 0 ? 0 : 0xffffffff << (32 - prefix)) >>> 0)) >>> 0;
+  const spans: IpSpan[] = [];
 
-  if (prefix === 32) {
-    return [intToIp(baseInt)];
-  }
-  if (prefix === 31) {
-    return [intToIp(baseInt), intToIp(baseInt + 1)];
+  for (const token of tokens) {
+    const cidrMatch = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    if (cidrMatch) {
+      const ip = cidrMatch[1];
+      const prefix = Number(cidrMatch[2]);
+      if (!isValidIpv4(ip)) {
+        throw new Error(`Invalid IPv4 address in CIDR: "${token}"`);
+      }
+      if (prefix < 0 || prefix > 32) {
+        throw new Error(`Invalid CIDR prefix in "${token}". Prefix must be between /0 and /32.`);
+      }
+      const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+      const network = (ipToInt(ip) & mask) >>> 0;
+      const broadcast = (network | (~mask >>> 0)) >>> 0;
+      if (prefix >= 31) {
+        spans.push({ start: network, end: broadcast });
+      } else {
+        spans.push({ start: (network + 1) >>> 0, end: (broadcast - 1) >>> 0 });
+      }
+      continue;
+    }
+
+    const fullRangeMatch = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (fullRangeMatch) {
+      const [, startIp, endIp] = fullRangeMatch;
+      if (!isValidIpv4(startIp) || !isValidIpv4(endIp)) {
+        throw new Error(`Invalid IPv4 range: "${token}"`);
+      }
+      const a = ipToInt(startIp);
+      const b = ipToInt(endIp);
+      spans.push({ start: Math.min(a, b), end: Math.max(a, b) });
+      continue;
+    }
+
+    const shortRangeMatch = token.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})-(\d{1,3})$/);
+    if (shortRangeMatch) {
+      const [, prefix3, sOct, eOct] = shortRangeMatch;
+      const startIp = `${prefix3}.${sOct}`;
+      const endIp = `${prefix3}.${eOct}`;
+      if (!isValidIpv4(startIp) || !isValidIpv4(endIp)) {
+        throw new Error(`Invalid short IPv4 range: "${token}"`);
+      }
+      const a = ipToInt(startIp);
+      const b = ipToInt(endIp);
+      spans.push({ start: Math.min(a, b), end: Math.max(a, b) });
+      continue;
+    }
+
+    if (isValidIpv4(token)) {
+      const n = ipToInt(token);
+      spans.push({ start: n, end: n });
+      continue;
+    }
+
+    throw new Error(
+      `Invalid target "${token}". Use CIDR (192.168.1.0/24), IP range (192.168.1.1-50), or IPv4 address.`
+    );
   }
 
-  const hostCount = Math.min(totalAddresses - 2, maxHosts, 512);
+  return spans;
+}
+
+export function countSpanTargets(spans: IpSpan[]): number {
+  return spans.reduce((sum, s) => sum + (s.end - s.start + 1), 0);
+}
+
+/**
+ * Backward-compatible helper that expands IPv4 CIDR/range strings into IP arrays.
+ */
+export function expandIpv4Cidr(cidrInput: string, maxHosts = 0): string[] {
+  const spans = parseIpv4TargetSpans(cidrInput);
   const ips: string[] = [];
-  for (let i = 1; i <= hostCount; i++) {
-    ips.push(intToIp((baseInt + i) >>> 0));
+  const cap = maxHosts > 0 ? maxHosts : Number.POSITIVE_INFINITY;
+  for (const span of spans) {
+    for (let cur = span.start; cur <= span.end && ips.length < cap; cur++) {
+      ips.push(intToIp(cur));
+      if (cur === 0xffffffff) break;
+    }
+    if (ips.length >= cap) break;
   }
   return ips;
 }
@@ -123,9 +205,15 @@ function inferAssetType(osHint: string, openPorts: number[]): AssetType {
   if (lower.includes('forti') || lower.includes('palo alto') || lower.includes('firewall')) {
     return 'Firewall';
   }
-  if (openPorts.includes(5985) || openPorts.includes(3389)) return 'Windows Server';
-  if (openPorts.includes(445) && !openPorts.includes(22)) return 'Windows Desktop';
+  if (openPorts.includes(9100)) return 'Network Switch';
+  if (openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)) {
+    return 'Windows Server';
+  }
+  if ((openPorts.includes(445) || openPorts.includes(139)) && !openPorts.includes(22)) {
+    return 'Windows Desktop';
+  }
   if (openPorts.includes(22)) return 'Linux Server';
+  if (openPorts.includes(161)) return 'Network Switch';
   return 'Windows Desktop';
 }
 
@@ -136,20 +224,38 @@ function suggestLocalCidrs(): string[] {
     if (!entries) continue;
     for (const entry of entries) {
       if (entry.family === 'IPv4' && !entry.internal && isValidIpv4(entry.address)) {
-        const parts = entry.address.split('.');
-        cidrs.add(`${parts[0]}.${parts[1]}.${parts[2]}.0/24`);
+        if (entry.cidr && /^\d{1,3}(?:\.\d{1,3}){3}\/\d{1,2}$/.test(entry.cidr)) {
+          const [, prefixStr] = entry.cidr.split('/');
+          const prefix = Number(prefixStr);
+          const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+          const netAddr = intToIp((ipToInt(entry.address) & mask) >>> 0);
+          cidrs.add(`${netAddr}/${prefix}`);
+        } else {
+          const parts = entry.address.split('.');
+          cidrs.add(`${parts[0]}.${parts[1]}.${parts[2]}.0/24`);
+        }
       }
     }
   }
   return Array.from(cidrs);
 }
 
-function encodePowerShellUtf16(script: string): string {
-  return Buffer.from(script, 'utf16le').toString('base64');
-}
-
 function escapePsSingleQuoted(value: string): string {
   return value.replace(/'/g, "''");
+}
+
+function sanitizePorts(ports?: number[]): number[] {
+  if (!Array.isArray(ports) || ports.length === 0) {
+    return [...DEFAULT_READ_ONLY_PORTS];
+  }
+  const unique = new Set<number>();
+  for (const p of ports) {
+    const n = Number(p);
+    if (Number.isInteger(n) && n >= 1 && n <= 65535) {
+      unique.add(n);
+    }
+  }
+  return unique.size > 0 ? Array.from(unique) : [...DEFAULT_READ_ONLY_PORTS];
 }
 
 export async function detectLocalDomainContext(): Promise<DomainContextInfo> {
@@ -164,28 +270,48 @@ export async function detectLocalDomainContext(): Promise<DomainContextInfo> {
     const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
 $cs = Get-CimInstance Win32_ComputerSystem
+$adDomain = $null
+$adReady = $false
+try {
+  $domObj = [System.DirectoryServices.ActiveDirectory.Domain]::GetComputerDomain()
+  if ($domObj -and $domObj.Name) {
+    $adDomain = [string]$domObj.Name
+    $adReady = $true
+  }
+} catch {}
+if (-not $adDomain) {
+  try {
+    $rootDse = New-Object System.DirectoryServices.DirectoryEntry("LDAP://RootDSE")
+    $nc = [string]$rootDse.Properties["defaultNamingContext"][0]
+    if ($nc) {
+      $adDomain = ($nc -split ',' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) }) -join '.'
+      $adReady = $true
+    }
+  } catch {}
+}
 [PSCustomObject]@{
   domain = $cs.Domain
   workgroup = $cs.Workgroup
   partOfDomain = [bool]$cs.PartOfDomain
+  adDomain = $adDomain
+  adReady = [bool]$adReady
   userDnsDomain = $env:USERDNSDOMAIN
 } | ConvertTo-Json -Compress
 `.trim();
-    const res = await safeExecFile(
-      'powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShellUtf16(psScript)],
-      6000
-    );
+    const res = await runPowerShellPlain('powershell.exe', psScript, 8000);
     const parsed = parseJsonSafe<{
       domain?: string;
       workgroup?: string;
       partOfDomain?: boolean;
+      adDomain?: string;
+      adReady?: boolean;
       userDnsDomain?: string;
     }>(res.stdout);
     if (parsed) {
-      isDomainJoined = Boolean(parsed.partOfDomain);
-      adAvailable = isDomainJoined;
+      isDomainJoined = Boolean(parsed.partOfDomain || parsed.adReady);
+      adAvailable = Boolean(parsed.adReady || parsed.partOfDomain);
       domainOrWorkgroup =
+        cleanStr(parsed.adDomain) ||
         cleanStr(parsed.userDnsDomain) ||
         cleanStr(parsed.domain) ||
         cleanStr(parsed.workgroup) ||
@@ -223,12 +349,14 @@ interface RawAdComputer {
   lastLogonTimestamp?: string | number | null;
   whenChanged?: string | null;
   description?: string | null;
+  disabled?: boolean;
 }
 
 async function queryActiveDirectoryComputers(
   domain: string | undefined,
   ouFilter: string | undefined,
-  maxHosts: number
+  maxHosts: number, // 0 = unlimited (entire AD domain)
+  includeDisabled: boolean
 ): Promise<{ computers: RawAdComputer[]; domainName: string | null; warnings: string[] }> {
   const warnings: string[] = [];
 
@@ -244,25 +372,31 @@ async function queryActiveDirectoryComputers(
   let safeOu = '';
   if (ouFilter && ouFilter.trim()) {
     const o = ouFilter.trim();
-    if (!SAFE_OU_REGEX.test(o)) {
-      throw new Error('Invalid OU filter characters. Use letters, numbers, spaces, =, comma, hyphen, or underscore.');
+    if (/[\0\r\n]/.test(o)) {
+      throw new Error('OU filter cannot contain control characters or line breaks.');
     }
     safeOu = o;
   }
 
   if (os.platform() !== 'win32') {
     warnings.push(
-      'Active Directory LDAP discovery via DirectorySearcher runs on a domain-joined Windows host. Use Network Subnet mode to scan IP ranges from this Linux/macOS host.'
+      'Active Directory LDAP discovery via DirectorySearcher runs on a domain-joined Windows host. Use Network Subnet mode to scan any IPv4 CIDR or IP range from this Linux/macOS host.'
     );
     return { computers: [], domainName: safeDomain || null, warnings };
   }
 
-  const limit = Math.max(1, Math.min(maxHosts, 512));
+  // SizeLimit = 0 in System.DirectoryServices.DirectorySearcher means NO cap (returns all paged results).
+  const sizeLimit = maxHosts > 0 ? Math.floor(maxHosts) : 0;
+  const ldapFilter = includeDisabled
+    ? '(&(objectCategory=computer)(objectClass=computer))'
+    : '(&(objectCategory=computer)(objectClass=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))';
+
   const psScript = `
 $ErrorActionPreference = 'Stop'
 $domainInput = '${escapePsSingleQuoted(safeDomain)}'
 $ouInput = '${escapePsSingleQuoted(safeOu)}'
-$limit = ${limit}
+$limit = ${sizeLimit}
+$ldapFilter = '${escapePsSingleQuoted(ldapFilter)}'
 
 $searchRoot = $null
 $resolvedDomain = $domainInput
@@ -283,19 +417,14 @@ try {
   }
 
   $searcher = New-Object System.DirectoryServices.DirectorySearcher($searchRoot)
-  $searcher.Filter = "(&(objectCategory=computer)(objectClass=computer))"
-  $searcher.PageSize = 200
+  $searcher.Filter = $ldapFilter
+  $searcher.PageSize = 1000
   $searcher.SizeLimit = $limit
-  $null = $searcher.PropertiesToLoad.Add("name")
-  $null = $searcher.PropertiesToLoad.Add("dNSHostName")
-  $null = $searcher.PropertiesToLoad.Add("operatingSystem")
-  $null = $searcher.PropertiesToLoad.Add("operatingSystemVersion")
-  $null = $searcher.PropertiesToLoad.Add("distinguishedName")
-  $null = $searcher.PropertiesToLoad.Add("lastLogonTimestamp")
-  $null = $searcher.PropertiesToLoad.Add("whenChanged")
-  $null = $searcher.PropertiesToLoad.Add("description")
+  foreach ($prop in @("name","dNSHostName","operatingSystem","operatingSystemVersion","distinguishedName","lastLogonTimestamp","whenChanged","description","userAccountControl")) {
+    $null = $searcher.PropertiesToLoad.Add($prop)
+  }
 
-  $items = @()
+  $items = New-Object System.Collections.Generic.List[object]
   $results = $searcher.FindAll()
   try {
     foreach ($res in $results) {
@@ -307,7 +436,11 @@ try {
           if ($ft -gt 0) { $lastLogonIso = [DateTime]::FromFileTimeUtc($ft).ToString("yyyy-MM-dd") }
         } catch {}
       }
-      $items += [PSCustomObject]@{
+      $uac = 0
+      if ($p["useraccountcontrol"] -and $p["useraccountcontrol"].Count -gt 0) {
+        try { $uac = [int]$p["useraccountcontrol"][0] } catch {}
+      }
+      $items.Add([PSCustomObject]@{
         name = if ($p["name"].Count -gt 0) { [string]$p["name"][0] } else { $null }
         dnsHostName = if ($p["dnshostname"].Count -gt 0) { [string]$p["dnshostname"][0] } else { $null }
         operatingSystem = if ($p["operatingsystem"].Count -gt 0) { [string]$p["operatingsystem"][0] } else { $null }
@@ -316,7 +449,8 @@ try {
         lastLogonTimestamp = $lastLogonIso
         whenChanged = if ($p["whenchanged"].Count -gt 0) { ([DateTime]$p["whenchanged"][0]).ToString("yyyy-MM-dd") } else { $null }
         description = if ($p["description"].Count -gt 0) { [string]$p["description"][0] } else { $null }
-      }
+        disabled = [bool](($uac -band 2) -ne 0)
+      })
     }
   } finally {
     $results.Dispose()
@@ -324,7 +458,7 @@ try {
 
   [PSCustomObject]@{
     domain = $resolvedDomain
-    computers = $items
+    computers = $items.ToArray()
     error = $null
   } | ConvertTo-Json -Depth 4 -Compress
 } catch {
@@ -336,12 +470,8 @@ try {
 }
 `.trim();
 
-  const res = await safeExecFile(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodePowerShellUtf16(psScript)],
-    25000,
-    12 * 1024 * 1024
-  );
+  // Allow up to 120s and 64MB stdout buffer so full enterprise AD domains return completely.
+  const res = await runPowerShellPlain('powershell.exe', psScript, 120_000, 64 * 1024 * 1024);
 
   const parsed = parseJsonSafe<{
     domain?: string;
@@ -368,7 +498,7 @@ try {
   };
 }
 
-function probeTcpPort(host: string, port: number, timeoutMs = 300): Promise<boolean> {
+function probeTcpPort(host: string, port: number, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = new net.Socket();
     let settled = false;
@@ -390,31 +520,101 @@ function probeTcpPort(host: string, port: number, timeoutMs = 300): Promise<bool
   });
 }
 
-async function probeHostPorts(host: string, timeoutMs = 300): Promise<number[]> {
-  const checks = await Promise.all(
-    READ_ONLY_PROBE_PORTS.map(async (port) => ({
-      port,
-      open: await probeTcpPort(host, port, timeoutMs),
-    }))
-  );
-  return checks.filter((c) => c.open).map((c) => c.port);
+/**
+ * Checks selected TCP ports sequentially per host (one socket at a time)
+ * to avoid burst traffic and false-positive port-flood alerts on corporate LANs.
+ */
+async function probeHostPorts(
+  host: string,
+  ports: number[],
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<number[]> {
+  const open: number[] = [];
+  for (const port of ports) {
+    if (signal?.aborted) break;
+    const isOpen = await probeTcpPort(host, port, timeoutMs);
+    if (isOpen) open.push(port);
+  }
+  return open;
 }
 
 async function runWithConcurrency<T, R>(
   items: T[],
   concurrency: number,
-  worker: (item: T) => Promise<R>
+  delayMs: number,
+  worker: (item: T) => Promise<R>,
+  signal?: AbortSignal
 ): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let idx = 0;
-  const runners = Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+  const runners = Array.from({ length: Math.max(1, Math.min(concurrency, items.length)) }, async () => {
     while (idx < items.length) {
+      if (signal?.aborted) break;
       const current = idx++;
       results[current] = await worker(items[current]);
+      if (delayMs > 0 && idx < items.length && !signal?.aborted) {
+        await sleepMs(delayMs);
+      }
     }
   });
   await Promise.all(runners);
   return results;
+}
+
+/**
+ * Streams IP integers across arbitrary IPv4 spans without allocating an array of all IPs.
+ */
+async function scanIpSpans(
+  spans: IpSpan[],
+  concurrency: number,
+  delayMs: number,
+  maxHosts: number, // 0 = unlimited
+  worker: (ip: string) => Promise<void>,
+  signal?: AbortSignal
+): Promise<{ checkedCount: number; aborted: boolean }> {
+  let spanIdx = 0;
+  let currentIp = spans.length > 0 ? spans[0].start : 0;
+  let checkedCount = 0;
+  const cap = maxHosts > 0 ? maxHosts : Number.POSITIVE_INFINITY;
+
+  const nextIp = (): string | null => {
+    if (signal?.aborted) return null;
+    if (checkedCount >= cap) return null;
+    while (spanIdx < spans.length) {
+      const span = spans[spanIdx];
+      if (currentIp <= span.end) {
+        const ip = intToIp(currentIp);
+        checkedCount++;
+        if (currentIp === span.end || currentIp === 0xffffffff) {
+          spanIdx++;
+          currentIp = spanIdx < spans.length ? spans[spanIdx].start : 0;
+        } else {
+          currentIp = (currentIp + 1) >>> 0;
+        }
+        return ip;
+      }
+      spanIdx++;
+      currentIp = spanIdx < spans.length ? spans[spanIdx].start : 0;
+    }
+    return null;
+  };
+
+  const runnerCount = Math.max(1, concurrency);
+  await Promise.all(
+    Array.from({ length: runnerCount }, async () => {
+      while (true) {
+        const ip = nextIp();
+        if (!ip) break;
+        await worker(ip);
+        if (delayMs > 0 && !signal?.aborted) {
+          await sleepMs(delayMs);
+        }
+      }
+    })
+  );
+
+  return { checkedCount, aborted: Boolean(signal?.aborted) };
 }
 
 async function resolveIpv4Safe(hostname: string): Promise<string | null> {
@@ -460,113 +660,175 @@ function findExistingAsset(
 
 export async function scanDomainAndNetwork(
   request: DomainScanRequest,
-  existingAssets: Asset[]
+  existingAssets: Asset[],
+  signal?: AbortSignal
 ): Promise<DomainScanResult> {
   const startedAt = Date.now();
   const mode: DomainScanMode = ['ad', 'subnet', 'both'].includes(request.mode)
     ? request.mode
     : 'both';
-  const maxHosts = Math.max(1, Math.min(Number(request.maxHosts) || 128, 256));
-  const probePorts = request.probePorts !== false;
+
+  // 0, null, or undefined means NO host limit (scan entire AD / entire subnet/range).
+  const rawMax = request.maxHosts;
+  const maxHosts =
+    rawMax === null || rawMax === undefined || Number(rawMax) <= 0
+      ? 0
+      : Math.floor(Number(rawMax));
+
+  // Default probePorts off for pure AD mode (read-only LDAP query only, zero direct endpoint connections).
+  const probePorts = mode === 'ad' ? Boolean(request.probePorts) : request.probePorts !== false;
+  const ports = sanitizePorts(request.ports);
+  const timeoutMs = Math.max(150, Math.min(Number(request.timeoutMs) || 400, 10_000));
+  // Gentle network defaults to prevent LAN congestion / switch saturation.
+  const concurrency = Math.max(1, Math.min(Number(request.concurrency) || 4, 32));
+  const delayMs =
+    request.delayMs === undefined || request.delayMs === null
+      ? 50
+      : Math.max(0, Math.min(Number(request.delayMs) || 0, 5000));
+  const includeDisabled = request.includeDisabled !== false;
+
   const warnings: string[] = [];
   const hostMap = new Map<string, DomainDiscoveredHost>();
 
   let domainQueried: string | null = null;
   let cidrScanned: string | null = null;
+  let totalTargetsChecked = 0;
+  let aborted = false;
 
-  // 1) Active Directory read-only LDAP enumeration
+  // 1) Active Directory read-only LDAP enumeration (paged, unlimited when maxHosts === 0)
   if (mode === 'ad' || mode === 'both') {
     const adRes = await queryActiveDirectoryComputers(
       request.domain,
       request.ouFilter,
-      maxHosts
+      maxHosts,
+      includeDisabled
     );
     domainQueried = adRes.domainName;
     warnings.push(...adRes.warnings);
 
-    await runWithConcurrency(adRes.computers.slice(0, maxHosts), 16, async (comp) => {
-      const shortName = cleanStr(comp.name) || cleanStr(comp.dnsHostName)?.split('.')[0];
-      if (!shortName) return;
-      const fqdn = cleanStr(comp.dnsHostName);
-      const lookupTarget = fqdn || shortName;
-      const ip = await resolveIpv4Safe(lookupTarget);
-      const openPorts = probePorts && (ip || fqdn) ? await probeHostPorts(ip || fqdn!, 280) : [];
-      const osHint = cleanStr(comp.operatingSystem) || 'Windows / AD Computer';
-      const existing = findExistingAsset(existingAssets, shortName, fqdn, ip);
+    const adTargets = maxHosts > 0 ? adRes.computers.slice(0, maxHosts) : adRes.computers;
+    totalTargetsChecked += adTargets.length;
 
-      const entry: DomainDiscoveredHost = {
-        id: `disc-${crypto.createHash('sha1').update((fqdn || shortName).toLowerCase()).digest('hex').slice(0, 10)}`,
-        hostname: fqdn || shortName,
-        fqdn,
-        ip,
-        osHint,
-        osVersion: cleanStr(comp.operatingSystemVersion),
-        suggestedAssetType: inferAssetType(osHint, openPorts),
-        ouGroup: extractOuGroup(cleanStr(comp.distinguishedName)),
-        distinguishedName: cleanStr(comp.distinguishedName),
-        domain: domainQueried,
-        lastLogon: normalizeDateString(comp.lastLogonTimestamp || comp.whenChanged),
-        openPorts,
-        reachable: openPorts.length > 0,
-        source: 'AD Directory',
-        alreadyInInventory: Boolean(existing),
-        existingAssetId: existing?.id ?? null,
-      };
-      hostMap.set(ip || entry.hostname.toLowerCase(), entry);
-    });
-  }
+    await runWithConcurrency(
+      adTargets,
+      concurrency,
+      delayMs,
+      async (comp) => {
+        const shortName = cleanStr(comp.name) || cleanStr(comp.dnsHostName)?.split('.')[0];
+        if (!shortName) return;
+        const fqdn = cleanStr(comp.dnsHostName);
+        const lookupTarget = fqdn || shortName;
+        const ip = await resolveIpv4Safe(lookupTarget);
+        const openPorts =
+          probePorts && (ip || fqdn) ? await probeHostPorts(ip || fqdn!, ports, timeoutMs, signal) : [];
+        const osHint = cleanStr(comp.operatingSystem) || 'Windows / AD Computer';
+        const existing = findExistingAsset(existingAssets, shortName, fqdn, ip);
 
-  // 2) Cross-platform LAN Subnet read-only TCP & reverse DNS discovery
-  if (mode === 'subnet' || mode === 'both') {
-    const rawCidr = request.cidr?.trim();
-    if (rawCidr) {
-      const ips = expandIpv4Cidr(rawCidr, maxHosts);
-      cidrScanned = rawCidr;
-      await runWithConcurrency(ips, 24, async (ip) => {
-        const openPorts = await probeHostPorts(ip, 280);
-        if (openPorts.length === 0) return;
-
-        const rdns = await reverseDnsSafe(ip);
-        const existingEntry = hostMap.get(ip);
-        if (existingEntry) {
-          existingEntry.openPorts = Array.from(new Set([...existingEntry.openPorts, ...openPorts]));
-          existingEntry.reachable = true;
-          existingEntry.source = 'AD + LAN Probe';
-          if (!existingEntry.fqdn && rdns) existingEntry.fqdn = rdns;
-          return;
-        }
-
-        const displayHost = rdns || ip;
-        const existing = findExistingAsset(existingAssets, displayHost, rdns, ip);
-        const osHint = openPorts.includes(5985) || openPorts.includes(3389)
-          ? 'Windows Host (port signature)'
-          : openPorts.includes(445)
-            ? 'SMB / Windows or NAS Host'
-            : openPorts.includes(22)
-              ? 'Linux / SSH Managed Host'
-              : 'Network / Web Managed Host';
-
-        hostMap.set(ip, {
-          id: `disc-${crypto.createHash('sha1').update(ip).digest('hex').slice(0, 10)}`,
-          hostname: displayHost,
-          fqdn: rdns,
+        const entry: DomainDiscoveredHost = {
+          id: `disc-${crypto
+            .createHash('sha1')
+            .update((fqdn || shortName).toLowerCase())
+            .digest('hex')
+            .slice(0, 10)}`,
+          hostname: fqdn || shortName,
+          fqdn,
           ip,
-          osHint,
-          osVersion: null,
+          osHint: comp.disabled ? `${osHint} (Disabled in AD)` : osHint,
+          osVersion: cleanStr(comp.operatingSystemVersion),
           suggestedAssetType: inferAssetType(osHint, openPorts),
-          ouGroup: `Subnet ${rawCidr}`,
-          distinguishedName: null,
+          ouGroup: extractOuGroup(cleanStr(comp.distinguishedName)),
+          distinguishedName: cleanStr(comp.distinguishedName),
           domain: domainQueried,
-          lastLogon: new Date().toISOString().slice(0, 10),
+          lastLogon: normalizeDateString(comp.lastLogonTimestamp || comp.whenChanged),
           openPorts,
-          reachable: true,
-          source: 'LAN Subnet Probe',
+          reachable: openPorts.length > 0,
+          source: 'AD Directory',
           alreadyInInventory: Boolean(existing),
           existingAssetId: existing?.id ?? null,
-        });
-      });
+        };
+        hostMap.set(ip || entry.hostname.toLowerCase(), entry);
+      },
+      signal
+    );
+
+    if (signal?.aborted) aborted = true;
+  }
+
+  // 2) Cross-platform LAN Subnet / Multi-CIDR / IP Range read-only TCP & reverse DNS discovery
+  if ((mode === 'subnet' || mode === 'both') && !aborted) {
+    const rawCidr = request.cidr?.trim();
+    if (rawCidr) {
+      const spans = parseIpv4TargetSpans(rawCidr);
+      cidrScanned = rawCidr;
+      const totalSpanCount = countSpanTargets(spans);
+      if (totalSpanCount > 65_536 && maxHosts === 0) {
+        warnings.push(
+          `Scanning ${totalSpanCount.toLocaleString()} addresses across "${rawCidr}" at gentle pacing (${concurrency} workers, ${delayMs}ms delay). Click Stop Scan anytime.`
+        );
+      }
+
+      const scanRes = await scanIpSpans(
+        spans,
+        concurrency,
+        delayMs,
+        maxHosts,
+        async (ip) => {
+          const openPorts = await probeHostPorts(ip, ports, timeoutMs, signal);
+          if (openPorts.length === 0) return;
+
+          const rdns = await reverseDnsSafe(ip);
+          const existingEntry = hostMap.get(ip);
+          if (existingEntry) {
+            existingEntry.openPorts = Array.from(
+              new Set([...existingEntry.openPorts, ...openPorts])
+            );
+            existingEntry.reachable = true;
+            existingEntry.source = 'AD + LAN Probe';
+            if (!existingEntry.fqdn && rdns) existingEntry.fqdn = rdns;
+            return;
+          }
+
+          const displayHost = rdns || ip;
+          const existing = findExistingAsset(existingAssets, displayHost, rdns, ip);
+          const osHint =
+            openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
+              ? 'Windows Host (port signature)'
+              : openPorts.includes(445) || openPorts.includes(139)
+                ? 'SMB / Windows or NAS Host'
+                : openPorts.includes(22)
+                  ? 'Linux / SSH Managed Host'
+                  : openPorts.includes(161) || openPorts.includes(9100)
+                    ? 'Network / SNMP / Printer Device'
+                    : 'Network / Web Managed Host';
+
+          hostMap.set(ip, {
+            id: `disc-${crypto.createHash('sha1').update(ip).digest('hex').slice(0, 10)}`,
+            hostname: displayHost,
+            fqdn: rdns,
+            ip,
+            osHint,
+            osVersion: null,
+            suggestedAssetType: inferAssetType(osHint, openPorts),
+            ouGroup: `Subnet ${rawCidr.split(/[\s,;]+/)[0]}`,
+            distinguishedName: null,
+            domain: domainQueried,
+            lastLogon: new Date().toISOString().slice(0, 10),
+            openPorts,
+            reachable: true,
+            source: 'LAN Subnet Probe',
+            alreadyInInventory: Boolean(existing),
+            existingAssetId: existing?.id ?? null,
+          });
+        },
+        signal
+      );
+
+      totalTargetsChecked += scanRes.checkedCount;
+      if (scanRes.aborted) aborted = true;
     } else if (mode === 'subnet') {
-      throw new Error('Provide an IPv4 CIDR subnet (for example, 192.168.1.0/24) for Network Subnet scan.');
+      throw new Error(
+        'Provide an IPv4 CIDR, IP range, or address (e.g. 192.168.1.0/24 or 10.0.0.0/16) for Network Subnet scan.'
+      );
     }
   }
 
@@ -592,5 +854,7 @@ export async function scanDomainAndNetwork(
     durationMs: Date.now() - startedAt,
     warnings,
     scannedAt: new Date().toISOString(),
+    totalTargetsChecked,
+    aborted,
   };
 }

@@ -664,8 +664,13 @@ export interface DomainScanRequest {
   domain?: string;
   ouFilter?: string;
   cidr?: string;
-  maxHosts?: number;
+  maxHosts?: number | null;
   probePorts?: boolean;
+  ports?: number[];
+  timeoutMs?: number;
+  concurrency?: number;
+  delayMs?: number;
+  includeDisabled?: boolean;
 }
 
 export interface DomainScanResult {
@@ -680,5 +685,7 @@ export interface DomainScanResult {
   durationMs: number;
   warnings: string[];
   scannedAt: string;
+  totalTargetsChecked?: number;
+  aborted?: boolean;
 }
 

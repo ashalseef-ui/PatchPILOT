@@ -118,10 +118,11 @@ export const api = {
       timestamp: string;
     }>('/api/assets/discover', { method: 'POST', body: JSON.stringify({ assetIds }) }),
   getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),
-  runDomainScan: (payload: DomainScanRequest) =>
+  runDomainScan: (payload: DomainScanRequest, signal?: AbortSignal) =>
     apiFetch<DomainScanResult>('/api/assets/domain-scan', {
       method: 'POST',
       body: JSON.stringify(payload),
+      signal,
     }),
   importDomainHosts: (payload: {
     hosts: DomainDiscoveredHost[];

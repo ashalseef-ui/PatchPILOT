@@ -199,6 +199,37 @@ export async function safeExecFile(
   }
 }
 
+/**
+ * Runs a plain-text, read-only PowerShell script over stdin without
+ * -EncodedCommand or -ExecutionPolicy Bypass, and without creating temp files.
+ * Script text remains fully visible to standard OS / PowerShell logging.
+ */
+export function runPowerShellPlain(
+  shell: 'powershell.exe' | 'pwsh.exe',
+  script: string,
+  timeoutMs = 20000,
+  maxBuffer = 12 * 1024 * 1024
+): Promise<{ stdout: string; stderr: string; ok: boolean }> {
+  return new Promise((resolve) => {
+    const child = execFile(
+      shell,
+      ['-NoProfile', '-NonInteractive', '-Command', '-'],
+      { timeout: timeoutMs, maxBuffer, windowsHide: true },
+      (err, stdout, stderr) => {
+        resolve({
+          stdout: typeof stdout === 'string' ? stdout : '',
+          stderr: typeof stderr === 'string' ? stderr : '',
+          ok: !err,
+        });
+      }
+    );
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(`${script}\n`, 'utf8');
+    }
+  });
+}
+
 export function normalizeMac(mac: string | undefined | null): string {
   if (!mac) return '';
   return mac.toLowerCase().replace(/-/g, ':').trim();

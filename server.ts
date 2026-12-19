@@ -384,6 +384,13 @@ async function createServer(): Promise<void> {
       const db = getDatabase();
       const actor = req.user!;
       const body = (req.body || {}) as Partial<DomainScanRequest>;
+      const abortController = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) {
+          abortController.abort();
+        }
+      };
+      res.on('close', onClose);
       try {
         const result = await scanDomainAndNetwork(
           {
@@ -393,9 +400,16 @@ async function createServer(): Promise<void> {
             cidr: typeof body.cidr === 'string' ? body.cidr : undefined,
             maxHosts: body.maxHosts,
             probePorts: body.probePorts,
+            ports: Array.isArray(body.ports) ? body.ports : undefined,
+            timeoutMs: body.timeoutMs,
+            concurrency: body.concurrency,
+            delayMs: body.delayMs,
+            includeDisabled: body.includeDisabled,
           },
-          db.assets
+          db.assets,
+          abortController.signal
         );
+        if (res.writableEnded || res.destroyed) return;
         appendAudit(
           db,
           actor,
@@ -404,15 +418,18 @@ async function createServer(): Promise<void> {
           'domain-scan',
           result.domainQueried || result.cidrScanned || result.mode,
           'Manual trigger',
-          `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)`,
+          `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)${result.aborted ? ' [stopped early]' : ''}`,
           'Manual read-only domain and/or subnet discovery scan'
         );
         persistDatabase();
         res.json(result);
       } catch (err) {
+        if (res.writableEnded || res.destroyed) return;
         res.status(400).json({
           error: err instanceof Error ? err.message : 'Domain scan failed.',
         });
+      } finally {
+        res.off('close', onClose);
       }
     }
   );
@@ -438,7 +455,7 @@ async function createServer(): Promise<void> {
       let createdCount = 0;
       let updatedCount = 0;
 
-      for (const h of hosts.slice(0, 256)) {
+      for (const h of hosts) {
         const cleanHost = String(h.hostname || '').trim();
         if (!cleanHost) continue;
         const cleanIp = h.ip ? String(h.ip).trim() : null;

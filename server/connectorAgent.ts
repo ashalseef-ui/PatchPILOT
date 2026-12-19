@@ -70,16 +70,20 @@ function normalizeDate(raw) {
 }
 
 async function runPs(script, timeout = 25000) {
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
   for (const shell of ['powershell.exe', 'pwsh.exe']) {
-    try {
-      const { stdout } = await execFileAsync(
+    const out = await new Promise((resolve) => {
+      const child = execFile(
         shell,
-        ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
-        { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true }
+        ['-NoProfile', '-NonInteractive', '-Command', '-'],
+        { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true },
+        (err, stdout) => resolve(!err && stdout && stdout.trim() ? stdout : (stdout && stdout.trim() ? stdout : ''))
       );
-      if (stdout && stdout.trim()) return stdout;
-    } catch {}
+      if (child.stdin) {
+        child.stdin.on('error', () => {});
+        child.stdin.end(script + '\\n', 'utf8');
+      }
+    });
+    if (out) return out;
   }
   return '';
 }
