@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
 import type {
   AlertNotification,
   ApprovalRequest,
@@ -15,67 +13,27 @@ import type {
   PromotionGateReport,
   UserAccount,
 } from '../shared/types.ts';
+import {
+  computeCompliancePercent,
+  isAssetReachableAndFresh as sharedIsAssetReachableAndFresh,
+  isPairVerifiedCompliant,
+} from '../shared/compliance.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './adapters.ts';
 import { findVerifiedStagedPatchForUpdate } from './patchRepo.ts';
 import { createLiveDatabase } from './seed.ts';
-
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const DB_FILE = path.join(DATA_DIR, 'patchpilot-db.json');
-
-let dbState: PatchPilotDatabase | null = null;
+import {
+  getCurrentTenantId,
+  getTenantDatabase,
+  persistTenantDatabase,
+  replaceTenantDatabase,
+} from './storage.ts';
 
 export function getDatabase(): PatchPilotDatabase {
-  if (dbState) return dbState;
-  try {
-    if (fs.existsSync(DB_FILE)) {
-      const raw = fs.readFileSync(DB_FILE, 'utf8');
-      const parsed = JSON.parse(raw) as PatchPilotDatabase & {
-        assets?: Array<{ isSimulated?: boolean }>;
-      };
-      const isLegacyDemoDb =
-        parsed.settings?.orgName === 'Northstar Global Infrastructure' ||
-        Boolean(parsed.assets?.some((a) => 'isSimulated' in a));
-      if (!isLegacyDemoDb) {
-        const s = parsed.settings;
-        parsed.settings = {
-          ...s,
-          alertEmailRecipients: s.alertEmailRecipients ?? '',
-          alertWebhookEnabled: s.alertWebhookEnabled ?? false,
-          alertOnKevMissing: s.alertOnKevMissing ?? true,
-          alertOnDeploymentFailure: s.alertOnDeploymentFailure ?? true,
-          alertOnStaleConnector: s.alertOnStaleConnector ?? true,
-          localPatchRepoPath: s.localPatchRepoPath ?? './patch-repository',
-          preferLocalPatchRepo: s.preferLocalPatchRepo ?? true,
-          requireStagedPackageChecksum: s.requireStagedPackageChecksum ?? true,
-          readOnlyMode: s.readOnlyMode ?? true,
-          manualScanOnly: s.manualScanOnly ?? true,
-        };
-        parsed.stagedPatches = parsed.stagedPatches ?? [];
-        parsed.acknowledgedAlerts = parsed.acknowledgedAlerts ?? {};
-        dbState = parsed;
-        return dbState;
-      }
-    }
-  } catch {
-    // Fall back to clean live state if persisted file is unreadable
-  }
-  dbState = createLiveDatabase();
-  persistDatabase();
-  return dbState;
+  return getTenantDatabase(getCurrentTenantId());
 }
 
 export function persistDatabase(): void {
-  if (!dbState) return;
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const tmpFile = `${DB_FILE}.tmp`;
-    fs.writeFileSync(tmpFile, JSON.stringify(dbState, null, 2), 'utf8');
-    fs.renameSync(tmpFile, DB_FILE);
-  } catch {
-    // Keep operating cleanly from memory if disk write fails
-  }
+  persistTenantDatabase(getCurrentTenantId());
 }
 
 export function appendAudit(
@@ -110,12 +68,7 @@ export function appendAudit(
 }
 
 export function isAssetReachableAndFresh(asset: Asset, staleHours: number): boolean {
-  if (asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale') {
-    return false;
-  }
-  if (!asset.lastCheckInAt) return false;
-  const ageHours = (Date.now() - new Date(asset.lastCheckInAt).getTime()) / 3600_000;
-  return ageHours <= staleHours;
+  return sharedIsAssetReachableAndFresh(asset, staleHours);
 }
 
 export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummary {
@@ -168,8 +121,7 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
     applicableNonExcludedPairs++;
 
     // Non-negotiable rule: Unreachable, stale, or unscanned devices CANNOT be counted as compliant.
-    const freshAndReachable = isAssetReachableAndFresh(asset, staleHours);
-    const isCompliant = au.status === 'Compliant' && freshAndReachable && Boolean(au.verifiedAt);
+    const isCompliant = isPairVerifiedCompliant(au, asset, staleHours);
 
     if (isCompliant) {
       compliantPairs++;
@@ -217,10 +169,11 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
     addBucket(osStats, osShort);
   }
 
-  const overallCompliancePercent =
-    applicableNonExcludedPairs > 0
-      ? Math.round((compliantPairs / applicableNonExcludedPairs) * 1000) / 10
-      : 0;
+  const overallCompliancePercent = computeCompliancePercent(
+    compliantPairs,
+    applicableNonExcludedPairs,
+    1
+  );
 
   const toArray = (map: Map<string, { compliant: number; total: number }>) =>
     Array.from(map.entries())
@@ -1526,6 +1479,9 @@ export function resetDatabase(
   const fresh = createLiveDatabase();
 
   // Keep the caller's active Administrator account so their session does not break after Clear All
+  const tenantId = getCurrentTenantId();
+  fresh.settings.orgName = existingDb.settings.orgName;
+  fresh.users = existingDb.users.filter((u) => u.active).map((u) => ({ ...u }));
   if (preservedActor && !fresh.users.some((u) => u.id === preservedActor.id)) {
     fresh.users.push({ ...preservedActor });
   }
@@ -1542,7 +1498,6 @@ export function resetDatabase(
     'Administrator executed Clear All after exporting full Excel backup.'
   );
 
-  dbState = fresh;
-  persistDatabase();
+  replaceTenantDatabase(tenantId, fresh);
   return fresh;
 }

@@ -10,18 +10,30 @@ import {
   GitBranch,
   HardDrive,
   LayoutDashboard,
+  LogOut,
   Menu,
   PackageCheck,
   Radar,
   ScrollText,
   Settings,
   ShieldCheck,
-  UserCheck,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
-import type { Asset, Deployment, UpdateItem, UserAccount } from '../shared/types.ts';
-import { api, setMemorySessionToken, type WorkspacePayload } from './api.ts';
+import type {
+  Asset,
+  AuthStatusResponse,
+  Deployment,
+  TenantRecord,
+  UpdateItem,
+  UserAccount,
+} from '../shared/types.ts';
+import {
+  api,
+  setMemorySessionToken,
+  setOnUnauthorized,
+  type WorkspacePayload,
+} from './api.ts';
 import { ApprovalsView, MaintenanceView } from './components/ApprovalsMaintenanceViews.tsx';
 import { AssetsView } from './components/AssetsView.tsx';
 import {
@@ -29,6 +41,7 @@ import {
   ConnectorsView,
   SettingsView,
 } from './components/AuditConnectorsSettingsViews.tsx';
+import { AuthGate } from './components/AuthGate.tsx';
 import { ComplianceView } from './components/ComplianceView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
 import { DeploymentsView } from './components/DeploymentsView.tsx';
@@ -62,7 +75,7 @@ const NAV_ITEMS: Array<{
 ];
 
 export default function App() {
-  const [personas, setPersonas] = useState<UserAccount[]>([]);
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -104,36 +117,66 @@ export default function App() {
   const refreshWorkspace = useCallback(async () => {
     const data = await api.getWorkspace();
     setWorkspace(data);
-    setPersonas(data.users.filter((u) => u.active));
   }, []);
 
-  const switchUserSession = useCallback(
-    async (userId: string) => {
+  const handleSignOut = useCallback(async () => {
+    try {
+      await api.logout();
+    } catch {
+      // Clear local session regardless
+    }
+    setMemorySessionToken(null);
+    setWorkspace(null);
+    setSelectedAssetId(null);
+    setSelectedUpdateId(null);
+    setSelectedDeploymentId(null);
+    try {
+      const status = await api.getAuthStatus();
+      setAuthStatus(status);
+    } catch {
+      // keep existing status
+    }
+  }, []);
+
+  const handleAuthenticated = useCallback(
+    async (payload: { token: string; user: UserAccount; tenant: TenantRecord }) => {
+      setMemorySessionToken(payload.token);
+      setLoading(true);
+      setError(null);
       try {
-        const { token, user } = await api.startSession(userId);
-        setMemorySessionToken(token);
-        await refreshWorkspace();
-        notify(`Signed in as ${user.name} (${user.role})`);
+        const ws = await api.getWorkspace();
+        setWorkspace(ws);
+        setActiveView('dashboard');
+        notify(`Signed in to ${payload.tenant.name} as ${payload.user.name} (${payload.user.role}).`);
       } catch (err) {
-        notify(err instanceof Error ? err.message : 'Failed to switch session', true);
+        setMemorySessionToken(null);
+        setError(err instanceof Error ? err.message : 'Unable to load workspace.');
+      } finally {
+        setLoading(false);
       }
     },
-    [refreshWorkspace, notify]
+    [notify]
   );
+
+  useEffect(() => {
+    setOnUnauthorized(() => {
+      setWorkspace(null);
+      setSelectedAssetId(null);
+      setSelectedUpdateId(null);
+      setSelectedDeploymentId(null);
+      api.getAuthStatus().then(setAuthStatus).catch(() => {});
+      notify('Session expired or revoked. Please sign in again.', true);
+    });
+    return () => setOnUnauthorized(null);
+  }, [notify]);
 
   useEffect(() => {
     let mounted = true;
     async function bootstrap() {
       try {
-        const { users } = await api.getPersonas();
+        const status = await api.getAuthStatus();
         if (!mounted) return;
-        setPersonas(users.filter((u) => u.active));
-        const initialUser = users.find((u) => u.active && u.role === 'Administrator') ?? users[0];
-        const { token } = await api.startSession(initialUser.id);
-        setMemorySessionToken(token);
-        const ws = await api.getWorkspace();
-        if (!mounted) return;
-        setWorkspace(ws);
+        setAuthStatus(status);
       } catch (err) {
         if (mounted) {
           setError(err instanceof Error ? err.message : 'Failed to initialize PatchPilot');
@@ -188,14 +231,30 @@ export default function App() {
     );
   }
 
-  if (error || !workspace) {
+  if (error) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="rounded-lg border border-red-200 bg-white p-6 max-w-md space-y-2 text-sm">
           <div className="font-semibold text-red-800">Unable to load PatchPilot</div>
-          <p className="text-slate-600">{error || 'Workspace state unavailable.'}</p>
+          <p className="text-slate-600">{error}</p>
         </div>
       </div>
+    );
+  }
+
+  if (!workspace) {
+    return (
+      <AuthGate
+        status={
+          authStatus || {
+            needsBootstrap: false,
+            envAdminPasscodeSet: false,
+            allowSelfSignup: true,
+            tenantCount: 1,
+          }
+        }
+        onAuthenticated={handleAuthenticated}
+      />
     );
   }
 
@@ -309,10 +368,14 @@ export default function App() {
         </nav>
 
         <div className="p-3 border-t border-slate-200 text-[11px] text-slate-500 space-y-1">
-          <div className="font-medium text-slate-700 truncate">{workspace.settings.orgName}</div>
+          <div className="font-medium text-slate-700 truncate">{workspace.tenant.name}</div>
           <div className="tabular-nums">
-            {workspace.summary.totalAssets} assets ·{' '}
-            {readOnlyMode ? 'Read-Only Manual' : 'Live platform'}
+            {workspace.usage.usedAssets}/{workspace.usage.assetQuota} assets ·{' '}
+            {workspace.usage.planTier}
+          </div>
+          <div className="tabular-nums text-[10px] text-slate-400">
+            {workspace.usage.usedSeats}/{workspace.usage.seatQuota} seats ·{' '}
+            {readOnlyMode ? 'Read-Only Manual' : 'Managed'}
           </div>
         </div>
       </aside>
@@ -342,22 +405,21 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {/* Active Persona / RBAC Role Switcher */}
-            <label className="flex items-center gap-1.5 text-xs text-slate-600">
-              <UserCheck className="w-4 h-4 text-slate-500 hidden sm:block" />
-              <select
-                aria-label="Switch active user role"
-                value={workspace.currentUser.id}
-                onChange={(e) => switchUserSession(e.target.value)}
-                className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800 max-w-[185px] sm:max-w-none"
-              >
-                {personas.map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.name} ({u.role})
-                  </option>
-                ))}
-              </select>
-            </label>
+            {/* Authenticated User Badge & Sign Out (no passwordless role switching) */}
+            <div className="hidden md:flex items-center gap-2 text-xs border border-slate-200 bg-slate-50 rounded-lg px-2.5 py-1.5">
+              <div className="text-right leading-tight">
+                <div className="font-medium text-slate-900">{workspace.currentUser.name}</div>
+                <div className="text-[10px] text-slate-500">{workspace.currentUser.role}</div>
+              </div>
+            </div>
+            <button
+              onClick={handleSignOut}
+              aria-label="Sign out"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+            >
+              <LogOut className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
 
             <button
               onClick={() => setAlertsOpen(true)}
@@ -539,13 +601,17 @@ export default function App() {
                 await refreshWorkspace();
                 notify(`Saved filter "${name}".`);
               }}
+              onRefreshWorkspace={refreshWorkspace}
+              onNotify={notify}
             />
           )}
 
           {effectiveView === 'domain-scan' && (
             <DomainScanView
               canOperate={canOperate}
+              initialProfiles={workspace.discoveryProfiles || []}
               onImported={refreshWorkspace}
+              onRefreshWorkspace={refreshWorkspace}
               onNotify={notify}
               onOpenAssets={() => navigateTo('assets')}
             />
@@ -735,13 +801,22 @@ export default function App() {
             />
           )}
 
-          {effectiveView === 'audit' && <AuditLogView workspace={workspace} />}
+          {effectiveView === 'audit' && (
+            <AuditLogView
+              workspace={workspace}
+              isAdmin={isAdmin}
+              onRefreshWorkspace={refreshWorkspace}
+              onNotify={notify}
+            />
+          )}
 
           {effectiveView === 'connectors' && (
             <ConnectorsView
               workspace={workspace}
               isAdmin={isAdmin}
               canOperate={canOperate}
+              onRefreshWorkspace={refreshWorkspace}
+              onNotify={notify}
               onRegisterConnector={async (payload) => {
                 const res = await api.registerConnector(payload);
                 await refreshWorkspace();
@@ -751,8 +826,17 @@ export default function App() {
               onRotateToken={async (connId) => {
                 const res = await api.rotateConnectorToken(connId);
                 await refreshWorkspace();
-                notify(`Rotated short-lived token for ${connId}.`);
+                notify(`Rotated short-lived token for ${connId} (previous token revoked).`);
                 return res;
+              }}
+              onDeleteConnector={async (connId) => {
+                try {
+                  await api.deleteConnector(connId);
+                  await refreshWorkspace();
+                  notify(`Removed connector ${connId} and revoked its token.`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Failed to remove connector', true);
+                }
               }}
               onCaptureBackups={async (assetIds) => {
                 try {
@@ -775,6 +859,8 @@ export default function App() {
             <SettingsView
               workspace={workspace}
               isAdmin={isAdmin}
+              onRefreshWorkspace={refreshWorkspace}
+              onNotify={notify}
               onUpdateSettings={async (patch) => {
                 try {
                   await api.updateSettings(patch);
@@ -788,9 +874,27 @@ export default function App() {
                 try {
                   await api.createCredentialRef(payload);
                   await refreshWorkspace();
-                  notify('Encrypted credential reference stored in server-side vault.');
+                  notify('Encrypted credential reference persisted in server-side vault.');
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Credential creation failed', true);
+                }
+              }}
+              onRotateCredentialRef={async (id, secretMaterial) => {
+                try {
+                  await api.rotateCredentialRef(id, secretMaterial);
+                  await refreshWorkspace();
+                  notify('Encrypted credential secret rotated.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Rotation failed', true);
+                }
+              }}
+              onDeleteCredentialRef={async (id) => {
+                try {
+                  await api.deleteCredentialRef(id);
+                  await refreshWorkspace();
+                  notify('Credential reference deleted from vault.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Delete failed', true);
                 }
               }}
               onCreateUser={async (payload) => {
@@ -814,7 +918,7 @@ export default function App() {
                 }
               }}
               onClearAll={async () => {
-                const { blob, filename, sheets } = await api.exportAllDataExcel();
+                const { blob, filename, sheets, exportReceipt } = await api.exportAllDataExcel();
                 const url = URL.createObjectURL(blob);
                 const a = document.createElement('a');
                 a.href = url;
@@ -824,13 +928,13 @@ export default function App() {
                 a.remove();
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
 
-                await api.clearAllDatabase('CLEAR ALL');
+                const res = await api.clearAllDatabase('CLEAR ALL', exportReceipt);
                 setSelectedAssetId(null);
                 setSelectedUpdateId(null);
                 setSelectedDeploymentId(null);
                 await refreshWorkspace();
                 notify(
-                  `Exported ${filename} (${sheets} sheets) and cleared database to a clean baseline.`
+                  `Exported ${filename} (${sheets} sheets), cleared database, and removed ${res.cleanedPatchFiles} staged patch file(s).`
                 );
               }}
             />

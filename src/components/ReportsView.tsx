@@ -1,5 +1,10 @@
 import { Download, FileText, Printer } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
+import {
+  computeCompliancePercent,
+  isAssetReachableAndFresh,
+  isPairVerifiedCompliant,
+} from '../../shared/compliance.ts';
 import type { AssetUpdateStatus } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
@@ -145,13 +150,15 @@ export function ReportsView({
   };
 
   const filteredSummary = useMemo(() => {
-    const assetIds = new Set(filteredAssets.map((a) => a.id));
+    const staleHours = workspace.settings.staleAssetHours || 72;
+    const nowMs = Date.now();
+    const assetMap = new Map(filteredAssets.map((a) => [a.id, a]));
     const updateMap = new Map(workspace.updates.map((u) => [u.id, u]));
     const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
     const toTs = dateTo ? new Date(`${dateTo}T23:59:59Z`).getTime() : null;
 
     const matchingPairs = workspace.assetUpdates.filter((au) => {
-      if (!assetIds.has(au.assetId)) return false;
+      if (!assetMap.has(au.assetId)) return false;
       const upd = updateMap.get(au.updateId);
       if (!upd) return false;
       if (severity !== 'ALL' && upd.severity !== severity) return false;
@@ -163,14 +170,19 @@ export function ReportsView({
       return true;
     });
 
+    const isVerified = (p: (typeof matchingPairs)[number]) => {
+      const asset = assetMap.get(p.assetId);
+      return asset ? isPairVerifiedCompliant(p, asset, staleHours, nowMs) : false;
+    };
+
     const excluded = matchingPairs.filter((p) => p.status === 'Excluded').length;
     const applicable = matchingPairs.filter(
       (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
     );
-    const compliant = applicable.filter((p) => p.status === 'Compliant').length;
-    const percent = applicable.length > 0 ? Math.round((compliant / applicable.length) * 100) : 100;
+    const compliant = applicable.filter(isVerified).length;
+    const percent = computeCompliancePercent(compliant, applicable.length, 1);
     const unreachableOrStale = filteredAssets.filter(
-      (a) => a.connectorHealth === 'Unreachable' || a.connectorHealth === 'Stale'
+      (a) => !isAssetReachableAndFresh(a, staleHours, nowMs)
     ).length;
 
     const severities = ['Critical', 'Important', 'Moderate', 'Low'] as const;
@@ -182,13 +194,14 @@ export function ReportsView({
         const sevApp = sevPairs.filter(
           (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
         );
-        const sevComp = sevApp.filter((p) => p.status === 'Compliant').length;
+        const sevComp = sevApp.filter(isVerified).length;
         return {
           label: sevLabel,
           compliant: sevComp,
           nonCompliant: sevApp.length - sevComp,
           excluded: sevExcl,
-          percent: sevApp.length > 0 ? Math.round((sevComp / sevApp.length) * 100) : 100,
+          applicable: sevApp.length,
+          percent: computeCompliancePercent(sevComp, sevApp.length, 0),
         };
       });
 
@@ -200,7 +213,17 @@ export function ReportsView({
       unreachableOrStale,
       bySeverity,
     };
-  }, [filteredAssets, workspace.updates, workspace.assetUpdates, severity, updateType, status, dateFrom, dateTo]);
+  }, [
+    filteredAssets,
+    workspace.updates,
+    workspace.assetUpdates,
+    workspace.settings.staleAssetHours,
+    severity,
+    updateType,
+    status,
+    dateFrom,
+    dateTo,
+  ]);
 
   const filteredDeployments = useMemo(() => {
     const updateMap = new Map(workspace.updates.map((u) => [u.id, u]));
@@ -446,10 +469,12 @@ export function ReportsView({
               <div className="rounded border border-slate-200 p-3">
                 <div className="text-xs text-slate-500">Verified Compliance</div>
                 <div className="text-xl font-bold text-slate-900 tabular-nums mt-1">
-                  {filteredSummary.percent}%
+                  {filteredSummary.applicable > 0 ? `${filteredSummary.percent}%` : 'N/A'}
                 </div>
                 <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                  {filteredSummary.compliant}/{filteredSummary.applicable} pairs
+                  {filteredSummary.applicable > 0
+                    ? `${filteredSummary.compliant}/${filteredSummary.applicable} verified pairs`
+                    : 'No applicable pairs'}
                 </div>
               </div>
               <div className="rounded border border-slate-200 p-3">
@@ -490,7 +515,9 @@ export function ReportsView({
                       <td className="px-3 py-2 text-right text-emerald-700">{s.compliant}</td>
                       <td className="px-3 py-2 text-right text-red-700">{s.nonCompliant}</td>
                       <td className="px-3 py-2 text-right text-slate-600">{s.excluded}</td>
-                      <td className="px-3 py-2 text-right font-semibold">{s.percent}%</td>
+                      <td className="px-3 py-2 text-right font-semibold">
+                        {s.applicable > 0 ? `${s.percent}%` : 'N/A'}
+                      </td>
                     </tr>
                   ))}
                 </tbody>

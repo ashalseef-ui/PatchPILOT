@@ -12,11 +12,18 @@ import type {
   DeploymentTarget,
   DomainDiscoveredHost,
   DomainScanRequest,
+  TenantRecord,
   UpdateItem,
   UserAccount,
   UserRole,
 } from './shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './server/adapters.ts';
+import {
+  dispatchAlertWebhook,
+  isSmtpConfigured,
+  validateAlertWebhookUrl,
+} from './server/alerts.ts';
+import { applySavedAutoGroupRules, diffGovernanceSettings } from './server/groupRules.ts';
 import {
   appendAudit,
   applyConnectorJobResult,
@@ -56,11 +63,45 @@ import {
   scanLocalPatchRepository,
   stagePatchBuffer,
 } from './server/patchRepo.ts';
+import { testOidcDiscovery } from './server/sso.ts';
 import {
+  PLAN_CATALOG,
+  buildPaginatedAssetsResult,
+  buildSoftwareCountsByAsset,
+  bumpUserTokenVersion,
+  checkAssetQuota,
+  checkSeatQuota,
+  computeTenantUsage,
+  getCurrentTenant,
+  getCurrentTenantId,
+  getPlatformState,
+  getStorageHealth,
+  getTenantById,
+  getTenantDatabase,
+  getUserCredential,
+  isSessionJtiRevoked,
+  issuePasswordResetToken,
+  persistPlatformState,
+  registerConnectorInPlatform,
+  registerNewTenant,
+  removeConnectorFromPlatform,
+  revokeSessionJti,
+  runInTenantContext,
+  sanitizeUserForClient,
+  setUserCredential,
+  verifyConnectorRegistration,
+} from './server/storage.ts';
+import {
+  deleteVaultSecret,
+  getVaultSecret,
+  hashOpaqueToken,
+  hashPassword,
+  hasVaultSecret,
   issueConnectorToken,
   signSessionToken,
   storeVaultSecret,
   verifyConnectorToken,
+  verifyPassword,
   verifySessionToken,
 } from './server/vault.ts';
 
@@ -70,6 +111,28 @@ const PORT = Number(process.env.PORT || 3000);
 
 interface AuthedRequest extends Request {
   user?: UserAccount;
+  tenantId?: string;
+  sessionJti?: string;
+  sessionExp?: number;
+}
+
+// In-memory brute-force throttle for auth routes
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+
+function checkAuthRateLimit(key: string, maxAttempts = 10, windowMs = 15 * 60_000): boolean {
+  const now = Date.now();
+  const entry = loginAttempts.get(key);
+  if (!entry || entry.resetAt < now) {
+    loginAttempts.set(key, { count: 1, resetAt: now + windowMs });
+    return true;
+  }
+  if (entry.count >= maxAttempts) return false;
+  entry.count++;
+  return true;
+}
+
+function clearAuthRateLimit(key: string): void {
+  loginAttempts.delete(key);
 }
 
 function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -84,14 +147,38 @@ function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): voi
     res.status(401).json({ error: 'Session token invalid or expired. Please sign in again.' });
     return;
   }
-  const db = getDatabase();
-  const user = db.users.find((u) => u.id === claims.userId && u.active);
-  if (!user) {
-    res.status(401).json({ error: 'Account inactive or not found.' });
+  if (isSessionJtiRevoked(claims.jti)) {
+    res.status(401).json({ error: 'Session has been signed out or revoked.' });
     return;
   }
-  req.user = user;
-  next();
+  const tenant = getTenantById(claims.tenantId);
+  if (!tenant) {
+    res.status(401).json({ error: 'Workspace no longer exists.' });
+    return;
+  }
+  if (tenant.subscriptionStatus === 'Suspended') {
+    res.status(403).json({ error: 'Workspace is suspended. Contact your administrator.' });
+    return;
+  }
+
+  runInTenantContext(claims.tenantId, () => {
+    const db = getTenantDatabase(claims.tenantId);
+    const user = db.users.find((u) => u.id === claims.userId && u.active);
+    if (!user) {
+      res.status(401).json({ error: 'Account inactive or not found.' });
+      return;
+    }
+    const cred = getUserCredential(claims.tenantId, user.id);
+    if (cred && claims.tokenVersion !== cred.tokenVersion) {
+      res.status(401).json({ error: 'Session invalidated after password or role change.' });
+      return;
+    }
+    req.user = user;
+    req.tenantId = claims.tenantId;
+    req.sessionJti = claims.jti;
+    req.sessionExp = claims.exp;
+    next();
+  });
 }
 
 function requireRole(allowedRoles: UserRole[]) {
@@ -108,6 +195,62 @@ function requireRole(allowedRoles: UserRole[]) {
       error: `Access denied for role "${req.user.role}". Required role: ${allowedRoles.join(' or ')}.`,
     });
   };
+}
+
+const exportReceipts = new Map<
+  string,
+  { tenantId: string; userId: string; filename: string; expiresAt: number }
+>();
+
+const activeDomainScanControllers = new Map<string, AbortController>();
+
+function pruneExportReceipts(): void {
+  const now = Date.now();
+  for (const [key, val] of exportReceipts.entries()) {
+    if (val.expiresAt < now) exportReceipts.delete(key);
+  }
+}
+
+function triggerAlertWebhookAsync(
+  tenantId: string,
+  eventLabel: string,
+  categoryFilter: 'Vulnerability' | 'Deployment' | 'Connector',
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+): void {
+  setImmediate(() => {
+    runInTenantContext(tenantId, async () => {
+      try {
+        const db = getDatabase();
+        if (!db.settings.alertWebhookEnabled || !db.settings.alertWebhookUrl?.trim()) return;
+        const shouldSend =
+          (categoryFilter === 'Vulnerability' && db.settings.alertOnKevMissing) ||
+          (categoryFilter === 'Deployment' && db.settings.alertOnDeploymentFailure) ||
+          (categoryFilter === 'Connector' && db.settings.alertOnStaleConnector);
+        if (!shouldSend) return;
+
+        const matching = computeAlerts(db).filter(
+          (a) => a.category === categoryFilter && !a.acknowledged
+        );
+        if (matching.length === 0) return;
+
+        const res = await dispatchAlertWebhook(db, eventLabel, matching);
+        appendAudit(
+          db,
+          actor,
+          res.ok ? 'ALERT_WEBHOOK_DISPATCHED' : 'ALERT_WEBHOOK_FAILED',
+          'Alerting',
+          'webhook',
+          eventLabel,
+          `${matching.length} active alert(s)`,
+          res.ok ? `HTTP ${res.statusCode}` : res.error || 'Delivery failed',
+          `Automatic outbound webhook dispatch for ${categoryFilter}`
+        );
+        persistDatabase();
+      } catch (err) {
+        console.error('[alerts] Async webhook dispatch error:', err);
+      }
+    });
+  });
 }
 
 function requireWritableMode(_req: AuthedRequest, res: Response, next: NextFunction): void {
@@ -138,9 +281,16 @@ function requireConnectorAuth(req: Request, res: Response, next: NextFunction): 
     res.status(403).json({ error: 'Connector ID mismatch.' });
     return;
   }
-  (req as Request & { connectorClaims?: { connectorId: string; site: string } }).connectorClaims =
-    claims;
-  next();
+  if (!verifyConnectorRegistration(claims.connectorId, claims.tenantId, claims.tokenVersion)) {
+    res.status(401).json({ error: 'Connector token revoked or connector removed.' });
+    return;
+  }
+  (
+    req as Request & {
+      connectorClaims?: { connectorId: string; tenantId: string; site: string; tokenVersion: number };
+    }
+  ).connectorClaims = claims;
+  runInTenantContext(claims.tenantId, next);
 }
 
 async function createServer(): Promise<void> {
@@ -149,78 +299,475 @@ async function createServer(): Promise<void> {
   app.use(express.json({ limit: '35mb' }));
 
   // =========================================================================
-  // Auth & Session Endpoints (HMAC Bearer Token held in React memory)
+  // Auth, Bootstrap, Multi-Tenant Signup & Session Endpoints
   // =========================================================================
-  app.get('/api/auth/personas', (_req, res) => {
-    const db = getDatabase();
+  app.get('/api/auth/status', (_req, res) => {
+    const p = getPlatformState();
+    const hasAnyPassword = Object.keys(p.userCredentials).length > 0;
+    const envAdminPasscode = process.env.PATCHPILOT_ADMIN_PASSCODE?.trim() || '';
+    const allowSelfSignup = process.env.PATCHPILOT_ALLOW_SIGNUP !== 'false';
+    const firstSso = p.tenants.find((t) => t.ssoConfig?.enabled)?.ssoConfig || null;
     res.json({
-      users: db.users.map((u) => ({
-        id: u.id,
-        name: u.name,
-        email: u.email,
-        role: u.role,
-        department: u.department,
-        active: u.active,
-      })),
+      needsBootstrap: !p.bootstrapClaimed && !hasAnyPassword && !envAdminPasscode,
+      envAdminPasscodeSet: Boolean(envAdminPasscode),
+      allowSelfSignup,
+      tenantCount: p.tenants.length,
+      ssoHint: firstSso
+        ? {
+            enabled: true,
+            provider: firstSso.provider,
+            domainHint: firstSso.domainHint,
+          }
+        : null,
     });
   });
 
-  app.post('/api/auth/session', (req, res) => {
-    const { userId, passcode } = req.body as { userId?: string; passcode?: string };
-    const db = getDatabase();
-    const user = db.users.find((u) => u.id === userId && u.active) ?? db.users[0];
-    if (!user) {
-      res.status(404).json({ error: 'User not found.' });
+  app.post('/api/auth/bootstrap', (req, res) => {
+    const p = getPlatformState();
+    const envAdminPasscode = process.env.PATCHPILOT_ADMIN_PASSCODE?.trim() || '';
+    const hasAnyPassword = Object.keys(p.userCredentials).length > 0;
+    if (p.bootstrapClaimed || hasAnyPassword || envAdminPasscode) {
+      res.status(409).json({ error: 'Initial administrator setup has already been completed.' });
       return;
     }
 
-    const enforcePasswords = process.env.PATCHPILOT_ENFORCE_PASSWORDS === 'true';
-    const configuredAdminPasscode = process.env.PATCHPILOT_ADMIN_PASSCODE;
-    if (enforcePasswords && configuredAdminPasscode && user.role === 'Administrator') {
-      if (!passcode || passcode !== configuredAdminPasscode) {
-        res.status(401).json({ error: 'Invalid administrator passcode.' });
-        return;
-      }
+    const ipKey = `bootstrap:${req.ip || 'local'}`;
+    if (!checkAuthRateLimit(ipKey, 8, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many setup attempts. Please wait and retry.' });
+      return;
     }
 
-    const token = signSessionToken({
-      userId: user.id,
-      role: user.role,
-      name: user.name,
-      email: user.email,
-    });
+    const { orgName, name, email, password } = (req.body || {}) as {
+      orgName?: string;
+      name?: string;
+      email?: string;
+      password?: string;
+    };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanName = (name || '').trim();
+    const cleanOrg = (orgName || '').trim();
 
+    if (!cleanOrg || !cleanName || !cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Organization name, full name, and valid email are required.' });
+      return;
+    }
+    if (!password || password.length < 8) {
+      res.status(400).json({ error: 'Administrator password must be at least 8 characters.' });
+      return;
+    }
+
+    const tenant = p.tenants[0];
+    if (!tenant) {
+      res.status(500).json({ error: 'Default workspace not initialized.' });
+      return;
+    }
+
+    runInTenantContext(tenant.id, () => {
+      const db = getTenantDatabase(tenant.id);
+      const adminUser = db.users.find((u) => u.role === 'Administrator') || db.users[0];
+      if (!adminUser) {
+        res.status(500).json({ error: 'Default administrator account missing.' });
+        return;
+      }
+
+      // Remove old placeholder email mapping if changing email
+      delete p.emailIndex[adminUser.email.trim().toLowerCase()];
+
+      adminUser.name = cleanName;
+      adminUser.email = cleanEmail;
+      adminUser.tenantId = tenant.id;
+      adminUser.active = true;
+      adminUser.lastLoginAt = new Date().toISOString();
+
+      tenant.name = cleanOrg;
+      tenant.billingEmail = cleanEmail;
+      tenant.updatedAt = new Date().toISOString();
+      db.settings.orgName = cleanOrg;
+
+      const cred = setUserCredential(tenant.id, adminUser, hashPassword(password), false);
+      cred.lastLoginAt = adminUser.lastLoginAt;
+      p.bootstrapClaimed = true;
+      persistPlatformState();
+
+      const { token } = signSessionToken({
+        tenantId: tenant.id,
+        userId: adminUser.id,
+        role: adminUser.role,
+        name: adminUser.name,
+        email: adminUser.email,
+        tokenVersion: cred.tokenVersion,
+      });
+
+      appendAudit(
+        db,
+        adminUser,
+        'ADMIN_WORKSPACE_CLAIMED',
+        'Tenant',
+        tenant.id,
+        tenant.name,
+        'Unclaimed initial instance',
+        `Claimed by ${adminUser.email}`,
+        'One-time first-run administrator password setup completed'
+      );
+      persistDatabase();
+
+      res.status(201).json({
+        token,
+        user: sanitizeUserForClient(adminUser, tenant.id),
+        tenant,
+      });
+    });
+  });
+
+  app.post('/api/auth/signup-tenant', (req, res) => {
+    if (process.env.PATCHPILOT_ALLOW_SIGNUP === 'false') {
+      res.status(403).json({ error: 'Self-service workspace signup is disabled on this server.' });
+      return;
+    }
+    const ipKey = `signup:${req.ip || 'local'}`;
+    if (!checkAuthRateLimit(ipKey, 6, 60 * 60_000)) {
+      res.status(429).json({ error: 'Too many signup attempts. Please try again later.' });
+      return;
+    }
+    const { orgName, name, email, password, planTier } = (req.body || {}) as {
+      orgName?: string;
+      name?: string;
+      email?: string;
+      password?: string;
+      planTier?: TenantRecord['planTier'];
+    };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!orgName?.trim() || !name?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      res.status(400).json({ error: 'Workspace name, full name, and valid email are required.' });
+      return;
+    }
+    if (!password || password.length < 8) {
+      res.status(400).json({ error: 'Password must be at least 8 characters.' });
+      return;
+    }
+    try {
+      const { tenant, adminUser } = registerNewTenant({
+        name: orgName.trim(),
+        adminName: name.trim(),
+        adminEmail: cleanEmail,
+        adminPasswordHash: hashPassword(password),
+        planTier: planTier && PLAN_CATALOG[planTier] ? planTier : 'Starter',
+      });
+      const { token } = signSessionToken({
+        tenantId: tenant.id,
+        userId: adminUser.id,
+        role: adminUser.role,
+        name: adminUser.name,
+        email: adminUser.email,
+        tokenVersion: 1,
+      });
+      runInTenantContext(tenant.id, () => {
+        const db = getTenantDatabase(tenant.id);
+        appendAudit(
+          db,
+          adminUser,
+          'TENANT_CREATED',
+          'Tenant',
+          tenant.id,
+          tenant.name,
+          'None',
+          `${tenant.planTier} (${tenant.subscriptionStatus})`,
+          'Self-service organization workspace provisioned'
+        );
+        persistDatabase();
+      });
+      res.status(201).json({
+        token,
+        user: sanitizeUserForClient(adminUser, tenant.id),
+        tenant,
+      });
+    } catch (err) {
+      res.status(409).json({
+        error: err instanceof Error ? err.message : 'Unable to create workspace.',
+      });
+    }
+  });
+
+  app.post('/api/auth/login', (req, res) => {
+    const { email, password } = (req.body || {}) as { email?: string; password?: string };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const rateKey = `login:${req.ip || 'local'}:${cleanEmail}`;
+    if (!checkAuthRateLimit(rateKey, 10, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many failed login attempts. Try again in 15 minutes.' });
+      return;
+    }
+    if (!cleanEmail || !password) {
+      res.status(400).json({ error: 'Email and password are required.' });
+      return;
+    }
+
+    const p = getPlatformState();
+    const mapping = p.emailIndex[cleanEmail];
+    const envAdminPasscode = process.env.PATCHPILOT_ADMIN_PASSCODE?.trim() || '';
+
+    // Allow env admin passcode override strictly for the first tenant's admin account
+    if (!mapping) {
+      res.status(401).json({ error: 'Invalid email or password.' });
+      return;
+    }
+
+    const tenant = getTenantById(mapping.tenantId);
+    if (!tenant || tenant.subscriptionStatus === 'Suspended') {
+      res.status(403).json({ error: 'Workspace unavailable or suspended.' });
+      return;
+    }
+
+    runInTenantContext(mapping.tenantId, () => {
+      const db = getTenantDatabase(mapping.tenantId);
+      const user = db.users.find((u) => u.id === mapping.userId && u.active);
+      if (!user) {
+        res.status(401).json({ error: 'Account inactive or invalid credentials.' });
+        return;
+      }
+      const cred = getUserCredential(mapping.tenantId, user.id);
+
+      let authenticated = false;
+      if (cred?.passwordHash && verifyPassword(password, cred.passwordHash)) {
+        authenticated = true;
+      } else if (
+        envAdminPasscode &&
+        user.role === 'Administrator' &&
+        mapping.tenantId === p.tenants[0]?.id &&
+        (() => {
+          const a = Buffer.from(password);
+          const b = Buffer.from(envAdminPasscode);
+          return a.length === b.length && crypto.timingSafeEqual(a, b);
+        })()
+      ) {
+        authenticated = true;
+      }
+
+      if (!authenticated) {
+        res.status(401).json({ error: 'Invalid email or password.' });
+        return;
+      }
+
+      clearAuthRateLimit(rateKey);
+      const now = new Date().toISOString();
+      user.lastLoginAt = now;
+      if (cred) {
+        cred.lastLoginAt = now;
+        persistPlatformState();
+      }
+
+      const tokenVersion = cred?.tokenVersion || 1;
+      const { token } = signSessionToken({
+        tenantId: tenant.id,
+        userId: user.id,
+        role: user.role,
+        name: user.name,
+        email: user.email,
+        tokenVersion,
+      });
+
+      appendAudit(
+        db,
+        user,
+        'USER_SIGNED_IN',
+        'User',
+        user.id,
+        `${user.name} (${user.role})`,
+        'Signed out',
+        `Authenticated session (${tenant.slug})`,
+        'User signed in with verified credentials'
+      );
+      persistDatabase();
+
+      res.json({
+        token,
+        user: sanitizeUserForClient(user, tenant.id),
+        tenant,
+      });
+    });
+  });
+
+  app.post('/api/auth/logout', requireAuth, (req: AuthedRequest, res) => {
+    if (req.sessionJti && req.sessionExp) {
+      revokeSessionJti(req.sessionJti, req.sessionExp);
+    }
+    const db = getDatabase();
+    if (req.user) {
+      appendAudit(
+        db,
+        req.user,
+        'USER_SIGNED_OUT',
+        'User',
+        req.user.id,
+        req.user.name,
+        'Active session',
+        'Revoked',
+        'User signed out and session token revoked'
+      );
+      persistDatabase();
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/auth/change-password', requireAuth, (req: AuthedRequest, res) => {
+    const actor = req.user!;
+    const tenantId = req.tenantId!;
+    const { currentPassword, newPassword } = (req.body || {}) as {
+      currentPassword?: string;
+      newPassword?: string;
+    };
+    if (!newPassword || newPassword.length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters.' });
+      return;
+    }
+    const cred = getUserCredential(tenantId, actor.id);
+    if (cred?.passwordHash && (!currentPassword || !verifyPassword(currentPassword, cred.passwordHash))) {
+      res.status(401).json({ error: 'Current password is incorrect.' });
+      return;
+    }
+    const updatedCred = setUserCredential(tenantId, actor, hashPassword(newPassword), true);
+    const { token } = signSessionToken({
+      tenantId,
+      userId: actor.id,
+      role: actor.role,
+      name: actor.name,
+      email: actor.email,
+      tokenVersion: updatedCred.tokenVersion,
+    });
+    const db = getDatabase();
     appendAudit(
       db,
-      user,
-      'USER_SESSION_STARTED',
+      actor,
+      'USER_PASSWORD_CHANGED',
       'User',
-      user.id,
-      `${user.name} (${user.role})`,
-      'Signed out',
-      `Active session (${user.role})`,
-      'User authenticated into PatchPilot console'
+      actor.id,
+      actor.email,
+      'Previous credential',
+      'Updated scrypt hash (prior sessions revoked)',
+      'User changed account password'
     );
     persistDatabase();
+    res.json({ ok: true, token });
+  });
 
-    res.json({ token, user });
+  app.post('/api/auth/request-reset', (req, res) => {
+    const { email } = (req.body || {}) as { email?: string };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const rateKey = `reset:${req.ip || 'local'}:${cleanEmail}`;
+    if (!checkAuthRateLimit(rateKey, 5, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many reset requests. Please try again later.' });
+      return;
+    }
+    // Always return generic OK to avoid email enumeration.
+    const p = getPlatformState();
+    const mapping = p.emailIndex[cleanEmail];
+    if (mapping && getUserCredential(mapping.tenantId, mapping.userId)) {
+      try {
+        issuePasswordResetToken(mapping.tenantId, mapping.userId);
+      } catch {
+        // Ignore persistence errors here to prevent account enumeration.
+      }
+    }
+    res.json({
+      ok: true,
+      message: process.env.SMTP_HOST
+        ? 'If the account exists, a password reset link has been sent.'
+        : 'If the account exists, a password reset token has been issued. Contact your workspace administrator or configure SMTP to deliver reset emails.',
+    });
+  });
+
+  app.post('/api/auth/reset-password', (req, res) => {
+    const { email, resetToken, newPassword } = (req.body || {}) as {
+      email?: string;
+      resetToken?: string;
+      newPassword?: string;
+    };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const rateKey = `reset-confirm:${req.ip || 'local'}:${cleanEmail}`;
+    if (!checkAuthRateLimit(rateKey, 10, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many reset attempts. Please try again later.' });
+      return;
+    }
+    if (!cleanEmail || !resetToken?.trim() || !newPassword || newPassword.length < 8) {
+      res.status(400).json({ error: 'Email, reset token, and 8+ character password are required.' });
+      return;
+    }
+    const p = getPlatformState();
+    const mapping = p.emailIndex[cleanEmail];
+    if (!mapping) {
+      res.status(400).json({ error: 'Invalid or expired password reset token.' });
+      return;
+    }
+    const cred = getUserCredential(mapping.tenantId, mapping.userId);
+    if (
+      !cred ||
+      !cred.resetTokenHash ||
+      !cred.resetTokenExpiresAt ||
+      new Date(cred.resetTokenExpiresAt).getTime() < Date.now()
+    ) {
+      res.status(400).json({ error: 'Invalid or expired password reset token.' });
+      return;
+    }
+    const providedHash = Buffer.from(hashOpaqueToken(resetToken.trim()), 'hex');
+    const storedHash = Buffer.from(cred.resetTokenHash, 'hex');
+    if (providedHash.length !== storedHash.length || !crypto.timingSafeEqual(providedHash, storedHash)) {
+      res.status(400).json({ error: 'Invalid or expired password reset token.' });
+      return;
+    }
+    runInTenantContext(mapping.tenantId, () => {
+      const db = getTenantDatabase(mapping.tenantId);
+      const user = db.users.find((u) => u.id === mapping.userId);
+      if (!user) {
+        res.status(404).json({ error: 'Account not found.' });
+        return;
+      }
+      setUserCredential(mapping.tenantId, user, hashPassword(newPassword), true);
+      appendAudit(
+        db,
+        user,
+        'USER_PASSWORD_RESET',
+        'User',
+        user.id,
+        user.email,
+        'Reset token consumed',
+        'New scrypt password saved',
+        'Password reset completed via one-time token'
+      );
+      persistDatabase();
+      res.json({ ok: true });
+    });
   });
 
   app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
-    res.json({ user: req.user });
+    const tenant = getCurrentTenant();
+    res.json({
+      user: sanitizeUserForClient(req.user!, tenant.id),
+      tenant,
+      usage: computeTenantUsage(tenant.id),
+    });
   });
 
   // =========================================================================
-  // Dashboard & Full Workspace Snapshot
+  // Dashboard, Tenant Workspace Snapshot & Server-Side Pagination
   // =========================================================================
   app.get('/api/workspace', requireAuth, (req: AuthedRequest, res) => {
+    const tenantId = req.tenantId!;
+    const tenant = getCurrentTenant();
     const db = getDatabase();
     const summary = computeDashboardSummary(db);
+    const softwareCountsByAsset = buildSoftwareCountsByAsset(db.installedSoftware);
+    const includeFullSoftware = req.query.lite !== 'true';
+    const auditLimit = Math.min(500, Math.max(50, Number(req.query.auditLimit) || 200));
+
     res.json({
       summary,
-      users: db.users,
+      tenant,
+      usage: computeTenantUsage(tenantId),
+      storageHealth: getStorageHealth(tenantId),
+      users: db.users.map((u) => sanitizeUserForClient(u, tenantId)),
       assets: db.assets,
-      installedSoftware: db.installedSoftware,
+      installedSoftware: includeFullSoftware ? db.installedSoftware : [],
+      softwareCountsByAsset,
+      totalSoftwareCount: db.installedSoftware.length,
       updates: db.updates,
       stagedPatches: db.stagedPatches ?? [],
       requiredPatchManifest: getRequiredPatchManifest(db),
@@ -243,18 +790,400 @@ async function createServer(): Promise<void> {
       jobs: db.jobs,
       jobEvents: db.jobEvents,
       configurationBackups: db.configurationBackups,
-      auditLog: db.auditLog,
-      credentialRefs: db.credentialRefs,
+      auditLog: db.auditLog.slice(0, auditLimit),
+      totalAuditCount: db.auditLog.length,
+      credentialRefs: db.credentialRefs.map((cr) => ({
+        ...cr,
+        secretPresent: hasVaultSecret(cr.vaultKeyId, tenantId),
+      })),
       savedFilters: db.savedFilters,
       settings: db.settings,
+      smtpConfigured: isSmtpConfigured(),
       alerts: computeAlerts(db),
-      currentUser: req.user,
+      autoGroupRules: db.autoGroupRules ?? [],
+      lastAutoGroupUndo: db.lastAutoGroupUndo ?? null,
+      discoveryProfiles: db.discoveryProfiles ?? [],
+      domainScanJobSummaries: (db.domainScanJobs ?? []).slice(0, 20).map(({ result: _r, ...meta }) => meta),
+      currentUser: sanitizeUserForClient(req.user!, tenantId),
     });
   });
+
+  app.get('/api/assets', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const counts = buildSoftwareCountsByAsset(db.installedSoftware);
+    const result = buildPaginatedAssetsResult(db.assets, counts, {
+      page: Number(req.query.page),
+      pageSize: Number(req.query.pageSize),
+      search: String(req.query.search || ''),
+      groupTag: String(req.query.groupTag || 'ALL'),
+      site: String(req.query.site || 'ALL'),
+      department: String(req.query.department || 'ALL'),
+      assetType: String(req.query.assetType || 'ALL'),
+      environment: String(req.query.environment || 'ALL'),
+      criticality: String(req.query.criticality || 'ALL'),
+      health: String(req.query.health || 'ALL'),
+      sortBy: String(req.query.sortBy || 'hostname'),
+      sortDir: String(req.query.sortDir || 'asc'),
+    });
+    res.json({ ...result, softwareCountsByAsset: counts });
+  });
+
+  app.get('/api/assets/:id/software', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const asset = db.assets.find((a) => a.id === req.params.id);
+    if (!asset) {
+      res.status(404).json({ error: 'Asset not found.' });
+      return;
+    }
+    const q = String(req.query.search || '').trim().toLowerCase();
+    const category = String(req.query.category || 'ALL');
+    const filtered = db.installedSoftware.filter((sw) => {
+      if (sw.assetId !== asset.id) return false;
+      if (category !== 'ALL' && (sw.sourceCategory || 'On-Device') !== category) return false;
+      if (
+        q &&
+        !sw.name.toLowerCase().includes(q) &&
+        !sw.version.toLowerCase().includes(q) &&
+        !sw.vendor.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const pageSize = Math.min(500, Math.max(1, Number(req.query.pageSize) || 50));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(totalPages, Math.max(1, Number(req.query.page) || 1));
+    res.json({
+      items: filtered.slice((page - 1) * pageSize, page * pageSize),
+      pagination: { page, pageSize, total, totalPages },
+    });
+  });
+
+  app.get('/api/audit', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const q = String(req.query.search || '').trim().toLowerCase();
+    const action = String(req.query.action || 'ALL');
+    const dateFrom = String(req.query.dateFrom || '').trim();
+    const dateTo = String(req.query.dateTo || '').trim();
+    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
+    const toTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
+
+    const filtered = db.auditLog.filter((e) => {
+      if (action !== 'ALL' && e.action !== action) return false;
+      const ts = new Date(e.timestamp).getTime();
+      if (fromTs && Number.isFinite(fromTs) && ts < fromTs) return false;
+      if (toTs && Number.isFinite(toTs) && ts > toTs) return false;
+      if (
+        q &&
+        !e.actorName.toLowerCase().includes(q) &&
+        !e.targetLabel.toLowerCase().includes(q) &&
+        !e.action.toLowerCase().includes(q) &&
+        !e.reason.toLowerCase().includes(q) &&
+        !e.correlationId.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+    const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize) || 25));
+    const total = filtered.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const page = Math.min(totalPages, Math.max(1, Number(req.query.page) || 1));
+    res.json({
+      items: filtered.slice((page - 1) * pageSize, page * pageSize),
+      pagination: { page, pageSize, total, totalPages },
+    });
+  });
+
+  app.get('/api/audit/export-csv', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const actor = req.user!;
+    const q = String(req.query.search || '').trim().toLowerCase();
+    const action = String(req.query.action || 'ALL');
+    const dateFrom = String(req.query.dateFrom || '').trim();
+    const dateTo = String(req.query.dateTo || '').trim();
+    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
+    const toTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
+
+    const filtered = db.auditLog.filter((e) => {
+      if (action !== 'ALL' && e.action !== action) return false;
+      const ts = new Date(e.timestamp).getTime();
+      if (fromTs && Number.isFinite(fromTs) && ts < fromTs) return false;
+      if (toTs && Number.isFinite(toTs) && ts > toTs) return false;
+      if (
+        q &&
+        !e.actorName.toLowerCase().includes(q) &&
+        !e.targetLabel.toLowerCase().includes(q) &&
+        !e.action.toLowerCase().includes(q) &&
+        !e.reason.toLowerCase().includes(q) &&
+        !e.correlationId.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    const header = [
+      'Timestamp',
+      'Actor',
+      'Role',
+      'Action',
+      'TargetType',
+      'TargetLabel',
+      'PreviousValue',
+      'NewValue',
+      'Reason',
+      'CorrelationId',
+    ].join(',');
+    const lines = filtered.map((e) =>
+      [
+        e.timestamp,
+        e.actorName,
+        e.actorRole,
+        e.action,
+        e.targetType,
+        e.targetLabel,
+        e.previousValue,
+        e.newValue,
+        e.reason,
+        e.correlationId,
+      ]
+        .map(sanitizeForExport)
+        .join(',')
+    );
+    const csv = [header, ...lines].join('\r\n');
+    const filename = `patchpilot-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+
+    appendAudit(
+      db,
+      actor,
+      'AUDIT_LOG_EXPORTED',
+      'AuditLog',
+      'audit',
+      filename,
+      `${filtered.length} matching event(s)`,
+      'Sanitized CSV exported',
+      `Exported filtered audit log (${action}${dateFrom ? `, from ${dateFrom}` : ''}${dateTo ? `, to ${dateTo}` : ''})`
+    );
+    persistDatabase();
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.send(csv);
+  });
+
+  app.post(
+    '/api/audit/archive',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const rawDays = Number((req.body as { retentionDays?: number })?.retentionDays);
+      const retentionDays =
+        Number.isFinite(rawDays) && rawDays >= 1 && rawDays <= 3650
+          ? Math.floor(rawDays)
+          : db.settings.auditRetentionDays || 365;
+      const cutoff = Date.now() - retentionDays * 86400_000;
+      const before = db.auditLog.length;
+      const kept = db.auditLog.filter((e) => new Date(e.timestamp).getTime() >= cutoff);
+      const archivedCount = before - kept.length;
+      db.auditLog = kept;
+      db.settings.auditRetentionDays = retentionDays;
+      appendAudit(
+        db,
+        actor,
+        'AUDIT_LOG_ARCHIVED',
+        'AuditLog',
+        'retention',
+        `Retention ${retentionDays}d`,
+        `${before} events`,
+        `${kept.length} retained (${archivedCount} pruned)`,
+        'Administrator ran audit retention policy cleanup'
+      );
+      persistDatabase();
+      res.json({ ok: true, retentionDays, archivedCount, retainedCount: kept.length });
+    }
+  );
 
   app.get('/api/dashboard', requireAuth, (_req, res) => {
     const db = getDatabase();
     res.json(computeDashboardSummary(db));
+  });
+
+  // =========================================================================
+  // Tenant SaaS Controls (Billing/Quotas, SSO/OIDC Discovery, Storage Health)
+  // =========================================================================
+  app.get('/api/tenant/overview', requireAuth, (req: AuthedRequest, res) => {
+    const tenantId = req.tenantId!;
+    res.json({
+      tenant: getCurrentTenant(),
+      usage: computeTenantUsage(tenantId),
+      plans: PLAN_CATALOG,
+      storageHealth: getStorageHealth(tenantId),
+    });
+  });
+
+  app.get('/api/tenant/billing', requireAuth, (req: AuthedRequest, res) => {
+    const tenantId = req.tenantId!;
+    res.json({
+      tenant: getCurrentTenant(),
+      usage: computeTenantUsage(tenantId),
+      plans: PLAN_CATALOG,
+    });
+  });
+
+  app.put(
+    '/api/tenant/billing',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const actor = req.user!;
+      const tenant = getCurrentTenant();
+      const { planTier, billingEmail, orgName } = (req.body || {}) as {
+        planTier?: TenantRecord['planTier'];
+        billingEmail?: string;
+        orgName?: string;
+      };
+      const prev = `${tenant.name} | ${tenant.planTier} (${tenant.assetQuota} assets, ${tenant.seatQuota} seats)`;
+      if (planTier && PLAN_CATALOG[planTier]) {
+        const nextPlan = PLAN_CATALOG[planTier];
+        tenant.planTier = planTier;
+        tenant.assetQuota = nextPlan.assetQuota;
+        tenant.seatQuota = nextPlan.seatQuota;
+        if (planTier !== 'Starter' && tenant.subscriptionStatus === 'Trial') {
+          tenant.subscriptionStatus = process.env.STRIPE_SECRET_KEY?.trim() ? 'Active' : 'Trial';
+        }
+      }
+      if (typeof billingEmail === 'string' && billingEmail.trim()) {
+        tenant.billingEmail = billingEmail.trim().toLowerCase();
+      }
+      if (typeof orgName === 'string' && orgName.trim()) {
+        tenant.name = orgName.trim();
+        const db = getDatabase();
+        db.settings.orgName = orgName.trim();
+      }
+      tenant.updatedAt = new Date().toISOString();
+      persistPlatformState();
+
+      const db = getDatabase();
+      appendAudit(
+        db,
+        actor,
+        'TENANT_BILLING_UPDATED',
+        'Tenant',
+        tenant.id,
+        tenant.name,
+        prev,
+        `${tenant.name} | ${tenant.planTier} (${tenant.assetQuota} assets, ${tenant.seatQuota} seats)`,
+        'Administrator updated workspace plan or billing details'
+      );
+      persistDatabase();
+
+      res.json({
+        tenant,
+        usage: computeTenantUsage(tenant.id),
+      });
+    }
+  );
+
+  app.get('/api/tenant/sso', requireAuth, (req: AuthedRequest, res) => {
+    const tenant = getCurrentTenant();
+    res.json({
+      ssoConfig: {
+        ...tenant.ssoConfig,
+        hasClientSecret: hasVaultSecret(`sso:${tenant.id}`, tenant.id),
+      },
+    });
+  });
+
+  app.put(
+    '/api/tenant/sso',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const actor = req.user!;
+      const tenant = getCurrentTenant();
+      const body = (req.body || {}) as {
+        enabled?: boolean;
+        provider?: TenantRecord['ssoConfig']['provider'];
+        issuerUrl?: string;
+        clientId?: string;
+        clientSecret?: string;
+        domainHint?: string;
+        enforceSso?: boolean;
+        defaultRole?: UserRole;
+      };
+      if (typeof body.enabled === 'boolean') tenant.ssoConfig.enabled = body.enabled;
+      if (body.provider) tenant.ssoConfig.provider = body.provider;
+      if (typeof body.issuerUrl === 'string') tenant.ssoConfig.issuerUrl = body.issuerUrl.trim();
+      if (typeof body.clientId === 'string') tenant.ssoConfig.clientId = body.clientId.trim();
+      if (typeof body.domainHint === 'string') {
+        tenant.ssoConfig.domainHint = body.domainHint.trim().toLowerCase();
+      }
+      if (typeof body.enforceSso === 'boolean') tenant.ssoConfig.enforceSso = body.enforceSso;
+      if (body.defaultRole) tenant.ssoConfig.defaultRole = body.defaultRole;
+      if (typeof body.clientSecret === 'string' && body.clientSecret.trim()) {
+        storeVaultSecret(`sso:${tenant.id}`, body.clientSecret.trim(), tenant.id);
+        tenant.ssoConfig.hasClientSecret = true;
+      }
+      tenant.updatedAt = new Date().toISOString();
+      persistPlatformState();
+
+      const db = getDatabase();
+      appendAudit(
+        db,
+        actor,
+        'TENANT_SSO_UPDATED',
+        'TenantSSO',
+        tenant.id,
+        tenant.name,
+        'Prior SSO configuration',
+        `enabled=${tenant.ssoConfig.enabled}, provider=${tenant.ssoConfig.provider}, issuer=${tenant.ssoConfig.issuerUrl || 'none'}`,
+        'Administrator updated workspace SSO/OIDC configuration'
+      );
+      persistDatabase();
+
+      res.json({
+        ssoConfig: {
+          ...tenant.ssoConfig,
+          hasClientSecret: hasVaultSecret(`sso:${tenant.id}`, tenant.id),
+        },
+      });
+    }
+  );
+
+  app.post(
+    '/api/tenant/sso/test',
+    requireAuth,
+    requireRole(['Administrator']),
+    async (req: AuthedRequest, res) => {
+      const tenant = getCurrentTenant();
+      const issuerUrl = String((req.body as { issuerUrl?: string })?.issuerUrl || tenant.ssoConfig.issuerUrl || '').trim();
+      if (!issuerUrl) {
+        res.status(400).json({ error: 'Provide an HTTPS OIDC Issuer URL to verify.' });
+        return;
+      }
+      try {
+        const result = await testOidcDiscovery(issuerUrl);
+        tenant.ssoConfig.lastTestedAt = new Date().toISOString();
+        tenant.ssoConfig.lastTestStatus = `Verified (${result.issuer})`;
+        persistPlatformState();
+        res.json(result);
+      } catch (err) {
+        tenant.ssoConfig.lastTestedAt = new Date().toISOString();
+        tenant.ssoConfig.lastTestStatus = `Failed: ${err instanceof Error ? err.message : 'Discovery failed'}`;
+        persistPlatformState();
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'OIDC discovery test failed.',
+        });
+      }
+    }
+  );
+
+  app.get('/api/storage/health', requireAuth, (req: AuthedRequest, res) => {
+    res.json(getStorageHealth(req.tenantId!));
   });
 
   // =========================================================================
@@ -435,6 +1364,188 @@ async function createServer(): Promise<void> {
   );
 
   app.post(
+    '/api/assets/domain-scan/jobs',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const tenantId = req.tenantId!;
+      const body = (req.body || {}) as Partial<DomainScanRequest>;
+      const reqPayload: DomainScanRequest = {
+        mode: body.mode || 'both',
+        domain: typeof body.domain === 'string' ? body.domain : undefined,
+        ouFilter: typeof body.ouFilter === 'string' ? body.ouFilter : undefined,
+        cidr: typeof body.cidr === 'string' ? body.cidr : undefined,
+        maxHosts: body.maxHosts,
+        probePorts: body.probePorts,
+        ports: Array.isArray(body.ports) ? body.ports : undefined,
+        timeoutMs: body.timeoutMs,
+        concurrency: body.concurrency,
+        delayMs: body.delayMs,
+        includeDisabled: body.includeDisabled,
+      };
+      const jobId = `dscan-${crypto.randomUUID().slice(0, 8)}`;
+      const label = reqPayload.domain || reqPayload.cidr || reqPayload.mode.toUpperCase();
+      const job = {
+        id: jobId,
+        status: 'Running' as 'Running' | 'Completed' | 'Cancelled' | 'Failed',
+        startedAt: new Date().toISOString(),
+        completedAt: null as string | null,
+        label,
+        request: reqPayload,
+        totalFound: 0,
+        reachableCount: 0,
+        newCount: 0,
+        existingCount: 0,
+        durationMs: 0,
+        warnings: [] as string[],
+        error: null as string | null,
+        result: null as Awaited<ReturnType<typeof scanDomainAndNetwork>> | null,
+      };
+      db.domainScanJobs = [job, ...(db.domainScanJobs ?? [])].slice(0, 20);
+      persistDatabase();
+
+      const controller = new AbortController();
+      activeDomainScanControllers.set(`${tenantId}:${jobId}`, controller);
+
+      setImmediate(() => {
+        runInTenantContext(tenantId, async () => {
+          const startedMs = Date.now();
+          try {
+            const tenantDb = getDatabase();
+            const result = await scanDomainAndNetwork(reqPayload, tenantDb.assets, controller.signal);
+            const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
+            if (target) {
+              target.status = result.aborted ? 'Cancelled' : 'Completed';
+              target.completedAt = new Date().toISOString();
+              target.totalFound = result.totalFound;
+              target.reachableCount = result.reachableCount;
+              target.newCount = result.newCount;
+              target.existingCount = result.existingCount;
+              target.durationMs = result.durationMs;
+              target.warnings = result.warnings;
+              target.result = result;
+            }
+            appendAudit(
+              tenantDb,
+              actor,
+              'DOMAIN_SCAN_EXECUTED',
+              'Discovery',
+              jobId,
+              result.domainQueried || result.cidrScanned || result.mode,
+              'Background scan job',
+              `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)${result.aborted ? ' [stopped early]' : ''}`,
+              'Manual read-only domain/subnet discovery job'
+            );
+            persistDatabase();
+          } catch (err) {
+            const tenantDb = getDatabase();
+            const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
+            if (target) {
+              target.status = controller.signal.aborted ? 'Cancelled' : 'Failed';
+              target.completedAt = new Date().toISOString();
+              target.durationMs = Date.now() - startedMs;
+              target.error = err instanceof Error ? err.message : 'Domain scan failed.';
+            }
+            persistDatabase();
+          } finally {
+            activeDomainScanControllers.delete(`${tenantId}:${jobId}`);
+          }
+        });
+      });
+
+      res.status(202).json({ jobId, job: { ...job, result: null } });
+    }
+  );
+
+  app.get('/api/assets/domain-scan/jobs', requireAuth, (_req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const items = (db.domainScanJobs ?? []).map(({ result: _r, ...meta }) => meta);
+    res.json({ jobs: items });
+  });
+
+  app.get('/api/assets/domain-scan/jobs/:jobId', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const job = (db.domainScanJobs ?? []).find((j) => j.id === req.params.jobId);
+    if (!job) {
+      res.status(404).json({ error: 'Domain scan job not found.' });
+      return;
+    }
+    res.json({ job });
+  });
+
+  app.post(
+    '/api/assets/domain-scan/jobs/:jobId/cancel',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const key = `${req.tenantId!}:${req.params.jobId}`;
+      const ctrl = activeDomainScanControllers.get(key);
+      if (ctrl) {
+        ctrl.abort();
+      }
+      const db = getDatabase();
+      const job = (db.domainScanJobs ?? []).find((j) => j.id === req.params.jobId);
+      if (job && job.status === 'Running') {
+        job.status = 'Cancelled';
+        job.completedAt = new Date().toISOString();
+        persistDatabase();
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  app.get('/api/discovery-profiles', requireAuth, (_req, res) => {
+    const db = getDatabase();
+    res.json({ profiles: db.discoveryProfiles ?? [] });
+  });
+
+  app.post(
+    '/api/discovery-profiles',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const { name, request } = (req.body || {}) as {
+        name?: string;
+        request?: DomainScanRequest;
+      };
+      if (!name?.trim() || !request) {
+        res.status(400).json({ error: 'Profile name and scan request settings are required.' });
+        return;
+      }
+      const profile = {
+        id: `dp-${crypto.randomUUID().slice(0, 8)}`,
+        name: name.trim().slice(0, 80),
+        request,
+        createdAt: new Date().toISOString(),
+        lastRunAt: null,
+      };
+      db.discoveryProfiles = [profile, ...(db.discoveryProfiles ?? [])].slice(0, 50);
+      persistDatabase();
+      res.status(201).json({ profile });
+    }
+  );
+
+  app.delete(
+    '/api/discovery-profiles/:id',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const before = (db.discoveryProfiles ?? []).length;
+      db.discoveryProfiles = (db.discoveryProfiles ?? []).filter((p) => p.id !== req.params.id);
+      if (db.discoveryProfiles.length === before) {
+        res.status(404).json({ error: 'Discovery profile not found.' });
+        return;
+      }
+      persistDatabase();
+      res.json({ ok: true });
+    }
+  );
+
+  app.post(
     '/api/assets/domain-import',
     requireAuth,
     requireRole(['Administrator', 'Operator']),
@@ -449,6 +1560,26 @@ async function createServer(): Promise<void> {
       if (!Array.isArray(hosts) || hosts.length === 0) {
         res.status(400).json({ error: 'Select at least one discovered host to import.' });
         return;
+      }
+
+      const netNewCount = hosts.filter((h) => {
+        const cleanHost = String(h.hostname || '').trim();
+        if (!cleanHost) return false;
+        const cleanIp = h.ip ? String(h.ip).trim() : null;
+        const shortHost = cleanHost.toLowerCase().split('.')[0];
+        return !db.assets.some(
+          (a) =>
+            a.hostname.toLowerCase() === cleanHost.toLowerCase() ||
+            a.hostname.toLowerCase().split('.')[0] === shortHost ||
+            (cleanIp && a.ipAddresses.includes(cleanIp))
+        );
+      }).length;
+      if (netNewCount > 0) {
+        const quota = checkAssetQuota(req.tenantId!, netNewCount);
+        if (!quota.allowed) {
+          res.status(402).json({ error: quota.message });
+          return;
+        }
       }
 
       const now = new Date().toISOString();
@@ -531,6 +1662,7 @@ async function createServer(): Promise<void> {
           credentialRefId: null,
         };
         db.assets.unshift(newAsset);
+        applySavedAutoGroupRules(db.autoGroupRules ?? [], [newAsset], true);
         db.ringMembers.push({
           id: `rm-${crypto.randomUUID().slice(0, 8)}`,
           ringId: newAsset.ringId,
@@ -569,6 +1701,11 @@ async function createServer(): Promise<void> {
       const body = req.body as Partial<Asset>;
       if (!body.hostname || !body.ipAddresses?.length || !body.assetType) {
         res.status(400).json({ error: 'hostname, ipAddresses, and assetType are required.' });
+        return;
+      }
+      const quota = checkAssetQuota(req.tenantId!, 1);
+      if (!quota.allowed) {
+        res.status(402).json({ error: quota.message });
         return;
       }
 
@@ -611,6 +1748,7 @@ async function createServer(): Promise<void> {
       };
 
       db.assets.unshift(newAsset);
+      applySavedAutoGroupRules(db.autoGroupRules ?? [], [newAsset], true);
       db.ringMembers.push({
         id: `rm-${crypto.randomUUID().slice(0, 8)}`,
         ringId: newAsset.ringId,
@@ -658,6 +1796,11 @@ async function createServer(): Promise<void> {
       };
       if (!Array.isArray(rows) || rows.length === 0) {
         res.status(400).json({ error: 'Provide at least one asset row to import.' });
+        return;
+      }
+      const quota = checkAssetQuota(req.tenantId!, rows.slice(0, 100).length);
+      if (!quota.allowed) {
+        res.status(402).json({ error: quota.message });
         return;
       }
 
@@ -920,11 +2063,22 @@ async function createServer(): Promise<void> {
       const byId = new Map(db.assets.map((a) => [a.id, a]));
       let updatedCount = 0;
       const groupsTouched = new Set<string>();
+      const undoEntries: Array<{ assetId: string; hostname: string; previousGroupTag: string }> = [];
+      const transitionSamples: string[] = [];
 
       for (const item of assignments) {
         const asset = byId.get(item.assetId);
         const cleanGroup = typeof item.groupTag === 'string' ? item.groupTag.trim() : '';
         if (!asset || !cleanGroup) continue;
+        const prevGroup = asset.groupTag || '';
+        undoEntries.push({
+          assetId: asset.id,
+          hostname: asset.hostname,
+          previousGroupTag: prevGroup,
+        });
+        if (transitionSamples.length < 10) {
+          transitionSamples.push(`${asset.hostname}: ${prevGroup || 'Ungrouped'} → ${cleanGroup}`);
+        }
         asset.groupTag = cleanGroup;
         groupsTouched.add(cleanGroup);
         if (typeof item.addTag === 'string' && item.addTag.trim()) {
@@ -934,19 +2088,221 @@ async function createServer(): Promise<void> {
         updatedCount++;
       }
 
+      if (undoEntries.length > 0) {
+        db.lastAutoGroupUndo = {
+          id: `undo-${crypto.randomUUID().slice(0, 8)}`,
+          createdAt: new Date().toISOString(),
+          strategyLabel: strategyLabel || 'Auto-Group Rules',
+          entries: undoEntries,
+        };
+      }
+
+      const detailSuffix =
+        transitionSamples.length > 0
+          ? ` | ${transitionSamples.join(', ')}${updatedCount > transitionSamples.length ? `, +${updatedCount - transitionSamples.length} more` : ''}`
+          : '';
+
       appendAudit(
         db,
         actor,
         'ASSET_AUTO_GROUPED',
         'AssetBatch',
-        'auto-group',
+        db.lastAutoGroupUndo?.id || 'auto-group',
         strategyLabel || 'Auto-Group Rules',
-        'Prior group assignments',
-        `${updatedCount} asset(s) assigned across ${groupsTouched.size} group(s)`,
-        'Applied auto-grouping rules in inventory catalog (no device changes)'
+        `${undoEntries.length} asset(s) prior group state (undo available)`,
+        `${updatedCount} assigned across ${groupsTouched.size} group(s)${detailSuffix}`,
+        'Applied auto-grouping rules in inventory catalog (reversible via Undo)'
       );
       persistDatabase();
-      res.json({ updatedCount, groupCount: groupsTouched.size });
+      res.json({
+        updatedCount,
+        groupCount: groupsTouched.size,
+        undoAvailable: Boolean(db.lastAutoGroupUndo),
+      });
+    }
+  );
+
+  app.post(
+    '/api/assets/auto-group/undo',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const undo = db.lastAutoGroupUndo;
+      if (!undo || undo.entries.length === 0) {
+        res.status(400).json({ error: 'No recent auto-group batch is available to undo.' });
+        return;
+      }
+      const byId = new Map(db.assets.map((a) => [a.id, a]));
+      let restored = 0;
+      for (const entry of undo.entries) {
+        const asset = byId.get(entry.assetId);
+        if (!asset) continue;
+        asset.groupTag = entry.previousGroupTag || undefined;
+        restored++;
+      }
+      db.lastAutoGroupUndo = null;
+      appendAudit(
+        db,
+        actor,
+        'ASSET_AUTO_GROUP_UNDONE',
+        'AssetBatch',
+        undo.id,
+        undo.strategyLabel,
+        `${undo.entries.length} auto-grouped asset(s)`,
+        `Restored ${restored} asset(s) to prior groups`,
+        'Operator rolled back last auto-group batch'
+      );
+      persistDatabase();
+      res.json({ restoredCount: restored });
+    }
+  );
+
+  app.post(
+    '/api/assets/groups/rename',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { fromGroup, toGroup } = (req.body || {}) as { fromGroup?: string; toGroup?: string };
+      const from = (fromGroup || '').trim();
+      const to = (toGroup || '').trim();
+      if (!from || !to) {
+        res.status(400).json({ error: 'Both source and target group names are required.' });
+        return;
+      }
+      let moved = 0;
+      for (const asset of db.assets) {
+        if ((asset.groupTag || '').trim() === from) {
+          asset.groupTag = to;
+          moved++;
+        }
+      }
+      if (moved === 0) {
+        res.status(404).json({ error: `No assets found in group "${from}".` });
+        return;
+      }
+      appendAudit(
+        db,
+        actor,
+        'ASSET_GROUP_RENAMED',
+        'AssetGroup',
+        from,
+        `${from} → ${to}`,
+        from,
+        `${to} (${moved} asset(s))`,
+        'Administrator/Operator renamed or merged asset group'
+      );
+      persistDatabase();
+      res.json({ movedCount: moved, fromGroup: from, toGroup: to });
+    }
+  );
+
+  app.delete(
+    '/api/assets/groups/:name',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const name = decodeURIComponent(req.params.name).trim();
+      if (!name) {
+        res.status(400).json({ error: 'Group name is required.' });
+        return;
+      }
+      let cleared = 0;
+      for (const asset of db.assets) {
+        if ((asset.groupTag || '').trim() === name) {
+          asset.groupTag = undefined;
+          cleared++;
+        }
+      }
+      appendAudit(
+        db,
+        actor,
+        'ASSET_GROUP_DELETED',
+        'AssetGroup',
+        name,
+        name,
+        `${cleared} asset(s) in "${name}"`,
+        'Ungrouped',
+        'Cleared group tag from matching assets (no devices deleted)'
+      );
+      persistDatabase();
+      res.json({ clearedCount: cleared });
+    }
+  );
+
+  app.get('/api/auto-group-rules', requireAuth, (_req, res) => {
+    const db = getDatabase();
+    res.json({ rules: db.autoGroupRules ?? [] });
+  });
+
+  app.post(
+    '/api/auto-group-rules',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { name, field, op, pattern, targetGroup, addTag, runNow } = (req.body || {}) as {
+        name?: string;
+        field?: 'hostname' | 'ip' | 'os' | 'vendor' | 'domain' | 'assetType' | 'site';
+        op?: 'startsWith' | 'endsWith' | 'contains' | 'equals' | 'cidrPrefix';
+        pattern?: string;
+        targetGroup?: string;
+        addTag?: string;
+        runNow?: boolean;
+      };
+      if (!name?.trim() || !field || !op || !pattern?.trim() || !targetGroup?.trim()) {
+        res.status(400).json({ error: 'name, field, op, pattern, and targetGroup are required.' });
+        return;
+      }
+      const rule = {
+        id: `agr-${crypto.randomUUID().slice(0, 8)}`,
+        name: name.trim().slice(0, 80),
+        field,
+        op,
+        pattern: pattern.trim().slice(0, 120),
+        targetGroup: targetGroup.trim().slice(0, 120),
+        addTag: addTag?.trim() || undefined,
+        enabled: true,
+        createdAt: new Date().toISOString(),
+      };
+      db.autoGroupRules = [rule, ...(db.autoGroupRules ?? [])].slice(0, 100);
+      const changes = runNow ? applySavedAutoGroupRules([rule], db.assets, true) : [];
+      appendAudit(
+        db,
+        actor,
+        'AUTO_GROUP_RULE_CREATED',
+        'AutoGroupRule',
+        rule.id,
+        rule.name,
+        'None',
+        `${rule.field} ${rule.op} "${rule.pattern}" → ${rule.targetGroup}${changes.length ? ` (${changes.length} matched)` : ''}`,
+        'Saved persistent auto-group rule for newly scanned/imported assets'
+      );
+      persistDatabase();
+      res.status(201).json({ rule, matchedCount: changes.length });
+    }
+  );
+
+  app.delete(
+    '/api/auto-group-rules/:id',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const before = (db.autoGroupRules ?? []).length;
+      db.autoGroupRules = (db.autoGroupRules ?? []).filter((r) => r.id !== req.params.id);
+      if (db.autoGroupRules.length === before) {
+        res.status(404).json({ error: 'Auto-group rule not found.' });
+        return;
+      }
+      persistDatabase();
+      res.json({ ok: true });
     }
   );
 
@@ -976,6 +2332,9 @@ async function createServer(): Promise<void> {
           : 'Live HTTPS sync completed cleanly'
       );
       persistDatabase();
+      if (result.importedCount > 0 || result.matchedPairs > 0) {
+        triggerAlertWebhookAsync(req.tenantId!, 'KEV / Vulnerability Feed Match', 'Vulnerability', actor);
+      }
       res.json(result);
     }
   );
@@ -1965,6 +3324,18 @@ async function createServer(): Promise<void> {
       const actor = req.user!;
       try {
         const result = await runDeploymentExecution(db, req.params.id, actor);
+        if (
+          result.deployment.status === 'Failed' ||
+          result.deployment.status === 'Paused' ||
+          result.deployment.status === 'Partially Completed'
+        ) {
+          triggerAlertWebhookAsync(
+            req.tenantId!,
+            `Deployment ${result.deployment.status}: ${result.deployment.name}`,
+            'Deployment',
+            actor
+          );
+        }
         res.json(result);
       } catch (err) {
         res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
@@ -2294,10 +3665,14 @@ async function createServer(): Promise<void> {
         return;
       }
       const connId = `conn-${crypto.randomUUID().slice(0, 8)}`;
+      const tenantId = req.tenantId!;
+      const tokenVersion = registerConnectorInPlatform(connId, tenantId, site.trim());
       const { token, expiresAt } = issueConnectorToken(
         connId,
         site.trim(),
-        db.settings.connectorTokenTtlMinutes
+        db.settings.connectorTokenTtlMinutes,
+        tenantId,
+        tokenVersion
       );
       const connector = {
         id: connId,
@@ -2337,15 +3712,19 @@ async function createServer(): Promise<void> {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      const tenantId = req.tenantId!;
       const conn = db.connectors.find((c) => c.id === req.params.id);
       if (!conn) {
         res.status(404).json({ error: 'Connector not found.' });
         return;
       }
+      const nextVersion = registerConnectorInPlatform(conn.id, tenantId, conn.site);
       const { token, expiresAt } = issueConnectorToken(
         conn.id,
         conn.site,
-        db.settings.connectorTokenTtlMinutes
+        db.settings.connectorTokenTtlMinutes,
+        tenantId,
+        nextVersion
       );
       conn.tokenExpiresAt = expiresAt;
       appendAudit(
@@ -2356,11 +3735,109 @@ async function createServer(): Promise<void> {
         conn.id,
         conn.name,
         'Previous token',
-        `New short-lived token (expires ${expiresAt})`,
-        'Administrator rotated short-lived connector token'
+        `New short-lived token v${nextVersion} (expires ${expiresAt})`,
+        'Administrator rotated short-lived connector token (prior token revoked)'
       );
       persistDatabase();
       res.json({ connectorId: conn.id, token, expiresAt });
+    }
+  );
+
+  app.patch(
+    '/api/connectors/:id',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const conn = db.connectors.find((c) => c.id === req.params.id);
+      if (!conn) {
+        res.status(404).json({ error: 'Connector not found.' });
+        return;
+      }
+      const { name, site, hostname } = (req.body || {}) as {
+        name?: string;
+        site?: string;
+        hostname?: string;
+      };
+      const prev = `${conn.name} (${conn.site}, ${conn.hostname})`;
+      if (name?.trim()) conn.name = name.trim().slice(0, 80);
+      if (site?.trim()) conn.site = site.trim().slice(0, 80);
+      if (hostname?.trim()) conn.hostname = hostname.trim().slice(0, 120);
+      appendAudit(
+        db,
+        actor,
+        'CONNECTOR_UPDATED',
+        'Connector',
+        conn.id,
+        conn.name,
+        prev,
+        `${conn.name} (${conn.site}, ${conn.hostname})`,
+        'Administrator updated connector metadata'
+      );
+      persistDatabase();
+      res.json({ connector: conn });
+    }
+  );
+
+  app.post(
+    '/api/connectors/:id/revoke',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const conn = db.connectors.find((c) => c.id === req.params.id);
+      if (!conn) {
+        res.status(404).json({ error: 'Connector not found.' });
+        return;
+      }
+      removeConnectorFromPlatform(conn.id, req.tenantId!);
+      conn.status = 'Offline';
+      conn.tokenExpiresAt = new Date(0).toISOString();
+      appendAudit(
+        db,
+        actor,
+        'CONNECTOR_TOKEN_REVOKED',
+        'Connector',
+        conn.id,
+        conn.name,
+        'Active token',
+        'Revoked (Offline)',
+        'Administrator revoked active connector token without deleting connector history'
+      );
+      persistDatabase();
+      res.json({ connector: conn });
+    }
+  );
+
+  app.delete(
+    '/api/connectors/:id',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const idx = db.connectors.findIndex((c) => c.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Connector not found.' });
+        return;
+      }
+      const [removed] = db.connectors.splice(idx, 1);
+      removeConnectorFromPlatform(removed.id, req.tenantId!);
+      appendAudit(
+        db,
+        actor,
+        'CONNECTOR_REVOKED',
+        'Connector',
+        removed.id,
+        removed.name,
+        'Registered',
+        'Removed & token revoked',
+        'Administrator removed connector and revoked its credentials'
+      );
+      persistDatabase();
+      res.json({ ok: true });
     }
   );
 
@@ -2396,6 +3873,17 @@ async function createServer(): Promise<void> {
       }
     }
     if (hostTelemetry && typeof hostTelemetry.hostname === 'string' && hostTelemetry.hostname.trim()) {
+      const targetHostname = hostTelemetry.hostname.trim().toLowerCase();
+      const existingHost = db.assets.find(
+        (a) => a.connectorId === conn.id && a.hostname.toLowerCase() === targetHostname
+      );
+      if (!existingHost) {
+        const quota = checkAssetQuota(getCurrentTenantId(), 1);
+        if (!quota.allowed) {
+          res.status(402).json({ error: quota.message });
+          return;
+        }
+      }
       upsertConnectorHostAsset(db, conn.id, conn.site, hostTelemetry);
       assessAllAssetsAgainstUpdates(db);
     }
@@ -2472,7 +3960,7 @@ async function createServer(): Promise<void> {
     '/api/settings',
     requireAuth,
     requireRole(['Administrator']),
-    (req: AuthedRequest, res) => {
+    async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const patch = (req.body || {}) as Partial<typeof db.settings>;
@@ -2486,8 +3974,29 @@ async function createServer(): Promise<void> {
           return;
         }
       }
-      const prev = JSON.stringify(db.settings);
-      db.settings = { ...db.settings, ...patch };
+      if (typeof patch.alertWebhookUrl === 'string' && patch.alertWebhookUrl.trim()) {
+        try {
+          patch.alertWebhookUrl = await validateAlertWebhookUrl(patch.alertWebhookUrl);
+        } catch (err) {
+          res.status(400).json({
+            error:
+              err instanceof Error
+                ? err.message
+                : 'Alert webhook URL must be a valid public HTTPS endpoint.',
+          });
+          return;
+        }
+      }
+      if (patch.alertWebhookEnabled && !(patch.alertWebhookUrl ?? db.settings.alertWebhookUrl)?.trim()) {
+        res.status(400).json({
+          error: 'Enter a valid HTTPS webhook URL before enabling webhook alerting.',
+        });
+        return;
+      }
+      const prevSettings = { ...db.settings };
+      // Do not allow client payloads to spoof last dispatch telemetry
+      const { alertLastDispatchAt: _a, alertLastDispatchStatus: _b, ...safePatch } = patch;
+      db.settings = { ...db.settings, ...safePatch };
       if (typeof patch.localPatchRepoPath === 'string') {
         try {
           scanLocalPatchRepository(db);
@@ -2495,6 +4004,7 @@ async function createServer(): Promise<void> {
           // Directory will be initialized on first scan/collection
         }
       }
+      const diff = diffGovernanceSettings(prevSettings, db.settings);
       appendAudit(
         db,
         actor,
@@ -2502,12 +4012,49 @@ async function createServer(): Promise<void> {
         'Settings',
         'global',
         'Governance Policy',
-        prev,
-        JSON.stringify(db.settings),
-        'Administrator updated governance settings'
+        diff.previousSummary,
+        diff.newSummary,
+        `Administrator updated ${diff.changedCount} governance setting(s)`
       );
       persistDatabase();
       res.json({ settings: db.settings });
+    }
+  );
+
+  app.post(
+    '/api/alerts/test-webhook',
+    requireAuth,
+    requireRole(['Administrator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { webhookUrl } = (req.body || {}) as { webhookUrl?: string };
+      const targetUrl = (webhookUrl ?? db.settings.alertWebhookUrl ?? '').trim();
+      if (!targetUrl) {
+        res.status(400).json({ error: 'Provide an HTTPS webhook URL to test.' });
+        return;
+      }
+      const result = await dispatchAlertWebhook(db, 'Test Connectivity Check', computeAlerts(db), {
+        isTest: true,
+        overrideUrl: targetUrl,
+      });
+      appendAudit(
+        db,
+        actor,
+        result.ok ? 'ALERT_WEBHOOK_TEST_OK' : 'ALERT_WEBHOOK_TEST_FAILED',
+        'Alerting',
+        'webhook',
+        'Test Webhook',
+        targetUrl,
+        result.ok ? `Delivered (HTTP ${result.statusCode})` : result.error || 'Failed',
+        'Administrator triggered manual alerting webhook connectivity test'
+      );
+      persistDatabase();
+      if (!result.ok) {
+        res.status(400).json({ error: result.error || 'Webhook delivery failed.', result });
+        return;
+      }
+      res.json({ ok: true, result, settings: db.settings });
     }
   );
 
@@ -2516,12 +4063,21 @@ async function createServer(): Promise<void> {
     requireAuth,
     requireRole(['Administrator']),
     (req: AuthedRequest, res) => {
+      pruneExportReceipts();
       const db = getDatabase();
       const actor = req.user!;
+      const tenantId = req.tenantId!;
       const { buffer, filename, sheetCount } = buildFullDatabaseExcelBuffer(
         db,
         `${actor.name} (${actor.email})`
       );
+      const receiptToken = crypto.randomBytes(24).toString('base64url');
+      exportReceipts.set(receiptToken, {
+        tenantId,
+        userId: actor.id,
+        filename,
+        expiresAt: Date.now() + 10 * 60_000,
+      });
       appendAudit(
         db,
         actor,
@@ -2531,7 +4087,7 @@ async function createServer(): Promise<void> {
         filename,
         `${db.assets.length} assets, ${db.installedSoftware.length} software`,
         `${sheetCount} worksheets (${buffer.byteLength} bytes)`,
-        'Administrator exported full database Excel backup'
+        'Administrator exported full database Excel backup (single-use reset receipt issued)'
       );
       persistDatabase();
       res.setHeader(
@@ -2541,6 +4097,7 @@ async function createServer(): Promise<void> {
       res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
       res.setHeader('X-Export-Filename', filename);
       res.setHeader('X-Export-Sheets', String(sheetCount));
+      res.setHeader('X-Export-Receipt', receiptToken);
       res.send(buffer);
     }
   );
@@ -2550,23 +4107,70 @@ async function createServer(): Promise<void> {
     requireAuth,
     requireRole(['Administrator']),
     (req: AuthedRequest, res) => {
+      pruneExportReceipts();
       const actor = req.user!;
-      const body = (req.body || {}) as { confirmText?: string; exportVerified?: boolean };
+      const tenantId = req.tenantId!;
+      const body = (req.body || {}) as { confirmText?: string; exportReceipt?: string };
       if (body.confirmText !== 'CLEAR ALL') {
         res.status(400).json({ error: 'Confirmation phrase must equal "CLEAR ALL".' });
         return;
       }
-      if (!body.exportVerified) {
+      const receiptToken = typeof body.exportReceipt === 'string' ? body.exportReceipt.trim() : '';
+      const receipt = receiptToken ? exportReceipts.get(receiptToken) : undefined;
+      if (
+        !receipt ||
+        receipt.tenantId !== tenantId ||
+        receipt.userId !== actor.id ||
+        receipt.expiresAt < Date.now()
+      ) {
         res.status(400).json({
-          error: 'Full Excel export must complete before clearing the database.',
+          error:
+            'A valid, single-use server export receipt is required. Run a full Excel export first.',
         });
         return;
       }
-      resetDatabase(actor);
+      // Consume receipt atomically before wiping
+      exportReceipts.delete(receiptToken);
+
+      // Remove tracked staged patch files safely so cleared workspaces leave no orphaned installers
+      const existingDb = getDatabase();
+      let cleanedPatchFiles = 0;
+      try {
+        const repoDir = resolvePatchRepoDir(existingDb.settings.localPatchRepoPath);
+        for (const patchFile of existingDb.stagedPatches ?? []) {
+          try {
+            const safePath = resolveSafeRepoFile(repoDir, patchFile.filename);
+            if (fs.existsSync(safePath)) {
+              fs.unlinkSync(safePath);
+              cleanedPatchFiles++;
+            }
+          } catch {
+            // Skip symlinks or files outside the confined patch repository
+          }
+        }
+      } catch {
+        // Ignore invalid legacy repo path while still completing database reset
+      }
+
+      const fresh = resetDatabase(actor);
+      appendAudit(
+        fresh,
+        actor,
+        'STAGED_PATCHES_CLEANED_ON_RESET',
+        'PatchRepository',
+        'local-repo',
+        'Local Patch Storage',
+        `${(existingDb.stagedPatches ?? []).length} tracked file(s)`,
+        `${cleanedPatchFiles} file(s) deleted from disk`,
+        `Export receipt consumed for ${receipt.filename}`
+      );
+      persistDatabase();
+
       res.json({
         ok: true,
         clearedAt: new Date().toISOString(),
         preservedAdminId: actor.id,
+        cleanedPatchFiles,
       });
     }
   );
@@ -2578,24 +4182,42 @@ async function createServer(): Promise<void> {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { name, email, role, department } = (req.body || {}) as Partial<UserAccount>;
+      const tenantId = req.tenantId!;
+      const { name, email, role, department, password } = (req.body || {}) as Partial<UserAccount> & {
+        password?: string;
+      };
       if (!name?.trim() || !email?.trim() || !role) {
         res.status(400).json({ error: 'name, email, and role are required.' });
         return;
       }
-      if (db.users.some((u) => u.email.toLowerCase() === email.trim().toLowerCase())) {
+      if (!password || password.length < 8) {
+        res.status(400).json({ error: 'Initial password must be at least 8 characters.' });
+        return;
+      }
+      const quota = checkSeatQuota(tenantId, 1);
+      if (!quota.allowed) {
+        res.status(402).json({ error: quota.message });
+        return;
+      }
+      const cleanEmail = email.trim().toLowerCase();
+      const p = getPlatformState();
+      if (db.users.some((u) => u.email.toLowerCase() === cleanEmail) || p.emailIndex[cleanEmail]) {
         res.status(409).json({ error: 'An account with this email already exists.' });
         return;
       }
       const user: UserAccount = {
         id: `usr-${crypto.randomUUID().slice(0, 8)}`,
+        tenantId,
         name: name.trim(),
-        email: email.trim().toLowerCase(),
+        email: cleanEmail,
         role,
         department: department?.trim() || 'Operations',
         active: true,
+        passwordSet: true,
+        lastLoginAt: null,
       };
       db.users.push(user);
+      setUserCredential(tenantId, user, hashPassword(password), false);
       appendAudit(
         db,
         actor,
@@ -2605,10 +4227,10 @@ async function createServer(): Promise<void> {
         `${user.name} (${user.role})`,
         'None',
         `${user.email} (${user.role})`,
-        'Administrator provisioned authorized console account'
+        'Administrator provisioned authorized console account with password'
       );
       persistDatabase();
-      res.status(201).json({ user });
+      res.status(201).json({ user: sanitizeUserForClient(user, tenantId) });
     }
   );
 
@@ -2619,22 +4241,50 @@ async function createServer(): Promise<void> {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      const tenantId = req.tenantId!;
       const target = db.users.find((u) => u.id === req.params.id);
       if (!target) {
         res.status(404).json({ error: 'User not found.' });
         return;
       }
-      const { active, role } = (req.body || {}) as { active?: boolean; role?: UserRole };
-      if (active === false && target.role === 'Administrator') {
+      const { active, role, name, department } = (req.body || {}) as {
+        active?: boolean;
+        role?: UserRole;
+        name?: string;
+        department?: string;
+      };
+      if (
+        (active === false || (role && role !== 'Administrator')) &&
+        target.role === 'Administrator'
+      ) {
         const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator').length;
         if (activeAdmins <= 1) {
-          res.status(400).json({ error: 'Cannot deactivate the last active Administrator account.' });
+          res
+            .status(400)
+            .json({ error: 'Cannot deactivate or demote the last active Administrator account.' });
           return;
         }
       }
-      const prev = `${target.role}, active=${target.active}`;
+      if (active === true && !target.active) {
+        const quota = checkSeatQuota(tenantId, 1);
+        if (!quota.allowed) {
+          res.status(402).json({ error: quota.message });
+          return;
+        }
+      }
+      const prev = `${target.name} (${target.department}) · ${target.role}, active=${target.active}`;
+      if (typeof name === 'string' && name.trim()) target.name = name.trim().slice(0, 80);
+      if (typeof department === 'string' && department.trim()) {
+        target.department = department.trim().slice(0, 80);
+      }
+      const securityChanged =
+        (typeof active === 'boolean' && active !== target.active) ||
+        Boolean(role && role !== target.role);
       if (typeof active === 'boolean') target.active = active;
       if (role) target.role = role;
+      if (securityChanged) {
+        bumpUserTokenVersion(tenantId, target.id);
+      }
       appendAudit(
         db,
         actor,
@@ -2643,11 +4293,60 @@ async function createServer(): Promise<void> {
         target.id,
         target.name,
         prev,
-        `${target.role}, active=${target.active}`,
-        'Administrator updated user role/status'
+        `${target.name} (${target.department}) · ${target.role}, active=${target.active}`,
+        securityChanged
+          ? 'Administrator updated user role/status (active sessions revoked)'
+          : 'Administrator updated user profile'
       );
       persistDatabase();
-      res.json({ user: target });
+      res.json({ user: sanitizeUserForClient(target, tenantId) });
+    }
+  );
+
+  app.delete(
+    '/api/users/:id',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const tenantId = req.tenantId!;
+      if (req.params.id === actor.id) {
+        res.status(400).json({ error: 'Cannot delete your own active Administrator account.' });
+        return;
+      }
+      const idx = db.users.findIndex((u) => u.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'User not found.' });
+        return;
+      }
+      const target = db.users[idx];
+      if (target.role === 'Administrator' && target.active) {
+        const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator').length;
+        if (activeAdmins <= 1) {
+          res.status(400).json({ error: 'Cannot delete the last active Administrator account.' });
+          return;
+        }
+      }
+      db.users.splice(idx, 1);
+      bumpUserTokenVersion(tenantId, target.id);
+      const p = getPlatformState();
+      delete p.emailIndex[target.email.trim().toLowerCase()];
+      delete p.userCredentials[`${tenantId}:${target.id}`];
+      persistPlatformState();
+      appendAudit(
+        db,
+        actor,
+        'USER_DELETED',
+        'User',
+        target.id,
+        target.email,
+        `${target.name} (${target.role})`,
+        'Deleted',
+        'Administrator permanently deleted console account'
+      );
+      persistDatabase();
+      res.json({ ok: true });
     }
   );
 
@@ -2658,6 +4357,7 @@ async function createServer(): Promise<void> {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      const tenantId = req.tenantId!;
       const { name, protocol, scope, secretMaterial } = req.body as {
         name: string;
         protocol: (typeof db.credentialRefs)[number]['protocol'];
@@ -2669,7 +4369,7 @@ async function createServer(): Promise<void> {
         return;
       }
       const vaultKeyId = `vault-${crypto.randomUUID().slice(0, 8)}`;
-      storeVaultSecret(vaultKeyId, secretMaterial);
+      const { keyVersion } = storeVaultSecret(vaultKeyId, secretMaterial, tenantId);
       const ref = {
         id: `cred-${crypto.randomUUID().slice(0, 8)}`,
         name: name.trim(),
@@ -2677,6 +4377,8 @@ async function createServer(): Promise<void> {
         scope: scope?.trim() || 'Assigned Site Assets',
         rotatedAt: new Date().toISOString(),
         vaultKeyId,
+        secretPresent: true,
+        keyVersion,
       };
       db.credentialRefs.unshift(ref);
       appendAudit(
@@ -2687,11 +4389,160 @@ async function createServer(): Promise<void> {
         ref.id,
         ref.name,
         'None',
-        `${ref.protocol} (${ref.vaultKeyId})`,
-        'Encrypted credential reference stored in server-side vault'
+        `${ref.protocol} (${ref.vaultKeyId} v${keyVersion})`,
+        'Encrypted credential reference persisted in server-side vault'
       );
       persistDatabase();
       res.status(201).json({ credentialRef: ref });
+    }
+  );
+
+  app.post(
+    '/api/credentials/:id/rotate',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const tenantId = req.tenantId!;
+      const ref = db.credentialRefs.find((c) => c.id === req.params.id);
+      if (!ref) {
+        res.status(404).json({ error: 'Credential reference not found.' });
+        return;
+      }
+      const { secretMaterial } = (req.body || {}) as { secretMaterial?: string };
+      if (!secretMaterial || !secretMaterial.trim()) {
+        res.status(400).json({ error: 'New secretMaterial is required.' });
+        return;
+      }
+      const { keyVersion } = storeVaultSecret(ref.vaultKeyId, secretMaterial.trim(), tenantId);
+      ref.rotatedAt = new Date().toISOString();
+      ref.secretPresent = true;
+      ref.keyVersion = keyVersion;
+      appendAudit(
+        db,
+        actor,
+        'CREDENTIAL_REF_ROTATED',
+        'CredentialRef',
+        ref.id,
+        ref.name,
+        'Previous secret version',
+        `Vault v${keyVersion}`,
+        'Administrator rotated encrypted credential secret'
+      );
+      persistDatabase();
+      res.json({ credentialRef: ref });
+    }
+  );
+
+  app.delete(
+    '/api/credentials/:id',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const tenantId = req.tenantId!;
+      const idx = db.credentialRefs.findIndex((c) => c.id === req.params.id);
+      if (idx === -1) {
+        res.status(404).json({ error: 'Credential reference not found.' });
+        return;
+      }
+      const [removed] = db.credentialRefs.splice(idx, 1);
+      deleteVaultSecret(removed.vaultKeyId, tenantId);
+      for (const a of db.assets) {
+        if (a.credentialRefId === removed.id) a.credentialRefId = null;
+      }
+      appendAudit(
+        db,
+        actor,
+        'CREDENTIAL_REF_DELETED',
+        'CredentialRef',
+        removed.id,
+        removed.name,
+        removed.vaultKeyId,
+        'Deleted from vault',
+        'Administrator removed vaulted credential profile'
+      );
+      persistDatabase();
+      res.json({ ok: true });
+    }
+  );
+
+  app.patch(
+    '/api/credentials/:id',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const ref = db.credentialRefs.find((c) => c.id === req.params.id);
+      if (!ref) {
+        res.status(404).json({ error: 'Credential reference not found.' });
+        return;
+      }
+      const { name, protocol, scope } = (req.body || {}) as {
+        name?: string;
+        protocol?: (typeof db.credentialRefs)[number]['protocol'];
+        scope?: string;
+      };
+      const prev = `${ref.name} · ${ref.protocol} · ${ref.scope}`;
+      if (name?.trim()) ref.name = name.trim().slice(0, 80);
+      if (protocol) ref.protocol = protocol;
+      if (typeof scope === 'string' && scope.trim()) ref.scope = scope.trim().slice(0, 120);
+      appendAudit(
+        db,
+        actor,
+        'CREDENTIAL_REF_UPDATED',
+        'CredentialRef',
+        ref.id,
+        ref.name,
+        prev,
+        `${ref.name} · ${ref.protocol} · ${ref.scope}`,
+        'Administrator updated credential profile metadata'
+      );
+      persistDatabase();
+      res.json({ credentialRef: ref });
+    }
+  );
+
+  app.post(
+    '/api/credentials/:id/test',
+    requireAuth,
+    requireRole(['Administrator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const tenantId = req.tenantId!;
+      const ref = db.credentialRefs.find((c) => c.id === req.params.id);
+      if (!ref) {
+        res.status(404).json({ error: 'Credential reference not found.' });
+        return;
+      }
+      const secret = getVaultSecret(ref.vaultKeyId, tenantId);
+      const ok = Boolean(secret && secret.length > 0);
+      appendAudit(
+        db,
+        actor,
+        ok ? 'CREDENTIAL_REF_TEST_OK' : 'CREDENTIAL_REF_TEST_FAILED',
+        'CredentialRef',
+        ref.id,
+        ref.name,
+        ref.vaultKeyId,
+        ok ? 'AES-256-GCM decrypt verified (secret withheld)' : 'Vault entry missing or unreadable',
+        'Administrator verified vaulted credential integrity'
+      );
+      persistDatabase();
+      if (!ok) {
+        res.status(400).json({ error: 'Vaulted secret is missing or cannot be decrypted.' });
+        return;
+      }
+      res.json({
+        ok: true,
+        keyVersion: ref.keyVersion ?? 1,
+        byteLength: Buffer.byteLength(secret!, 'utf8'),
+        verifiedAt: new Date().toISOString(),
+      });
     }
   );
 
@@ -2717,10 +4568,44 @@ async function createServer(): Promise<void> {
     res.status(201).json({ savedFilter: sf });
   });
 
+  app.patch('/api/saved-filters/:id', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const sf = db.savedFilters.find((f) => f.id === req.params.id);
+    if (!sf) {
+      res.status(404).json({ error: 'Saved filter not found.' });
+      return;
+    }
+    const { name, criteria } = (req.body || {}) as {
+      name?: string;
+      criteria?: Record<string, string>;
+    };
+    if (name?.trim()) sf.name = name.trim().slice(0, 80);
+    if (criteria && typeof criteria === 'object') sf.criteria = criteria;
+    persistDatabase();
+    res.json({ savedFilter: sf });
+  });
+
+  app.delete('/api/saved-filters/:id', requireAuth, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const before = db.savedFilters.length;
+    db.savedFilters = db.savedFilters.filter((f) => f.id !== req.params.id);
+    if (db.savedFilters.length === before) {
+      res.status(404).json({ error: 'Saved filter not found.' });
+      return;
+    }
+    persistDatabase();
+    res.json({ ok: true });
+  });
+
   // =========================================================================
   // Vite Dev Middleware or Static Production Build
   // =========================================================================
-  if (process.env.NODE_ENV !== 'production') {
+  const isProductionBundle =
+    process.env.NODE_ENV === 'production' ||
+    (import.meta.url.includes('dist-server') &&
+      fs.existsSync(path.resolve(process.cwd(), 'dist', 'index.html')));
+
+  if (!isProductionBundle) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -2734,6 +4619,15 @@ async function createServer(): Promise<void> {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  // Global JSON error handler — ensures storage/write errors never masquerade as 200 OK
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[server] Unhandled route error:', err);
+    if (res.headersSent) return;
+    const message =
+      err instanceof Error && err.message ? err.message : 'Internal server error.';
+    res.status(500).json({ error: message });
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`PatchPilot control plane listening on http://0.0.0.0:${PORT}`);

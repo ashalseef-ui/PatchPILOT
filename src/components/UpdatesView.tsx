@@ -79,6 +79,8 @@ export function UpdatesView({
   const [stageExpectedSha, setStageExpectedSha] = useState('');
   const [stageFileObj, setStageFileObj] = useState<File | null>(null);
   const [stageFormError, setStageFormError] = useState<string | null>(null);
+  const isReadOnly = Boolean(workspace.settings.readOnlyMode);
+  const canMutateRepo = canOperate && !isReadOnly;
 
   const stagedByUpdateId = useMemo(() => {
     const map = new Map<string, WorkspacePayload['stagedPatches'][number]>();
@@ -505,6 +507,12 @@ export function UpdatesView({
                 . Connectors cache verified SHA-256 files once per site instead of 500+ separate WAN
                 downloads.
               </p>
+              {isReadOnly && (
+                <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1 inline-block">
+                  Read-Only Inventory Mode is active: collecting, uploading, replacing, and deleting
+                  patch files are disabled until Managed Mode is enabled in Settings.
+                </p>
+              )}
             </div>
             {canOperate && (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -523,31 +531,35 @@ export function UpdatesView({
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>{repoBusy === 'scan' ? 'Scanning...' : 'Scan Local Folder'}</span>
                 </button>
-                <button
-                  disabled={repoBusy !== null || workspace.requiredPatchManifest.length === 0}
-                  onClick={async () => {
-                    setRepoBusy('collect');
-                    try {
-                      await onCollectRequiredPatches();
-                    } finally {
-                      setRepoBusy(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50"
-                >
-                  <HardDriveDownload className="w-3.5 h-3.5" />
-                  <span>
-                    {repoBusy === 'collect' ? 'Collecting...' : 'Collect Required Patches'}
-                  </span>
-                </button>
-                <button
-                  disabled={repoBusy !== null}
-                  onClick={() => openStageModalFor('')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Stage File / URL</span>
-                </button>
+                {canMutateRepo && (
+                  <>
+                    <button
+                      disabled={repoBusy !== null || workspace.requiredPatchManifest.length === 0}
+                      onClick={async () => {
+                        setRepoBusy('collect');
+                        try {
+                          await onCollectRequiredPatches();
+                        } finally {
+                          setRepoBusy(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                    >
+                      <HardDriveDownload className="w-3.5 h-3.5" />
+                      <span>
+                        {repoBusy === 'collect' ? 'Collecting...' : 'Collect Required Patches'}
+                      </span>
+                    </button>
+                    <button
+                      disabled={repoBusy !== null}
+                      onClick={() => openStageModalFor('')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>Stage File / URL</span>
+                    </button>
+                  </>
+                )}
               </div>
             )}
           </div>
@@ -624,13 +636,15 @@ export function UpdatesView({
                           )}
                         </td>
                         <td className="px-3 py-2.5 align-top text-right">
-                          {canOperate && (
+                          {canMutateRepo ? (
                             <button
                               onClick={() => openStageModalFor(row.updateId)}
                               className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
                             >
                               {row.stagedFile ? 'Replace' : 'Stage'}
                             </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Read-Only</span>
                           )}
                         </td>
                       </tr>
@@ -697,7 +711,7 @@ export function UpdatesView({
                           <div>{formatShortDate(file.stagedAt)}</div>
                         </td>
                         <td className="px-3 py-2.5 align-top text-right">
-                          {canOperate && (
+                          {canMutateRepo ? (
                             <button
                               onClick={() => onDeleteStagedPatch(file.id)}
                               aria-label={`Delete staged file ${file.filename}`}
@@ -706,6 +720,8 @@ export function UpdatesView({
                               <Trash2 className="w-3 h-3" />
                               <span>Delete</span>
                             </button>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">Read-Only</span>
                           )}
                         </td>
                       </tr>

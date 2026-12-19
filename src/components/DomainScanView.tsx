@@ -1,20 +1,27 @@
 import {
   CheckCircle2,
+  Clock,
   Download,
+  FolderPlus,
   Globe,
   HardDrive,
+  History,
   Radar,
   RefreshCw,
   Search,
   Server,
   ShieldAlert,
   Square,
+  Trash2,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  DiscoveryProfile,
   DomainContextInfo,
   DomainDiscoveredHost,
+  DomainScanJobRecord,
   DomainScanMode,
+  DomainScanRequest,
   DomainScanResult,
 } from '../../shared/types.ts';
 import { api } from '../api.ts';
@@ -32,12 +39,16 @@ function parsePortsInput(text: string): number[] | undefined {
 
 export function DomainScanView({
   canOperate,
+  initialProfiles = [],
   onImported,
+  onRefreshWorkspace,
   onNotify,
   onOpenAssets,
 }: {
   canOperate: boolean;
+  initialProfiles?: DiscoveryProfile[];
   onImported: () => Promise<void>;
+  onRefreshWorkspace?: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenAssets: () => void;
 }) {
@@ -61,7 +72,16 @@ export function DomainScanView({
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [result, setResult] = useState<DomainScanResult | null>(null);
-  const abortRef = useRef<AbortController | null>(null);
+  const [activeJobId, setActiveJobId] = useState<string | null>(null);
+  const [activeJobMeta, setActiveJobMeta] = useState<Omit<DomainScanJobRecord, 'result'> | null>(null);
+  const [scanHistory, setScanHistory] = useState<Array<Omit<DomainScanJobRecord, 'result'>>>([]);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const pollTimerRef = useRef<number | null>(null);
+  const tickTimerRef = useRef<number | null>(null);
+
+  const [profiles, setProfiles] = useState<DiscoveryProfile[]>(initialProfiles);
+  const [newProfileName, setNewProfileName] = useState('');
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [filterScope, setFilterScope] = useState<'all' | 'new' | 'reachable' | 'existing'>('all');
@@ -70,6 +90,10 @@ export function DomainScanView({
   const [importing, setImporting] = useState(false);
   const [defaultSite, setDefaultSite] = useState('');
   const [defaultDepartment, setDefaultDepartment] = useState('IT Operations');
+
+  useEffect(() => {
+    setProfiles(initialProfiles);
+  }, [initialProfiles]);
 
   const detectDomain = async (notifyOnSuccess = false) => {
     setLoadingContext(true);
@@ -102,69 +126,205 @@ export function DomainScanView({
     }
   };
 
+  const clearTimers = () => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (tickTimerRef.current !== null) {
+      window.clearInterval(tickTimerRef.current);
+      tickTimerRef.current = null;
+    }
+  };
+
+  const refreshJobHistory = async () => {
+    try {
+      const res = await api.getDomainScanJobs();
+      setScanHistory(res.jobs || []);
+      return res.jobs || [];
+    } catch {
+      return [];
+    }
+  };
+
+  const loadJobDetails = async (jobId: string, silent = false) => {
+    try {
+      const { job } = await api.getDomainScanJob(jobId);
+      setActiveJobId(job.id);
+      const { result: jobResult, ...meta } = job;
+      setActiveJobMeta(meta);
+      if (jobResult) {
+        setResult(jobResult);
+        if (!silent) {
+          setSelectedIds(
+            new Set(jobResult.hosts.filter((h) => !h.alreadyInInventory).map((h) => h.id))
+          );
+        }
+      }
+      if (job.status === 'Failed' && job.error) {
+        setScanError(job.error);
+      }
+      return job;
+    } catch (err) {
+      if (!silent) {
+        onNotify(err instanceof Error ? err.message : 'Unable to load scan job', true);
+      }
+      return null;
+    }
+  };
+
+  const startPollingJob = (jobId: string, startedAtIso?: string) => {
+    clearTimers();
+    setScanning(true);
+    setActiveJobId(jobId);
+    const startMs = startedAtIso ? new Date(startedAtIso).getTime() : Date.now();
+    setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    tickTimerRef.current = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((Date.now() - startMs) / 1000)));
+    }, 1000);
+
+    pollTimerRef.current = window.setInterval(async () => {
+      const job = await loadJobDetails(jobId, true);
+      if (!job) return;
+      if (job.status !== 'Running') {
+        clearTimers();
+        setScanning(false);
+        await refreshJobHistory();
+        if (job.status === 'Completed' && job.result) {
+          setSelectedIds(
+            new Set(job.result.hosts.filter((h) => !h.alreadyInInventory).map((h) => h.id))
+          );
+          onNotify(
+            `Domain scan complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable).`
+          );
+        } else if (job.status === 'Cancelled') {
+          onNotify('Domain scan cancelled.');
+        } else if (job.status === 'Failed') {
+          const msg = job.error || 'Domain scan failed.';
+          setScanError(msg);
+          onNotify(msg, true);
+        }
+      }
+    }, 800);
+  };
+
   useEffect(() => {
     detectDomain(false);
+    (async () => {
+      const jobs = await refreshJobHistory();
+      if (jobs.length > 0) {
+        const latest = jobs[0];
+        await loadJobDetails(latest.id, true);
+        if (latest.status === 'Running') {
+          startPollingJob(latest.id, latest.startedAt);
+        }
+      }
+    })();
     return () => {
-      abortRef.current?.abort();
+      clearTimers();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleStopScan = () => {
-    abortRef.current?.abort();
+  const buildCurrentRequest = (): DomainScanRequest => {
+    const trimmedMax = maxHostsInput.trim();
+    const parsedMax = trimmedMax === '' ? 0 : Math.max(0, Math.floor(Number(trimmedMax) || 0));
+    return {
+      mode,
+      domain:
+        mode === 'subnet' || !manualDomainOverride
+          ? undefined
+          : domainInput.trim() || undefined,
+      ouFilter: mode === 'subnet' ? undefined : ouFilter.trim() || undefined,
+      cidr: mode === 'ad' ? undefined : cidrInput.trim() || undefined,
+      maxHosts: parsedMax,
+      probePorts: mode === 'ad' ? probePorts : true,
+      ports: (mode === 'ad' ? probePorts : true) ? parsePortsInput(portsInput) : undefined,
+      timeoutMs,
+      concurrency,
+      delayMs,
+      includeDisabled,
+    };
+  };
+
+  const applyProfile = (profile: DiscoveryProfile) => {
+    const req = profile.request;
+    setMode(req.mode || 'both');
+    if (req.domain) {
+      setManualDomainOverride(true);
+      setDomainInput(req.domain);
+    } else {
+      setManualDomainOverride(false);
+      setDomainInput('');
+    }
+    setOuFilter(req.ouFilter || '');
+    setCidrInput(req.cidr || '');
+    setMaxHostsInput(req.maxHosts && req.maxHosts > 0 ? String(req.maxHosts) : '');
+    setProbePorts(Boolean(req.probePorts));
+    setPortsInput(req.ports?.length ? req.ports.join(', ') : DEFAULT_PORTS_TEXT);
+    setTimeoutMs(req.timeoutMs || 400);
+    setConcurrency(req.concurrency || 4);
+    setDelayMs(req.delayMs ?? 50);
+    setIncludeDisabled(req.includeDisabled !== false);
+    onNotify(`Loaded discovery profile "${profile.name}".`);
+  };
+
+  const handleSaveProfile = async () => {
+    const name = newProfileName.trim();
+    if (!name) return;
+    setSavingProfile(true);
+    try {
+      const res = await api.createDiscoveryProfile(name, buildCurrentRequest());
+      setProfiles((prev) => [res.profile, ...prev]);
+      setNewProfileName('');
+      await onRefreshWorkspace?.();
+      onNotify(`Saved discovery profile "${res.profile.name}".`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to save profile', true);
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleDeleteProfile = async (profile: DiscoveryProfile) => {
+    try {
+      await api.deleteDiscoveryProfile(profile.id);
+      setProfiles((prev) => prev.filter((p) => p.id !== profile.id));
+      await onRefreshWorkspace?.();
+      onNotify(`Deleted profile "${profile.name}".`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to delete profile', true);
+    }
+  };
+
+  const handleStopScan = async () => {
+    if (!activeJobId) return;
+    try {
+      await api.cancelDomainScanJob(activeJobId);
+      onNotify('Cancellation requested for active scan job.');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'Unable to stop scan', true);
+    }
   };
 
   const handleRunScan = async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
+    clearTimers();
     setScanning(true);
     setScanError(null);
     setSelectedIds(new Set());
 
-    const trimmedMax = maxHostsInput.trim();
-    const parsedMax = trimmedMax === '' ? 0 : Math.max(0, Math.floor(Number(trimmedMax) || 0));
-
     try {
-      const data = await api.runDomainScan(
-        {
-          mode,
-          domain:
-            mode === 'subnet' || !manualDomainOverride
-              ? undefined
-              : domainInput.trim() || undefined,
-          ouFilter: mode === 'subnet' ? undefined : ouFilter.trim() || undefined,
-          cidr: mode === 'ad' ? undefined : cidrInput.trim() || undefined,
-          maxHosts: parsedMax,
-          probePorts: mode === 'ad' ? probePorts : true,
-          ports: (mode === 'ad' ? probePorts : true) ? parsePortsInput(portsInput) : undefined,
-          timeoutMs,
-          concurrency,
-          delayMs,
-          includeDisabled,
-        },
-        controller.signal
-      );
-      setResult(data);
-      const autoSelect = new Set(data.hosts.filter((h) => !h.alreadyInInventory).map((h) => h.id));
-      setSelectedIds(autoSelect);
-      onNotify(
-        `Domain scan complete in ${(data.durationMs / 1000).toFixed(1)}s: ${data.totalFound} host(s) found (${data.newCount} new, ${data.reachableCount} reachable).`
-      );
+      const { jobId, job } = await api.startDomainScanJob(buildCurrentRequest());
+      setActiveJobId(jobId);
+      setActiveJobMeta(job);
+      await refreshJobHistory();
+      startPollingJob(jobId, job.startedAt);
+      onNotify('Background domain scan started — results persist even if you refresh this tab.');
     } catch (err) {
-      if ((err as Error)?.name === 'AbortError') {
-        onNotify('Domain scan stopped.');
-      } else {
-        const message = err instanceof Error ? err.message : 'Domain scan failed.';
-        setScanError(message);
-        onNotify(message, true);
-      }
-    } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-      }
+      const message = err instanceof Error ? err.message : 'Domain scan failed to start.';
+      setScanError(message);
       setScanning(false);
+      onNotify(message, true);
     }
   };
 
@@ -526,27 +686,109 @@ export function DomainScanView({
           Strictly read-only with no files, services, or registry changes on remote endpoints and gentle pacing ({concurrency} workers, {delayMs}ms delay, sequential port checks). Standard OS/EDR telemetry and PatchPilot audit logs remain active and unmodified.
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-end gap-2 pt-1">
-          {scanning && (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {canOperate && (
+              <>
+                <input
+                  value={newProfileName}
+                  onChange={(e) => setNewProfileName(e.target.value)}
+                  placeholder="Save parameters as profile…"
+                  className="rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs w-48"
+                />
+                <button
+                  type="button"
+                  disabled={savingProfile || !newProfileName.trim()}
+                  onClick={handleSaveProfile}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
+                >
+                  <FolderPlus className="w-3.5 h-3.5" />
+                  <span>Save Profile</span>
+                </button>
+              </>
+            )}
+          </div>
+          <div className="flex items-center gap-2 justify-end">
+            {scanning && (
+              <button
+                type="button"
+                onClick={handleStopScan}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-300 bg-red-50 text-red-800 text-xs font-semibold hover:bg-red-100 whitespace-nowrap shrink-0"
+              >
+                <Square className="w-3.5 h-3.5 fill-current" />
+                <span>Stop Scan</span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={handleStopScan}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-300 bg-red-50 text-red-800 text-xs font-semibold hover:bg-red-100 whitespace-nowrap shrink-0"
+              disabled={!canOperate || scanning}
+              onClick={handleRunScan}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
-              <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Stop Scan</span>
+              <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
+              <span>{scanning ? 'Running in Background…' : 'Run Manual Domain Scan'}</span>
             </button>
-          )}
-          <button
-            type="button"
-            disabled={!canOperate || scanning}
-            onClick={handleRunScan}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
-            <span>{scanning ? 'Scanning…' : 'Run Manual Domain Scan'}</span>
-          </button>
+          </div>
         </div>
+
+        {/* Live Background Progress Bar */}
+        {scanning && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold flex items-center gap-2">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                <span>Background discovery job running</span>
+              </div>
+              <span className="font-mono tabular-nums text-[11px] flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5" />
+                {elapsedSec}s elapsed
+              </span>
+            </div>
+            <div className="h-1.5 w-full rounded bg-blue-100 overflow-hidden">
+              <div className="h-full w-2/5 bg-blue-600 animate-pulse rounded" />
+            </div>
+            <div className="text-[11px] text-blue-800">
+              Job ID <span className="font-mono">{activeJobId?.slice(0, 12)}</span> · Mode:{' '}
+              <span className="font-mono">{activeJobMeta?.request.mode || mode}</span> · Safe to refresh or leave this tab — results persist automatically.
+            </div>
+          </div>
+        )}
+
+        {/* Saved Discovery Profiles */}
+        {profiles.length > 0 && (
+          <div className="border-t border-slate-100 pt-3 space-y-2">
+            <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Saved Discovery Profiles
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {profiles.map((p) => (
+                <div
+                  key={p.id}
+                  className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 overflow-hidden text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => applyProfile(p)}
+                    className="px-2.5 py-1 font-medium text-slate-800 hover:bg-blue-50 hover:text-blue-800"
+                    title={`Mode: ${p.request.mode}${p.request.cidr ? ` · ${p.request.cidr}` : ''}`}
+                  >
+                    {p.name}
+                  </button>
+                  {canOperate && (
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteProfile(p)}
+                      aria-label={`Delete profile ${p.name}`}
+                      className="px-1.5 py-1 text-slate-400 hover:text-red-700 hover:bg-red-50 border-l border-slate-200"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {!canOperate && (
           <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-3 py-2">
@@ -561,6 +803,56 @@ export function DomainScanView({
           </div>
         )}
       </section>
+
+      {/* Persistent Scan Job History */}
+      {scanHistory.length > 0 && (
+        <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-semibold text-slate-900">
+            <History className="w-4 h-4 text-slate-500" />
+            <span>Recent Scan History ({scanHistory.length})</span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {scanHistory.slice(0, 8).map((job) => {
+              const selected = activeJobId === job.id;
+              return (
+                <button
+                  key={job.id}
+                  type="button"
+                  onClick={() => {
+                    loadJobDetails(job.id);
+                    if (job.status === 'Running') {
+                      startPollingJob(job.id, job.startedAt);
+                    }
+                  }}
+                  className={`px-3 py-1.5 rounded-lg border text-left text-[11px] transition-colors ${
+                    selected
+                      ? 'border-blue-600 bg-blue-50 text-blue-900'
+                      : 'border-slate-200 bg-slate-50 hover:bg-white text-slate-700'
+                  }`}
+                >
+                  <div className="font-semibold flex items-center gap-1.5">
+                    <span className="font-mono uppercase">{job.request.mode}</span>
+                    <span
+                      className={
+                        job.status === 'Completed'
+                          ? 'text-emerald-700'
+                          : job.status === 'Running'
+                            ? 'text-blue-700'
+                            : 'text-amber-700'
+                      }
+                    >
+                      · {job.status}
+                    </span>
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-500 tabular-nums">
+                    {job.totalFound} host(s) · {new Date(job.startedAt).toLocaleString()}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {/* Warnings */}
       {result && result.warnings.length > 0 && (

@@ -78,6 +78,9 @@ export function createLiveDatabase(): PatchPilotDatabase {
       connectorTokenTtlMinutes: 60,
       alertEmailRecipients: '',
       alertWebhookEnabled: false,
+      alertWebhookUrl: '',
+      alertLastDispatchAt: null,
+      alertLastDispatchStatus: null,
       alertOnKevMissing: true,
       alertOnDeploymentFailure: true,
       alertOnStaleConnector: true,
@@ -86,8 +89,13 @@ export function createLiveDatabase(): PatchPilotDatabase {
       requireStagedPackageChecksum: true,
       readOnlyMode: true,
       manualScanOnly: true,
+      auditRetentionDays: 365,
     },
     trendHistory: [],
     acknowledgedAlerts: {},
+    autoGroupRules: [],
+    lastAutoGroupUndo: null,
+    discoveryProfiles: [],
+    domainScanJobs: [],
   };
 }

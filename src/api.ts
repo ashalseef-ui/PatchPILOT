@@ -4,6 +4,9 @@ import type {
   Asset,
   AssetUpdate,
   AuditEvent,
+  AuthStatusResponse,
+  AutoGroupRule,
+  AutoGroupUndoSnapshot,
   ComplianceTrendPoint,
   ConfigurationBackup,
   Connector,
@@ -12,8 +15,10 @@ import type {
   Deployment,
   DeploymentRing,
   DeploymentTarget,
+  DiscoveryProfile,
   DomainContextInfo,
   DomainDiscoveredHost,
+  DomainScanJobRecord,
   DomainScanRequest,
   DomainScanResult,
   Exclusion,
@@ -22,10 +27,16 @@ import type {
   Job,
   JobEvent,
   MaintenanceWindow,
+  PaginationMeta,
   PromotionGateReport,
   RingMember,
   SavedFilter,
+  SsoConfig,
   StagedPatchFile,
+  StorageHealthInfo,
+  TenantPlanTier,
+  TenantRecord,
+  TenantUsageSummary,
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
@@ -43,9 +54,14 @@ export interface RequiredPatchManifestRow {
 
 export interface WorkspacePayload {
   summary: DashboardSummary;
+  tenant: TenantRecord;
+  usage: TenantUsageSummary;
+  storageHealth: StorageHealthInfo;
   users: UserAccount[];
   assets: Asset[];
   installedSoftware: InstalledSoftware[];
+  softwareCountsByAsset: Record<string, number>;
+  totalSoftwareCount: number;
   updates: UpdateItem[];
   stagedPatches: StagedPatchFile[];
   requiredPatchManifest: RequiredPatchManifestRow[];
@@ -63,15 +79,22 @@ export interface WorkspacePayload {
   jobEvents: JobEvent[];
   configurationBackups: ConfigurationBackup[];
   auditLog: AuditEvent[];
+  totalAuditCount: number;
   credentialRefs: CredentialRef[];
   savedFilters: SavedFilter[];
   settings: GovernanceSettings;
+  smtpConfigured?: boolean;
   alerts: AlertNotification[];
+  autoGroupRules?: AutoGroupRule[];
+  lastAutoGroupUndo?: AutoGroupUndoSnapshot | null;
+  discoveryProfiles?: DiscoveryProfile[];
+  domainScanJobSummaries?: Array<Omit<DomainScanJobRecord, 'result'>>;
   currentUser: UserAccount;
 }
 
 // Held strictly in JS memory — never stored in localStorage/sessionStorage.
 let memoryBearerToken: string | null = null;
+let onUnauthorizedHandler: (() => void) | null = null;
 
 export function setMemorySessionToken(token: string | null): void {
   memoryBearerToken = token;
@@ -79,6 +102,10 @@ export function setMemorySessionToken(token: string | null): void {
 
 export function getMemorySessionToken(): string | null {
   return memoryBearerToken;
+}
+
+export function setOnUnauthorized(handler: (() => void) | null): void {
+  onUnauthorizedHandler = handler;
 }
 
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
@@ -91,6 +118,10 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   }
   const res = await fetch(url, { ...options, headers });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && memoryBearerToken && !url.startsWith('/api/auth/login')) {
+    memoryBearerToken = null;
+    onUnauthorizedHandler?.();
+  }
   if (!res.ok) {
     throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
   }
@@ -98,13 +129,111 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  getPersonas: () => apiFetch<{ users: UserAccount[] }>('/api/auth/personas'),
-  startSession: (userId: string, passcode?: string) =>
-    apiFetch<{ token: string; user: UserAccount }>('/api/auth/session', {
+  getAuthStatus: () => apiFetch<AuthStatusResponse>('/api/auth/status'),
+  bootstrapAdmin: (payload: {
+    orgName: string;
+    name: string;
+    email: string;
+    password: string;
+  }) =>
+    apiFetch<{ token: string; user: UserAccount; tenant: TenantRecord }>('/api/auth/bootstrap', {
       method: 'POST',
-      body: JSON.stringify({ userId, passcode }),
+      body: JSON.stringify(payload),
     }),
-  getWorkspace: () => apiFetch<WorkspacePayload>('/api/workspace'),
+  signupTenant: (payload: {
+    orgName: string;
+    name: string;
+    email: string;
+    password: string;
+    planTier?: TenantPlanTier;
+  }) =>
+    apiFetch<{ token: string; user: UserAccount; tenant: TenantRecord }>(
+      '/api/auth/signup-tenant',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+  login: (email: string, password: string) =>
+    apiFetch<{ token: string; user: UserAccount; tenant: TenantRecord }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  logout: () => apiFetch<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiFetch<{ ok: boolean; token: string }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify({ currentPassword, newPassword }),
+    }),
+  requestPasswordReset: (email: string) =>
+    apiFetch<{ ok: boolean; message: string }>('/api/auth/request-reset', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  resetPassword: (payload: { email: string; resetToken: string; newPassword: string }) =>
+    apiFetch<{ ok: boolean }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getWorkspace: (opts?: { lite?: boolean; auditLimit?: number }) => {
+    const params = new URLSearchParams();
+    if (opts?.lite) params.set('lite', 'true');
+    if (opts?.auditLimit) params.set('auditLimit', String(opts.auditLimit));
+    const qs = params.toString();
+    return apiFetch<WorkspacePayload>(`/api/workspace${qs ? `?${qs}` : ''}`);
+  },
+  getAssetsPage: (params: Record<string, string | number>) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).map(([k, v]) => [k, String(v)])
+    ).toString();
+    return apiFetch<{
+      items: Asset[];
+      pagination: PaginationMeta;
+      softwareCountsByAsset: Record<string, number>;
+    }>(`/api/assets?${qs}`);
+  },
+  getAuditPage: (params: Record<string, string | number>) => {
+    const qs = new URLSearchParams(
+      Object.entries(params).map(([k, v]) => [k, String(v)])
+    ).toString();
+    return apiFetch<{ items: AuditEvent[]; pagination: PaginationMeta }>(`/api/audit?${qs}`);
+  },
+  getTenantBilling: () =>
+    apiFetch<{
+      tenant: TenantRecord;
+      usage: TenantUsageSummary;
+      plans: Record<
+        TenantPlanTier,
+        { monthlyUsd: number; assetQuota: number; seatQuota: number; description: string }
+      >;
+    }>('/api/tenant/billing'),
+  updateTenantBilling: (payload: {
+    planTier?: TenantPlanTier;
+    billingEmail?: string;
+    orgName?: string;
+  }) =>
+    apiFetch<{ tenant: TenantRecord; usage: TenantUsageSummary }>('/api/tenant/billing', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  getTenantSso: () => apiFetch<{ ssoConfig: SsoConfig }>('/api/tenant/sso'),
+  updateTenantSso: (payload: Partial<SsoConfig> & { clientSecret?: string }) =>
+    apiFetch<{ ssoConfig: SsoConfig }>('/api/tenant/sso', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  testTenantSso: (issuerUrl?: string) =>
+    apiFetch<{
+      ok: boolean;
+      issuer: string;
+      authorizationEndpoint: string;
+      tokenEndpoint: string;
+      jwksUri: string;
+    }>('/api/tenant/sso/test', {
+      method: 'POST',
+      body: JSON.stringify({ issuerUrl }),
+    }),
+  getStorageHealth: () => apiFetch<StorageHealthInfo>('/api/storage/health'),
   discoverLocalHost: () =>
     apiFetch<{ asset: Asset; softwareCount: number; created: boolean; matchedPairs: number }>(
       '/api/assets/discover-local',
@@ -358,6 +487,7 @@ export const api = {
     email: string;
     role: UserAccount['role'];
     department: string;
+    password: string;
   }) =>
     apiFetch<{ user: UserAccount }>('/api/users', {
       method: 'POST',
@@ -368,6 +498,24 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ active }),
     }),
+  updateUser: (
+    id: string,
+    payload: { name?: string; department?: string; role?: UserAccount['role']; active?: boolean }
+  ) =>
+    apiFetch<{ user: UserAccount }>(`/api/users/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteUser: (id: string) => apiFetch<{ ok: boolean }>(`/api/users/${id}`, { method: 'DELETE' }),
+  updateConnector: (id: string, payload: { name?: string; site?: string; hostname?: string }) =>
+    apiFetch<{ connector: Connector }>(`/api/connectors/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  revokeConnector: (id: string) =>
+    apiFetch<{ connector: Connector }>(`/api/connectors/${id}/revoke`, { method: 'POST' }),
+  deleteConnector: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/connectors/${id}`, { method: 'DELETE' }),
   createCredentialRef: (payload: {
     name: string;
     protocol: CredentialRef['protocol'];
@@ -378,12 +526,131 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateCredentialRef: (
+    id: string,
+    payload: { name?: string; protocol?: CredentialRef['protocol']; scope?: string }
+  ) =>
+    apiFetch<{ credentialRef: CredentialRef }>(`/api/credentials/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  testCredentialRef: (id: string) =>
+    apiFetch<{ ok: boolean; keyVersion: number; byteLength: number; verifiedAt: string }>(
+      `/api/credentials/${id}/test`,
+      { method: 'POST' }
+    ),
+  rotateCredentialRef: (id: string, secretMaterial: string) =>
+    apiFetch<{ credentialRef: CredentialRef }>(`/api/credentials/${id}/rotate`, {
+      method: 'POST',
+      body: JSON.stringify({ secretMaterial }),
+    }),
+  deleteCredentialRef: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/credentials/${id}`, { method: 'DELETE' }),
   saveFilter: (view: string, name: string, criteria: Record<string, string>) =>
     apiFetch<{ savedFilter: SavedFilter }>('/api/saved-filters', {
       method: 'POST',
       body: JSON.stringify({ view, name, criteria }),
     }),
-  exportAllDataExcel: async (): Promise<{ blob: Blob; filename: string; sheets: number }> => {
+  updateSavedFilter: (id: string, payload: { name?: string; criteria?: Record<string, string> }) =>
+    apiFetch<{ savedFilter: SavedFilter }>(`/api/saved-filters/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteSavedFilter: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/saved-filters/${id}`, { method: 'DELETE' }),
+  undoLastAutoGroup: () =>
+    apiFetch<{ restoredCount: number }>('/api/assets/auto-group/undo', { method: 'POST' }),
+  renameAssetGroup: (fromGroup: string, toGroup: string) =>
+    apiFetch<{ movedCount: number; fromGroup: string; toGroup: string }>(
+      '/api/assets/groups/rename',
+      { method: 'POST', body: JSON.stringify({ fromGroup, toGroup }) }
+    ),
+  deleteAssetGroup: (name: string) =>
+    apiFetch<{ clearedCount: number }>(`/api/assets/groups/${encodeURIComponent(name)}`, {
+      method: 'DELETE',
+    }),
+  createAutoGroupRule: (payload: {
+    name: string;
+    field: AutoGroupRule['field'];
+    op: AutoGroupRule['op'];
+    pattern: string;
+    targetGroup: string;
+    addTag?: string;
+    runNow?: boolean;
+  }) =>
+    apiFetch<{ rule: AutoGroupRule; matchedCount: number }>('/api/auto-group-rules', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteAutoGroupRule: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/auto-group-rules/${id}`, { method: 'DELETE' }),
+  startDomainScanJob: (payload: DomainScanRequest) =>
+    apiFetch<{ jobId: string; job: Omit<DomainScanJobRecord, 'result'> }>(
+      '/api/assets/domain-scan/jobs',
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getDomainScanJobs: () =>
+    apiFetch<{ jobs: Array<Omit<DomainScanJobRecord, 'result'>> }>('/api/assets/domain-scan/jobs'),
+  getDomainScanJob: (jobId: string) =>
+    apiFetch<{ job: DomainScanJobRecord }>(`/api/assets/domain-scan/jobs/${jobId}`),
+  cancelDomainScanJob: (jobId: string) =>
+    apiFetch<{ ok: boolean }>(`/api/assets/domain-scan/jobs/${jobId}/cancel`, { method: 'POST' }),
+  createDiscoveryProfile: (name: string, request: DomainScanRequest) =>
+    apiFetch<{ profile: DiscoveryProfile }>('/api/discovery-profiles', {
+      method: 'POST',
+      body: JSON.stringify({ name, request }),
+    }),
+  deleteDiscoveryProfile: (id: string) =>
+    apiFetch<{ ok: boolean }>(`/api/discovery-profiles/${id}`, { method: 'DELETE' }),
+  exportAuditCsv: async (filters: {
+    search?: string;
+    action?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<{ blob: Blob; filename: string }> => {
+    const params = new URLSearchParams();
+    if (filters.search?.trim()) params.set('search', filters.search.trim());
+    if (filters.action && filters.action !== 'ALL') params.set('action', filters.action);
+    if (filters.dateFrom) params.set('dateFrom', filters.dateFrom);
+    if (filters.dateTo) params.set('dateTo', filters.dateTo);
+    const headers = new Headers();
+    if (memoryBearerToken) headers.set('Authorization', `Bearer ${memoryBearerToken}`);
+    const res = await fetch(`/api/audit/export-csv?${params.toString()}`, { headers });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error((data as { error?: string }).error || `Audit export failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    return {
+      blob,
+      filename: `patchpilot-audit-log-${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  },
+  archiveAuditLog: (retentionDays?: number) =>
+    apiFetch<{
+      ok: boolean;
+      retentionDays: number;
+      archivedCount: number;
+      retainedCount: number;
+    }>('/api/audit/archive', {
+      method: 'POST',
+      body: JSON.stringify({ retentionDays }),
+    }),
+  testAlertWebhook: (webhookUrl?: string) =>
+    apiFetch<{
+      ok: boolean;
+      result: { ok: boolean; statusCode: number; sentAt: string; alertCount: number; error?: string };
+      settings: GovernanceSettings;
+    }>('/api/alerts/test-webhook', {
+      method: 'POST',
+      body: JSON.stringify({ webhookUrl }),
+    }),
+  exportAllDataExcel: async (): Promise<{
+    blob: Blob;
+    filename: string;
+    sheets: number;
+    exportReceipt: string;
+  }> => {
     const headers = new Headers();
     if (memoryBearerToken) {
       headers.set('Authorization', `Bearer ${memoryBearerToken}`);
@@ -397,16 +664,25 @@ export const api = {
     if (!blob || blob.size === 0) {
       throw new Error('Excel export returned an empty file. Database was not cleared.');
     }
+    const exportReceipt = res.headers.get('X-Export-Receipt') || '';
+    if (!exportReceipt) {
+      throw new Error('Server did not return a backup verification receipt. Database was not cleared.');
+    }
     const filename =
       res.headers.get('X-Export-Filename') ||
       `patchpilot-full-backup-${new Date().toISOString().slice(0, 10)}.xlsx`;
     const sheets = Number(res.headers.get('X-Export-Sheets') || 0);
-    return { blob, filename, sheets };
+    return { blob, filename, sheets, exportReceipt };
   },
-  clearAllDatabase: (confirmText: string) =>
-    apiFetch<{ ok: boolean; clearedAt: string; preservedAdminId: string }>('/api/admin/clear-all', {
+  clearAllDatabase: (confirmText: string, exportReceipt: string) =>
+    apiFetch<{
+      ok: boolean;
+      clearedAt: string;
+      preservedAdminId: string;
+      cleanedPatchFiles: number;
+    }>('/api/admin/clear-all', {
       method: 'POST',
-      body: JSON.stringify({ confirmText, exportVerified: true }),
+      body: JSON.stringify({ confirmText, exportReceipt }),
     }),
 };
 

@@ -91,11 +91,89 @@ export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
 
 export interface UserAccount {
   id: string;
+  tenantId?: string;
   name: string;
   email: string;
   role: UserRole;
   department: string;
   active: boolean;
+  passwordSet?: boolean;
+  lastLoginAt?: string | null;
+}
+
+export type TenantPlanTier = 'Starter' | 'Growth' | 'Enterprise';
+export type SubscriptionStatus = 'Trial' | 'Active' | 'Past Due' | 'Suspended';
+
+export interface SsoConfig {
+  enabled: boolean;
+  provider: 'OIDC' | 'Azure AD / Entra ID' | 'Okta' | 'Google Workspace' | 'SAML (Planned)';
+  issuerUrl: string;
+  clientId: string;
+  domainHint: string;
+  enforceSso: boolean;
+  defaultRole: UserRole;
+  hasClientSecret?: boolean;
+  lastTestedAt?: string | null;
+  lastTestStatus?: string | null;
+}
+
+export interface TenantRecord {
+  id: string;
+  name: string;
+  slug: string;
+  planTier: TenantPlanTier;
+  subscriptionStatus: SubscriptionStatus;
+  trialEndsAt: string | null;
+  seatQuota: number;
+  assetQuota: number;
+  billingEmail: string;
+  createdAt: string;
+  updatedAt: string;
+  ssoConfig: SsoConfig;
+}
+
+export interface TenantUsageSummary {
+  planTier: TenantPlanTier;
+  subscriptionStatus: SubscriptionStatus;
+  monthlyUsd: number;
+  trialEndsAt: string | null;
+  usedAssets: number;
+  assetQuota: number;
+  usedSeats: number;
+  seatQuota: number;
+  usedConnectors: number;
+  storageBytes: number;
+  billingProviderConfigured: boolean;
+}
+
+export interface StorageHealthInfo {
+  mode: 'sharded-tenant-fs';
+  lastPersistAt: string | null;
+  lastPersistError: string | null;
+  tenantBytes: number;
+  vaultEntries: number;
+  persistentKeysActive: boolean;
+  envSecretsConfigured: {
+    sessionSecret: boolean;
+    connectorSecret: boolean;
+    vaultKey: boolean;
+    adminPasscode: boolean;
+  };
+}
+
+export interface AuthStatusResponse {
+  needsBootstrap: boolean;
+  envAdminPasscodeSet: boolean;
+  allowSelfSignup: boolean;
+  tenantCount: number;
+  ssoHint?: { enabled: boolean; provider: string; domainHint: string } | null;
+}
+
+export interface PaginationMeta {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
 }
 
 export interface AssetDiskVolume {
@@ -497,6 +575,8 @@ export interface CredentialRef {
   scope: string;
   rotatedAt: string;
   vaultKeyId: string;
+  secretPresent?: boolean;
+  keyVersion?: number;
 }
 
 export interface SavedFilter {
@@ -516,6 +596,9 @@ export interface GovernanceSettings {
   connectorTokenTtlMinutes: number;
   alertEmailRecipients: string;
   alertWebhookEnabled: boolean;
+  alertWebhookUrl?: string;
+  alertLastDispatchAt?: string | null;
+  alertLastDispatchStatus?: string | null;
   alertOnKevMissing: boolean;
   alertOnDeploymentFailure: boolean;
   alertOnStaleConnector: boolean;
@@ -524,6 +607,7 @@ export interface GovernanceSettings {
   requireStagedPackageChecksum: boolean;
   readOnlyMode: boolean;
   manualScanOnly: boolean;
+  auditRetentionDays?: number;
 }
 
 export interface AlertNotification {
@@ -626,6 +710,10 @@ export interface PatchPilotDatabase {
   settings: GovernanceSettings;
   trendHistory: ComplianceTrendPoint[];
   acknowledgedAlerts?: Record<string, { by: string; at: string }>;
+  autoGroupRules?: AutoGroupRule[];
+  lastAutoGroupUndo?: AutoGroupUndoSnapshot | null;
+  discoveryProfiles?: DiscoveryProfile[];
+  domainScanJobs?: DomainScanJobRecord[];
 }
 
 export type DomainScanMode = 'ad' | 'subnet' | 'both';
@@ -688,4 +776,49 @@ export interface DomainScanResult {
   totalTargetsChecked?: number;
   aborted?: boolean;
 }
+
+export interface AutoGroupRule {
+  id: string;
+  name: string;
+  field: 'hostname' | 'ip' | 'os' | 'vendor' | 'domain' | 'assetType' | 'site';
+  op: 'startsWith' | 'endsWith' | 'contains' | 'equals' | 'cidrPrefix';
+  pattern: string;
+  targetGroup: string; // Supports hierarchical paths like "HQ / Workstations"
+  addTag?: string;
+  enabled: boolean;
+  createdAt: string;
+}
+
+export interface AutoGroupUndoSnapshot {
+  id: string;
+  createdAt: string;
+  strategyLabel: string;
+  entries: Array<{ assetId: string; hostname: string; previousGroupTag: string }>;
+}
+
+export interface DiscoveryProfile {
+  id: string;
+  name: string;
+  request: DomainScanRequest;
+  createdAt: string;
+  lastRunAt?: string | null;
+}
+
+export interface DomainScanJobRecord {
+  id: string;
+  status: 'Running' | 'Completed' | 'Cancelled' | 'Failed';
+  startedAt: string;
+  completedAt: string | null;
+  label: string;
+  request: DomainScanRequest;
+  totalFound: number;
+  reachableCount: number;
+  newCount: number;
+  existingCount: number;
+  durationMs: number;
+  warnings: string[];
+  error?: string | null;
+  result: DomainScanResult | null;
+}
+
 

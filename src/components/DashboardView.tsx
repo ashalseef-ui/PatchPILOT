@@ -1,12 +1,16 @@
 import {
   AlertTriangle,
   ArrowRight,
+  CheckCircle2,
   Download,
   FilterX,
+  FolderKanban,
+  FileBarChart2,
   Printer,
   Radar,
   RefreshCw,
   ScanSearch,
+  X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { Asset, Deployment, UpdateItem } from '../../shared/types.ts';
@@ -83,6 +87,7 @@ export function DashboardView({
   const [scopeFilters, setScopeFilters] = useState<DashboardScopeFilters>(EMPTY_DASHBOARD_FILTERS);
   const [scanningLocal, setScanningLocal] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [wizardDismissed, setWizardDismissed] = useState(false);
 
   const [breakdownMode, setBreakdownMode] = useState<'group' | 'os' | 'type' | 'site'>('group');
   const [postureMode, setPostureMode] = useState<'freshness' | 'lifecycle'>('freshness');
@@ -434,36 +439,126 @@ export function DashboardView({
         </section>
       )}
 
-      {/* First-Run Onboarding Callout */}
-      {assets.length === 0 && (
-        <section className="rounded-lg border border-slate-200 bg-white p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="text-sm font-semibold text-slate-900">
-              No devices inventoried yet — run a manual read-only scan
+      {/* 4-Step First-Run Guided Setup Wizard */}
+      {assets.length === 0 && !wizardDismissed && (
+        <section className="rounded-lg border border-blue-200 bg-white p-5 space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="text-sm font-semibold text-slate-900">
+                Welcome to PatchPilot — Quick Start ({readOnlyMode ? 'Read-Only Inventory Mode' : 'Managed Mode'})
+              </div>
+              <p className="text-xs text-slate-600 max-w-3xl">
+                PatchPilot starts safely in read-only inventory mode so nothing is modified on your network. Follow these four steps to populate real fleet visibility, organize groups, match advisories, and export reports.
+              </p>
             </div>
-            <p className="text-xs text-slate-600 max-w-2xl">
-              Every gauge, matrix, lifecycle breakdown, and version sprawl metric populates directly from real scanned hardware and software. Start with this host or discover your domain/LAN.
-            </p>
+            <button
+              type="button"
+              onClick={() => setWizardDismissed(true)}
+              aria-label="Dismiss quick start guide"
+              className="p-1.5 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-          {canOperate && (
-            <div className="flex items-center gap-2 shrink-0">
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <ScanSearch className="w-4 h-4 text-blue-700" />
+                  <span>1. Scan Host or Domain</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Run a read-only local host scan or discover your AD domain / LAN subnet.
+                </p>
+              </div>
+              {canOperate && (
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    disabled={scanningLocal}
+                    onClick={handleLocalScan}
+                    className="px-2.5 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-50"
+                  >
+                    {scanningLocal ? 'Scanning…' : 'Scan Local Host'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('domain-scan')}
+                    className="px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 font-medium hover:bg-slate-100"
+                  >
+                    Domain Scan
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <FolderKanban className="w-4 h-4 text-slate-600" />
+                  <span>2. Organize Asset Groups</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Auto-group devices by subnet, name series, OS, or saved Parent / Child rules.
+                </p>
+              </div>
               <button
                 type="button"
-                disabled={scanningLocal}
-                onClick={handleLocalScan}
-                className="px-3.5 py-2 rounded-md bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap"
+                onClick={() => onNavigate('assets')}
+                className="self-start px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 font-medium hover:bg-slate-100"
               >
-                Scan This Host
-              </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('domain-scan')}
-                className="px-3.5 py-2 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-semibold hover:bg-slate-50 whitespace-nowrap"
-              >
-                Domain Scan
+                Open Assets
               </button>
             </div>
-          )}
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  {updates.length > 0 ? (
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  ) : (
+                    <RefreshCw className="w-4 h-4 text-slate-600" />
+                  )}
+                  <span>3. Sync Vulnerability Feeds</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  {updates.length > 0
+                    ? `${updates.length} advisories currently loaded in catalog.`
+                    : 'Pull live CISA KEV & MSRC advisories to match against scanned apps.'}
+                </p>
+              </div>
+              {canOperate && (
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={handleSync}
+                  className="self-start px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 font-medium hover:bg-slate-100 disabled:opacity-50"
+                >
+                  {syncing ? 'Syncing…' : 'Sync Feeds'}
+                </button>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 flex flex-col justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                  <FileBarChart2 className="w-4 h-4 text-slate-600" />
+                  <span>4. Export &amp; Review Compliance</span>
+                </div>
+                <p className="text-[11px] text-slate-600">
+                  Generate auditable CSV/PDF compliance summaries and inspect audit history.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('reports')}
+                className="self-start px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-800 font-medium hover:bg-slate-100"
+              >
+                Open Reports
+              </button>
+            </div>
+          </div>
         </section>
       )}
 
@@ -473,14 +568,18 @@ export function DashboardView({
           <RadialGauge
             embedded
             title="Fleet Reachability"
-            value={analytics.reachabilityPct}
+            value={analytics.totalAssets > 0 ? analytics.reachabilityPct : null}
             unit="%"
             subtitle={
               analytics.totalAssets > 0 && analytics.healthCounts.Healthy === analytics.totalAssets
                 ? 'All Online'
                 : `${analytics.totalAssets - analytics.healthCounts.Healthy} attention`
             }
-            detailLine={`${analytics.healthCounts.Healthy} of ${analytics.totalAssets} responding`}
+            detailLine={
+              analytics.totalAssets > 0
+                ? `${analytics.healthCounts.Healthy} of ${analytics.totalAssets} responding`
+                : 'No assets scanned yet'
+            }
             onClick={() => onNavigate('assets')}
           />
           <StackedSegmentBar
@@ -523,16 +622,20 @@ export function DashboardView({
           ) : (
             <>
               <RadialGauge
-            embedded
+                embedded
                 title="Hardware Coverage"
-                value={analytics.hardwareCoveragePct}
+                value={analytics.totalAssets > 0 ? analytics.hardwareCoveragePct : null}
                 unit="%"
                 subtitle={
                   analytics.totalAssets > 0 && analytics.hardwareScannedCount === analytics.totalAssets
                     ? 'Complete'
                     : 'Pending detail'
                 }
-                detailLine={`${analytics.hardwareScannedCount} of ${analytics.totalAssets} with full specs`}
+                detailLine={
+                  analytics.totalAssets > 0
+                    ? `${analytics.hardwareScannedCount} of ${analytics.totalAssets} with full specs`
+                    : 'No assets scanned yet'
+                }
                 tone="blue"
                 onClick={() => onNavigate('assets')}
               />
@@ -555,10 +658,14 @@ export function DashboardView({
           <RadialGauge
             embedded
             title="Version Precision"
-            value={analytics.softwareVersionPct}
+            value={analytics.totalSoftware > 0 ? analytics.softwareVersionPct : null}
             unit="%"
             subtitle={`${analytics.totalSoftware.toLocaleString()} items`}
-            detailLine={`${analytics.verifiedVersionCount.toLocaleString()} exact versions`}
+            detailLine={
+              analytics.totalSoftware > 0
+                ? `${analytics.verifiedVersionCount.toLocaleString()} exact versions`
+                : 'No software scanned yet'
+            }
             tone="emerald"
             onClick={() => onNavigate('assets')}
           />
@@ -596,7 +703,7 @@ export function DashboardView({
           <RadialGauge
             embedded
             title="Fleet Storage Used"
-            value={analytics.fleetDiskUsedPct}
+            value={analytics.totalDiskGb > 0 ? analytics.fleetDiskUsedPct : null}
             unit="%"
             subtitle={
               analytics.highDiskVolumes.length > 0
@@ -708,10 +815,12 @@ export function DashboardView({
               analytics.lifecycleRiskCount > 0 ? 'text-amber-700' : 'text-slate-900'
             }`}
           >
-            {analytics.lifecycleRiskCount}
+            {analytics.totalAssets > 0 ? analytics.lifecycleRiskCount : '—'}
           </div>
           <div className="text-[10px] text-slate-500 tabular-nums">
-            {analytics.lifecycleCounts['End of Life']} EOL · {analytics.lifecycleCounts['End of Support Soon']} EOS soon
+            {analytics.totalAssets > 0
+              ? `${analytics.lifecycleCounts['End of Life']} EOL · ${analytics.lifecycleCounts['End of Support Soon']} EOS soon`
+              : 'No assets scanned yet'}
           </div>
         </div>
 
