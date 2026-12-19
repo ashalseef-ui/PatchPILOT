@@ -200,33 +200,84 @@ export async function safeExecFile(
 }
 
 /**
- * Runs a plain-text, read-only PowerShell script over stdin without
+ * Runs a plain-text, read-only PowerShell script without
  * -EncodedCommand or -ExecutionPolicy Bypass, and without creating temp files.
- * Script text remains fully visible to standard OS / PowerShell logging.
+ * Passes scripts under 20KB directly via -Command to avoid Windows PowerShell 5.1
+ * `-Command -` stdin buffering/EOF bugs on multi-line try/catch blocks.
  */
 export function runPowerShellPlain(
   shell: 'powershell.exe' | 'pwsh.exe',
   script: string,
   timeoutMs = 20000,
-  maxBuffer = 12 * 1024 * 1024
-): Promise<{ stdout: string; stderr: string; ok: boolean }> {
-  return new Promise((resolve) => {
-    const child = execFile(
-      shell,
-      ['-NoProfile', '-NonInteractive', '-Command', '-'],
-      { timeout: timeoutMs, maxBuffer, windowsHide: true },
-      (err, stdout, stderr) => {
-        resolve({
-          stdout: typeof stdout === 'string' ? stdout : '',
-          stderr: typeof stderr === 'string' ? stderr : '',
-          ok: !err,
-        });
+  maxBuffer = 12 * 1024 * 1024,
+  extraEnv?: Record<string, string>
+): Promise<{ stdout: string; stderr: string; ok: boolean; errorMessage?: string }> {
+  const env = extraEnv ? { ...process.env, ...extraEnv } : process.env;
+  const fallbackShell =
+    shell === 'powershell.exe' && os.platform() === 'win32'
+      ? path.join(
+          process.env.SystemRoot || 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        )
+      : null;
+
+  const execAttempt = (
+    bin: string
+  ): Promise<{ stdout: string; stderr: string; ok: boolean; code?: string; errorMessage?: string }> =>
+    new Promise((resolve) => {
+      const useDirectCommand = script.length < 20_000;
+      const args = useDirectCommand
+        ? ['-NoProfile', '-NonInteractive', '-Command', script]
+        : ['-NoProfile', '-NonInteractive', '-Command', '-'];
+
+      const child = execFile(
+        bin,
+        args,
+        { timeout: timeoutMs, maxBuffer, windowsHide: true, env },
+        (err, stdout, stderr) => {
+          const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+          resolve({
+            stdout: typeof stdout === 'string' ? stdout : '',
+            stderr: typeof stderr === 'string' ? stderr : '',
+            ok: !err,
+            code: e?.code,
+            errorMessage: e?.message,
+          });
+        }
+      );
+
+      if (!useDirectCommand && child.stdin) {
+        const cleaned = script
+          .split(/\r?\n/)
+          .filter((l) => l.trim().length > 0)
+          .join('\r\n');
+        child.stdin.on('error', () => {});
+        child.stdin.end(`${cleaned}\r\n\r\n`, 'utf8');
+      } else if (child.stdin) {
+        child.stdin.on('error', () => {});
+        child.stdin.end();
       }
-    );
-    if (child.stdin) {
-      child.stdin.on('error', () => {});
-      child.stdin.end(`${script}\n`, 'utf8');
+    });
+
+  return execAttempt(shell).then(async (first) => {
+    if (!first.ok && first.code === 'ENOENT' && fallbackShell && fs.existsSync(fallbackShell)) {
+      const second = await execAttempt(fallbackShell);
+      return {
+        stdout: second.stdout,
+        stderr: second.stderr,
+        ok: second.ok,
+        errorMessage: second.errorMessage,
+      };
     }
+    return {
+      stdout: first.stdout,
+      stderr: first.stderr,
+      ok: first.ok,
+      errorMessage: first.errorMessage,
+    };
   });
 }
 

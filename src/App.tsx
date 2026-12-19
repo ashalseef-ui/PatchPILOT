@@ -656,6 +656,7 @@ export default function App() {
                   onRefreshWorkspace={refreshWorkspace}
                   onNotify={notify}
                   onOpenAssets={() => setAssetsTab('inventory')}
+                  onSwitchToCidr={() => setAssetsTab('cidr')}
                 />
               )}
             </div>

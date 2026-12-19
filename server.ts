@@ -1436,7 +1436,17 @@ async function createServer(): Promise<void> {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const body = (req.body || {}) as Partial<DomainScanRequest>;
+      const body = (req.body || {}) as Partial<DomainScanRequest> & {
+        bindUsername?: unknown;
+        bindPassword?: unknown;
+      };
+      const ephemeralAdAuth =
+        typeof body.bindUsername === 'string' &&
+        body.bindUsername.trim() &&
+        typeof body.bindPassword === 'string' &&
+        body.bindPassword.length > 0
+          ? { username: body.bindUsername.trim(), password: body.bindPassword }
+          : undefined;
       const abortController = new AbortController();
       const onClose = () => {
         if (!res.writableEnded) {
@@ -1460,7 +1470,8 @@ async function createServer(): Promise<void> {
             includeDisabled: body.includeDisabled,
           },
           db.assets,
-          abortController.signal
+          abortController.signal,
+          ephemeralAdAuth
         );
         if (res.writableEnded || res.destroyed) return;
         appendAudit(
@@ -1495,7 +1506,17 @@ async function createServer(): Promise<void> {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
-      const body = (req.body || {}) as Partial<DomainScanRequest>;
+      const body = (req.body || {}) as Partial<DomainScanRequest> & {
+        bindUsername?: unknown;
+        bindPassword?: unknown;
+      };
+      const ephemeralAdAuth =
+        typeof body.bindUsername === 'string' &&
+        body.bindUsername.trim() &&
+        typeof body.bindPassword === 'string' &&
+        body.bindPassword.length > 0
+          ? { username: body.bindUsername.trim(), password: body.bindPassword }
+          : undefined;
       const mode = body.mode || 'both';
       if (mode !== 'ad' && mode !== 'subnet' && mode !== 'both') {
         res.status(400).json({ error: 'Invalid domain scan mode.' });
@@ -1548,7 +1569,12 @@ async function createServer(): Promise<void> {
           const startedMs = Date.now();
           try {
             const tenantDb = getDatabase();
-            const result = await scanDomainAndNetwork(reqPayload, tenantDb.assets, controller.signal);
+            const result = await scanDomainAndNetwork(
+              reqPayload,
+              tenantDb.assets,
+              controller.signal,
+              ephemeralAdAuth
+            );
             const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
             if (target) {
               target.status = result.aborted ? 'Cancelled' : 'Completed';
@@ -1932,14 +1958,14 @@ async function createServer(): Promise<void> {
         res.status(400).json({ error: 'Provide at least one asset row to import.' });
         return;
       }
-      const quota = checkAssetQuota(req.tenantId!, rows.slice(0, 100).length);
+      const quota = checkAssetQuota(req.tenantId!, rows.length);
       if (!quota.allowed) {
         res.status(402).json({ error: quota.message });
         return;
       }
 
       const imported: Asset[] = [];
-      for (const r of rows.slice(0, 100)) {
+      for (const r of rows) {
         if (typeof r.hostname !== 'string' || typeof r.ip !== 'string') continue;
         const cleanHostname = r.hostname.trim();
         const cleanIp = r.ip.trim();

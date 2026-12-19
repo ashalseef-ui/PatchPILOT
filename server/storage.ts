@@ -569,6 +569,9 @@ export function checkAssetQuota(tenantId: string, additionalCount = 1): {
 } {
   const tenant = getTenantById(tenantId);
   if (!tenant) return { allowed: false, message: 'Workspace not found.' };
+  if (process.env.PATCHPILOT_ENFORCE_QUOTAS !== 'true') {
+    return { allowed: true };
+  }
   const db = getTenantDatabase(tenantId);
   if (db.assets.length + additionalCount > tenant.assetQuota) {
     return {
@@ -585,6 +588,9 @@ export function checkSeatQuota(tenantId: string, additionalSeats = 1): {
 } {
   const tenant = getTenantById(tenantId);
   if (!tenant) return { allowed: false, message: 'Workspace not found.' };
+  if (process.env.PATCHPILOT_ENFORCE_QUOTAS !== 'true') {
+    return { allowed: true };
+  }
   const db = getTenantDatabase(tenantId);
   const activeSeats = db.users.filter((u) => u.active).length;
   if (activeSeats + additionalSeats > tenant.seatQuota) {

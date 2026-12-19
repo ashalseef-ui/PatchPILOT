@@ -27,7 +27,7 @@ import type {
 import { api } from '../api.ts';
 import { SegmentedToggle } from './ui/DashboardCharts.tsx';
 
-const DEFAULT_PORTS_TEXT = '445, 5985, 3389, 22, 443';
+const DEFAULT_PORTS_TEXT = '445, 135, 5985, 3389, 22, 443';
 
 function parsePortsInput(text: string): number[] | undefined {
   const nums = text
@@ -45,6 +45,7 @@ export function DomainScanView({
   onRefreshWorkspace,
   onNotify,
   onOpenAssets,
+  onSwitchToCidr,
 }: {
   kind: 'ad' | 'subnet';
   canOperate: boolean;
@@ -53,6 +54,7 @@ export function DomainScanView({
   onRefreshWorkspace?: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenAssets: () => void;
+  onSwitchToCidr?: () => void;
 }) {
   const isDomain = kind === 'ad';
   const [context, setContext] = useState<DomainContextInfo | null>(null);
@@ -61,10 +63,12 @@ export function DomainScanView({
   const [domainInput, setDomainInput] = useState('');
   const [manualDomainOverride, setManualDomainOverride] = useState(false);
   const [ouFilter, setOuFilter] = useState('');
+  const [bindUsername, setBindUsername] = useState('');
+  const [bindPassword, setBindPassword] = useState('');
   const [cidrInput, setCidrInput] = useState('');
   const [maxHostsInput, setMaxHostsInput] = useState(''); // blank = unlimited
   const [portsInput, setPortsInput] = useState(DEFAULT_PORTS_TEXT);
-  const [timeoutMs, setTimeoutMs] = useState(400);
+  const [timeoutMs, setTimeoutMs] = useState(800);
   const [concurrency, setConcurrency] = useState(4);
   const [delayMs, setDelayMs] = useState(50);
   const [probePorts, setProbePorts] = useState(!isDomain);
@@ -347,7 +351,14 @@ export function DomainScanView({
     setSelectedIds(new Set());
 
     try {
-      const { jobId, job } = await api.startDomainScanJob(buildCurrentRequest());
+      const payload = {
+        ...buildCurrentRequest(),
+        ...(isDomain && bindUsername.trim() && bindPassword
+          ? { bindUsername: bindUsername.trim(), bindPassword }
+          : {}),
+      };
+      setBindPassword('');
+      const { jobId, job } = await api.startDomainScanJob(payload);
       setActiveJobId(jobId);
       setActiveJobMeta(job);
       await refreshJobHistory();
@@ -443,6 +454,13 @@ export function DomainScanView({
       setImporting(false);
     }
   };
+
+  const isNonWindows = Boolean(context && context.platform !== 'win32');
+  const adUnavailableHere = isDomain && !loadingContext && Boolean(context && !context.adAvailable);
+  const adScanBlocked =
+    isDomain &&
+    (isNonWindows ||
+      Boolean(context && !context.adAvailable && (!manualDomainOverride || !domainInput.trim())));
 
   return (
     <div className="space-y-5">
@@ -566,12 +584,32 @@ export function DomainScanView({
       )}
 
       {/* Context Warning Banner */}
-      {!loadingContext && isDomain && context && !context.adAvailable && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-2.5 text-xs text-amber-900 flex items-start gap-2">
-          <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
-          <span>
-            This server (<span className="font-mono">{context.platform}</span>) is not joined to an Active Directory domain, so AD LDAP discovery cannot run here. For AD discovery, run PatchPilot on a domain-joined Windows host or deploy an on-prem connector under <span className="font-semibold">Connectors</span>.
-          </span>
+      {adUnavailableHere && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2">
+            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+            <span>
+              {isNonWindows ? (
+                <>
+                  This server runs <span className="font-mono">{context?.platform}</span> and is not joined to an Active Directory domain, so AD LDAP discovery cannot run here. Run PatchPilot on a domain-joined Windows host inside your network to enumerate AD computers (no RSAT required).
+                </>
+              ) : (
+                <>
+                  This Windows host is not joined to an Active Directory domain. Join it to AD or enter a <span className="font-semibold">Custom</span> domain with LDAP access to query computer objects.
+                </>
+              )}
+            </span>
+          </div>
+          {onSwitchToCidr && (
+            <button
+              type="button"
+              onClick={onSwitchToCidr}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-xs font-medium text-amber-900 hover:bg-amber-100 whitespace-nowrap shrink-0 self-start sm:self-center"
+            >
+              <Network className="w-3.5 h-3.5" />
+              <span>Switch to CIDR Scan</span>
+            </button>
+          )}
         </div>
       )}
       {!loadingContext && !isDomain && (
@@ -665,6 +703,36 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
+            {!isNonWindows && (
+              <>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1">
+                    LDAP Bind Username (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    autoComplete="off"
+                    value={bindUsername}
+                    onChange={(e) => setBindUsername(e.target.value)}
+                    placeholder="CORP\\readonly-svc (blank = current user)"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+                <div className="lg:col-span-2">
+                  <label className="block font-medium text-slate-700 mb-1">
+                    LDAP Bind Password (Optional · never saved)
+                  </label>
+                  <input
+                    type="password"
+                    autoComplete="new-password"
+                    value={bindPassword}
+                    onChange={(e) => setBindPassword(e.target.value)}
+                    placeholder="Used once in memory only; leave blank for integrated Windows auth"
+                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono"
+                  />
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4 text-xs">
@@ -846,9 +914,16 @@ export function DomainScanView({
             )}
             <button
               type="button"
-              disabled={!canOperate || scanning}
+              disabled={!canOperate || scanning || adScanBlocked}
+              title={
+                adScanBlocked
+                  ? isNonWindows
+                    ? 'Active Directory scanning requires running PatchPilot on a domain-joined Windows host'
+                    : 'Join this host to AD or enter a custom domain name'
+                  : undefined
+              }
               onClick={handleRunScan}
-              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${scanning ? 'animate-spin' : ''}`} />
               <span>
@@ -1131,7 +1206,7 @@ export function DomainScanView({
             </div>
 
             {filteredHosts.length === 0 ? (
-              <div className="p-10 text-center space-y-1">
+              <div className="p-10 text-center space-y-2">
                 <div className="text-xs font-semibold text-slate-700">
                   {result.totalFound === 0
                     ? 'No reachable hosts found'
@@ -1140,10 +1215,17 @@ export function DomainScanView({
                 <p className="text-[11px] text-slate-500 max-w-md mx-auto">
                   {result.totalFound === 0
                     ? isDomain
-                      ? 'No Active Directory computer objects were returned. Verify the server is domain-joined with LDAP access to a domain controller.'
+                      ? 'No Active Directory computer objects were returned. Verify LDAP access to a domain controller, credentials, and OU filter.'
                       : 'None of the checked addresses answered on the selected TCP ports from this server. Verify routing to the target subnet or use an on-prem connector.'
                     : 'Clear the search box or switch the scope filter above to view all discovered hosts.'}
                 </p>
+                {result.totalFound === 0 && result.warnings.length > 0 && (
+                  <div className="mt-2 max-w-xl mx-auto rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-[11px] text-amber-900 space-y-1">
+                    {result.warnings.map((w, idx) => (
+                      <div key={idx}>{w}</div>
+                    ))}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="overflow-x-auto max-h-[600px] overflow-y-auto">
@@ -1247,13 +1329,23 @@ export function DomainScanView({
             <Network className="w-8 h-8 text-slate-300 mx-auto" />
           )}
           <div className="text-sm font-semibold text-slate-800">
-            {isDomain ? 'Ready for Active Directory domain scan' : 'Ready for CIDR & subnet scan'}
+            {isDomain
+              ? isNonWindows
+                ? 'Active Directory scanning is unavailable on this Linux server'
+                : 'Ready for Active Directory domain scan'
+              : 'Ready for CIDR & subnet scan'}
           </div>
           <p className="text-xs text-slate-500 max-w-md mx-auto">
             {isDomain ? (
-              <>
-                Click <span className="font-medium text-slate-700">Run Domain Scan</span> to enumerate Active Directory computer objects with optional OU filtering.
-              </>
+              isNonWindows ? (
+                <>
+                  Active Directory discovery queries LDAP using Windows domain credentials and requires hosting PatchPilot on a domain-joined Windows machine.
+                </>
+              ) : (
+                <>
+                  Click <span className="font-medium text-slate-700">Run Domain Scan</span> to enumerate Active Directory computer objects with optional OU filtering.
+                </>
+              )
             ) : (
               <>
                 Enter one or more IPv4 CIDRs or IP ranges above, then click{' '}

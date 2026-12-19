@@ -23,7 +23,12 @@ import {
 const DOMAIN_REGEX =
   /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
 
-export const DEFAULT_READ_ONLY_PORTS = [445, 5985, 3389, 22, 443];
+export const DEFAULT_READ_ONLY_PORTS = [445, 135, 5985, 3389, 22, 443];
+
+export interface EphemeralAdAuth {
+  username?: string;
+  password?: string;
+}
 
 function sleepMs(ms: number): Promise<void> {
   if (ms <= 0) return Promise.resolve();
@@ -209,7 +214,7 @@ function inferAssetType(osHint: string, openPorts: number[]): AssetType {
   if (openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)) {
     return 'Windows Server';
   }
-  if ((openPorts.includes(445) || openPorts.includes(139)) && !openPorts.includes(22)) {
+  if ((openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)) && !openPorts.includes(22)) {
     return 'Windows Desktop';
   }
   if (openPorts.includes(22)) return 'Linux Server';
@@ -286,7 +291,10 @@ export async function detectLocalDomainContext(): Promise<DomainContextInfo> {
   if (platform === 'win32') {
     const psScript = `
 $ErrorActionPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.DirectoryServices -ErrorAction SilentlyContinue
 $cs = Get-CimInstance Win32_ComputerSystem
+if (-not $cs) { $cs = Get-WmiObject Win32_ComputerSystem }
 $adDomain = $null
 $adReady = $false
 try {
@@ -307,15 +315,19 @@ if (-not $adDomain) {
   } catch {}
 }
 [PSCustomObject]@{
-  domain = $cs.Domain
-  workgroup = $cs.Workgroup
-  partOfDomain = [bool]$cs.PartOfDomain
+  domain = if ($cs) { [string]$cs.Domain } else { $null }
+  workgroup = if ($cs) { [string]$cs.Workgroup } else { $null }
+  partOfDomain = if ($cs) { [bool]$cs.PartOfDomain } else { $false }
   adDomain = $adDomain
   adReady = [bool]$adReady
   userDnsDomain = $env:USERDNSDOMAIN
 } | ConvertTo-Json -Compress
 `.trim();
-    const res = await runPowerShellPlain('powershell.exe', psScript, 8000);
+    let res = await runPowerShellPlain('powershell.exe', psScript, 12000);
+    if (!parseJsonSafe(res.stdout)) {
+      const pwshRes = await runPowerShellPlain('pwsh.exe', psScript, 12000);
+      if (parseJsonSafe(pwshRes.stdout)) res = pwshRes;
+    }
     const parsed = parseJsonSafe<{
       domain?: string;
       workgroup?: string;
@@ -333,6 +345,18 @@ if (-not $adDomain) {
         cleanStr(parsed.domain) ||
         cleanStr(parsed.workgroup) ||
         domainOrWorkgroup;
+    } else if (process.env.USERDNSDOMAIN) {
+      isDomainJoined = true;
+      adAvailable = true;
+      domainOrWorkgroup = process.env.USERDNSDOMAIN;
+    } else {
+      const nl = await safeExecFile('nltest.exe', ['/dsgetdc:'], 5000);
+      const dcMatch = nl.stdout.match(/Dom Name:\s*(\S+)/i) || nl.stdout.match(/DC:\s*\\\\\S+\.(\S+)/i);
+      if (nl.ok && dcMatch?.[1]) {
+        isDomainJoined = true;
+        adAvailable = true;
+        domainOrWorkgroup = dcMatch[1];
+      }
     }
   } else {
     const res = await safeExecFile('hostname', ['-d'], 2500);
@@ -373,7 +397,8 @@ async function queryActiveDirectoryComputers(
   domain: string | undefined,
   ouFilter: string | undefined,
   maxHosts: number, // 0 = unlimited (entire AD domain)
-  includeDisabled: boolean
+  includeDisabled: boolean,
+  ephemeralAuth?: EphemeralAdAuth
 ): Promise<{ computers: RawAdComputer[]; domainName: string | null; warnings: string[] }> {
   const warnings: string[] = [];
 
@@ -397,7 +422,7 @@ async function queryActiveDirectoryComputers(
 
   if (os.platform() !== 'win32') {
     warnings.push(
-      'Active Directory LDAP discovery via DirectorySearcher runs on a domain-joined Windows host. Use Network Subnet mode to scan any IPv4 CIDR or IP range from this Linux/macOS host.'
+      'Active Directory LDAP discovery requires running PatchPilot on a domain-joined Windows host (this server is Linux/macOS with no AD LDAP access). Use the CIDR Scan tab to probe reachable IPv4 addresses.'
     );
     return { computers: [], domainName: safeDomain || null, warnings };
   }
@@ -408,40 +433,95 @@ async function queryActiveDirectoryComputers(
     ? '(&(objectCategory=computer)(objectClass=computer))'
     : '(&(objectCategory=computer)(objectClass=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))';
 
+  const extraEnv: Record<string, string> | undefined =
+    ephemeralAuth?.username && ephemeralAuth?.password
+      ? {
+          PATCHPILOT_AD_BIND_USER: ephemeralAuth.username,
+          PATCHPILOT_AD_BIND_PASS: ephemeralAuth.password,
+        }
+      : undefined;
+
   const psScript = `
 $ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.DirectoryServices -ErrorAction SilentlyContinue
 $domainInput = '${escapePsSingleQuoted(safeDomain)}'
 $ouInput = '${escapePsSingleQuoted(safeOu)}'
 $limit = ${sizeLimit}
 $ldapFilter = '${escapePsSingleQuoted(ldapFilter)}'
+$bindUser = $env:PATCHPILOT_AD_BIND_USER
+$bindPass = $env:PATCHPILOT_AD_BIND_PASS
+$hasCreds = (-not [string]::IsNullOrWhiteSpace($bindUser)) -and ($null -ne $bindPass)
 
-$searchRoot = $null
-$resolvedDomain = $domainInput
-try {
-  if ($domainInput) {
-    $rootDse = New-Object System.DirectoryServices.DirectoryEntry("LDAP://$domainInput/RootDSE")
-    $defaultNc = [string]$rootDse.Properties["defaultNamingContext"][0]
-    if (-not $defaultNc) { throw "Unable to resolve defaultNamingContext for $domainInput" }
-    $baseDn = if ($ouInput -and $ouInput.ToUpper().Contains("DC=")) { $ouInput } elseif ($ouInput) { "$ouInput,$defaultNc" } else { $defaultNc }
-    $searchRoot = New-Object System.DirectoryServices.DirectoryEntry("LDAP://$domainInput/$baseDn")
-  } else {
-    $rootDse = New-Object System.DirectoryServices.DirectoryEntry("LDAP://RootDSE")
-    $defaultNc = [string]$rootDse.Properties["defaultNamingContext"][0]
-    if (-not $defaultNc) { throw "This Windows host does not appear to be joined to an Active Directory domain." }
-    $resolvedDomain = ($defaultNc -split ',' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) }) -join '.'
-    $baseDn = if ($ouInput -and $ouInput.ToUpper().Contains("DC=")) { $ouInput } elseif ($ouInput) { "$ouInput,$defaultNc" } else { $defaultNc }
-    $searchRoot = New-Object System.DirectoryServices.DirectoryEntry("LDAP://$baseDn")
+function New-AdEntry([string]$path) {
+  if ($hasCreds) {
+    return New-Object System.DirectoryServices.DirectoryEntry($path, $bindUser, $bindPass, [System.DirectoryServices.AuthenticationTypes]::Secure)
   }
+  return New-Object System.DirectoryServices.DirectoryEntry($path)
+}
+
+$resolvedDomain = $domainInput
+$items = New-Object System.Collections.Generic.List[object]
+$lastError = $null
+
+try {
+  $targetServer = $domainInput
+  if (-not $targetServer) {
+    try {
+      $domObj = [System.DirectoryServices.ActiveDirectory.Domain]::GetComputerDomain()
+      if ($domObj -and $domObj.Name) { $resolvedDomain = [string]$domObj.Name }
+    } catch {}
+  }
+
+  $rootDsePath = if ($targetServer) { "LDAP://$targetServer/RootDSE" } else { "LDAP://RootDSE" }
+  $rootDse = $null
+  $defaultNc = $null
+  try {
+    $rootDse = New-AdEntry $rootDsePath
+    $defaultNc = [string]$rootDse.Properties["defaultNamingContext"][0]
+  } catch {
+    $lastError = $_.Exception.Message
+    if (-not $targetServer) {
+      try {
+        $domObj = [System.DirectoryServices.ActiveDirectory.Domain]::GetCurrentDomain()
+        $dc = $domObj.FindDomainController()
+        if ($dc -and $dc.Name) {
+          $targetServer = [string]$dc.Name
+          $resolvedDomain = [string]$domObj.Name
+          $rootDse = New-AdEntry "LDAP://$targetServer/RootDSE"
+          $defaultNc = [string]$rootDse.Properties["defaultNamingContext"][0]
+          $lastError = $null
+        }
+      } catch {
+        $lastError = $_.Exception.Message
+      }
+    }
+  }
+
+  if (-not $defaultNc -and $targetServer -and $targetServer.Contains('.')) {
+    $defaultNc = ($targetServer.Split('.') | Where-Object { $_ } | ForEach-Object { "DC=$_" }) -join ','
+  }
+  if (-not $defaultNc) {
+    if ($lastError) { throw $lastError }
+    throw "Unable to resolve Active Directory defaultNamingContext. Confirm this host is domain-joined or specify a Custom domain."
+  }
+  if (-not $resolvedDomain) {
+    $resolvedDomain = ($defaultNc -split ',' | Where-Object { $_ -like 'DC=*' } | ForEach-Object { $_.Substring(3) }) -join '.'
+  }
+
+  $baseDn = if ($ouInput -and $ouInput.ToUpper().Contains("DC=")) { $ouInput } elseif ($ouInput) { "$ouInput,$defaultNc" } else { $defaultNc }
+  $searchPath = if ($targetServer) { "LDAP://$targetServer/$baseDn" } else { "LDAP://$baseDn" }
+  $searchRoot = New-AdEntry $searchPath
 
   $searcher = New-Object System.DirectoryServices.DirectorySearcher($searchRoot)
   $searcher.Filter = $ldapFilter
   $searcher.PageSize = 1000
   $searcher.SizeLimit = $limit
+  $searcher.SearchScope = [System.DirectoryServices.SearchScope]::Subtree
   foreach ($prop in @("name","dNSHostName","operatingSystem","operatingSystemVersion","distinguishedName","lastLogonTimestamp","whenChanged","description","userAccountControl")) {
     $null = $searcher.PropertiesToLoad.Add($prop)
   }
 
-  $items = New-Object System.Collections.Generic.List[object]
   $results = $searcher.FindAll()
   try {
     foreach ($res in $results) {
@@ -458,14 +538,14 @@ try {
         try { $uac = [int]$p["useraccountcontrol"][0] } catch {}
       }
       $items.Add([PSCustomObject]@{
-        name = if ($p["name"].Count -gt 0) { [string]$p["name"][0] } else { $null }
-        dnsHostName = if ($p["dnshostname"].Count -gt 0) { [string]$p["dnshostname"][0] } else { $null }
-        operatingSystem = if ($p["operatingsystem"].Count -gt 0) { [string]$p["operatingsystem"][0] } else { $null }
-        operatingSystemVersion = if ($p["operatingsystemversion"].Count -gt 0) { [string]$p["operatingsystemversion"][0] } else { $null }
-        distinguishedName = if ($p["distinguishedname"].Count -gt 0) { [string]$p["distinguishedname"][0] } else { $null }
+        name = if ($p["name"] -and $p["name"].Count -gt 0) { [string]$p["name"][0] } else { $null }
+        dnsHostName = if ($p["dnshostname"] -and $p["dnshostname"].Count -gt 0) { [string]$p["dnshostname"][0] } else { $null }
+        operatingSystem = if ($p["operatingsystem"] -and $p["operatingsystem"].Count -gt 0) { [string]$p["operatingsystem"][0] } else { $null }
+        operatingSystemVersion = if ($p["operatingsystemversion"] -and $p["operatingsystemversion"].Count -gt 0) { [string]$p["operatingsystemversion"][0] } else { $null }
+        distinguishedName = if ($p["distinguishedname"] -and $p["distinguishedname"].Count -gt 0) { [string]$p["distinguishedname"][0] } else { $null }
         lastLogonTimestamp = $lastLogonIso
-        whenChanged = if ($p["whenchanged"].Count -gt 0) { ([DateTime]$p["whenchanged"][0]).ToString("yyyy-MM-dd") } else { $null }
-        description = if ($p["description"].Count -gt 0) { [string]$p["description"][0] } else { $null }
+        whenChanged = if ($p["whenchanged"] -and $p["whenchanged"].Count -gt 0) { ([DateTime]$p["whenchanged"][0]).ToString("yyyy-MM-dd") } else { $null }
+        description = if ($p["description"] -and $p["description"].Count -gt 0) { [string]$p["description"][0] } else { $null }
         disabled = [bool](($uac -band 2) -ne 0)
       })
     }
@@ -479,37 +559,97 @@ try {
     error = $null
   } | ConvertTo-Json -Depth 4 -Compress
 } catch {
-  [PSCustomObject]@{
-    domain = $resolvedDomain
-    computers = @()
-    error = $_.Exception.Message
-  } | ConvertTo-Json -Depth 3 -Compress
+  $ldapErr = $_.Exception.Message
+  # Fallback to RSAT Get-ADComputer if installed
+  try {
+    if (Get-Command Get-ADComputer -ErrorAction SilentlyContinue) {
+      $adParams = @{
+        Filter = if ('${includeDisabled ? '1' : '0'}' -eq '1') { '*' } else { 'Enabled -eq $true' }
+        Properties = @('DNSHostName','OperatingSystem','OperatingSystemVersion','DistinguishedName','LastLogonDate','WhenChanged','Description','Enabled')
+      }
+      if ($domainInput) { $adParams['Server'] = $domainInput }
+      if ($ouInput) { $adParams['SearchBase'] = $ouInput }
+      if ($hasCreds) {
+        $sec = ConvertTo-SecureString -String $bindPass -AsPlainText -Force
+        $adParams['Credential'] = New-Object System.Management.Automation.PSCredential($bindUser, $sec)
+      }
+      $adComps = @(Get-ADComputer @adParams)
+      if ($limit -gt 0) { $adComps = @($adComps | Select-Object -First $limit) }
+      foreach ($c in $adComps) {
+        $items.Add([PSCustomObject]@{
+          name = [string]$c.Name
+          dnsHostName = [string]$c.DNSHostName
+          operatingSystem = [string]$c.OperatingSystem
+          operatingSystemVersion = [string]$c.OperatingSystemVersion
+          distinguishedName = [string]$c.DistinguishedName
+          lastLogonTimestamp = if ($c.LastLogonDate) { $c.LastLogonDate.ToString('yyyy-MM-dd') } else { $null }
+          whenChanged = if ($c.WhenChanged) { $c.WhenChanged.ToString('yyyy-MM-dd') } else { $null }
+          description = [string]$c.Description
+          disabled = (-not [bool]$c.Enabled)
+        })
+      }
+      [PSCustomObject]@{
+        domain = $resolvedDomain
+        computers = $items.ToArray()
+        error = $null
+      } | ConvertTo-Json -Depth 4 -Compress
+    } else {
+      throw $ldapErr
+    }
+  } catch {
+    [PSCustomObject]@{
+      domain = $resolvedDomain
+      computers = @()
+      error = $ldapErr
+    } | ConvertTo-Json -Depth 3 -Compress
+  }
 }
 `.trim();
 
   // Allow up to 120s and 64MB stdout buffer so full enterprise AD domains return completely.
-  const res = await runPowerShellPlain('powershell.exe', psScript, 120_000, 64 * 1024 * 1024);
-
-  const parsed = parseJsonSafe<{
+  let res = await runPowerShellPlain('powershell.exe', psScript, 120_000, 64 * 1024 * 1024, extraEnv);
+  let parsed = parseJsonSafe<{
     domain?: string;
     computers?: RawAdComputer[] | RawAdComputer;
     error?: string | null;
   }>(res.stdout);
 
   if (!parsed) {
+    const pwshRes = await runPowerShellPlain('pwsh.exe', psScript, 120_000, 64 * 1024 * 1024, extraEnv);
+    const pwshParsed = parseJsonSafe<{
+      domain?: string;
+      computers?: RawAdComputer[] | RawAdComputer;
+      error?: string | null;
+    }>(pwshRes.stdout);
+    if (pwshParsed) {
+      res = pwshRes;
+      parsed = pwshParsed;
+    }
+  }
+
+  if (!parsed) {
+    const detail = res.stderr.trim() || res.errorMessage || '';
     warnings.push(
-      res.stderr.trim() ||
-        'Active Directory query returned no structured output. Confirm the host is domain-joined and LDAP port 389 is reachable.'
+      detail
+        ? `Active Directory query failed: ${detail}`
+        : 'Active Directory query returned no structured output. Confirm the host can reach a domain controller on LDAP port 389 and that PowerShell is available.'
     );
     return { computers: [], domainName: safeDomain || null, warnings };
   }
 
   if (parsed.error) {
-    warnings.push(`AD query note: ${parsed.error}`);
+    warnings.push(`AD query error: ${parsed.error}`);
+  }
+
+  const computers = ensureArray(parsed.computers);
+  if (!parsed.error && computers.length === 0) {
+    warnings.push(
+      `LDAP query succeeded against ${cleanStr(parsed.domain) || safeDomain || 'AD'}, but returned 0 computer objects${safeOu ? ` under "${safeOu}"` : ''}. Verify the OU/Base DN filter and that this account has Read permission on Computers.`
+    );
   }
 
   return {
-    computers: ensureArray(parsed.computers),
+    computers,
     domainName: cleanStr(parsed.domain) || safeDomain || null,
     warnings,
   };
@@ -678,7 +818,8 @@ function findExistingAsset(
 export async function scanDomainAndNetwork(
   request: DomainScanRequest,
   existingAssets: Asset[],
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  ephemeralAdAuth?: EphemeralAdAuth
 ): Promise<DomainScanResult> {
   const startedAt = Date.now();
   const mode: DomainScanMode = ['ad', 'subnet', 'both'].includes(request.mode)
@@ -695,7 +836,7 @@ export async function scanDomainAndNetwork(
   // Default probePorts off for pure AD mode (read-only LDAP query only, zero direct endpoint connections).
   const probePorts = mode === 'ad' ? Boolean(request.probePorts) : request.probePorts !== false;
   const ports = sanitizePorts(request.ports);
-  const timeoutMs = Math.max(150, Math.min(Number(request.timeoutMs) || 400, 10_000));
+  const timeoutMs = Math.max(150, Math.min(Number(request.timeoutMs) || 800, 10_000));
   // Gentle network defaults to prevent LAN congestion / switch saturation.
   const concurrency = Math.max(1, Math.min(Number(request.concurrency) || 4, 32));
   const delayMs =
@@ -718,7 +859,8 @@ export async function scanDomainAndNetwork(
       request.domain,
       request.ouFilter,
       maxHosts,
-      includeDisabled
+      includeDisabled,
+      ephemeralAdAuth
     );
     domainQueried = adRes.domainName;
     warnings.push(...adRes.warnings);
@@ -763,7 +905,7 @@ export async function scanDomainAndNetwork(
           alreadyInInventory: Boolean(existing),
           existingAssetId: existing?.id ?? null,
         };
-        hostMap.set(ip || entry.hostname.toLowerCase(), entry);
+        hostMap.set(`ad:${entry.hostname.toLowerCase()}`, entry);
       },
       signal
     );
@@ -794,14 +936,16 @@ export async function scanDomainAndNetwork(
           if (openPorts.length === 0) return;
 
           const rdns = await reverseDnsSafe(ip);
-          const existingEntry = hostMap.get(ip);
-          if (existingEntry) {
-            existingEntry.openPorts = Array.from(
-              new Set([...existingEntry.openPorts, ...openPorts])
-            );
-            existingEntry.reachable = true;
-            existingEntry.source = 'AD + LAN Probe';
-            if (!existingEntry.fqdn && rdns) existingEntry.fqdn = rdns;
+          const matchingAdEntries = Array.from(hostMap.values()).filter((e) => e.ip === ip);
+          if (matchingAdEntries.length > 0) {
+            for (const existingEntry of matchingAdEntries) {
+              existingEntry.openPorts = Array.from(
+                new Set([...existingEntry.openPorts, ...openPorts])
+              );
+              existingEntry.reachable = true;
+              existingEntry.source = 'AD + LAN Probe';
+              if (!existingEntry.fqdn && rdns) existingEntry.fqdn = rdns;
+            }
             return;
           }
 
@@ -810,7 +954,7 @@ export async function scanDomainAndNetwork(
           const osHint =
             openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
               ? 'Windows Host (port signature)'
-              : openPorts.includes(445) || openPorts.includes(139)
+              : openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)
                 ? 'SMB / Windows or NAS Host'
                 : openPorts.includes(22)
                   ? 'Linux / SSH Managed Host'

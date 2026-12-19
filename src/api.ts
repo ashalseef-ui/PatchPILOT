@@ -245,7 +245,10 @@ export const api = {
       timestamp: string;
     }>('/api/assets/discover', { method: 'POST', body: JSON.stringify({ assetIds }) }),
   getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),
-  runDomainScan: (payload: DomainScanRequest, signal?: AbortSignal) =>
+  runDomainScan: (
+    payload: DomainScanRequest & { bindUsername?: string; bindPassword?: string },
+    signal?: AbortSignal
+  ) =>
     apiFetch<DomainScanResult>('/api/assets/domain-scan', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -633,7 +636,9 @@ export const api = {
     }),
   deleteAutoGroupRule: (id: string) =>
     apiFetch<{ ok: boolean }>(`/api/auto-group-rules/${id}`, { method: 'DELETE' }),
-  startDomainScanJob: (payload: DomainScanRequest) =>
+  startDomainScanJob: (
+    payload: DomainScanRequest & { bindUsername?: string; bindPassword?: string }
+  ) =>
     apiFetch<{ jobId: string; job: Omit<DomainScanJobRecord, 'result'> }>(
       '/api/assets/domain-scan/jobs',
       { method: 'POST', body: JSON.stringify(payload) }
