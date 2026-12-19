@@ -23,7 +23,11 @@ import {
   isSmtpConfigured,
   validateAlertWebhookUrl,
 } from './server/alerts.ts';
-import { applySavedAutoGroupRules, diffGovernanceSettings } from './server/groupRules.ts';
+import {
+  applyAutoGroupAssignments,
+  applySavedAutoGroupRules,
+  diffGovernanceSettings,
+} from './server/groupRules.ts';
 import {
   appendAudit,
   applyConnectorJobResult,
@@ -1966,10 +1970,19 @@ async function createServer(): Promise<void> {
       }
 
       let updatedCount = 0;
+      const missingAssetIds: string[] = [];
+      const seenIds = new Set<string>();
       const cleanTag = typeof addTag === 'string' ? addTag.trim() : '';
-      for (const id of assetIds) {
-        const asset = db.assets.find((a) => a.id === id);
-        if (!asset) continue;
+      const byId = new Map(db.assets.map((a) => [a.id, a]));
+      for (const rawId of assetIds) {
+        const id = typeof rawId === 'string' ? rawId.trim() : '';
+        if (!id || seenIds.has(id)) continue;
+        seenIds.add(id);
+        const asset = byId.get(id);
+        if (!asset) {
+          missingAssetIds.push(id);
+          continue;
+        }
         if (typeof groupTag === 'string') {
           asset.groupTag = groupTag.trim() || undefined;
         }
@@ -1992,6 +2005,16 @@ async function createServer(): Promise<void> {
         updatedCount++;
       }
 
+      if (updatedCount === 0 && missingAssetIds.length > 0) {
+        res.status(400).json({
+          error: 'No matching assets found to update.',
+          updatedCount: 0,
+          skippedCount: missingAssetIds.length,
+          missingAssetIds: missingAssetIds.slice(0, 25),
+        });
+        return;
+      }
+
       appendAudit(
         db,
         actor,
@@ -2000,11 +2023,15 @@ async function createServer(): Promise<void> {
         'bulk-update',
         `${updatedCount} asset(s)`,
         'Prior metadata',
-        `group=${groupTag ?? '-'}, site=${site ?? '-'}, dept=${department ?? '-'}, tag=${cleanTag || '-'}`,
+        `group=${groupTag ?? '-'}, site=${site ?? '-'}, dept=${department ?? '-'}, tag=${cleanTag || '-'}${missingAssetIds.length > 0 ? `, skipped=${missingAssetIds.length}` : ''}`,
         'Bulk asset grouping and metadata organization'
       );
       persistDatabase();
-      res.json({ updatedCount });
+      res.json({
+        updatedCount,
+        skippedCount: missingAssetIds.length,
+        missingAssetIds: missingAssetIds.slice(0, 25),
+      });
     }
   );
 
@@ -2020,7 +2047,18 @@ async function createServer(): Promise<void> {
         res.status(400).json({ error: 'Select at least one asset to remove.' });
         return;
       }
-      const idSet = new Set(assetIds);
+      const existingIds = new Set(db.assets.map((a) => a.id));
+      const idSet = new Set<string>();
+      const missingAssetIds: string[] = [];
+      for (const rawId of assetIds) {
+        const id = typeof rawId === 'string' ? rawId.trim() : '';
+        if (!id) continue;
+        if (!existingIds.has(id)) {
+          missingAssetIds.push(id);
+          continue;
+        }
+        idSet.add(id);
+      }
       const before = db.assets.length;
       db.assets = db.assets.filter((a) => !idSet.has(a.id));
       const deletedCount = before - db.assets.length;
@@ -2036,11 +2074,15 @@ async function createServer(): Promise<void> {
         'bulk-delete',
         `${deletedCount} asset(s)`,
         `${before} total assets`,
-        `${db.assets.length} total assets`,
+        `${db.assets.length} total assets${missingAssetIds.length > 0 ? ` (${missingAssetIds.length} missing ID skipped)` : ''}`,
         'Removed selected assets from inventory catalog'
       );
       persistDatabase();
-      res.json({ deletedCount });
+      res.json({
+        deletedCount,
+        skippedCount: missingAssetIds.length,
+        missingAssetIds: missingAssetIds.slice(0, 25),
+      });
     }
   );
 
@@ -2060,46 +2102,38 @@ async function createServer(): Promise<void> {
         return;
       }
 
-      const byId = new Map(db.assets.map((a) => [a.id, a]));
-      let updatedCount = 0;
-      const groupsTouched = new Set<string>();
-      const undoEntries: Array<{ assetId: string; hostname: string; previousGroupTag: string }> = [];
-      const transitionSamples: string[] = [];
+      const batch = applyAutoGroupAssignments(db.assets, assignments);
 
-      for (const item of assignments) {
-        const asset = byId.get(item.assetId);
-        const cleanGroup = typeof item.groupTag === 'string' ? item.groupTag.trim() : '';
-        if (!asset || !cleanGroup) continue;
-        const prevGroup = asset.groupTag || '';
-        undoEntries.push({
-          assetId: asset.id,
-          hostname: asset.hostname,
-          previousGroupTag: prevGroup,
+      if (batch.updatedCount === 0) {
+        res.status(400).json({
+          error: 'No valid auto-group assignments could be applied. Check asset IDs and group names.',
+          updatedCount: 0,
+          groupCount: 0,
+          skippedCount: batch.skippedCount,
+          conflictCount: batch.conflictCount,
+          skipped: batch.skipped.slice(0, 50),
+          conflicts: batch.conflicts.slice(0, 50),
+          undoAvailable: Boolean(db.lastAutoGroupUndo),
         });
-        if (transitionSamples.length < 10) {
-          transitionSamples.push(`${asset.hostname}: ${prevGroup || 'Ungrouped'} → ${cleanGroup}`);
-        }
-        asset.groupTag = cleanGroup;
-        groupsTouched.add(cleanGroup);
-        if (typeof item.addTag === 'string' && item.addTag.trim()) {
-          const cleanTag = item.addTag.trim();
-          asset.tags = Array.from(new Set([...(asset.tags || []), cleanTag])).slice(0, 20);
-        }
-        updatedCount++;
+        return;
       }
 
-      if (undoEntries.length > 0) {
+      if (batch.undoEntries.length > 0) {
         db.lastAutoGroupUndo = {
           id: `undo-${crypto.randomUUID().slice(0, 8)}`,
           createdAt: new Date().toISOString(),
           strategyLabel: strategyLabel || 'Auto-Group Rules',
-          entries: undoEntries,
+          entries: batch.undoEntries,
         };
       }
 
       const detailSuffix =
-        transitionSamples.length > 0
-          ? ` | ${transitionSamples.join(', ')}${updatedCount > transitionSamples.length ? `, +${updatedCount - transitionSamples.length} more` : ''}`
+        batch.transitionSamples.length > 0
+          ? ` | ${batch.transitionSamples.join(', ')}${batch.updatedCount > batch.transitionSamples.length ? `, +${batch.updatedCount - batch.transitionSamples.length} more` : ''}`
+          : '';
+      const issueSuffix =
+        batch.skippedCount > 0 || batch.conflictCount > 0
+          ? ` (${batch.skippedCount} skipped, ${batch.conflictCount} conflict(s))`
           : '';
 
       appendAudit(
@@ -2109,14 +2143,18 @@ async function createServer(): Promise<void> {
         'AssetBatch',
         db.lastAutoGroupUndo?.id || 'auto-group',
         strategyLabel || 'Auto-Group Rules',
-        `${undoEntries.length} asset(s) prior group state (undo available)`,
-        `${updatedCount} assigned across ${groupsTouched.size} group(s)${detailSuffix}`,
+        `${batch.undoEntries.length} asset(s) prior group state (undo available)`,
+        `${batch.updatedCount} assigned across ${batch.groupCount} group(s)${issueSuffix}${detailSuffix}`,
         'Applied auto-grouping rules in inventory catalog (reversible via Undo)'
       );
       persistDatabase();
       res.json({
-        updatedCount,
-        groupCount: groupsTouched.size,
+        updatedCount: batch.updatedCount,
+        groupCount: batch.groupCount,
+        skippedCount: batch.skippedCount,
+        conflictCount: batch.conflictCount,
+        skipped: batch.skipped.slice(0, 50),
+        conflicts: batch.conflicts.slice(0, 50),
         undoAvailable: Boolean(db.lastAutoGroupUndo),
       });
     }

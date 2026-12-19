@@ -197,7 +197,7 @@ async function probeTcpPort(
   });
 }
 
-function compareLooseVersions(installed: string, target: string): boolean {
+export function compareLooseVersions(installed: string, target: string): boolean {
   const a = installed.replace(/^[^0-9]*/, '').split(/[^0-9]+/).filter(Boolean).map(Number);
   const b = target.replace(/^[^0-9]*/, '').split(/[^0-9]+/).filter(Boolean).map(Number);
   const len = Math.max(a.length, b.length);

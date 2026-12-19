@@ -138,18 +138,40 @@ export function AssetAutoGroupModal({
     }
   };
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !applying && totalAssetsToUpdate > 0) {
+        e.preventDefault();
+        void handleApply();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  });
+
   return (
     <div
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-2 sm:p-4"
     >
-      <div className="w-full max-w-3xl max-h-[90vh] rounded-lg border border-slate-200 bg-white shadow-xl flex flex-col overflow-hidden text-xs">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auto-group-modal-title"
+        className="w-full max-w-3xl max-h-[92vh] sm:max-h-[90vh] rounded-lg border border-slate-200 bg-white shadow-xl flex flex-col overflow-hidden text-xs"
+      >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-4">
+        <div className="px-4 sm:px-5 py-3.5 sm:py-4 border-b border-slate-200 flex items-start justify-between gap-4">
           <div>
-            <h3 className="font-display text-base font-bold text-slate-900 flex items-center gap-2">
+            <h3
+              id="auto-group-modal-title"
+              className="font-display text-base font-bold text-slate-900 flex items-center gap-2"
+            >
               <Sparkles className="w-4 h-4 text-blue-700" />
               <span>Auto-Group Assets</span>
             </h3>
@@ -410,11 +432,12 @@ export function AssetAutoGroupModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+        <div className="px-4 sm:px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="text-[11px] text-slate-500 tabular-nums">
             Ready to assign {totalAssetsToUpdate} asset(s) across {activeBuckets.length} group(s)
+            <span className="hidden sm:inline text-slate-400"> · Esc to close · Ctrl+Enter to apply</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               onClick={onClose}

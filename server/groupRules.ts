@@ -136,3 +136,122 @@ export function diffGovernanceSettings(
     changedCount: prevParts.length,
   };
 }
+
+export type AutoGroupSkipReason =
+  | 'invalid_asset_id'
+  | 'missing_asset'
+  | 'blank_group'
+  | 'duplicate_asset';
+
+export interface AutoGroupAssignmentInput {
+  assetId: string;
+  groupTag: string;
+  addTag?: string;
+}
+
+export interface AutoGroupSkippedItem {
+  index: number;
+  assetId: string;
+  reason: AutoGroupSkipReason;
+}
+
+export interface AutoGroupConflictItem {
+  assetId: string;
+  hostname: string;
+  firstGroup: string;
+  conflictingGroup: string;
+}
+
+export interface AutoGroupBatchResult {
+  updatedCount: number;
+  groupCount: number;
+  skippedCount: number;
+  conflictCount: number;
+  skipped: AutoGroupSkippedItem[];
+  conflicts: AutoGroupConflictItem[];
+  undoEntries: Array<{ assetId: string; hostname: string; previousGroupTag: string }>;
+  transitionSamples: string[];
+}
+
+/**
+ * Validates and applies auto-group assignments with explicit tracking of
+ * skipped rows, invalid asset IDs, blank group names, and conflicting duplicates.
+ */
+export function applyAutoGroupAssignments(
+  assets: Asset[],
+  assignments: AutoGroupAssignmentInput[]
+): AutoGroupBatchResult {
+  const byId = new Map(assets.map((a) => [a.id, a]));
+  const seenGroupByAsset = new Map<string, string>();
+  const groupsTouched = new Set<string>();
+  const undoEntries: Array<{ assetId: string; hostname: string; previousGroupTag: string }> = [];
+  const transitionSamples: string[] = [];
+  const skipped: AutoGroupSkippedItem[] = [];
+  const conflicts: AutoGroupConflictItem[] = [];
+  let updatedCount = 0;
+
+  for (let i = 0; i < assignments.length; i++) {
+    const item = assignments[i];
+    const assetId = typeof item?.assetId === 'string' ? item.assetId.trim() : '';
+    if (!assetId) {
+      skipped.push({ index: i, assetId: '', reason: 'invalid_asset_id' });
+      continue;
+    }
+
+    const cleanGroup = typeof item?.groupTag === 'string' ? item.groupTag.trim() : '';
+    if (!cleanGroup) {
+      skipped.push({ index: i, assetId, reason: 'blank_group' });
+      continue;
+    }
+
+    const asset = byId.get(assetId);
+    if (!asset) {
+      skipped.push({ index: i, assetId, reason: 'missing_asset' });
+      continue;
+    }
+
+    const priorAssigned = seenGroupByAsset.get(asset.id);
+    if (priorAssigned !== undefined) {
+      skipped.push({ index: i, assetId: asset.id, reason: 'duplicate_asset' });
+      if (priorAssigned !== cleanGroup) {
+        conflicts.push({
+          assetId: asset.id,
+          hostname: asset.hostname,
+          firstGroup: priorAssigned,
+          conflictingGroup: cleanGroup,
+        });
+      }
+      continue;
+    }
+
+    seenGroupByAsset.set(asset.id, cleanGroup);
+    const prevGroup = asset.groupTag || '';
+    undoEntries.push({
+      assetId: asset.id,
+      hostname: asset.hostname,
+      previousGroupTag: prevGroup,
+    });
+    if (transitionSamples.length < 10) {
+      transitionSamples.push(`${asset.hostname}: ${prevGroup || 'Ungrouped'} → ${cleanGroup}`);
+    }
+    asset.groupTag = cleanGroup;
+    groupsTouched.add(cleanGroup);
+    if (typeof item.addTag === 'string' && item.addTag.trim()) {
+      const cleanTag = item.addTag.trim();
+      asset.tags = Array.from(new Set([...(asset.tags || []), cleanTag])).slice(0, 20);
+    }
+    updatedCount++;
+  }
+
+  return {
+    updatedCount,
+    groupCount: groupsTouched.size,
+    skippedCount: skipped.length,
+    conflictCount: conflicts.length,
+    skipped,
+    conflicts,
+    undoEntries,
+    transitionSamples,
+  };
+}
+

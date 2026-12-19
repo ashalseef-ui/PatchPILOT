@@ -147,9 +147,11 @@ export function extractHostnameSeries(
   hostname: string,
   seriesMode: 'alphaPrefix' | 'firstSegment' | 'twoSegments' = 'alphaPrefix'
 ): string {
-  const short = (hostname || '').trim().split('.')[0];
+  const trimmed = (hostname || '').trim();
+  if (!trimmed) return 'Unnamed';
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(trimmed)) return 'IP-Only Hosts';
+  const short = trimmed.split('.')[0];
   if (!short) return 'Unnamed';
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(short)) return 'IP-Only Hosts';
 
   const normalized = short.toUpperCase();
   const segments = normalized.split(/[-_\s]+/).filter(Boolean);

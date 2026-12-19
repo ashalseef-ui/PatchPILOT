@@ -51,6 +51,7 @@ import {
   DeploymentDetailDrawer,
   UpdateDetailDrawer,
 } from './components/DetailDrawers.tsx';
+import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
 import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
@@ -484,6 +485,7 @@ export default function App() {
 
         {/* Active View Viewport */}
         <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
+          <ErrorBoundary scope={`${effectiveView.replace('-', ' ')} view`} resetKey={effectiveView}>
           {effectiveView === 'dashboard' && (
             <DashboardView
               workspace={workspace}
@@ -567,7 +569,13 @@ export default function App() {
                 try {
                   const res = await api.bulkUpdateAssets(payload);
                   await refreshWorkspace();
-                  notify(`Updated metadata for ${res.updatedCount} selected asset(s).`);
+                  const skipped = res.skippedCount ?? 0;
+                  notify(
+                    skipped > 0
+                      ? `Updated metadata for ${res.updatedCount} asset(s); skipped ${skipped} missing asset ID(s).`
+                      : `Updated metadata for ${res.updatedCount} selected asset(s).`,
+                    skipped > 0
+                  );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Bulk update failed', true);
                 }
@@ -579,7 +587,13 @@ export default function App() {
                   if (selectedAssetId && assetIds.includes(selectedAssetId)) {
                     setSelectedAssetId(null);
                   }
-                  notify(`Removed ${res.deletedCount} asset(s) from inventory.`);
+                  const skipped = res.skippedCount ?? 0;
+                  notify(
+                    skipped > 0
+                      ? `Removed ${res.deletedCount} asset(s); skipped ${skipped} missing asset ID(s).`
+                      : `Removed ${res.deletedCount} asset(s) from inventory.`,
+                    skipped > 0
+                  );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Bulk delete failed', true);
                 }
@@ -588,8 +602,14 @@ export default function App() {
                 try {
                   const res = await api.autoGroupAssets(payload);
                   await refreshWorkspace();
+                  const issues: string[] = [];
+                  if (res.skippedCount > 0) issues.push(`${res.skippedCount} skipped`);
+                  if (res.conflictCount > 0) issues.push(`${res.conflictCount} conflict(s)`);
                   notify(
-                    `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`
+                    issues.length > 0
+                      ? `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel} (${issues.join(', ')}).`
+                      : `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`,
+                    issues.length > 0
                   );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Auto-grouping failed', true);
@@ -939,6 +959,7 @@ export default function App() {
               }}
             />
           )}
+          </ErrorBoundary>
         </main>
       </div>
 
@@ -1056,10 +1077,15 @@ export default function App() {
           }}
           className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
         >
-          <div className="w-full sm:max-w-lg bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="alerts-drawer-title"
+            className="w-full sm:max-w-lg bg-white h-full border-l border-slate-200 flex flex-col shadow-xl"
+          >
             <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
               <div>
-                <h2 className="text-base font-semibold text-slate-900 flex items-center gap-2">
+                <h2 id="alerts-drawer-title" className="text-base font-semibold text-slate-900 flex items-center gap-2">
                   <Bell className="w-4 h-4 text-blue-700" />
                   <span>Operational Alerts</span>
                 </h2>
@@ -1162,8 +1188,13 @@ export default function App() {
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
-            <h3 className="text-base font-semibold text-slate-900">Create Compliant Exclusion</h3>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="exclusion-modal-title"
+            className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs"
+          >
+            <h3 id="exclusion-modal-title" className="text-base font-semibold text-slate-900">Create Compliant Exclusion</h3>
             <p className="text-slate-600">
               Exclusions are transparently excluded from compliance rates and require an owner,
               business justification, and expiration date.

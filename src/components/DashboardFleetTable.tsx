@@ -88,14 +88,15 @@ export function DashboardFleetTable({
             Showing top {visibleRows.length} of {rows.length} scoped asset(s) · Click any row to inspect hardware &amp; software
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:flex-initial">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search host, IP, OS…"
-              className="pl-8 pr-3 py-1.5 rounded-md border border-slate-300 text-xs w-48"
+              aria-label="Filter asset health matrix"
+              className="pl-8 pr-3 py-1.5 rounded-md border border-slate-300 text-xs w-full sm:w-48"
             />
           </div>
           <button
@@ -119,7 +120,10 @@ export function DashboardFleetTable({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200">
               <tr>
-                <th className="px-4 py-2.5">
+                <th
+                  className="px-4 py-2.5"
+                  aria-sort={sortKey === 'hostname' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   <HeaderBtn label="Hostname" col="hostname" />
                 </th>
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -128,19 +132,34 @@ export function DashboardFleetTable({
                 <th className="px-3 py-2.5 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   Group / Site
                 </th>
-                <th className="px-3 py-2.5 text-right">
+                <th
+                  className="px-3 py-2.5 text-right"
+                  aria-sort={sortKey === 'ramGb' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   <HeaderBtn label="RAM" col="ramGb" align="right" />
                 </th>
-                <th className="px-3 py-2.5 text-right">
+                <th
+                  className="px-3 py-2.5 text-right"
+                  aria-sort={sortKey === 'diskUsedPct' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   <HeaderBtn label="Storage" col="diskUsedPct" align="right" />
                 </th>
-                <th className="px-3 py-2.5 text-right">
+                <th
+                  className="px-3 py-2.5 text-right"
+                  aria-sort={sortKey === 'softwareCount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   <HeaderBtn label="Software" col="softwareCount" align="right" />
                 </th>
-                <th className="px-3 py-2.5 text-right">
+                <th
+                  className="px-3 py-2.5 text-right"
+                  aria-sort={sortKey === 'openCriticalCount' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   <HeaderBtn label="Crit. CVEs" col="openCriticalCount" align="right" />
                 </th>
-                <th className="px-3 py-2.5 text-right">
+                <th
+                  className="px-3 py-2.5 text-right"
+                  aria-sort={sortKey === 'lastScanAgeHours' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+                >
                   <HeaderBtn label="Last Scan" col="lastScanAgeHours" align="right" />
                 </th>
                 <th className="px-4 py-2.5 text-right text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -152,8 +171,16 @@ export function DashboardFleetTable({
               {visibleRows.map((row) => (
                 <tr
                   key={row.asset.id}
+                  tabIndex={0}
                   onClick={() => onSelectAsset(row.asset)}
-                  className="cursor-pointer hover:bg-slate-50 transition-colors"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectAsset(row.asset);
+                    }
+                  }}
+                  aria-label={`Inspect ${row.asset.hostname}`}
+                  className="cursor-pointer hover:bg-slate-50 focus:outline-none focus-visible:bg-blue-50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 transition-colors"
                 >
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-slate-900">{row.asset.hostname}</div>

@@ -312,20 +312,43 @@ export const api = {
     ringId?: string;
     addTag?: string;
   }) =>
-    apiFetch<{ updatedCount: number }>('/api/assets/bulk-update', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
+    apiFetch<{ updatedCount: number; skippedCount?: number; missingAssetIds?: string[] }>(
+      '/api/assets/bulk-update',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
   bulkDeleteAssets: (assetIds: string[]) =>
-    apiFetch<{ deletedCount: number }>('/api/assets/bulk-delete', {
-      method: 'POST',
-      body: JSON.stringify({ assetIds }),
-    }),
+    apiFetch<{ deletedCount: number; skippedCount?: number; missingAssetIds?: string[] }>(
+      '/api/assets/bulk-delete',
+      {
+        method: 'POST',
+        body: JSON.stringify({ assetIds }),
+      }
+    ),
   autoGroupAssets: (payload: {
     assignments: Array<{ assetId: string; groupTag: string; addTag?: string }>;
     strategyLabel?: string;
   }) =>
-    apiFetch<{ updatedCount: number; groupCount: number }>('/api/assets/auto-group', {
+    apiFetch<{
+      updatedCount: number;
+      groupCount: number;
+      skippedCount: number;
+      conflictCount: number;
+      skipped: Array<{
+        index: number;
+        assetId: string;
+        reason: 'invalid_asset_id' | 'missing_asset' | 'blank_group' | 'duplicate_asset';
+      }>;
+      conflicts: Array<{
+        assetId: string;
+        hostname: string;
+        firstGroup: string;
+        conflictingGroup: string;
+      }>;
+      undoAvailable: boolean;
+    }>('/api/assets/auto-group', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
