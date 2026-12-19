@@ -1,5 +1,5 @@
 import { CalendarClock, CheckCircle2, Plus, ShieldCheck, XCircle } from 'lucide-react';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import type { Deployment, MaintenanceWindow } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';

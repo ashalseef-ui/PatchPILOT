@@ -9,7 +9,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
@@ -23,9 +23,11 @@ function formatBytes(bytes: number): string {
 export function UpdatesView({
   workspace,
   canOperate,
+  isAdmin = false,
   onSelectUpdate,
   onSyncFeeds,
   onImportUpdate,
+  onSavePatchRepoConfig,
   onScanPatchRepo,
   onCollectRequiredPatches,
   onStagePatchFile,
@@ -34,9 +36,16 @@ export function UpdatesView({
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
+  isAdmin?: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
   onSyncFeeds: () => Promise<void>;
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
+  onSavePatchRepoConfig: (payload: {
+    localPatchRepoPath?: string;
+    preferLocalPatchRepo?: boolean;
+    requireCentralRepoOnly?: boolean;
+    requireStagedPackageChecksum?: boolean;
+  }) => Promise<void>;
   onScanPatchRepo: () => Promise<void>;
   onCollectRequiredPatches: (updateIds?: string[]) => Promise<void>;
   onStagePatchFile: (payload: {
@@ -70,7 +79,16 @@ export function UpdatesView({
   const [targetVer, setTargetVer] = useState('');
 
   // Local Patch Storage state
-  const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | null>(null);
+  const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | 'config' | null>(null);
+  const [repoPathDraft, setRepoPathDraft] = useState(workspace.settings.localPatchRepoPath);
+  const [preferRepoDraft, setPreferRepoDraft] = useState(workspace.settings.preferLocalPatchRepo);
+  const [requireRepoOnlyDraft, setRequireRepoOnlyDraft] = useState(
+    Boolean(workspace.settings.requireCentralRepoOnly)
+  );
+  const [requireShaDraft, setRequireShaDraft] = useState(
+    workspace.settings.requireStagedPackageChecksum
+  );
+  const [repoConfigError, setRepoConfigError] = useState<string | null>(null);
   const [showStageModal, setShowStageModal] = useState(false);
   const [stageMode, setStageMode] = useState<'file' | 'url'>('file');
   const [stageUpdateId, setStageUpdateId] = useState('');
@@ -81,6 +99,18 @@ export function UpdatesView({
   const [stageFormError, setStageFormError] = useState<string | null>(null);
   const isReadOnly = Boolean(workspace.settings.readOnlyMode);
   const canMutateRepo = canOperate && !isReadOnly;
+
+  useEffect(() => {
+    setRepoPathDraft(workspace.settings.localPatchRepoPath);
+    setPreferRepoDraft(workspace.settings.preferLocalPatchRepo);
+    setRequireRepoOnlyDraft(Boolean(workspace.settings.requireCentralRepoOnly));
+    setRequireShaDraft(workspace.settings.requireStagedPackageChecksum);
+  }, [
+    workspace.settings.localPatchRepoPath,
+    workspace.settings.preferLocalPatchRepo,
+    workspace.settings.requireCentralRepoOnly,
+    workspace.settings.requireStagedPackageChecksum,
+  ]);
 
   const stagedByUpdateId = useMemo(() => {
     const map = new Map<string, WorkspacePayload['stagedPatches'][number]>();
@@ -492,20 +522,169 @@ export function UpdatesView({
         </>
       ) : (
         <div className="space-y-4">
+          {/* Central Repository Folder Path Configuration */}
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+                  <FolderOpen className="w-4 h-4 text-blue-700" />
+                  <span>Central Repository Folder Path</span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  All updates are saved once into this folder (local path, NAS/NFS mount, or shared
+                  storage path) and delivered from here to every managed device and site connector.
+                </p>
+              </div>
+              {workspace.patchRepoHealth && (
+                <div className="text-[11px] font-mono tabular-nums text-right shrink-0">
+                  <div
+                    className={
+                      workspace.patchRepoHealth.error || !workspace.patchRepoHealth.writable
+                        ? 'text-red-700 font-semibold'
+                        : 'text-emerald-700 font-semibold'
+                    }
+                  >
+                    {workspace.patchRepoHealth.error
+                      ? 'Path Error'
+                      : workspace.patchRepoHealth.exists
+                        ? 'Verified & Writable'
+                        : 'Will Create on Save'}
+                  </div>
+                  <div className="text-slate-500">
+                    {workspace.patchRepoHealth.fileCount} file(s) ·{' '}
+                    {formatBytes(workspace.patchRepoHealth.totalBytes)}
+                    {workspace.patchRepoHealth.freeBytes !== null
+                      ? ` · ${formatBytes(workspace.patchRepoHealth.freeBytes)} free`
+                      : ''}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                setRepoConfigError(null);
+                setRepoBusy('config');
+                try {
+                  await onSavePatchRepoConfig({
+                    localPatchRepoPath: repoPathDraft,
+                    preferLocalPatchRepo: requireRepoOnlyDraft ? true : preferRepoDraft,
+                    requireCentralRepoOnly: requireRepoOnlyDraft,
+                    requireStagedPackageChecksum: requireShaDraft,
+                  });
+                } catch (err) {
+                  setRepoConfigError(
+                    err instanceof Error ? err.message : 'Failed to save repository path.'
+                  );
+                } finally {
+                  setRepoBusy(null);
+                }
+              }}
+              className="space-y-3"
+            >
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  disabled={!isAdmin || repoBusy !== null}
+                  aria-label="Central repository folder path"
+                  value={repoPathDraft}
+                  onChange={(e) => setRepoPathDraft(e.target.value)}
+                  placeholder="./patch-repository or /srv/patchpilot-repo or /mnt/nas/patches"
+                  className="flex-1 font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-50"
+                />
+                {isAdmin && (
+                  <button
+                    type="submit"
+                    disabled={repoBusy !== null || !repoPathDraft.trim()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{repoBusy === 'config' ? 'Verifying…' : 'Save & Verify Folder'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="text-[11px] font-mono text-slate-500 break-all">
+                Resolved path: {workspace.resolvedPatchRepoPath}
+              </div>
+
+              {(repoConfigError || workspace.patchRepoHealth?.error) && (
+                <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                  {repoConfigError || workspace.patchRepoHealth?.error}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={requireRepoOnlyDraft || preferRepoDraft}
+                    onChange={(e) => setPreferRepoDraft(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Deliver from this repo first
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Avoid separate WAN downloads across devices
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={requireRepoOnlyDraft}
+                    onChange={(e) => {
+                      setRequireRepoOnlyDraft(e.target.checked);
+                      if (e.target.checked) setPreferRepoDraft(true);
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Require repo artifact for all updates
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Pause deployments if package is not staged here
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={requireShaDraft}
+                    onChange={(e) => setRequireShaDraft(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Require SHA-256 verification
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Block tampered or mismatched staged files
+                    </span>
+                  </span>
+                </label>
+              </div>
+            </form>
+          </div>
+
           {/* Central Local Patch Storage Toolbar */}
           <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="space-y-1">
-              <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-                <FolderOpen className="w-4 h-4 text-blue-700" />
-                <span>Central Local Patch Storage</span>
+              <div className="text-sm font-semibold text-slate-900">
+                Staged Artifacts &amp; Sync Actions
               </div>
               <p className="text-xs text-slate-600">
-                Download or place required patch installers once into{' '}
-                <span className="font-mono text-slate-900 bg-slate-100 px-1.5 py-0.5 rounded">
-                  {workspace.resolvedPatchRepoPath}
-                </span>
-                . Connectors cache verified SHA-256 files once per site instead of 500+ separate WAN
-                downloads.
+                Scan the central folder, collect required packages, upload local installers, or
+                fetch from verified HTTPS vendor URLs.
               </p>
               {isReadOnly && (
                 <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1 inline-block">

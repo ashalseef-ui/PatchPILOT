@@ -1,4 +1,23 @@
-import type { Asset, AssetUpdate, InstalledSoftware, UpdateItem } from '../../shared/types.ts';
+import {
+  computeCompliancePercent,
+  isAssetReachableAndFresh,
+  isPairVerifiedCompliant,
+} from '../../shared/compliance.ts';
+import type {
+  ApprovalRequest,
+  Asset,
+  AssetUpdate,
+  ConfigurationBackup,
+  Connector,
+  Deployment,
+  DeploymentTarget,
+  DomainScanJobRecord,
+  InstalledSoftware,
+  Job,
+  MaintenanceWindow,
+  UpdateItem,
+} from '../../shared/types.ts';
+import { extractSubnetCidr } from './assetManagement.ts';
 
 export interface DashboardScopeFilters {
   site: string;
@@ -24,20 +43,15 @@ export interface DashboardFilterOptions {
   criticalities: string[];
 }
 
-export interface SoftwareSprawlRow {
-  name: string;
-  vendor: string;
-  installCount: number;
-  distinctVersions: number;
-  versionsSample: string[];
-}
-
 export interface FleetMatrixRow {
   asset: Asset;
+  effectiveHealth: Asset['connectorHealth'];
   osLabel: string;
   cpuCores: number;
   ramGb: number;
   diskUsedPct: number | null;
+  worstVolumePct: number | null;
+  worstVolumeMount: string | null;
   diskTotalGb: number;
   softwareCount: number;
   openCriticalCount: number;
@@ -62,6 +76,82 @@ export interface SeverityExposureRow {
   total: number;
 }
 
+export interface OpenCriticalCveRow {
+  assetUpdateId: string;
+  assetId: string;
+  hostname: string;
+  site: string;
+  updateId: string;
+  externalId: string;
+  title: string;
+  knownExploited: boolean;
+  cvssScore: number;
+  releaseDate: string;
+  ageDays: number;
+  status: AssetUpdate['status'];
+}
+
+export interface FirmwareDriftRow {
+  key: string;
+  vendor: string;
+  model: string;
+  assetType: Asset['assetType'];
+  assetCount: number;
+  distinctVersions: number;
+  drifted: boolean;
+  versions: Array<{ version: string; count: number }>;
+  sampleAssetIds: string[];
+}
+
+export interface SubnetReachabilityRow {
+  subnet: string;
+  total: number;
+  healthy: number;
+  degraded: number;
+  stale: number;
+  unreachable: number;
+  reachabilityPct: number;
+}
+
+export interface RebootRequiredHostRow {
+  asset: Asset;
+  effectiveHealth: Asset['connectorHealth'];
+  count: number;
+  items: string[];
+}
+
+export interface ConnectorHealthSummaryRow {
+  connector: Connector;
+  effectiveStatus: Connector['status'];
+  heartbeatAgeLabel: string;
+  heartbeatAgeMinutes: number | null;
+  isStaleHeartbeat: boolean;
+}
+
+export const NETWORK_INFRA_ASSET_TYPES = new Set<Asset['assetType']>([
+  'Network Switch',
+  'Firewall',
+  'Router',
+  'Wireless AP',
+  'Storage Array',
+  'Hypervisor',
+  'UPS',
+  'Backup Appliance',
+]);
+
+const CRITICALITY_RANK: Record<Asset['criticality'], number> = {
+  Critical: 0,
+  High: 1,
+  Medium: 2,
+  Low: 3,
+};
+
+const RISK_RANK: Record<ApprovalRequest['riskLevel'], number> = {
+  'Critical Production': 0,
+  'High-Risk': 1,
+  Standard: 2,
+};
+
 export function formatCapacityGb(gb: number): string {
   if (gb >= 1024) return `${(gb / 1024).toFixed(2)} TB`;
   if (gb >= 100) return `${Math.round(gb)} GB`;
@@ -76,6 +166,30 @@ export function formatAgeFromHours(hours: number | null): string {
   const days = Math.floor(hours / 24);
   if (days < 60) return `${days}d ago`;
   return `${Math.floor(days / 30)}mo ago`;
+}
+
+export function formatCountdown(targetIso: string | null | undefined, nowMs: number = Date.now()): string {
+  if (!targetIso) return 'Unscheduled';
+  const targetMs = new Date(targetIso).getTime();
+  if (!Number.isFinite(targetMs)) return 'Unscheduled';
+  const diffMs = targetMs - nowMs;
+  if (diffMs <= 0) {
+    const overdueMins = Math.floor(Math.abs(diffMs) / 60_000);
+    if (overdueMins < 60) return `Past due ${overdueMins}m`;
+    const overdueHours = Math.floor(overdueMins / 60);
+    if (overdueHours < 48) return `Past due ${overdueHours}h`;
+    return `Past due ${Math.floor(overdueHours / 24)}d`;
+  }
+  const totalMins = Math.ceil(diffMs / 60_000);
+  if (totalMins < 60) return `in ${totalMins}m`;
+  const totalHours = Math.floor(totalMins / 60);
+  const remMins = totalMins % 60;
+  if (totalHours < 24) {
+    return remMins > 0 ? `in ${totalHours}h ${remMins}m` : `in ${totalHours}h`;
+  }
+  const days = Math.floor(totalHours / 24);
+  const remHours = totalHours % 24;
+  return remHours > 0 ? `in ${days}d ${remHours}h` : `in ${days}d`;
 }
 
 export function getShortOsName(asset: Asset): string {
@@ -120,17 +234,57 @@ export function countActiveFilters(filters: DashboardScopeFilters): number {
   return Object.values(filters).filter((v) => v !== 'ALL').length;
 }
 
+export function getEffectiveAssetHealth(
+  asset: Pick<Asset, 'connectorHealth' | 'lastCheckInAt'>,
+  staleHours: number,
+  nowMs: number = Date.now()
+): Asset['connectorHealth'] {
+  if (asset.connectorHealth === 'Unreachable') return 'Unreachable';
+  if (
+    asset.connectorHealth === 'Stale' ||
+    !isAssetReachableAndFresh(asset, staleHours, nowMs)
+  ) {
+    return 'Stale';
+  }
+  return asset.connectorHealth;
+}
+
 export function computeDashboardAnalytics(params: {
   assets: Asset[];
   installedSoftware: InstalledSoftware[];
   updates: UpdateItem[];
   assetUpdates: AssetUpdate[];
+  connectors?: Connector[];
+  jobs?: Job[];
+  deployments?: Deployment[];
+  deploymentTargets?: DeploymentTarget[];
+  configurationBackups?: ConfigurationBackup[];
+  approvals?: ApprovalRequest[];
+  maintenanceWindows?: MaintenanceWindow[];
+  domainScanJobs?: Array<Pick<DomainScanJobRecord, 'id' | 'status' | 'startedAt' | 'completedAt'>>;
+  staleHours?: number;
+  nowMs?: number;
 }) {
-  const { assets, installedSoftware, updates, assetUpdates } = params;
-  const nowMs = Date.now();
-  const assetIds = new Set(assets.map((a) => a.id));
-  const scopedSoftware = installedSoftware.filter((s) => assetIds.has(s.assetId));
-  const scopedPairs = assetUpdates.filter((au) => assetIds.has(au.assetId));
+  const {
+    assets,
+    installedSoftware,
+    updates,
+    assetUpdates,
+    connectors = [],
+    jobs = [],
+    deployments = [],
+    deploymentTargets = [],
+    configurationBackups = [],
+    approvals = [],
+    maintenanceWindows = [],
+    domainScanJobs = [],
+  } = params;
+  const staleHours =
+    typeof params.staleHours === 'number' && params.staleHours > 0 ? params.staleHours : 72;
+  const nowMs = params.nowMs ?? Date.now();
+  const assetMap = new Map(assets.map((a) => [a.id, a]));
+  const scopedSoftware = installedSoftware.filter((s) => assetMap.has(s.assetId));
+  const scopedPairs = assetUpdates.filter((au) => assetMap.has(au.assetId));
   const updateMap = new Map(updates.map((u) => [u.id, u]));
 
   const totalAssets = assets.length;
@@ -162,11 +316,13 @@ export function computeDashboardAnalytics(params: {
   let usedDiskGb = 0;
   let totalPhysicalDisks = 0;
   let totalLogicalVolumes = 0;
+  let healthyDisks = 0;
   let unhealthyDisks = 0;
+  let unknownHealthDisks = 0;
+  let maxVolumeUsedPct: number | null = null;
+  let maxVolumeLabel: string | null = null;
   let virtualCount = 0;
   let physicalCount = 0;
-  let gpuCount = 0;
-  let batteryAlerts = 0;
   let lastScanAtIso: string | null = null;
   let lastScanAtMs = 0;
 
@@ -177,13 +333,10 @@ export function computeDashboardAnalytics(params: {
   }
 
   const openCriticalByAsset = new Map<string, number>();
-  const compliantPairs = scopedPairs.filter((p) => p.status === 'Compliant').length;
-  const excludedPairs = scopedPairs.filter((p) => p.status === 'Excluded').length;
-  const applicablePairs = scopedPairs.filter(
-    (p) => p.status !== 'Not applicable' && p.status !== 'Excluded'
-  ).length;
-  const compliancePct =
-    applicablePairs > 0 ? Math.round((compliantPairs / applicablePairs) * 100) : null;
+  const openCriticalCves: OpenCriticalCveRow[] = [];
+  let compliantPairs = 0;
+  let excludedPairs = 0;
+  let applicablePairs = 0;
 
   const severityMap: Record<'Critical' | 'Important' | 'Moderate' | 'Low', SeverityExposureRow> = {
     Critical: { severity: 'Critical', compliant: 0, open: 0, excluded: 0, total: 0 },
@@ -195,30 +348,71 @@ export function computeDashboardAnalytics(params: {
   let missingCriticalCount = 0;
 
   for (const au of scopedPairs) {
-    if (au.status === 'Not applicable') continue;
+    const asset = assetMap.get(au.assetId);
     const upd = updateMap.get(au.updateId);
-    if (!upd) continue;
+    if (!asset || !upd) continue;
+    if (au.status === 'Not applicable') continue;
+
     const bucket = severityMap[upd.severity] || severityMap.Moderate;
-    bucket.total++;
-    if (au.status === 'Compliant') {
-      bucket.compliant++;
-    } else if (au.status === 'Excluded') {
+    if (au.status === 'Excluded') {
+      excludedPairs++;
       bucket.excluded++;
+      bucket.total++;
+      continue;
+    }
+
+    applicablePairs++;
+    bucket.total++;
+
+    // Enforce the same single source of truth as server/engine.ts and ReportsView:
+    // unreachable, stale, or unverified devices cannot be counted as compliant.
+    const isCompliant = isPairVerifiedCompliant(au, asset, staleHours, nowMs);
+    if (isCompliant) {
+      compliantPairs++;
+      bucket.compliant++;
     } else {
       bucket.open++;
       if (upd.severity === 'Critical') {
         missingCriticalCount++;
         openCriticalByAsset.set(au.assetId, (openCriticalByAsset.get(au.assetId) || 0) + 1);
+        const relMs = new Date(upd.releaseDate).getTime();
+        const ageDays = Number.isFinite(relMs)
+          ? Math.max(0, Math.round((nowMs - relMs) / 86400_000))
+          : 0;
+        openCriticalCves.push({
+          assetUpdateId: au.id,
+          assetId: asset.id,
+          hostname: asset.hostname,
+          site: asset.site,
+          updateId: upd.id,
+          externalId: upd.externalId,
+          title: upd.title,
+          knownExploited: upd.knownExploited,
+          cvssScore: upd.cvssScore,
+          releaseDate: upd.releaseDate,
+          ageDays,
+          status: au.status,
+        });
       }
       if (upd.knownExploited) missingKevCount++;
     }
   }
 
+  openCriticalCves.sort((a, b) => b.ageDays - a.ageDays || b.cvssScore - a.cvssScore);
+
+  const compliancePct =
+    applicablePairs > 0 ? computeCompliancePercent(compliantPairs, applicablePairs, 1) : null;
+
   const matrixRows: FleetMatrixRow[] = [];
+  const attentionAssets: Array<Asset & { effectiveHealth: Asset['connectorHealth'] }> = [];
 
   for (const a of assets) {
-    healthCounts[a.connectorHealth] = (healthCounts[a.connectorHealth] || 0) + 1;
+    const effectiveHealth = getEffectiveAssetHealth(a, staleHours, nowMs);
+    healthCounts[effectiveHealth] = (healthCounts[effectiveHealth] || 0) + 1;
     lifecycleCounts[a.supportStatus] = (lifecycleCounts[a.supportStatus] || 0) + 1;
+    if (effectiveHealth !== 'Healthy' || !a.hardware) {
+      attentionAssets.push({ ...a, effectiveHealth });
+    }
 
     const scanIso = a.lastScanAt || a.lastDiscoveryAt || a.hardware?.collectedAt || null;
     let scanAgeHours: number | null = null;
@@ -243,28 +437,25 @@ export function computeDashboardAnalytics(params: {
 
     let assetDiskTotal = 0;
     let assetDiskUsed = 0;
+    let worstVolumePct: number | null = null;
+    let worstVolumeMount: string | null = null;
 
     if (a.hardware) {
       hardwareScannedCount++;
       totalRamGb += a.hardware.ramTotalGb || 0;
       totalAvailableRamGb += a.hardware.ramAvailableGb || 0;
       totalCores += a.hardware.cpuCores || 0;
-      gpuCount += a.hardware.gpus?.length || 0;
       if (a.hardware.virtualization) virtualCount++;
       else physicalCount++;
 
-      if (
-        a.hardware.battery &&
-        a.hardware.battery.chargePercent !== null &&
-        a.hardware.battery.chargePercent <= 20
-      ) {
-        batteryAlerts++;
-      }
-
       for (const pd of a.hardware.physicalDisks || []) {
         totalPhysicalDisks++;
-        const hs = (pd.healthStatus || '').toLowerCase();
-        if (hs && !['healthy', 'ok', 'good', 'online'].includes(hs)) {
+        const hs = (pd.healthStatus || '').trim().toLowerCase();
+        if (!hs || hs === 'unknown' || hs === 'n/a') {
+          unknownHealthDisks++;
+        } else if (['healthy', 'ok', 'good', 'online'].includes(hs)) {
+          healthyDisks++;
+        } else {
           unhealthyDisks++;
         }
       }
@@ -280,6 +471,14 @@ export function computeDashboardAnalytics(params: {
           typeof d.usedPercent === 'number'
             ? d.usedPercent
             : Math.round(((d.usedGb || 0) / d.totalGb) * 100);
+        if (worstVolumePct === null || usedPct > worstVolumePct) {
+          worstVolumePct = usedPct;
+          worstVolumeMount = d.mount || d.label || '/';
+        }
+        if (maxVolumeUsedPct === null || usedPct > maxVolumeUsedPct) {
+          maxVolumeUsedPct = usedPct;
+          maxVolumeLabel = `${a.hostname} ${d.mount || d.label || '/'}`.trim();
+        }
         if (usedPct >= 75) {
           highDiskVolumes.push({
             asset: a,
@@ -295,10 +494,13 @@ export function computeDashboardAnalytics(params: {
 
     matrixRows.push({
       asset: a,
+      effectiveHealth,
       osLabel: getShortOsName(a),
       cpuCores: a.hardware?.cpuCores || 0,
       ramGb: a.hardware?.ramTotalGb || 0,
       diskUsedPct: assetDiskTotal > 0 ? Math.round((assetDiskUsed / assetDiskTotal) * 100) : null,
+      worstVolumePct: worstVolumePct !== null ? Math.round(worstVolumePct) : null,
+      worstVolumeMount,
       diskTotalGb: assetDiskTotal,
       softwareCount: softwareByAsset.get(a.id) || 0,
       openCriticalCount: openCriticalByAsset.get(a.id) || 0,
@@ -309,59 +511,270 @@ export function computeDashboardAnalytics(params: {
 
   highDiskVolumes.sort((a, b) => b.usedPct - a.usedPct);
 
-  // Software provenance & version sprawl
-  const totalSoftware = scopedSoftware.length;
-  let verifiedVersionCount = 0;
-  const sourceCounts = new Map<string, number>();
-  const appAgg = new Map<
-    string,
-    { name: string; vendor: string; assets: Set<string>; versions: Set<string> }
-  >();
-
-  for (const s of scopedSoftware) {
-    const ver = (s.version || '').trim();
-    const isExact =
-      ver.length > 0 && !['unknown', 'installed', 'n/a'].includes(ver.toLowerCase());
-    if (isExact) verifiedVersionCount++;
-
-    const cat = s.sourceCategory || 'On-Device';
-    sourceCounts.set(cat, (sourceCounts.get(cat) || 0) + 1);
-
-    const key = s.name.trim().toLowerCase();
-    if (!key) continue;
-    let rec = appAgg.get(key);
-    if (!rec) {
-      rec = {
-        name: s.name.trim(),
-        vendor: s.vendor || 'Unknown',
-        assets: new Set(),
-        versions: new Set(),
+  // ─── Network-Admin Capabilities ─────────────────────────────────────────────
+  // 1. Connector Heartbeat & Job Queue Health (15-min heartbeat freshness SLA)
+  const CONNECTOR_STALE_MS = 15 * 60_000;
+  const connectorRows: ConnectorHealthSummaryRow[] = connectors
+    .map((connector) => {
+      const hbMs = new Date(connector.lastHeartbeatAt).getTime();
+      const hasValidHb = Number.isFinite(hbMs);
+      const ageMs = hasValidHb ? Math.max(0, nowMs - hbMs) : null;
+      const heartbeatAgeMinutes = ageMs !== null ? Math.floor(ageMs / 60_000) : null;
+      const isStaleHeartbeat = !hasValidHb || (ageMs !== null && ageMs > CONNECTOR_STALE_MS);
+      const effectiveStatus: Connector['status'] =
+        connector.status === 'Online' && isStaleHeartbeat ? 'Offline' : connector.status;
+      const heartbeatAgeLabel =
+        heartbeatAgeMinutes === null
+          ? 'Never'
+          : heartbeatAgeMinutes < 1
+            ? '<1m ago'
+            : heartbeatAgeMinutes < 60
+              ? `${heartbeatAgeMinutes}m ago`
+              : formatAgeFromHours(heartbeatAgeMinutes / 60);
+      return {
+        connector,
+        effectiveStatus,
+        heartbeatAgeLabel,
+        heartbeatAgeMinutes,
+        isStaleHeartbeat,
       };
-      appAgg.set(key, rec);
-    }
-    rec.assets.add(s.assetId);
-    if (isExact) rec.versions.add(ver);
-  }
-
-  const softwareSprawl: SoftwareSprawlRow[] = Array.from(appAgg.values())
-    .map((r) => ({
-      name: r.name,
-      vendor: r.vendor,
-      installCount: r.assets.size,
-      distinctVersions: r.versions.size,
-      versionsSample: Array.from(r.versions).slice(0, 3),
-    }))
-    .sort((a, b) => {
-      if (b.distinctVersions !== a.distinctVersions) {
-        return b.distinctVersions - a.distinctVersions;
-      }
-      return b.installCount - a.installCount;
     })
-    .slice(0, 12);
+    .sort((a, b) => {
+      const rank = { Offline: 0, Degraded: 1, Online: 2 };
+      return rank[a.effectiveStatus] - rank[b.effectiveStatus] || a.connector.name.localeCompare(b.connector.name);
+    });
 
-  const attentionAssets = assets.filter(
-    (a) => a.connectorHealth !== 'Healthy' || !a.hardware
+  const connectorHealth = {
+    total: connectorRows.length,
+    online: connectorRows.filter((c) => c.effectiveStatus === 'Online').length,
+    degraded: connectorRows.filter((c) => c.effectiveStatus === 'Degraded').length,
+    offline: connectorRows.filter((c) => c.effectiveStatus === 'Offline').length,
+    staleHeartbeats: connectorRows.filter((c) => c.connector.status === 'Online' && c.isStaleHeartbeat).length,
+    rows: connectorRows,
+  };
+
+  let queuedJobs = 0;
+  let runningJobs = 0;
+  let stuckJobs = 0;
+  let failedJobs = 0;
+  for (const job of jobs) {
+    const updMs = new Date(job.updatedAt || job.createdAt).getTime();
+    const ageMs = Number.isFinite(updMs) ? Math.max(0, nowMs - updMs) : 0;
+    const timeoutMs = Math.max((job.timeoutSeconds || 300) * 1000, 15 * 60_000);
+    if (job.state === 'Queued') {
+      queuedJobs++;
+      if (ageMs > 30 * 60_000) stuckJobs++;
+    } else if (job.state === 'Running') {
+      runningJobs++;
+      if (ageMs > timeoutMs) stuckJobs++;
+    } else if (job.state === 'Failed' || job.state === 'Partially Completed' || job.state === 'Paused') {
+      failedJobs++;
+    }
+  }
+  const failedRollouts = deployments.filter(
+    (d) => d.status === 'Failed' || d.status === 'Partially Completed' || d.status === 'Paused'
   );
+  const activeDomainScans = domainScanJobs.filter((j) => j.status === 'Running').length;
+  const failedDomainScans = domainScanJobs.filter((j) => j.status === 'Failed').length;
+  const stuckDomainScans = domainScanJobs.filter((j) => {
+    if (j.status !== 'Running') return false;
+    const startMs = new Date(j.startedAt).getTime();
+    return Number.isFinite(startMs) && nowMs - startMs > 15 * 60_000;
+  }).length;
+  stuckJobs += stuckDomainScans;
+
+  const jobQueue = {
+    queued: queuedJobs,
+    running: runningJobs,
+    active: queuedJobs + runningJobs,
+    stuck: stuckJobs,
+    failed: failedJobs,
+    failedRollouts,
+    activeDomainScans,
+    failedDomainScans,
+  };
+
+  // 2. Backup Readiness Before Patching (7-day verified checksum window)
+  const SEVEN_DAYS_MS = 7 * 86400_000;
+  const validBackupAssetIds = new Set<string>();
+  let totalRecentVerifiedBackups = 0;
+  for (const b of configurationBackups) {
+    if (b.status !== 'Verified') continue;
+    if (!b.checksumSha256 || !b.checksumSha256.trim()) continue;
+    const bMs = new Date(b.createdAt).getTime();
+    if (!Number.isFinite(bMs) || bMs > nowMs + 60_000 || nowMs - bMs > SEVEN_DAYS_MS) continue;
+    if (assetMap.has(b.assetId)) {
+      totalRecentVerifiedBackups++;
+      validBackupAssetIds.add(b.assetId);
+    }
+  }
+  const backupEligibleAssets = assets.filter(
+    (a) => a.criticality === 'Critical' || NETWORK_INFRA_ASSET_TYPES.has(a.assetType)
+  );
+  const backupMissingAssets = backupEligibleAssets
+    .filter((a) => !validBackupAssetIds.has(a.id))
+    .sort((a, b) => CRITICALITY_RANK[a.criticality] - CRITICALITY_RANK[b.criticality] || a.hostname.localeCompare(b.hostname));
+  const backupCoveredCount = backupEligibleAssets.length - backupMissingAssets.length;
+  const backupReadiness = {
+    eligibleCount: backupEligibleAssets.length,
+    coveredCount: backupCoveredCount,
+    missingCount: backupMissingAssets.length,
+    readinessPct:
+      backupEligibleAssets.length > 0
+        ? Math.round((backupCoveredCount / backupEligibleAssets.length) * 100)
+        : null,
+    missingAssets: backupMissingAssets,
+    totalRecentVerifiedBackups,
+  };
+
+  // 3. Pending Approvals & Next Maintenance Window Countdown
+  const pendingApprovals = approvals
+    .filter((a) => a.status === 'Pending')
+    .sort((a, b) => {
+      const rDiff = RISK_RANK[a.riskLevel] - RISK_RANK[b.riskLevel];
+      if (rDiff !== 0) return rDiff;
+      return new Date(a.requestedAt).getTime() - new Date(b.requestedAt).getTime();
+    });
+  const criticalApprovalsCount = pendingApprovals.filter(
+    (a) => a.riskLevel === 'Critical Production'
+  ).length;
+
+  const activeWindows = maintenanceWindows
+    .filter((w) => w.active && w.nextRunAt)
+    .map((w) => ({ window: w, ms: new Date(w.nextRunAt).getTime() }))
+    .filter((x) => Number.isFinite(x.ms));
+  const futureWindows = activeWindows.filter((x) => x.ms >= nowMs).sort((a, b) => a.ms - b.ms);
+  const nextWinEntry =
+    futureWindows[0] ?? activeWindows.sort((a, b) => b.ms - a.ms)[0] ?? null;
+  const nextMaintenanceWindow = nextWinEntry
+    ? {
+        window: nextWinEntry.window,
+        countdownLabel: formatCountdown(nextWinEntry.window.nextRunAt, nowMs),
+        isPastDue: nextWinEntry.ms < nowMs,
+      }
+    : null;
+
+  // 4. Firmware Version Drift Grouped by Vendor / Model
+  const fwGroupMap = new Map<
+    string,
+    {
+      vendor: string;
+      model: string;
+      assetType: Asset['assetType'];
+      versionCounts: Map<string, number>;
+      assetIds: string[];
+    }
+  >();
+  let infraAssetCount = 0;
+  for (const a of assets) {
+    if (!NETWORK_INFRA_ASSET_TYPES.has(a.assetType)) continue;
+    infraAssetCount++;
+    const vendor = (a.manufacturer || 'Unknown').trim();
+    const model = (a.model || 'Unknown').trim();
+    const key = `${vendor.toLowerCase()}||${model.toLowerCase()}`;
+    let grp = fwGroupMap.get(key);
+    if (!grp) {
+      grp = { vendor, model, assetType: a.assetType, versionCounts: new Map(), assetIds: [] };
+      fwGroupMap.set(key, grp);
+    }
+    grp.assetIds.push(a.id);
+    const ver = (a.osOrFirmwareVersion || '').trim();
+    const verLabel = ver && ver.toLowerCase() !== 'unknown' ? ver : 'Unscanned';
+    grp.versionCounts.set(verLabel, (grp.versionCounts.get(verLabel) || 0) + 1);
+  }
+  const firmwareDrift: FirmwareDriftRow[] = Array.from(fwGroupMap.entries())
+    .map(([key, grp]) => {
+      const versions = Array.from(grp.versionCounts.entries())
+        .map(([version, count]) => ({ version, count }))
+        .sort((a, b) => b.count - a.count || a.version.localeCompare(b.version));
+      const distinctKnown = versions.filter((v) => v.version !== 'Unscanned').length;
+      const distinctVersions = distinctKnown > 0 ? distinctKnown : versions.length;
+      return {
+        key,
+        vendor: grp.vendor,
+        model: grp.model,
+        assetType: grp.assetType,
+        assetCount: grp.assetIds.length,
+        distinctVersions,
+        drifted: distinctKnown > 1,
+        versions,
+        sampleAssetIds: grp.assetIds,
+      };
+    })
+    .sort((a, b) => {
+      if (a.drifted !== b.drifted) return a.drifted ? -1 : 1;
+      if (b.distinctVersions !== a.distinctVersions) return b.distinctVersions - a.distinctVersions;
+      return b.assetCount - a.assetCount;
+    });
+  const driftedGroupCount = firmwareDrift.filter((f) => f.drifted).length;
+
+  // 5. Subnet / VLAN Reachability Breakdown (/24)
+  const subnetMap = new Map<
+    string,
+    { total: number; healthy: number; degraded: number; stale: number; unreachable: number }
+  >();
+  for (const a of assets) {
+    const subnet = extractSubnetCidr(a, 24);
+    const effectiveHealth = getEffectiveAssetHealth(a, staleHours, nowMs);
+    let rec = subnetMap.get(subnet);
+    if (!rec) {
+      rec = { total: 0, healthy: 0, degraded: 0, stale: 0, unreachable: 0 };
+      subnetMap.set(subnet, rec);
+    }
+    rec.total++;
+    if (effectiveHealth === 'Healthy') rec.healthy++;
+    else if (effectiveHealth === 'Degraded') rec.degraded++;
+    else if (effectiveHealth === 'Stale') rec.stale++;
+    else rec.unreachable++;
+  }
+  const subnetReachability: SubnetReachabilityRow[] = Array.from(subnetMap.entries())
+    .map(([subnet, r]) => ({
+      subnet,
+      ...r,
+      reachabilityPct: r.total > 0 ? Math.round((r.healthy / r.total) * 100) : 0,
+    }))
+    .sort((a, b) => a.reachabilityPct - b.reachabilityPct || b.total - a.total || a.subnet.localeCompare(b.subnet));
+
+  // 6. Reboot-Required Hosts Queue (from AssetUpdates + DeploymentTargets)
+  const rebootMap = new Map<string, { asset: Asset; items: Set<string> }>();
+  const depMap = new Map(deployments.map((d) => [d.id, d]));
+  for (const au of scopedPairs) {
+    if (au.status !== 'Reboot required') continue;
+    const asset = assetMap.get(au.assetId);
+    if (!asset) continue;
+    let rec = rebootMap.get(asset.id);
+    if (!rec) {
+      rec = { asset, items: new Set() };
+      rebootMap.set(asset.id, rec);
+    }
+    const upd = updateMap.get(au.updateId);
+    rec.items.add(upd?.externalId || au.updateId);
+  }
+  for (const dt of deploymentTargets) {
+    if (dt.status !== 'Reboot Required') continue;
+    const asset = assetMap.get(dt.assetId);
+    if (!asset) continue;
+    let rec = rebootMap.get(asset.id);
+    if (!rec) {
+      rec = { asset, items: new Set() };
+      rebootMap.set(asset.id, rec);
+    }
+    const dep = depMap.get(dt.deploymentId);
+    rec.items.add(dep?.name || dt.deploymentId);
+  }
+  const rebootRequiredHosts: RebootRequiredHostRow[] = Array.from(rebootMap.values())
+    .map(({ asset, items }) => ({
+      asset,
+      effectiveHealth: getEffectiveAssetHealth(asset, staleHours, nowMs),
+      count: items.size,
+      items: Array.from(items).slice(0, 5),
+    }))
+    .sort(
+      (a, b) =>
+        CRITICALITY_RANK[a.asset.criticality] - CRITICALITY_RANK[b.asset.criticality] ||
+        b.count - a.count ||
+        a.asset.hostname.localeCompare(b.asset.hostname)
+    );
 
   return {
     totalAssets,
@@ -383,27 +796,24 @@ export function computeDashboardAnalytics(params: {
     fleetDiskUsedPct: totalDiskGb > 0 ? Math.round((usedDiskGb / totalDiskGb) * 100) : null,
     totalPhysicalDisks,
     totalLogicalVolumes,
+    healthyDisks,
     unhealthyDisks,
+    unknownHealthDisks,
+    maxVolumeUsedPct: maxVolumeUsedPct !== null ? Math.round(maxVolumeUsedPct) : null,
+    maxVolumeLabel,
     virtualCount,
     physicalCount,
-    gpuCount,
-    batteryAlerts,
     lastScanAtIso,
     lastScanLabel: lastScanAtIso
       ? formatAgeFromHours(Math.max(0, (nowMs - lastScanAtMs) / 3_600_000))
       : 'No scan yet',
-    totalSoftware,
-    verifiedVersionCount,
-    softwareVersionPct:
-      totalSoftware > 0 ? Math.round((verifiedVersionCount / totalSoftware) * 100) : null,
-    sourceCounts,
-    softwareSprawl,
     compliantPairs,
     excludedPairs,
     applicablePairs,
     compliancePct,
     missingCriticalCount,
     missingKevCount,
+    openCriticalCves,
     severityExposure: [
       severityMap.Critical,
       severityMap.Important,
@@ -413,6 +823,18 @@ export function computeDashboardAnalytics(params: {
     highDiskVolumes,
     attentionAssets,
     matrixRows,
+    connectorHealth,
+    jobQueue,
+    backupReadiness,
+    pendingApprovals,
+    criticalApprovalsCount,
+    nextMaintenanceWindow,
+    activeMaintenanceWindowsCount: activeWindows.length,
+    firmwareDrift,
+    driftedGroupCount,
+    infraAssetCount,
+    subnetReachability,
+    rebootRequiredHosts,
   };
 }
 
@@ -437,6 +859,8 @@ export function downloadDashboardSnapshotCsv(rows: FleetMatrixRow[]): void {
     'RAM (GB)',
     'Storage Total (GB)',
     'Storage Used (%)',
+    'Worst Volume (%)',
+    'Worst Volume Mount',
     'Software Items',
     'Open Critical CVEs',
     'Health Status',
@@ -460,9 +884,11 @@ export function downloadDashboardSnapshotCsv(rows: FleetMatrixRow[]): void {
         r.ramGb ? r.ramGb.toFixed(1) : '',
         r.diskTotalGb ? r.diskTotalGb.toFixed(1) : '',
         r.diskUsedPct !== null ? r.diskUsedPct : '',
+        r.worstVolumePct !== null ? r.worstVolumePct : '',
+        r.worstVolumeMount || '',
         r.softwareCount,
         r.openCriticalCount,
-        r.asset.connectorHealth,
+        r.effectiveHealth,
         r.asset.supportStatus,
         r.asset.lastScanAt || r.asset.lastDiscoveryAt || 'Never',
       ]

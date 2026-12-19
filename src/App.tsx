@@ -36,11 +36,9 @@ import {
 } from './api.ts';
 import { ApprovalsView, MaintenanceView } from './components/ApprovalsMaintenanceViews.tsx';
 import { AssetsView } from './components/AssetsView.tsx';
-import {
-  AuditLogView,
-  ConnectorsView,
-  SettingsView,
-} from './components/AuditConnectorsSettingsViews.tsx';
+import { AuditLogView } from './components/AuditLogView.tsx';
+import { ConnectorsView } from './components/ConnectorsView.tsx';
+import { SettingsView } from './components/SettingsView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { ComplianceView } from './components/ComplianceView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
@@ -178,6 +176,12 @@ export default function App() {
         const status = await api.getAuthStatus();
         if (!mounted) return;
         setAuthStatus(status);
+        if (status.authDisabled) {
+          const ws = await api.getWorkspace();
+          if (!mounted) return;
+          setWorkspace(ws);
+          setActiveView('dashboard');
+        }
       } catch (err) {
         if (mounted) {
           setError(err instanceof Error ? err.message : 'Failed to initialize PatchPilot');
@@ -413,14 +417,16 @@ export default function App() {
                 <div className="text-[10px] text-slate-500">{workspace.currentUser.role}</div>
               </div>
             </div>
-            <button
-              onClick={handleSignOut}
-              aria-label="Sign out"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-              <span className="hidden sm:inline">Sign Out</span>
-            </button>
+            {!authStatus?.authDisabled && (
+              <button
+                onClick={handleSignOut}
+                aria-label="Sign out"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5 text-slate-600 shrink-0" />
+                <span className="hidden sm:inline">Sign Out</span>
+              </button>
+            )}
 
             <button
               onClick={() => setAlertsOpen(true)}
@@ -641,6 +647,7 @@ export default function App() {
             <UpdatesView
               workspace={workspace}
               canOperate={canOperate}
+              isAdmin={isAdmin}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
               onSyncFeeds={async () => {
                 try {
@@ -661,6 +668,13 @@ export default function App() {
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Import failed', true);
                 }
+              }}
+              onSavePatchRepoConfig={async (payload) => {
+                const res = await api.updatePatchRepoConfig(payload);
+                await refreshWorkspace();
+                notify(
+                  `Central repository saved & verified at ${res.resolvedPatchRepoPath} (${res.scannedCount} file(s), ${res.matchedCount} linked).`
+                );
               }}
               onScanPatchRepo={async () => {
                 try {

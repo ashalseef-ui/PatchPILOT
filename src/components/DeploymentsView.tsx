@@ -7,7 +7,7 @@ import {
   Plus,
   ShieldAlert,
 } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Deployment, PromotionGateReport } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { api } from '../api.ts';
@@ -273,6 +273,12 @@ export function DeploymentsView({
                   ? gateReport.missingBackupAssets.map((b) => b.hostname).join(', ')
                   : 'All required backups verified'}
               </div>
+              {gateReport.missingStagedRepoArtifact && (
+                <div className="md:col-span-2 text-red-800">
+                  <span className="font-semibold">Central repository gate:</span>{' '}
+                  {gateReport.missingStagedRepoArtifact}
+                </div>
+              )}
             </div>
 
             {gateReport.missingBackupAssets.length > 0 && canOperate && (

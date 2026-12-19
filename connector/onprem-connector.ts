@@ -13,7 +13,7 @@
  *   npx tsx connector/onprem-connector.ts
  */
 
-import { collectLocalHostInventory } from '../server/inventory.ts';
+import { collectLocalHostInventory } from '../server/inventory/index.ts';
 
 const CONTROL_PLANE_URL = (process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\/$/, '');
 const CONNECTOR_ID = process.env.PATCHPILOT_CONNECTOR_ID || 'conn-local';

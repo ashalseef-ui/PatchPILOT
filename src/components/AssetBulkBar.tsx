@@ -1,5 +1,5 @@
 import { Download, RefreshCw, Tag, Trash2, Users } from 'lucide-react';
-import React, { useState } from 'react';
+import { useState } from 'react';
 import type { Criticality, DeploymentRing, EnvironmentType } from '../../shared/types.ts';
 
 export function AssetBulkBar({

@@ -1,5 +1,5 @@
 import { ArrowUpDown, Search } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Asset } from '../../shared/types.ts';
 import type { FleetMatrixRow } from '../utils/dashboardAnalytics.ts';
 import { StatusBadge } from './StatusBadge.tsx';
@@ -47,7 +47,7 @@ export function DashboardFleetTable({
         let cmp = 0;
         if (sortKey === 'hostname') cmp = a.asset.hostname.localeCompare(b.asset.hostname);
         else if (sortKey === 'ramGb') cmp = a.ramGb - b.ramGb;
-        else if (sortKey === 'diskUsedPct') cmp = (a.diskUsedPct ?? -1) - (b.diskUsedPct ?? -1);
+        else if (sortKey === 'diskUsedPct') cmp = (a.worstVolumePct ?? -1) - (b.worstVolumePct ?? -1);
         else if (sortKey === 'softwareCount') cmp = a.softwareCount - b.softwareCount;
         else if (sortKey === 'openCriticalCount') cmp = a.openCriticalCount - b.openCriticalCount;
         else if (sortKey === 'lastScanAgeHours') {
@@ -142,7 +142,7 @@ export function DashboardFleetTable({
                   className="px-3 py-2.5 text-right"
                   aria-sort={sortKey === 'diskUsedPct' ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
                 >
-                  <HeaderBtn label="Storage" col="diskUsedPct" align="right" />
+                  <HeaderBtn label="Peak Vol" col="diskUsedPct" align="right" />
                 </th>
                 <th
                   className="px-3 py-2.5 text-right"
@@ -206,7 +206,15 @@ export function DashboardFleetTable({
                     {row.ramGb > 0 ? `${row.ramGb.toFixed(1)} GB` : '—'}
                   </td>
                   <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                    <MicroMeter percent={row.diskUsedPct} />
+                    <MicroMeter percent={row.worstVolumePct} />
+                    {row.worstVolumeMount && (
+                      <div className="font-mono text-[10px] text-slate-400 truncate max-w-[110px] ml-auto">
+                        {row.worstVolumeMount}
+                        {row.diskUsedPct !== null && row.diskUsedPct !== row.worstVolumePct
+                          ? ` (avg ${row.diskUsedPct}%)`
+                          : ''}
+                      </div>
+                    )}
                   </td>
                   <td className="px-3 py-2.5 text-right font-mono tabular-nums text-slate-800">
                     {row.softwareCount.toLocaleString()}
@@ -222,7 +230,7 @@ export function DashboardFleetTable({
                     {row.lastScanLabel}
                   </td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                    <StatusBadge label={row.asset.connectorHealth} compact />
+                    <StatusBadge label={row.effectiveHealth} compact />
                   </td>
                 </tr>
               ))}

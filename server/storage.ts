@@ -123,6 +123,7 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
       alertOnStaleConnector: s.alertOnStaleConnector ?? true,
       localPatchRepoPath: s.localPatchRepoPath ?? './patch-repository',
       preferLocalPatchRepo: s.preferLocalPatchRepo ?? true,
+      requireCentralRepoOnly: s.requireCentralRepoOnly ?? false,
       requireStagedPackageChecksum: s.requireStagedPackageChecksum ?? true,
       readOnlyMode: s.readOnlyMode ?? true,
       manualScanOnly: s.manualScanOnly ?? true,

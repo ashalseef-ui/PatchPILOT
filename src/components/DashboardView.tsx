@@ -1,18 +1,22 @@
 import {
   AlertTriangle,
   ArrowRight,
+  CalendarClock,
   CheckCircle2,
   Download,
   FilterX,
   FolderKanban,
   FileBarChart2,
+  Network,
   Printer,
   Radar,
   RefreshCw,
+  RotateCw,
   ScanSearch,
+  ShieldCheck,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { Asset, Deployment, UpdateItem } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import {
@@ -33,7 +37,6 @@ import {
   type ChartDatum,
   InteractiveAreaChart,
   InteractiveBarChart,
-  InteractiveDonutChart,
   RadialGauge,
   SegmentedToggle,
   StackedSegmentBar,
@@ -55,13 +58,6 @@ export type NavView =
 
 const PALETTE = ['#1d4ed8', '#0284c7', '#0d9488', '#4f46e5', '#d97706', '#475569', '#059669'];
 
-const SOURCE_COLORS: Record<string, string> = {
-  Registry: '#1d4ed8',
-  'Package Manager': '#0d9488',
-  'On-Device': '#4f46e5',
-  Runtime: '#d97706',
-};
-
 export function DashboardView({
   workspace,
   canOperate,
@@ -81,7 +77,22 @@ export function DashboardView({
   onSelectUpdate: (update: UpdateItem) => void;
   onSelectDeployment: (dep: Deployment) => void;
 }) {
-  const { summary, assets, installedSoftware, updates, assetUpdates, settings } = workspace;
+  const {
+    summary,
+    assets,
+    installedSoftware,
+    updates,
+    assetUpdates,
+    settings,
+    connectors,
+    jobs,
+    deployments,
+    deploymentTargets,
+    configurationBackups,
+    approvals,
+    maintenanceWindows,
+    domainScanJobSummaries,
+  } = workspace;
   const readOnlyMode = Boolean(settings.readOnlyMode);
 
   const [scopeFilters, setScopeFilters] = useState<DashboardScopeFilters>(EMPTY_DASHBOARD_FILTERS);
@@ -92,10 +103,10 @@ export function DashboardView({
   const [breakdownMode, setBreakdownMode] = useState<'group' | 'os' | 'type' | 'site'>('group');
   const [postureMode, setPostureMode] = useState<'freshness' | 'lifecycle'>('freshness');
   const [analyticsTab, setAnalyticsTab] = useState<'storage' | 'memory' | 'severity' | 'compliance'>(
-    summary.applicableNonExcludedPairs > 0 && !readOnlyMode ? 'severity' : 'storage'
+    summary.applicableNonExcludedPairs > 0 ? 'severity' : 'storage'
   );
-  const [queueTab, setQueueTab] = useState<'attention' | 'disk' | 'sprawl' | 'cves'>(
-    summary.oldestUnpatchedCritical.length > 0 ? 'cves' : 'attention'
+  const [queueTab, setQueueTab] = useState<'cves' | 'reboots' | 'backups' | 'attention' | 'disk'>(
+    summary.missingCriticalCount > 0 ? 'cves' : 'attention'
   );
 
   const filterOptions = useMemo(() => extractFilterOptions(assets), [assets]);
@@ -105,6 +116,7 @@ export function DashboardView({
   );
   const activeFilterCount = countActiveFilters(scopeFilters);
 
+  const staleHours = settings.staleAssetHours || 72;
   const analytics = useMemo(
     () =>
       computeDashboardAnalytics({
@@ -112,8 +124,31 @@ export function DashboardView({
         installedSoftware,
         updates,
         assetUpdates,
+        connectors,
+        jobs,
+        deployments,
+        deploymentTargets,
+        configurationBackups,
+        approvals,
+        maintenanceWindows,
+        domainScanJobs: domainScanJobSummaries,
+        staleHours,
       }),
-    [scopedAssets, installedSoftware, updates, assetUpdates]
+    [
+      scopedAssets,
+      installedSoftware,
+      updates,
+      assetUpdates,
+      connectors,
+      jobs,
+      deployments,
+      deploymentTargets,
+      configurationBackups,
+      approvals,
+      maintenanceWindows,
+      domainScanJobSummaries,
+      staleHours,
+    ]
   );
 
   const breakdownData = useMemo<ChartDatum[]>(() => {
@@ -143,17 +178,6 @@ export function DashboardView({
         color: PALETTE[i % PALETTE.length],
       }));
   }, [scopedAssets, breakdownMode]);
-
-  const softwareSourceData = useMemo<ChartDatum[]>(() => {
-    return Array.from(analytics.sourceCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .map(([cat, count]) => ({
-        key: cat,
-        label: cat,
-        value: count,
-        color: SOURCE_COLORS[cat] || '#64748b',
-      }));
-  }, [analytics.sourceCounts]);
 
   const freshnessData = useMemo<ChartDatum[]>(
     () => [
@@ -194,18 +218,18 @@ export function DashboardView({
   const deviceStorageData = useMemo<ChartDatum[]>(
     () =>
       analytics.matrixRows
-        .filter((r) => r.diskUsedPct !== null)
-        .sort((a, b) => (b.diskUsedPct || 0) - (a.diskUsedPct || 0))
+        .filter((r) => r.worstVolumePct !== null)
+        .sort((a, b) => (b.worstVolumePct || 0) - (a.worstVolumePct || 0))
         .slice(0, 7)
         .map((r) => ({
           key: r.asset.id,
           label: r.asset.hostname,
-          value: r.diskUsedPct || 0,
-          secondary: formatCapacityGb(r.diskTotalGb),
+          value: r.worstVolumePct || 0,
+          secondary: `${r.worstVolumeMount || '/'} · ${formatCapacityGb(r.diskTotalGb)}`,
           color:
-            (r.diskUsedPct || 0) >= 85
+            (r.worstVolumePct || 0) >= 85
               ? '#dc2626'
-              : (r.diskUsedPct || 0) >= 70
+              : (r.worstVolumePct || 0) >= 70
                 ? '#d97706'
                 : '#16a34a',
         })),
@@ -238,11 +262,7 @@ export function DashboardView({
     [summary.trend30Days]
   );
 
-  const scopedAssetIdSet = useMemo(() => new Set(scopedAssets.map((a) => a.id)), [scopedAssets]);
-  const scopedCriticalCves = useMemo(
-    () => summary.oldestUnpatchedCritical.filter((c) => scopedAssetIdSet.has(c.assetId)),
-    [summary.oldestUnpatchedCritical, scopedAssetIdSet]
-  );
+  const scopedCriticalCves = analytics.openCriticalCves;
 
   const handleLocalScan = async () => {
     setScanningLocal(true);
@@ -593,7 +613,7 @@ export function DashboardView({
         </div>
 
         <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col gap-3">
-          {analytics.applicablePairs > 0 && !readOnlyMode ? (
+          {analytics.applicablePairs > 0 ? (
             <>
               <RadialGauge
             embedded
@@ -657,172 +677,247 @@ export function DashboardView({
         <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col gap-3">
           <RadialGauge
             embedded
-            title="Version Precision"
-            value={analytics.totalSoftware > 0 ? analytics.softwareVersionPct : null}
-            unit="%"
-            subtitle={`${analytics.totalSoftware.toLocaleString()} items`}
-            detailLine={
-              analytics.totalSoftware > 0
-                ? `${analytics.verifiedVersionCount.toLocaleString()} exact versions`
-                : 'No software scanned yet'
+            title="Backup Readiness (7d)"
+            value={
+              analytics.backupReadiness.eligibleCount > 0
+                ? analytics.backupReadiness.readinessPct
+                : null
             }
-            tone="emerald"
-            onClick={() => onNavigate('assets')}
-          />
-          <StackedSegmentBar
-            segments={[
-              {
-                key: 'Registry',
-                label: 'Reg',
-                value: analytics.sourceCounts.get('Registry') || 0,
-                color: '#1d4ed8',
-              },
-              {
-                key: 'Package Manager',
-                label: 'Pkg',
-                value: analytics.sourceCounts.get('Package Manager') || 0,
-                color: '#0d9488',
-              },
-              {
-                key: 'On-Device',
-                label: 'Dev',
-                value: analytics.sourceCounts.get('On-Device') || 0,
-                color: '#4f46e5',
-              },
-              {
-                key: 'Runtime',
-                label: 'RT',
-                value: analytics.sourceCounts.get('Runtime') || 0,
-                color: '#d97706',
-              },
-            ]}
-          />
-        </div>
-
-        <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col gap-3">
-          <RadialGauge
-            embedded
-            title="Fleet Storage Used"
-            value={analytics.totalDiskGb > 0 ? analytics.fleetDiskUsedPct : null}
             unit="%"
             subtitle={
-              analytics.highDiskVolumes.length > 0
-                ? `${analytics.highDiskVolumes.length} vol ≥75%`
-                : 'Healthy headroom'
+              analytics.backupReadiness.eligibleCount === 0
+                ? 'No critical/net assets'
+                : analytics.backupReadiness.missingCount > 0
+                  ? `${analytics.backupReadiness.missingCount} missing backup`
+                  : 'All backed up'
             }
             detailLine={
-              analytics.totalDiskGb > 0
-                ? `${formatCapacityGb(analytics.usedDiskGb)} / ${formatCapacityGb(analytics.totalDiskGb)}`
-                : 'No volumes scanned'
+              analytics.backupReadiness.eligibleCount > 0
+                ? `${analytics.backupReadiness.coveredCount}/${analytics.backupReadiness.eligibleCount} critical/network verified`
+                : 'Tag Critical or network assets to track'
             }
-            invertTone
-            onClick={() => setQueueTab('disk')}
+            onClick={() => setQueueTab('backups')}
           />
           <StackedSegmentBar
             segments={[
               {
-                key: 'Used',
-                label: 'Used',
-                value: Math.round(analytics.usedDiskGb),
-                color:
-                  (analytics.fleetDiskUsedPct || 0) >= 85
-                    ? '#dc2626'
-                    : (analytics.fleetDiskUsedPct || 0) >= 70
-                      ? '#d97706'
-                      : '#16a34a',
+                key: 'Verified',
+                label: 'Verified',
+                value: analytics.backupReadiness.coveredCount,
+                color: '#16a34a',
               },
               {
-                key: 'Free',
-                label: 'Free GB',
-                value: Math.max(0, Math.round(analytics.totalDiskGb - analytics.usedDiskGb)),
-                color: '#cbd5e1',
+                key: 'Missing',
+                label: 'Missing',
+                value: analytics.backupReadiness.missingCount,
+                color: '#dc2626',
               },
             ]}
           />
         </div>
+
+        {(() => {
+          const useTb = analytics.totalDiskGb >= 1024;
+          const formatStorageGb = (gb: number) =>
+            useTb ? `${(gb / 1024).toFixed(2)} TB` : `${Math.round(gb).toLocaleString()} GB`;
+          return (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col gap-3">
+              <RadialGauge
+                embedded
+                title="Fleet Storage (Peak Vol)"
+                value={
+                  analytics.maxVolumeUsedPct !== null
+                    ? analytics.maxVolumeUsedPct
+                    : analytics.totalDiskGb > 0
+                      ? analytics.fleetDiskUsedPct
+                      : null
+                }
+                unit="%"
+                subtitle={
+                  analytics.highDiskVolumes.length > 0
+                    ? `${analytics.highDiskVolumes.length} vol ≥75%`
+                    : analytics.totalDiskGb > 0
+                      ? 'Healthy headroom'
+                      : 'No volumes scanned'
+                }
+                detailLine={
+                  analytics.totalDiskGb > 0
+                    ? `${formatStorageGb(analytics.usedDiskGb)} / ${formatStorageGb(analytics.totalDiskGb)} fleet avg ${analytics.fleetDiskUsedPct}%`
+                    : 'No volumes scanned'
+                }
+                invertTone
+                onClick={() => setQueueTab('disk')}
+              />
+              <StackedSegmentBar
+                valueFormatter={formatStorageGb}
+                segments={[
+                  {
+                    key: 'Used',
+                    label: 'Used',
+                    value: analytics.usedDiskGb,
+                    color:
+                      (analytics.fleetDiskUsedPct || 0) >= 85
+                        ? '#dc2626'
+                        : (analytics.fleetDiskUsedPct || 0) >= 70
+                          ? '#d97706'
+                          : '#16a34a',
+                  },
+                  {
+                    key: 'Free',
+                    label: 'Free',
+                    value: Math.max(0, analytics.totalDiskGb - analytics.usedDiskGb),
+                    color: '#cbd5e1',
+                  },
+                ]}
+              />
+            </div>
+          );
+        })()}
       </section>
 
-      {/* Unified Operational Posture Strip (single hairline container, divided cells) */}
+      {/* Unified Network Operations Posture Strip */}
       <section className="rounded-lg border border-slate-200 bg-white grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-y md:divide-y-0 md:divide-x divide-slate-200">
-        <div className="px-4 py-3">
+        <button
+          type="button"
+          onClick={() => onNavigate('connectors')}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
           <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Total Memory
-          </div>
-          <div className="font-display text-base font-bold text-slate-900 tabular-nums mt-0.5">
-            {analytics.totalRamGb > 0 ? `${analytics.totalRamGb.toFixed(1)} GB` : '—'}
-          </div>
-          <div className="text-[10px] text-slate-500 tabular-nums">
-            {analytics.totalAvailableRamGb > 0
-              ? `${analytics.totalAvailableRamGb.toFixed(1)} GB free`
-              : 'RAM inventory'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Compute / GPUs
-          </div>
-          <div className="font-display text-base font-bold text-slate-900 tabular-nums mt-0.5">
-            {analytics.totalCores > 0 ? `${analytics.totalCores.toLocaleString()} cores` : '—'}
-          </div>
-          <div className="text-[10px] text-slate-500 tabular-nums">
-            {analytics.gpuCount > 0 ? `${analytics.gpuCount} GPU adapter(s)` : 'CPU telemetry'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Drives / SMART Risk
-          </div>
-          <div className="font-display text-base font-bold text-slate-900 tabular-nums mt-0.5">
-            {analytics.totalPhysicalDisks || analytics.totalLogicalVolumes
-              ? `${analytics.totalPhysicalDisks} phys · ${analytics.totalLogicalVolumes} vol`
-              : '—'}
-          </div>
-          <div
-            className={`text-[10px] tabular-nums ${
-              analytics.unhealthyDisks > 0 ? 'text-red-700 font-semibold' : 'text-slate-500'
-            }`}
-          >
-            {analytics.unhealthyDisks > 0
-              ? `${analytics.unhealthyDisks} unhealthy drive(s)`
-              : 'All reported healthy'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Physical / Virtual
-          </div>
-          <div className="font-display text-base font-bold text-slate-900 tabular-nums mt-0.5">
-            {analytics.physicalCount + analytics.virtualCount > 0
-              ? `${analytics.physicalCount} / ${analytics.virtualCount}`
-              : '—'}
-          </div>
-          <div className="text-[10px] text-slate-500 tabular-nums">
-            {analytics.batteryAlerts > 0
-              ? `${analytics.batteryAlerts} low battery`
-              : 'Host platform mix'}
-          </div>
-        </div>
-
-        <div className="px-4 py-3">
-          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-            Lifecycle Risk
+            Site Connectors
           </div>
           <div
             className={`font-display text-base font-bold tabular-nums mt-0.5 ${
-              analytics.lifecycleRiskCount > 0 ? 'text-amber-700' : 'text-slate-900'
+              analytics.connectorHealth.offline > 0
+                ? 'text-red-700'
+                : analytics.connectorHealth.degraded > 0
+                  ? 'text-amber-700'
+                  : 'text-slate-900'
             }`}
           >
-            {analytics.totalAssets > 0 ? analytics.lifecycleRiskCount : '—'}
+            {analytics.connectorHealth.total > 0
+              ? `${analytics.connectorHealth.online} / ${analytics.connectorHealth.total} online`
+              : '—'}
           </div>
           <div className="text-[10px] text-slate-500 tabular-nums">
-            {analytics.totalAssets > 0
-              ? `${analytics.lifecycleCounts['End of Life']} EOL · ${analytics.lifecycleCounts['End of Support Soon']} EOS soon`
-              : 'No assets scanned yet'}
+            {analytics.connectorHealth.total === 0
+              ? 'No connectors registered'
+              : analytics.connectorHealth.staleHeartbeats > 0
+                ? `${analytics.connectorHealth.staleHeartbeats} stale heartbeat`
+                : analytics.connectorHealth.offline > 0
+                  ? `${analytics.connectorHealth.offline} offline`
+                  : analytics.connectorHealth.degraded > 0
+                    ? `${analytics.connectorHealth.degraded} degraded`
+                    : 'All heartbeats fresh'}
           </div>
-        </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('deployments')}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Job Queue &amp; Rollouts
+          </div>
+          <div
+            className={`font-display text-base font-bold tabular-nums mt-0.5 ${
+              analytics.jobQueue.stuck > 0 || analytics.jobQueue.failedRollouts.length > 0
+                ? 'text-red-700'
+                : analytics.jobQueue.active > 0
+                  ? 'text-blue-700'
+                  : 'text-slate-900'
+            }`}
+          >
+            {`${analytics.jobQueue.active + analytics.jobQueue.activeDomainScans} active`}
+          </div>
+          <div className="text-[10px] text-slate-500 tabular-nums">
+            {analytics.jobQueue.stuck > 0
+              ? `${analytics.jobQueue.stuck} stuck`
+              : `${analytics.jobQueue.failed + analytics.jobQueue.failedDomainScans} failed jobs`}
+            {analytics.jobQueue.failedRollouts.length > 0
+              ? ` · ${analytics.jobQueue.failedRollouts.length} rollout err`
+              : ''}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('approvals')}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Pending Approvals
+          </div>
+          <div
+            className={`font-display text-base font-bold tabular-nums mt-0.5 flex items-center gap-1.5 ${
+              analytics.criticalApprovalsCount > 0
+                ? 'text-amber-700'
+                : analytics.pendingApprovals.length > 0
+                  ? 'text-slate-900'
+                  : 'text-slate-900'
+            }`}
+          >
+            <ShieldCheck className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>{analytics.pendingApprovals.length}</span>
+          </div>
+          <div className="text-[10px] text-slate-500 tabular-nums">
+            {analytics.pendingApprovals.length === 0
+              ? 'Change queue clear'
+              : analytics.criticalApprovalsCount > 0
+                ? `${analytics.criticalApprovalsCount} critical prod`
+                : 'Awaiting sign-off'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onNavigate('maintenance')}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Next Maint Window
+          </div>
+          <div
+            className={`font-display text-base font-bold tabular-nums mt-0.5 flex items-center gap-1.5 ${
+              analytics.nextMaintenanceWindow?.isPastDue ? 'text-amber-700' : 'text-slate-900'
+            }`}
+          >
+            <CalendarClock className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>
+              {analytics.nextMaintenanceWindow
+                ? analytics.nextMaintenanceWindow.countdownLabel
+                : 'None'}
+            </span>
+          </div>
+          <div className="text-[10px] text-slate-500 truncate">
+            {analytics.nextMaintenanceWindow
+              ? analytics.nextMaintenanceWindow.window.name
+              : 'No active windows'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setQueueTab('reboots')}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
+          <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+            Reboot Required
+          </div>
+          <div
+            className={`font-display text-base font-bold tabular-nums mt-0.5 flex items-center gap-1.5 ${
+              analytics.rebootRequiredHosts.length > 0 ? 'text-amber-700' : 'text-slate-900'
+            }`}
+          >
+            <RotateCw className="w-4 h-4 text-slate-400 shrink-0" />
+            <span>{analytics.rebootRequiredHosts.length}</span>
+          </div>
+          <div className="text-[10px] text-slate-500 tabular-nums">
+            {analytics.rebootRequiredHosts.length > 0
+              ? `${analytics.rebootRequiredHosts.filter((r) => r.asset.criticality === 'Critical').length} critical host(s)`
+              : 'No pending reboots'}
+          </div>
+        </button>
 
         <button
           type="button"
@@ -847,7 +942,9 @@ export function DashboardView({
           <div className="text-[10px] text-slate-500 tabular-nums">
             {analytics.missingKevCount > 0
               ? `${analytics.missingKevCount} CISA KEV`
-              : 'Security feed catalog'}
+              : analytics.driftedGroupCount > 0
+                ? `${analytics.driftedGroupCount} FW drifted`
+                : 'Security feed catalog'}
           </div>
         </button>
       </section>
@@ -906,16 +1003,196 @@ export function DashboardView({
           />
         </div>
 
-        <div className="lg:col-span-3 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-4">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900">Software Sources</h3>
-            <p className="text-[11px] text-slate-500">Discovery provenance share</p>
+        <div className="lg:col-span-3 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Connector Health</h3>
+              <p className="text-[11px] text-slate-500">Site agent heartbeat &amp; queue</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('connectors')}
+              className="text-[11px] font-medium text-blue-700 hover:underline shrink-0"
+            >
+              Manage
+            </button>
           </div>
-          <InteractiveDonutChart
-            data={softwareSourceData}
-            centerLabel="items"
-            emptyMessage="No software items collected yet."
-          />
+          {analytics.connectorHealth.rows.length === 0 ? (
+            <div className="py-6 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+              No on-premises connectors registered yet.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs max-h-[180px] overflow-y-auto">
+              {analytics.connectorHealth.rows.slice(0, 6).map((row) => (
+                <button
+                  key={row.connector.id}
+                  type="button"
+                  onClick={() => onNavigate('connectors')}
+                  className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-50 -mx-1 px-1 rounded"
+                >
+                  <div className="min-w-0">
+                    <div className="font-medium text-slate-900 truncate">{row.connector.name}</div>
+                    <div className="text-[10px] text-slate-500 truncate tabular-nums">
+                      {row.connector.site} · {row.heartbeatAgeLabel}
+                      {row.connector.status === 'Online' && row.isStaleHeartbeat ? ' (stale)' : ''}
+                    </div>
+                  </div>
+                  <StatusBadge label={row.effectiveStatus} compact />
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="mt-auto pt-2 border-t border-slate-100 grid grid-cols-3 gap-2 text-[10px] tabular-nums">
+            <div>
+              <div className="text-slate-400 uppercase font-semibold">Queued</div>
+              <div className="font-mono font-semibold text-slate-800">{analytics.jobQueue.queued}</div>
+            </div>
+            <div>
+              <div className="text-slate-400 uppercase font-semibold">Stuck</div>
+              <div className={`font-mono font-semibold ${analytics.jobQueue.stuck > 0 ? 'text-red-700' : 'text-slate-800'}`}>
+                {analytics.jobQueue.stuck}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-400 uppercase font-semibold">Failed</div>
+              <div className={`font-mono font-semibold ${analytics.jobQueue.failed + analytics.jobQueue.failedRollouts.length > 0 ? 'text-red-700' : 'text-slate-800'}`}>
+                {analytics.jobQueue.failed + analytics.jobQueue.failedRollouts.length}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Network Operations Row: Firmware Version Drift & Subnet/VLAN Reachability */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="lg:col-span-6 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Firmware Version Drift</h3>
+              <p className="text-[11px] text-slate-500">
+                Network, firewall, router &amp; storage models grouped by version
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+              {analytics.driftedGroupCount > 0 ? (
+                <span className="text-amber-700 font-semibold">
+                  {analytics.driftedGroupCount} drifted
+                </span>
+              ) : (
+                `${analytics.infraAssetCount} infra asset(s)`
+              )}
+            </span>
+          </div>
+
+          {analytics.firmwareDrift.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+              No switches, firewalls, routers, wireless APs, or storage arrays in current scope.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs max-h-[230px] overflow-y-auto">
+              {analytics.firmwareDrift.slice(0, 10).map((grp) => (
+                <button
+                  key={grp.key}
+                  type="button"
+                  onClick={() => onNavigate('assets', { search: grp.model !== 'Unknown' ? grp.model : grp.vendor })}
+                  className="w-full py-2.5 flex flex-col gap-1 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-medium text-slate-900 truncate">
+                      {grp.vendor} {grp.model}{' '}
+                      <span className="text-[11px] font-normal text-slate-400">
+                        · {grp.assetType}
+                      </span>
+                    </div>
+                    <span
+                      className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                        grp.drifted ? 'text-amber-700' : 'text-emerald-700'
+                      }`}
+                    >
+                      {grp.drifted ? `${grp.distinctVersions} versions` : 'Standardized'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-x-3 gap-y-0.5 font-mono text-[10px] text-slate-600 tabular-nums">
+                    {grp.versions.slice(0, 4).map((v) => (
+                      <span key={v.version} className="truncate max-w-[220px]">
+                        {v.version} <span className="text-slate-400">({v.count})</span>
+                      </span>
+                    ))}
+                    {grp.versions.length > 4 && (
+                      <span className="text-slate-400">+{grp.versions.length - 4} more</span>
+                    )}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-6 rounded-lg border border-slate-200 bg-white p-5 flex flex-col gap-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                <Network className="w-4 h-4 text-slate-400" />
+                <span>Subnet / VLAN Reachability</span>
+              </h3>
+              <p className="text-[11px] text-slate-500">
+                /24 segments sorted worst-first (stale check-ins excluded from Online)
+              </p>
+            </div>
+            <span className="text-[11px] font-mono text-slate-500 tabular-nums shrink-0">
+              {analytics.subnetReachability.length} subnet(s)
+            </span>
+          </div>
+
+          {analytics.subnetReachability.length === 0 ? (
+            <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+              Scan or import assets with IPv4 addresses to inspect subnet reachability.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-100 text-xs max-h-[230px] overflow-y-auto">
+              {analytics.subnetReachability.slice(0, 10).map((sub) => (
+                <button
+                  key={sub.subnet}
+                  type="button"
+                  onClick={() => {
+                    const prefix = sub.subnet.includes('/24')
+                      ? sub.subnet.replace(/\.0\/24$/, '.')
+                      : sub.subnet;
+                    onNavigate('assets', { search: prefix });
+                  }}
+                  className="w-full py-2.5 space-y-1.5 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono font-medium text-slate-900">{sub.subnet}</span>
+                    <div className="flex items-center gap-2 tabular-nums shrink-0">
+                      <span className="text-[10px] text-slate-500">
+                        {sub.healthy}/{sub.total} online
+                      </span>
+                      <span
+                        className={`font-mono text-[11px] font-semibold ${
+                          sub.reachabilityPct >= 85
+                            ? 'text-emerald-700'
+                            : sub.reachabilityPct >= 60
+                              ? 'text-amber-700'
+                              : 'text-red-700'
+                        }`}
+                      >
+                        {sub.reachabilityPct}%
+                      </span>
+                    </div>
+                  </div>
+                  <StackedSegmentBar
+                    segments={[
+                      { key: 'Healthy', label: 'Online', value: sub.healthy, color: '#16a34a' },
+                      { key: 'Degraded', label: 'Degraded', value: sub.degraded, color: '#d97706' },
+                      { key: 'Stale', label: 'Stale', value: sub.stale, color: '#64748b' },
+                      { key: 'Unreachable', label: 'Offline', value: sub.unreachable, color: '#dc2626' },
+                    ]}
+                  />
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </section>
 
@@ -926,18 +1203,22 @@ export function DashboardView({
             <div>
               <h3 className="text-sm font-semibold text-slate-900">
                 {analyticsTab === 'storage'
-                  ? 'Storage Utilization by Device'
+                  ? 'Peak Volume Utilization by Device'
                   : analyticsTab === 'memory'
                     ? 'Installed RAM by Device'
                     : analyticsTab === 'severity'
                       ? 'Patch Exposure by Severity'
-                      : '30-Day Compliance Trend'}
+                      : activeFilterCount > 0
+                        ? '30-Day Compliance Trend (Org-wide)'
+                        : '30-Day Compliance Trend'}
               </h3>
               <p className="text-[11px] text-slate-500">
                 {analyticsTab === 'severity'
                   ? 'Hover segments to inspect compliant, open, and excluded counts'
                   : analyticsTab === 'compliance'
-                    ? 'Historical verified compliance across assessed pairs'
+                    ? activeFilterCount > 0
+                      ? 'Historical snapshots are tracked org-wide and are not filtered by Global Scope'
+                      : 'Historical verified compliance across assessed pairs'
                     : 'Click a device bar to inspect hardware & software details'}
               </p>
             </div>
@@ -1018,10 +1299,11 @@ export function DashboardView({
               value={queueTab}
               onChange={setQueueTab}
               options={[
+                { value: 'cves', label: `CVEs (${scopedCriticalCves.length})` },
+                { value: 'reboots', label: `Reboots (${analytics.rebootRequiredHosts.length})` },
+                { value: 'backups', label: `Backups (${analytics.backupReadiness.missingCount})` },
                 { value: 'attention', label: `Attn (${analytics.attentionAssets.length})` },
                 { value: 'disk', label: `Disk (${analytics.highDiskVolumes.length})` },
-                { value: 'sprawl', label: 'Sprawl' },
-                { value: 'cves', label: `CVEs (${scopedCriticalCves.length})` },
               ]}
             />
           </div>
@@ -1043,10 +1325,15 @@ export function DashboardView({
                     <div className="min-w-0">
                       <div className="font-medium text-slate-900 truncate">{a.hostname}</div>
                       <div className="text-[11px] text-slate-500 truncate">
-                        {a.hardware ? a.discoveryError || a.connectorHealth : 'Hardware specs not scanned yet'}
+                        {a.hardware
+                          ? a.discoveryError ||
+                            (a.effectiveHealth === 'Stale' && a.connectorHealth === 'Healthy'
+                              ? `Check-in older than ${staleHours}h`
+                              : a.effectiveHealth)
+                          : 'Hardware specs not scanned yet'}
                       </div>
                     </div>
-                    <StatusBadge label={a.connectorHealth} compact />
+                    <StatusBadge label={a.effectiveHealth} compact />
                   </button>
                 ))
               )}
@@ -1089,31 +1376,66 @@ export function DashboardView({
             </div>
           )}
 
-          {queueTab === 'sprawl' && (
+          {queueTab === 'reboots' && (
             <div className="divide-y divide-slate-100 text-xs max-h-[260px] overflow-y-auto">
-              {analytics.softwareSprawl.length === 0 ? (
+              {analytics.rebootRequiredHosts.length === 0 ? (
                 <div className="py-8 text-center text-slate-500">
-                  Software version sprawl appears after scanning devices.
+                  No hosts in current scope require a reboot.
                 </div>
               ) : (
-                analytics.softwareSprawl.map((app) => (
-                  <div
-                    key={app.name}
-                    className="py-2.5 flex items-center justify-between gap-3"
+                analytics.rebootRequiredHosts.slice(0, 20).map((row) => (
+                  <button
+                    key={row.asset.id}
+                    type="button"
+                    onClick={() => onSelectAsset(row.asset)}
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
                   >
                     <div className="min-w-0">
-                      <div className="font-medium text-slate-900 truncate">{app.name}</div>
-                      <div className="font-mono text-[10px] text-slate-400 truncate">
-                        {app.versionsSample.join(', ') || 'Installed'}
+                      <div className="font-medium text-slate-900 truncate">
+                        {row.asset.hostname}{' '}
+                        <span className="text-[11px] font-normal text-slate-400">
+                          · {row.asset.criticality}
+                        </span>
+                      </div>
+                      <div className="font-mono text-[10px] text-slate-500 truncate">
+                        {row.items.join(', ')}
                       </div>
                     </div>
-                    <div className="text-right shrink-0 tabular-nums">
-                      <div className="font-mono text-[11px] font-semibold text-slate-800">
-                        {app.distinctVersions} ver
+                    <span className="font-mono text-[11px] font-semibold text-amber-700 tabular-nums shrink-0">
+                      {row.count} pending
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+
+          {queueTab === 'backups' && (
+            <div className="divide-y divide-slate-100 text-xs max-h-[260px] overflow-y-auto">
+              {analytics.backupReadiness.eligibleCount === 0 ? (
+                <div className="py-8 text-center text-slate-500">
+                  No Critical or network/storage assets in current scope.
+                </div>
+              ) : analytics.backupReadiness.missingAssets.length === 0 ? (
+                <div className="py-8 text-center text-emerald-700">
+                  All {analytics.backupReadiness.eligibleCount} Critical/network assets have verified backups from the last 7 days.
+                </div>
+              ) : (
+                analytics.backupReadiness.missingAssets.slice(0, 20).map((a) => (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => onSelectAsset(a)}
+                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-900 truncate">{a.hostname}</div>
+                      <div className="text-[11px] text-slate-500 truncate">
+                        {a.assetType} · {a.site}
                       </div>
-                      <div className="text-[10px] text-slate-400">{app.installCount} host(s)</div>
                     </div>
-                  </div>
+                    <StatusBadge label={a.criticality} compact />
+                  </button>
                 ))
               )}
             </div>
@@ -1126,35 +1448,42 @@ export function DashboardView({
                   No open critical CVEs matched in current scope.
                 </div>
               ) : (
-                scopedCriticalCves.slice(0, 12).map((item) => (
-                  <button
-                    key={item.assetUpdateId}
-                    type="button"
-                    onClick={() => {
-                      const upd = updates.find((u) => u.id === item.updateId);
-                      if (upd) onSelectUpdate(upd);
-                    }}
-                    className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-slate-900 truncate">
-                        <span className="font-mono text-red-700">{item.externalId}</span> · {item.hostname}
+                <>
+                  {scopedCriticalCves.slice(0, 25).map((item) => (
+                    <button
+                      key={item.assetUpdateId}
+                      type="button"
+                      onClick={() => {
+                        const upd = updates.find((u) => u.id === item.updateId);
+                        if (upd) onSelectUpdate(upd);
+                      }}
+                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 -mx-2 px-2 rounded"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900 truncate">
+                          <span className="font-mono text-red-700">{item.externalId}</span> · {item.hostname}
+                        </div>
+                        <div className="text-[11px] text-slate-500 truncate">{item.title}</div>
                       </div>
-                      <div className="text-[11px] text-slate-500 truncate">{item.title}</div>
+                      <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
+                        {item.ageDays}d
+                      </span>
+                    </button>
+                  ))}
+                  {scopedCriticalCves.length > 25 && (
+                    <div className="pt-2 text-center text-[11px] text-slate-500 tabular-nums">
+                      Showing oldest 25 of {scopedCriticalCves.length} open critical CVE pair(s)
                     </div>
-                    <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
-                      {item.ageDays}d
-                    </span>
-                  </button>
-                ))
+                  )}
+                </>
               )}
             </div>
           )}
 
-          {!readOnlyMode && summary.failedDeployments.length > 0 && (
+          {analytics.jobQueue.failedRollouts.length > 0 && (
             <div className="pt-2 border-t border-slate-100 space-y-1">
-              <div className="text-[11px] font-semibold text-red-700">Failed Deployments</div>
-              {summary.failedDeployments.slice(0, 2).map((dep) => (
+              <div className="text-[11px] font-semibold text-red-700">Failed / Paused Rollouts</div>
+              {analytics.jobQueue.failedRollouts.slice(0, 2).map((dep) => (
                 <button
                   key={dep.id}
                   type="button"

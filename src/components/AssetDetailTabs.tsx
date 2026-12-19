@@ -1,5 +1,5 @@
 import { Download, Search } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import type {
   Asset,
   Criticality,

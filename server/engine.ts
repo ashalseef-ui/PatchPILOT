@@ -208,6 +208,7 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
   oldestCriticalList.sort((a, b) => b.ageDays - a.ageDays || b.cvssScore - a.cvssScore);
 
   const todayDate = new Date().toISOString().slice(0, 10);
+  const trend30Days = [...db.trendHistory];
   if (applicableNonExcludedPairs > 0) {
     const snap = {
       date: todayDate,
@@ -216,17 +217,16 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
       nonCompliantPairs: applicableNonExcludedPairs - compliantPairs,
       excludedPairs,
     };
-    const lastIdx = db.trendHistory.length - 1;
-    if (lastIdx >= 0 && db.trendHistory[lastIdx].date === todayDate) {
-      db.trendHistory[lastIdx] = snap;
+    const lastIdx = trend30Days.length - 1;
+    if (lastIdx >= 0 && trend30Days[lastIdx].date === todayDate) {
+      trend30Days[lastIdx] = snap;
     } else {
-      db.trendHistory.push(snap);
-      if (db.trendHistory.length > 30) {
-        db.trendHistory = db.trendHistory.slice(-30);
+      trend30Days.push(snap);
+      if (trend30Days.length > 30) {
+        trend30Days.splice(0, trend30Days.length - 30);
       }
     }
   }
-  const trend30Days = [...db.trendHistory];
 
   return {
     totalAssets,
@@ -253,6 +253,16 @@ export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummar
     oldestUnpatchedCritical: oldestCriticalList.slice(0, 12),
     trend30Days,
   };
+}
+
+/**
+ * Persists today's org-wide compliance snapshot into db.trendHistory.
+ * Call from state-changing routes (scans, feed syncs, deployments) — never from GET handlers.
+ */
+export function recordDailyTrendSnapshot(db: PatchPilotDatabase): void {
+  const summary = computeDashboardSummary(db);
+  if (summary.applicableNonExcludedPairs <= 0) return;
+  db.trendHistory = summary.trend30Days.slice(-30);
 }
 
 export function hasRecentVerifiedBackup(db: PatchPilotDatabase, assetId: string): boolean {
@@ -295,6 +305,14 @@ export function evaluatePromotionGate(
   for (const asset of toAssets) {
     const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === updateId);
     if (!au || au.status === 'Not applicable' || au.status === 'Excluded') {
+      continue;
+    }
+    if (au.status === 'Not assessed') {
+      unreachableOrFailedAssets.push({
+        assetId: asset.id,
+        hostname: asset.hostname,
+        reason: 'Not assessed — re-scan or specify a numeric target version before promotion',
+      });
       continue;
     }
 
@@ -347,11 +365,17 @@ export function evaluatePromotionGate(
     }
   }
 
+  const missingStagedRepoArtifact =
+    db.settings.requireCentralRepoOnly && update && !findVerifiedStagedPatchForUpdate(db, update.id)
+      ? `Central repo enforcement is enabled, but no SHA-256 verified artifact for ${update.externalId} was found in "${db.settings.localPatchRepoPath}".`
+      : null;
+
   const blocked =
     pendingPrerequisites.length > 0 ||
     unsupportedUpgradePaths.length > 0 ||
     missingBackupAssets.length > 0 ||
-    previousRingFailures.length > 0;
+    previousRingFailures.length > 0 ||
+    Boolean(missingStagedRepoArtifact);
 
   return {
     updateId,
@@ -366,6 +390,7 @@ export function evaluatePromotionGate(
     rebootRequiredCount,
     missingBackupAssets,
     previousRingFailures,
+    missingStagedRepoArtifact,
   };
 }
 
@@ -616,9 +641,27 @@ export async function runDeploymentExecution(
     return asset ? !isLocalHostAsset(asset) : false;
   });
 
-  const stagedMatch = db.settings.preferLocalPatchRepo
-    ? findVerifiedStagedPatchForUpdate(db, update.id)
-    : null;
+  const stagedMatch =
+    db.settings.preferLocalPatchRepo || db.settings.requireCentralRepoOnly
+      ? findVerifiedStagedPatchForUpdate(db, update.id)
+      : null;
+
+  if (db.settings.requireCentralRepoOnly && !stagedMatch) {
+    deployment.status = 'Paused';
+    deployment.pausedReason = `Central repository enforcement is enabled, but no verified staged package for ${update.externalId} was found in "${db.settings.localPatchRepoPath}". Stage or collect the package into the central repository folder before updating devices.`;
+    db.jobEvents.unshift({
+      id: `evt-${crypto.randomUUID().slice(0, 8)}`,
+      jobId,
+      deploymentId: deployment.id,
+      assetId: null,
+      timestamp: nowStart,
+      level: 'ERROR',
+      message: deployment.pausedReason,
+    });
+    persistDatabase();
+    throw new Error(deployment.pausedReason);
+  }
+
   const jobStagedPatch = stagedMatch
     ? {
         filename: stagedMatch.record.filename,

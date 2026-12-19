@@ -215,136 +215,6 @@ export function RadialGauge({
   );
 }
 
-export function InteractiveDonutChart({
-  data,
-  centerLabel,
-  emptyMessage = 'No data collected yet.',
-  onSelect,
-}: {
-  data: ChartDatum[];
-  centerLabel: string;
-  emptyMessage?: string;
-  onSelect?: (datum: ChartDatum) => void;
-}) {
-  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const nonZero = useMemo(() => data.filter((d) => d.value > 0), [data]);
-  const total = useMemo(() => nonZero.reduce((acc, d) => acc + d.value, 0), [nonZero]);
-
-  if (total === 0) {
-    return (
-      <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-        {emptyMessage}
-      </div>
-    );
-  }
-
-  const size = 168;
-  const strokeWidth = 22;
-  const radius = (size - strokeWidth) / 2 - 6;
-  const circumference = 2 * Math.PI * radius;
-
-  let cumulativeOffset = 0;
-  const segments = nonZero.map((d) => {
-    const frac = d.value / total;
-    const len = frac * circumference;
-    const seg = {
-      datum: d,
-      frac,
-      dashArray: `${Math.max(len - 1.5, 0.5)} ${circumference}`,
-      dashOffset: -cumulativeOffset,
-    };
-    cumulativeOffset += len;
-    return seg;
-  });
-
-  const activeDatum = nonZero.find((d) => d.key === hoveredKey) || null;
-  const centerValue = activeDatum ? activeDatum.value : total;
-  const centerSub = activeDatum ? activeDatum.label : centerLabel;
-  const centerPct = activeDatum ? `${Math.round((activeDatum.value / total) * 100)}%` : '100%';
-
-  return (
-    <div className="flex flex-col sm:flex-row items-center gap-6">
-      <div className="relative shrink-0">
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="select-none">
-          <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke="#f1f5f9"
-              strokeWidth={strokeWidth}
-            />
-            {segments.map(({ datum, dashArray, dashOffset }) => {
-              const isActive = hoveredKey === datum.key;
-              const isDimmed = hoveredKey !== null && !isActive;
-              return (
-                <circle
-                  key={datum.key}
-                  cx={size / 2}
-                  cy={size / 2}
-                  r={radius}
-                  fill="none"
-                  stroke={datum.color}
-                  strokeWidth={isActive ? strokeWidth + 4 : strokeWidth}
-                  strokeDasharray={dashArray}
-                  strokeDashoffset={dashOffset}
-                  opacity={isDimmed ? 0.35 : 1}
-                  className={onSelect ? 'cursor-pointer' : ''}
-                  style={{ transition: 'stroke-width 160ms ease, opacity 160ms ease' }}
-                  onMouseEnter={() => setHoveredKey(datum.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                  onClick={() => onSelect?.(datum)}
-                />
-              );
-            })}
-          </g>
-        </svg>
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6">
-          <div className="font-display text-2xl font-bold text-slate-900 tabular-nums leading-none">
-            {centerValue.toLocaleString()}
-          </div>
-          <div className="text-[11px] font-medium text-slate-600 mt-1 truncate max-w-[96px]">
-            {centerSub}
-          </div>
-          <div className="font-mono text-[10px] text-slate-400 tabular-nums">{centerPct}</div>
-        </div>
-      </div>
-
-      <div className="flex-1 w-full space-y-1.5 min-w-0">
-        {nonZero.map((d) => {
-          const isActive = hoveredKey === d.key;
-          const pct = Math.round((d.value / total) * 100);
-          return (
-            <button
-              key={d.key}
-              type="button"
-              onMouseEnter={() => setHoveredKey(d.key)}
-              onMouseLeave={() => setHoveredKey(null)}
-              onClick={() => onSelect?.(d)}
-              className={`w-full flex items-center justify-between gap-3 px-2.5 py-1.5 rounded text-left text-xs transition-colors ${
-                isActive ? 'bg-slate-100' : 'hover:bg-slate-50'
-              } ${onSelect ? 'cursor-pointer' : 'cursor-default'}`}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <span
-                  className="w-2.5 h-2.5 rounded-sm shrink-0"
-                  style={{ backgroundColor: d.color }}
-                />
-                <span className="font-medium text-slate-800 truncate">{d.label}</span>
-              </span>
-              <span className="flex items-center gap-3 shrink-0 font-mono tabular-nums text-[11px]">
-                <span className="text-slate-900 font-semibold">{d.value.toLocaleString()}</span>
-                <span className="text-slate-400 w-8 text-right">{pct}%</span>
-              </span>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 export function InteractiveBarChart({
   data,
   valueUnit = '',
@@ -471,12 +341,39 @@ export function InteractiveAreaChart({
   const active = hoverIdx !== null ? coords[hoverIdx] : null;
   const gradId = `pp-area-${color.replace('#', '')}`;
 
+  const handleAreaKeyDown = (e: React.KeyboardEvent<SVGSVGElement>) => {
+    if (points.length === 0) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHoverIdx((prev) => (prev === null ? 0 : Math.min(points.length - 1, prev + 1)));
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHoverIdx((prev) =>
+        prev === null ? points.length - 1 : Math.max(0, prev - 1)
+      );
+    } else if (e.key === 'Home') {
+      e.preventDefault();
+      setHoverIdx(0);
+    } else if (e.key === 'End') {
+      e.preventDefault();
+      setHoverIdx(points.length - 1);
+    } else if (e.key === 'Escape') {
+      setHoverIdx(null);
+    }
+  };
+
   return (
     <div className="relative w-full">
       <svg
         viewBox={`0 0 ${width} ${height}`}
-        className="w-full h-auto overflow-visible select-none"
+        tabIndex={0}
+        role="group"
+        aria-label="Historical trend chart. Use left and right arrow keys to inspect data points."
+        className="w-full h-auto overflow-visible select-none rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/40"
         onMouseLeave={() => setHoverIdx(null)}
+        onFocus={() => setHoverIdx((prev) => (prev === null ? coords.length - 1 : prev))}
+        onBlur={() => setHoverIdx(null)}
+        onKeyDown={handleAreaKeyDown}
       >
         <defs>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
@@ -585,8 +482,11 @@ export function InteractiveAreaChart({
           ))}
       </svg>
 
-      {/* Dynamic hover readout */}
-      <div className="mt-1 flex items-center justify-between text-[11px] min-h-[18px] px-1">
+      {/* Dynamic hover/keyboard readout */}
+      <div
+        aria-live="polite"
+        className="mt-1 flex items-center justify-between text-[11px] min-h-[18px] px-1"
+      >
         {active ? (
           <>
             <span className="font-medium text-slate-700">
@@ -599,7 +499,9 @@ export function InteractiveAreaChart({
             </span>
           </>
         ) : (
-          <span className="text-slate-400">Hover across the graph to inspect historical points</span>
+          <span className="text-slate-400">
+            Hover or focus with arrow keys to inspect historical points
+          </span>
         )}
       </div>
     </div>
@@ -649,16 +551,19 @@ export function StackedSegmentBar({
   label,
   segments,
   showCounts = true,
+  valueFormatter,
   onSelect,
 }: {
   label?: string;
   segments: StackedSegment[];
   showCounts?: boolean;
+  valueFormatter?: (value: number) => string;
   onSelect?: (seg: StackedSegment) => void;
 }) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
   const total = segments.reduce((sum, s) => sum + s.value, 0);
   const active = segments.find((s) => s.key === hoveredKey) || null;
+  const fmt = (v: number) => (valueFormatter ? valueFormatter(v) : v.toLocaleString());
 
   return (
     <div className="space-y-1.5">
@@ -667,8 +572,8 @@ export function StackedSegmentBar({
           <span className="font-medium text-slate-800">{label}</span>
           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
             {active
-              ? `${active.label}: ${active.value.toLocaleString()} (${total > 0 ? Math.round((active.value / total) * 100) : 0}%)`
-              : `${total.toLocaleString()} total`}
+              ? `${active.label}: ${fmt(active.value)} (${total > 0 ? Math.round((active.value / total) * 100) : 0}%)`
+              : `${fmt(total)} total`}
           </span>
         </div>
       )}
@@ -682,9 +587,12 @@ export function StackedSegmentBar({
                 <button
                   key={s.key}
                   type="button"
-                  title={`${s.label}: ${s.value}`}
+                  title={`${s.label}: ${fmt(s.value)}`}
+                  aria-label={`${s.label}: ${fmt(s.value)}`}
                   onMouseEnter={() => setHoveredKey(s.key)}
                   onMouseLeave={() => setHoveredKey(null)}
+                  onFocus={() => setHoveredKey(s.key)}
+                  onBlur={() => setHoveredKey(null)}
                   onClick={() => onSelect?.(s)}
                   style={{
                     width: `${pct}%`,
@@ -712,7 +620,7 @@ export function StackedSegmentBar({
                   style={{ backgroundColor: s.color }}
                 />
                 <span>{s.label}</span>
-                <span className="font-mono font-semibold text-slate-700">{s.value}</span>
+                <span className="font-mono font-semibold text-slate-700">{fmt(s.value)}</span>
               </span>
             ))}
         </div>

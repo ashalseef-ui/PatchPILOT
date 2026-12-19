@@ -28,6 +28,7 @@ import type {
   JobEvent,
   MaintenanceWindow,
   PaginationMeta,
+  PatchRepoHealth,
   PromotionGateReport,
   RingMember,
   SavedFilter,
@@ -66,6 +67,7 @@ export interface WorkspacePayload {
   stagedPatches: StagedPatchFile[];
   requiredPatchManifest: RequiredPatchManifestRow[];
   resolvedPatchRepoPath: string;
+  patchRepoHealth?: PatchRepoHealth;
   assetUpdates: AssetUpdate[];
   rings: DeploymentRing[];
   ringMembers: RingMember[];
@@ -98,10 +100,6 @@ let onUnauthorizedHandler: (() => void) | null = null;
 
 export function setMemorySessionToken(token: string | null): void {
   memoryBearerToken = token;
-}
-
-export function getMemorySessionToken(): string | null {
-  return memoryBearerToken;
 }
 
 export function setOnUnauthorized(handler: (() => void) | null): void {
@@ -363,6 +361,34 @@ export const api = {
   importUpdateMetadata: (payload: Partial<UpdateItem>) =>
     apiFetch<{ update: UpdateItem }>('/api/updates/import', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getPatchRepoStatus: () =>
+    apiFetch<{
+      patchRepoHealth: PatchRepoHealth;
+      localPatchRepoPath: string;
+      preferLocalPatchRepo: boolean;
+      requireCentralRepoOnly: boolean;
+      requireStagedPackageChecksum: boolean;
+      stagedPatches: StagedPatchFile[];
+      requiredPatchManifest: RequiredPatchManifestRow[];
+    }>('/api/patch-repo/status'),
+  updatePatchRepoConfig: (payload: {
+    localPatchRepoPath?: string;
+    preferLocalPatchRepo?: boolean;
+    requireCentralRepoOnly?: boolean;
+    requireStagedPackageChecksum?: boolean;
+  }) =>
+    apiFetch<{
+      resolvedPatchRepoPath: string;
+      patchRepoHealth: PatchRepoHealth;
+      scannedCount: number;
+      matchedCount: number;
+      settings: GovernanceSettings;
+      stagedPatches: StagedPatchFile[];
+      requiredPatchManifest: RequiredPatchManifestRow[];
+    }>('/api/patch-repo/config', {
+      method: 'PUT',
       body: JSON.stringify(payload),
     }),
   scanPatchRepo: () =>

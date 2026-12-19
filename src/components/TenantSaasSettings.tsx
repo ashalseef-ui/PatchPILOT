@@ -1,5 +1,5 @@
 import { Building2, CheckCircle2, Database, KeyRound, ShieldCheck } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { SsoConfig, TenantPlanTier, UserRole } from '../../shared/types.ts';
 import { api, setMemorySessionToken, type WorkspacePayload } from '../api.ts';
 import { formatShortDate } from './StatusBadge.tsx';

@@ -7,14 +7,16 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
   PatchPilotDatabase,
+  PatchRepoHealth,
   StagedPatchFile,
   UpdateItem,
 } from '../shared/types.ts';
+import { findExactInstalledPackage, isValidDebianPackageName } from './adapters.ts';
 
 const execFileAsync = promisify(execFile);
 
-const FORBIDDEN_ROOTS = new Set([
-  '/',
+const FORBIDDEN_EXACT_ROOTS = new Set(['/', '/var']);
+const FORBIDDEN_PREFIX_ROOTS = [
   '/bin',
   '/boot',
   '/dev',
@@ -26,14 +28,23 @@ const FORBIDDEN_ROOTS = new Set([
   '/sbin',
   '/sys',
   '/usr',
-  '/var',
-]);
+];
 
 export function resolvePatchRepoDir(configuredPath?: string): string {
   const raw = (configuredPath || './patch-repository').trim() || './patch-repository';
+  if (raw.includes('\0')) {
+    throw new Error('Patch repository path cannot contain null bytes.');
+  }
   const resolved = path.resolve(process.cwd(), raw);
-  if (FORBIDDEN_ROOTS.has(resolved)) {
+  if (FORBIDDEN_EXACT_ROOTS.has(resolved)) {
     throw new Error(`Unsafe patch repository path "${resolved}" is not permitted.`);
+  }
+  for (const prefix of FORBIDDEN_PREFIX_ROOTS) {
+    if (resolved === prefix || resolved.startsWith(`${prefix}${path.sep}`)) {
+      throw new Error(
+        `Unsafe patch repository path "${resolved}" inside system directory "${prefix}" is not permitted.`
+      );
+    }
   }
   return resolved;
 }
@@ -43,7 +54,129 @@ export function ensurePatchRepoDir(configuredPath?: string): string {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
+  const stat = fs.statSync(dir);
+  if (!stat.isDirectory()) {
+    throw new Error(`Configured patch repository path "${dir}" is not a directory.`);
+  }
   return dir;
+}
+
+export function getPatchRepoHealth(configuredPath?: string): PatchRepoHealth {
+  const raw = (configuredPath || './patch-repository').trim() || './patch-repository';
+  let resolvedPath = raw;
+  try {
+    resolvedPath = resolvePatchRepoDir(raw);
+  } catch (err) {
+    return {
+      configuredPath: raw,
+      resolvedPath,
+      exists: false,
+      writable: false,
+      fileCount: 0,
+      totalBytes: 0,
+      freeBytes: null,
+      error: err instanceof Error ? err.message : 'Invalid repository path.',
+    };
+  }
+
+  let exists = false;
+  let writable = false;
+  let fileCount = 0;
+  let totalBytes = 0;
+  let freeBytes: number | null = null;
+  let error: string | null = null;
+
+  try {
+    exists = fs.existsSync(resolvedPath);
+    if (exists) {
+      const stat = fs.statSync(resolvedPath);
+      if (!stat.isDirectory()) {
+        return {
+          configuredPath: raw,
+          resolvedPath,
+          exists: true,
+          writable: false,
+          fileCount: 0,
+          totalBytes: 0,
+          freeBytes: null,
+          error: 'Path exists but is not a directory.',
+        };
+      }
+      try {
+        fs.accessSync(resolvedPath, fs.constants.R_OK | fs.constants.W_OK);
+        writable = true;
+      } catch {
+        writable = false;
+        error = 'Directory is not writable by the PatchPilot server process.';
+      }
+      for (const entry of fs.readdirSync(resolvedPath, { withFileTypes: true })) {
+        if (!entry.isFile() || entry.name.startsWith('.')) continue;
+        try {
+          const st = fs.lstatSync(path.join(resolvedPath, entry.name));
+          if (!st.isSymbolicLink() && st.isFile()) {
+            fileCount++;
+            totalBytes += st.size;
+          }
+        } catch {
+          // Ignore unreadable entries
+        }
+      }
+      if (typeof fs.statfsSync === 'function') {
+        try {
+          const fsStat = fs.statfsSync(resolvedPath);
+          freeBytes = Number(fsStat.bavail) * Number(fsStat.bsize);
+        } catch {
+          freeBytes = null;
+        }
+      }
+    } else {
+      // Check whether the nearest existing ancestor is writable so we can create it cleanly.
+      let probe = path.dirname(resolvedPath);
+      while (!fs.existsSync(probe) && probe !== path.dirname(probe)) {
+        probe = path.dirname(probe);
+      }
+      try {
+        fs.accessSync(probe, fs.constants.W_OK);
+        writable = true;
+      } catch {
+        writable = false;
+        error = `Parent directory "${probe}" is not writable.`;
+      }
+    }
+  } catch (err) {
+    error = err instanceof Error ? err.message : 'Unable to inspect repository directory.';
+  }
+
+  return {
+    configuredPath: raw,
+    resolvedPath,
+    exists,
+    writable,
+    fileCount,
+    totalBytes,
+    freeBytes,
+    error,
+  };
+}
+
+export function validateAndConfigurePatchRepoPath(
+  db: PatchPilotDatabase,
+  nextPath: string
+): {
+  repoPath: string;
+  health: PatchRepoHealth;
+  scan: ReturnType<typeof scanLocalPatchRepository>;
+} {
+  const cleaned = nextPath.trim();
+  if (!cleaned) {
+    throw new Error('Central repository folder path cannot be empty.');
+  }
+  const repoPath = ensurePatchRepoDir(cleaned);
+  fs.accessSync(repoPath, fs.constants.R_OK | fs.constants.W_OK);
+  db.settings.localPatchRepoPath = cleaned;
+  const scan = scanLocalPatchRepository(db);
+  const health = getPatchRepoHealth(db.settings.localPatchRepoPath);
+  return { repoPath, health, scan };
 }
 
 export function sanitizePatchFilename(rawName: string): string {
@@ -365,16 +498,12 @@ export async function collectRequiredPatchesToRepo(
     const upd = db.updates.find((u) => u.id === item.updateId);
     if (!upd) continue;
 
-    // Try real apt-get download for matching installed Debian packages on Linux control plane
-    const matchingPkg = db.installedSoftware.find(
-      (sw) =>
-        upd.affectedProducts.some((p) => p.toLowerCase() === sw.name.toLowerCase()) ||
-        upd.title.toLowerCase().includes(sw.name.toLowerCase())
-    );
+    // Try real apt-get download only for exact, validated Debian package matches
+    const matchingPkg = findExactInstalledPackage(db.installedSoftware, upd);
 
-    if (matchingPkg && /^[a-z0-9][a-z0-9+.-]{0,63}$/.test(matchingPkg.name)) {
+    if (matchingPkg && isValidDebianPackageName(matchingPkg.name)) {
       try {
-        await execFileAsync('apt-get', ['download', matchingPkg.name], {
+        await execFileAsync('apt-get', ['download', '--', matchingPkg.name], {
           cwd: repoDir,
           timeout: 15000,
         });

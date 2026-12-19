@@ -166,6 +166,7 @@ export interface AuthStatusResponse {
   envAdminPasscodeSet: boolean;
   allowSelfSignup: boolean;
   tenantCount: number;
+  authDisabled?: boolean;
   ssoHint?: { enabled: boolean; provider: string; domainHint: string } | null;
 }
 
@@ -604,10 +605,22 @@ export interface GovernanceSettings {
   alertOnStaleConnector: boolean;
   localPatchRepoPath: string;
   preferLocalPatchRepo: boolean;
+  requireCentralRepoOnly?: boolean;
   requireStagedPackageChecksum: boolean;
   readOnlyMode: boolean;
   manualScanOnly: boolean;
   auditRetentionDays?: number;
+}
+
+export interface PatchRepoHealth {
+  configuredPath: string;
+  resolvedPath: string;
+  exists: boolean;
+  writable: boolean;
+  fileCount: number;
+  totalBytes: number;
+  freeBytes: number | null;
+  error: string | null;
 }
 
 export interface AlertNotification {
@@ -645,6 +658,7 @@ export interface PromotionGateReport {
   rebootRequiredCount: number;
   missingBackupAssets: Array<{ assetId: string; hostname: string }>;
   previousRingFailures: Array<{ assetId: string; hostname: string; status: AssetUpdateStatus }>;
+  missingStagedRepoArtifact?: string | null;
 }
 
 export interface DashboardSummary {

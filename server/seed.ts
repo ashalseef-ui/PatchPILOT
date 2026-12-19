@@ -86,6 +86,7 @@ export function createLiveDatabase(): PatchPilotDatabase {
       alertOnStaleConnector: true,
       localPatchRepoPath: './patch-repository',
       preferLocalPatchRepo: true,
+      requireCentralRepoOnly: false,
       requireStagedPackageChecksum: true,
       readOnlyMode: true,
       manualScanOnly: true,

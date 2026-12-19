@@ -8,7 +8,17 @@ import type {
   SoftwareSourceCategory,
   UpdateItem,
 } from '../shared/types.ts';
-import { collectLocalHostInventory } from './inventory.ts';
+import { isAssetReachableAndFresh } from '../shared/compliance.ts';
+import {
+  compareComparableVersions,
+  doesAssetMatchAffectedProduct,
+  extractFixedVersionFromText,
+  extractVersionAfterProduct,
+  findExactInstalledPackage,
+  isComparableVersion,
+  UNSPECIFIED_TARGET_VERSION,
+} from './adapters.ts';
+import { collectLocalHostInventory } from './inventory/index.ts';
 
 export interface HostTelemetryPayload {
   hostname: string;
@@ -244,11 +254,12 @@ export function upsertConnectorHostAsset(
 
 export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
   const now = new Date().toISOString();
+  const staleHours = db.settings.staleAssetHours || 72;
   let createdOrUpdated = 0;
 
   for (const asset of db.assets) {
     const sw = db.installedSoftware.filter((s) => s.assetId === asset.id);
-    const assetFingerprint = `${asset.assetType} ${asset.manufacturer} ${asset.model} ${asset.osOrFirmwareVersion}`.toLowerCase();
+    const isFresh = isAssetReachableAndFresh(asset, staleHours);
 
     for (const upd of db.updates) {
       const existingPair = db.assetUpdates.find(
@@ -256,55 +267,67 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
       );
       if (existingPair) continue;
 
-      const productTokens = [
-        ...upd.affectedProducts,
-        upd.vendor,
-        upd.title,
-      ]
-        .join(' ')
-        .toLowerCase();
+      const matchedSw = findExactInstalledPackage(sw, upd);
+      const matchedProduct = matchedSw
+        ? null
+        : upd.affectedProducts.find((prod) => doesAssetMatchAffectedProduct(asset, prod)) ?? null;
 
-      const matchedSw = sw.find(
-        (pkg) =>
-          upd.affectedProducts.some((p) => p.toLowerCase() === pkg.name.toLowerCase()) ||
-          upd.title.toLowerCase().includes(pkg.name.toLowerCase())
-      );
-
-      const matchesAssetPlatform =
-        (asset.assetType.includes('Windows') && productTokens.includes('windows')) ||
-        (asset.assetType === 'Linux Server' &&
-          (productTokens.includes('linux') ||
-            productTokens.includes('debian') ||
-            productTokens.includes('ubuntu') ||
-            productTokens.includes('openssl') ||
-            Boolean(matchedSw))) ||
-        (asset.manufacturer &&
-          asset.manufacturer !== 'Generic' &&
-          asset.manufacturer !== 'Unknown' &&
-          productTokens.includes(asset.manufacturer.toLowerCase())) ||
-        upd.affectedProducts.some((p) => assetFingerprint.includes(p.toLowerCase()));
-
-      if (!matchedSw && !matchesAssetPlatform) {
+      if (!matchedSw && !matchedProduct) {
         continue;
       }
 
-      const detectedVersion = matchedSw ? matchedSw.version : asset.osOrFirmwareVersion;
+      const detectedVersion = matchedSw
+        ? matchedSw.version
+        : extractVersionAfterProduct(asset.osOrFirmwareVersion, matchedProduct!) ??
+          asset.osOrFirmwareVersion;
+
+      const targetComparable = isComparableVersion(upd.targetVersion);
+      const cmp = targetComparable
+        ? compareComparableVersions(detectedVersion, upd.targetVersion)
+        : null;
+
+      const matchLabel = matchedSw
+        ? `Exact package match: ${matchedSw.name} (${detectedVersion})`
+        : `Exact product match: ${matchedProduct} (${detectedVersion})`;
+
+      let status: AssetUpdate['status'];
+      let verifiedAt: string | null = null;
+      let evidence: string;
+
+      if (!isFresh) {
+        status = 'Not assessed';
+        evidence = `${matchLabel} for ${upd.externalId}; host is unreachable or stale awaiting fresh check-in.`;
+      } else if (cmp !== null && cmp >= 0) {
+        status = 'Compliant';
+        verifiedAt = now;
+        evidence = `${matchLabel} meets or exceeds target version ${upd.targetVersion} for ${upd.externalId}.`;
+      } else if (cmp !== null && cmp < 0) {
+        const prereqCmp =
+          upd.minRequiredVersion && isComparableVersion(upd.minRequiredVersion)
+            ? compareComparableVersions(detectedVersion, upd.minRequiredVersion)
+            : null;
+        const prereqNote =
+          prereqCmp !== null && prereqCmp < 0
+            ? ` (below prerequisite ${upd.minRequiredVersion})`
+            : '';
+        status = 'Pending';
+        evidence = `${matchLabel} is below target version ${upd.targetVersion}${prereqNote} for ${upd.externalId}.`;
+      } else {
+        status = 'Not assessed';
+        evidence = `${matchLabel} for ${upd.externalId}; fixed version (${upd.targetVersion || 'unspecified'}) cannot be compared automatically — manual verification required.`;
+      }
+
       const newAu: AssetUpdate = {
         id: `au-${crypto.randomUUID().slice(0, 8)}`,
         assetId: asset.id,
         updateId: upd.id,
-        status:
-          asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale'
-            ? 'Not assessed'
-            : 'Pending',
-        evidence: matchedSw
-          ? `Live inventory matched installed package ${matchedSw.name} (${matchedSw.version}) against ${upd.externalId}`
-          : `Platform/vendor match (${asset.osOrFirmwareVersion}) against ${upd.externalId}`,
+        status,
+        evidence,
         detectedVersion,
-        targetVersion: upd.targetVersion,
+        targetVersion: targetComparable ? upd.targetVersion : null,
         assessedAt: now,
         updatedAt: now,
-        verifiedAt: null,
+        verifiedAt,
         exclusionId: null,
       };
       db.assetUpdates.push(newAu);
@@ -395,7 +418,9 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
         cvssScore: 9.0,
         knownExploited: true,
         affectedProducts: [vuln.product].filter(Boolean),
-        targetVersion: 'Latest Patched Release',
+        targetVersion:
+          extractFixedVersionFromText(`${vuln.requiredAction || ''} ${vuln.shortDescription || ''}`) ??
+          UNSPECIFIED_TARGET_VERSION,
         minRequiredVersion: null,
         intermediateReleases: [],
         releaseDate: vuln.dateAdded ? new Date(vuln.dateAdded).toISOString() : new Date().toISOString(),

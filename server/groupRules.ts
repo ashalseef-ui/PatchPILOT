@@ -109,6 +109,7 @@ const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   alertOnStaleConnector: 'Alert on Stale Connector',
   localPatchRepoPath: 'Local Patch Repo Path',
   preferLocalPatchRepo: 'Prefer Local Patch Repo',
+  requireCentralRepoOnly: 'Require Central Repo Only',
   requireStagedPackageChecksum: 'Require SHA-256 Checksum',
   auditRetentionDays: 'Audit Retention (days)',
 };

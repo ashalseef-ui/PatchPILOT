@@ -14,7 +14,7 @@ import {
   Square,
   Trash2,
 } from 'lucide-react';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   DiscoveryProfile,
   DomainContextInfo,

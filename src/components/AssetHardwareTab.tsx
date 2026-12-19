@@ -8,7 +8,6 @@ import {
   Monitor,
   Network,
 } from 'lucide-react';
-import React from 'react';
 import type { Asset } from '../../shared/types.ts';
 import { formatShortDate } from './StatusBadge.tsx';
 
