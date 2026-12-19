@@ -18,6 +18,7 @@ export interface RadialGaugeProps {
   detailLine?: string;
   tone?: 'blue' | 'emerald' | 'amber' | 'red' | 'slate';
   invertTone?: boolean;
+  embedded?: boolean;
   onClick?: () => void;
 }
 
@@ -62,6 +63,7 @@ export function RadialGauge({
   detailLine,
   tone,
   invertTone = false,
+  embedded = false,
   onClick,
 }: RadialGaugeProps) {
   const [hovered, setHovered] = useState(false);
@@ -108,8 +110,14 @@ export function RadialGauge({
     : '—';
 
   const interactiveClass = onClick
-    ? 'cursor-pointer hover:border-slate-300 hover:bg-slate-50/40 focus:outline-none focus:ring-2 focus:ring-blue-600/20'
+    ? embedded
+      ? 'cursor-pointer focus:outline-none focus:ring-2 focus:ring-blue-600/20 rounded'
+      : 'cursor-pointer hover:border-slate-300 hover:bg-slate-50/40 focus:outline-none focus:ring-2 focus:ring-blue-600/20'
     : '';
+
+  const containerClass = embedded
+    ? `flex flex-col justify-between transition-colors ${interactiveClass}`
+    : `rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between transition-colors ${interactiveClass}`;
 
   return (
     <div
@@ -128,7 +136,7 @@ export function RadialGauge({
       }
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className={`rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between transition-colors ${interactiveClass}`}
+      className={containerClass}
     >
       <div className="flex items-start justify-between gap-2">
         <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -626,6 +634,129 @@ export function SegmentedToggle<T extends string>({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+export interface StackedSegment {
+  key: string;
+  label: string;
+  value: number;
+  color: string;
+}
+
+export function StackedSegmentBar({
+  label,
+  segments,
+  showCounts = true,
+  onSelect,
+}: {
+  label?: string;
+  segments: StackedSegment[];
+  showCounts?: boolean;
+  onSelect?: (seg: StackedSegment) => void;
+}) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const total = segments.reduce((sum, s) => sum + s.value, 0);
+  const active = segments.find((s) => s.key === hoveredKey) || null;
+
+  return (
+    <div className="space-y-1.5">
+      {label && (
+        <div className="flex items-center justify-between text-xs">
+          <span className="font-medium text-slate-800">{label}</span>
+          <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+            {active
+              ? `${active.label}: ${active.value.toLocaleString()} (${total > 0 ? Math.round((active.value / total) * 100) : 0}%)`
+              : `${total.toLocaleString()} total`}
+          </span>
+        </div>
+      )}
+      <div className="h-2.5 w-full rounded-sm bg-slate-100 overflow-hidden flex gap-[1px]">
+        {total > 0 &&
+          segments
+            .filter((s) => s.value > 0)
+            .map((s) => {
+              const pct = (s.value / total) * 100;
+              return (
+                <button
+                  key={s.key}
+                  type="button"
+                  title={`${s.label}: ${s.value}`}
+                  onMouseEnter={() => setHoveredKey(s.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                  onClick={() => onSelect?.(s)}
+                  style={{
+                    width: `${pct}%`,
+                    backgroundColor: s.color,
+                    opacity: hoveredKey && hoveredKey !== s.key ? 0.45 : 1,
+                  }}
+                  className={`h-full transition-opacity ${onSelect ? 'cursor-pointer' : 'cursor-default'}`}
+                />
+              );
+            })}
+      </div>
+      {showCounts && (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
+          {segments
+            .filter((s) => s.value > 0)
+            .map((s) => (
+              <span
+                key={s.key}
+                onMouseEnter={() => setHoveredKey(s.key)}
+                onMouseLeave={() => setHoveredKey(null)}
+                className="inline-flex items-center gap-1 tabular-nums"
+              >
+                <span
+                  className="w-2 h-2 rounded-[2px] shrink-0"
+                  style={{ backgroundColor: s.color }}
+                />
+                <span>{s.label}</span>
+                <span className="font-mono font-semibold text-slate-700">{s.value}</span>
+              </span>
+            ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function MicroMeter({
+  percent,
+  invertTone = true,
+  widthClass = 'w-16',
+}: {
+  percent: number | null;
+  invertTone?: boolean;
+  widthClass?: string;
+}) {
+  if (percent === null || !Number.isFinite(percent)) {
+    return <span className="font-mono text-[11px] text-slate-400">—</span>;
+  }
+  const clamped = Math.max(0, Math.min(100, Math.round(percent)));
+  const color = invertTone
+    ? clamped >= 85
+      ? '#dc2626'
+      : clamped >= 70
+        ? '#d97706'
+        : '#16a34a'
+    : clamped >= 85
+      ? '#16a34a'
+      : clamped >= 60
+        ? '#d97706'
+        : '#dc2626';
+
+  return (
+    <div className="inline-flex items-center gap-2 justify-end">
+      <div className={`h-1.5 ${widthClass} bg-slate-100 rounded-sm overflow-hidden`}>
+        <div
+          className="h-full rounded-sm transition-all duration-300"
+          style={{ width: `${clamped}%`, backgroundColor: color }}
+        />
+      </div>
+      <span className="font-mono text-[11px] font-medium text-slate-800 tabular-nums w-8 text-right">
+        {clamped}%
+      </span>
     </div>
   );
 }

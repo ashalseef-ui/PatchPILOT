@@ -4,12 +4,15 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   Layers,
   Plus,
   RefreshCw,
   Search,
   Server,
+  Sparkles,
   Upload,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -24,12 +27,15 @@ import type { WorkspacePayload } from '../api.ts';
 import {
   buildSoftwareCountMap,
   downloadAssetsCsv,
+  extractDomainName,
+  extractSubnetCidr,
   filterAssets,
   groupAssets,
   sortAssets,
   type AssetGroupByField,
   type AssetSortField,
 } from '../utils/assetManagement.ts';
+import { AssetAutoGroupModal } from './AssetAutoGroupModal.tsx';
 import { AssetBulkBar } from './AssetBulkBar.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
@@ -44,6 +50,7 @@ export function AssetsView({
   onImportCsv,
   onBulkUpdateAssets,
   onBulkDeleteAssets,
+  onAutoGroupAssets,
   onSaveFilter,
 }: {
   workspace: WorkspacePayload;
@@ -74,11 +81,16 @@ export function AssetsView({
     addTag?: string;
   }) => Promise<void>;
   onBulkDeleteAssets: (assetIds: string[]) => Promise<void>;
+  onAutoGroupAssets: (payload: {
+    assignments: Array<{ assetId: string; groupTag: string; addTag?: string }>;
+    strategyLabel: string;
+  }) => Promise<void>;
   onSaveFilter: (view: string, name: string, criteria: Record<string, string>) => Promise<void>;
 }) {
   const [search, setSearch] = useState(initialFilters?.search || '');
   const [typeFilter, setTypeFilter] = useState(initialFilters?.assetType || 'ALL');
   const [groupFilter, setGroupFilter] = useState(initialFilters?.groupTag || 'ALL');
+  const [subnetFilter, setSubnetFilter] = useState(initialFilters?.subnet || 'ALL');
   const [siteFilter, setSiteFilter] = useState(initialFilters?.site || 'ALL');
   const [departmentFilter, setDepartmentFilter] = useState(initialFilters?.department || 'ALL');
   const [envFilter, setEnvFilter] = useState(initialFilters?.environment || 'ALL');
@@ -99,6 +111,7 @@ export function AssetsView({
 
   const [showAddModal, setShowAddModal] = useState(false);
   const [showCsvModal, setShowCsvModal] = useState(false);
+  const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
 
   const [newHostname, setNewHostname] = useState('');
   const [newIp, setNewIp] = useState('');
@@ -114,6 +127,7 @@ export function AssetsView({
     setSearch(initialFilters.search || '');
     setTypeFilter(initialFilters.assetType || 'ALL');
     setGroupFilter(initialFilters.groupTag || 'ALL');
+    setSubnetFilter(initialFilters.subnet || 'ALL');
     setSiteFilter(initialFilters.site || 'ALL');
     setDepartmentFilter(initialFilters.department || 'ALL');
     setEnvFilter(initialFilters.environment || 'ALL');
@@ -135,6 +149,11 @@ export function AssetsView({
       ).sort(),
     [workspace.assets]
   );
+  const subnets = useMemo(
+    () =>
+      Array.from(new Set(workspace.assets.map((a) => extractSubnetCidr(a, 24)))).sort(),
+    [workspace.assets]
+  );
   const sites = useMemo(
     () => Array.from(new Set(workspace.assets.map((a) => a.site))).sort(),
     [workspace.assets]
@@ -148,10 +167,41 @@ export function AssetsView({
     [workspace.assets]
   );
 
+  const summary = useMemo(() => {
+    let grouped = 0;
+    let healthy = 0;
+    let attention = 0;
+    const subnetSet = new Set<string>();
+    const domainSet = new Set<string>();
+
+    for (const a of workspace.assets) {
+      if (a.groupTag && a.groupTag.trim()) grouped++;
+      if (a.connectorHealth === 'Healthy') healthy++;
+      if (a.connectorHealth === 'Unreachable' || a.connectorHealth === 'Stale') attention++;
+      const s = extractSubnetCidr(a, 24);
+      if (s !== 'No IPv4') subnetSet.add(s);
+      const d = extractDomainName(a);
+      if (d !== 'Standalone / Unknown') domainSet.add(d);
+    }
+
+    const total = workspace.assets.length;
+    return {
+      total,
+      grouped,
+      ungrouped: total - grouped,
+      groupedPct: total > 0 ? Math.round((grouped / total) * 100) : 0,
+      uniqueSubnets: subnetSet.size,
+      uniqueDomains: domainSet.size,
+      healthy,
+      attention,
+    };
+  }, [workspace.assets]);
+
   const hasActiveFilters =
     Boolean(search.trim()) ||
     typeFilter !== 'ALL' ||
     groupFilter !== 'ALL' ||
+    subnetFilter !== 'ALL' ||
     siteFilter !== 'ALL' ||
     departmentFilter !== 'ALL' ||
     envFilter !== 'ALL' ||
@@ -163,6 +213,7 @@ export function AssetsView({
     setSearch('');
     setTypeFilter('ALL');
     setGroupFilter('ALL');
+    setSubnetFilter('ALL');
     setSiteFilter('ALL');
     setDepartmentFilter('ALL');
     setEnvFilter('ALL');
@@ -178,6 +229,7 @@ export function AssetsView({
         search,
         assetType: typeFilter,
         groupTag: groupFilter,
+        subnet: subnetFilter,
         site: siteFilter,
         department: departmentFilter,
         environment: envFilter,
@@ -191,6 +243,7 @@ export function AssetsView({
       search,
       typeFilter,
       groupFilter,
+      subnetFilter,
       siteFilter,
       departmentFilter,
       envFilter,
@@ -266,6 +319,124 @@ export function AssetsView({
 
   return (
     <div className="space-y-4">
+      {/* Compact Fleet & Grouping Summary Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 bg-white border border-slate-200 rounded-lg divide-y sm:divide-y-0 sm:divide-x divide-slate-200 overflow-hidden">
+        <button
+          type="button"
+          onClick={resetAllFilters}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
+          <div className="text-[11px] font-medium text-slate-500">Total Assets</div>
+          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
+            {summary.total}
+          </div>
+          <div className="text-[10px] text-slate-500 tabular-nums">
+            Showing {sorted.length} filtered
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setGroupBy('groupTag');
+            setGroupFilter('ALL');
+            setCollapsedGroups(new Set());
+            setPage(1);
+          }}
+          className="px-4 py-3 text-left hover:bg-slate-50 transition-colors"
+        >
+          <div className="text-[11px] font-medium text-slate-500">Grouped Coverage</div>
+          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
+            {summary.groupedPct}%
+          </div>
+          <div className="text-[10px] text-slate-500 tabular-nums">
+            {summary.grouped} in {existingGroups.length} group(s)
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setGroupFilter(groupFilter === '__UNGROUPED__' ? 'ALL' : '__UNGROUPED__');
+            setPage(1);
+          }}
+          className={`px-4 py-3 text-left transition-colors ${
+            groupFilter === '__UNGROUPED__' ? 'bg-amber-50' : 'hover:bg-slate-50'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-slate-500">Ungrouped</div>
+          <div
+            className={`mt-0.5 text-lg font-semibold font-mono tabular-nums ${
+              summary.ungrouped > 0 ? 'text-amber-700' : 'text-slate-900'
+            }`}
+          >
+            {summary.ungrouped}
+          </div>
+          <div className="text-[10px] text-slate-500">
+            {summary.ungrouped > 0 ? 'Click to isolate' : 'All organized'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setGroupBy('subnet24');
+            setCollapsedGroups(new Set());
+          }}
+          className={`px-4 py-3 text-left transition-colors ${
+            groupBy === 'subnet24' ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-slate-500">Subnets (/24)</div>
+          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
+            {summary.uniqueSubnets}
+          </div>
+          <div className="text-[10px] text-slate-500">Click to group by /24</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setGroupBy('domain');
+            setCollapsedGroups(new Set());
+          }}
+          className={`px-4 py-3 text-left transition-colors ${
+            groupBy === 'domain' ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-slate-500">Domains / Workgroups</div>
+          <div className="mt-0.5 text-lg font-semibold font-mono tabular-nums text-slate-900">
+            {summary.uniqueDomains}
+          </div>
+          <div className="text-[10px] text-slate-500">Click to group by domain</div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setHealthFilter(
+              healthFilter === 'UnreachableOrStale' ? 'ALL' : 'UnreachableOrStale'
+            );
+            setPage(1);
+          }}
+          className={`px-4 py-3 text-left transition-colors ${
+            healthFilter === 'UnreachableOrStale' ? 'bg-rose-50' : 'hover:bg-slate-50'
+          }`}
+        >
+          <div className="text-[11px] font-medium text-slate-500">Needs Attention</div>
+          <div
+            className={`mt-0.5 text-lg font-semibold font-mono tabular-nums ${
+              summary.attention > 0 ? 'text-rose-700' : 'text-emerald-700'
+            }`}
+          >
+            {summary.attention}
+          </div>
+          <div className="text-[10px] text-slate-500 tabular-nums">
+            {summary.healthy} healthy
+          </div>
+        </button>
+      </div>
+
       {/* Toolbar: Saved Views + Manual Actions */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3.5">
         <div className="flex flex-wrap items-center gap-2">
@@ -283,6 +454,7 @@ export function AssetsView({
                 setSearch(sf.criteria.search || '');
                 setTypeFilter(sf.criteria.assetType || 'ALL');
                 setGroupFilter(sf.criteria.groupTag || 'ALL');
+                setSubnetFilter(sf.criteria.subnet || 'ALL');
                 setSiteFilter(sf.criteria.site || 'ALL');
                 setDepartmentFilter(sf.criteria.department || 'ALL');
                 setEnvFilter(sf.criteria.environment || 'ALL');
@@ -317,6 +489,14 @@ export function AssetsView({
           </button>
           {canOperate && (
             <>
+              <button
+                onClick={() => setShowAutoGroupModal(true)}
+                disabled={workspace.assets.length === 0}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-900 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-45 whitespace-nowrap"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Auto-Group</span>
+              </button>
               <button
                 disabled={busy}
                 onClick={async () => {
@@ -391,29 +571,64 @@ export function AssetsView({
                 setGroupBy(e.target.value as AssetGroupByField);
                 setCollapsedGroups(new Set());
               }}
-              className="flex-1 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
+              className="flex-1 min-w-0 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
             >
               <option value="none">Group: None (Flat Table)</option>
               <option value="groupTag">Group by: Asset Group</option>
+              <option value="subnet24">Group by: Subnet (/24)</option>
+              <option value="subnet16">Group by: Supernet (/16)</option>
+              <option value="nameSeries">Group by: Name Series</option>
+              <option value="domain">Group by: Domain / Workgroup</option>
+              <option value="osFamily">Group by: OS Family</option>
+              <option value="vendor">Group by: Manufacturer</option>
+              <option value="chassis">Group by: Chassis / Form Factor</option>
               <option value="site">Group by: Site</option>
               <option value="department">Group by: Department</option>
               <option value="assetType">Group by: Asset Type</option>
-              <option value="osFamily">Group by: OS Family</option>
               <option value="environment">Group by: Environment</option>
               <option value="criticality">Group by: Criticality</option>
               <option value="connectorHealth">Group by: Health</option>
               <option value="ringId">Group by: Ring</option>
             </select>
+            {groupBy !== 'none' && groupedBuckets.length > 0 && (
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  title="Expand all groups"
+                  aria-label="Expand all groups"
+                  onClick={() => setCollapsedGroups(new Set())}
+                  className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                >
+                  <ChevronsUpDown className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  title="Collapse all groups"
+                  aria-label="Collapse all groups"
+                  onClick={() => setCollapsedGroups(new Set(groupedBuckets.map((b) => b.key)))}
+                  className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
+                >
+                  <ChevronsDownUp className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
           <button
             onClick={() => {
-              const label = `${groupFilter !== 'ALL' ? groupFilter : siteFilter === 'ALL' ? 'All Sites' : siteFilter} / ${
-                typeFilter === 'ALL' ? 'All Types' : typeFilter
-              }`;
+              const label = `${
+                subnetFilter !== 'ALL'
+                  ? subnetFilter
+                  : groupFilter !== 'ALL'
+                    ? groupFilter
+                    : siteFilter === 'ALL'
+                      ? 'All Sites'
+                      : siteFilter
+              } / ${typeFilter === 'ALL' ? 'All Types' : typeFilter}`;
               onSaveFilter('assets', label, {
                 search,
                 assetType: typeFilter,
                 groupTag: groupFilter,
+                subnet: subnetFilter,
                 site: siteFilter,
                 department: departmentFilter,
                 environment: envFilter,
@@ -429,7 +644,7 @@ export function AssetsView({
           </button>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2">
           <select
             aria-label="Filter by asset group"
             value={groupFilter}
@@ -444,6 +659,22 @@ export function AssetsView({
             {existingGroups.map((g) => (
               <option key={g} value={g}>
                 {g}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by subnet /24"
+            value={subnetFilter}
+            onChange={(e) => {
+              setSubnetFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono"
+          >
+            <option value="ALL">All Subnets</option>
+            {subnets.map((s) => (
+              <option key={s} value={s}>
+                {s}
               </option>
             ))}
           </select>
@@ -689,21 +920,46 @@ export function AssetsView({
                             />
                           </td>
                           <td colSpan={9} className="px-3 py-2">
-                            <button
-                              type="button"
-                              onClick={() => toggleGroupCollapse(bucket.key)}
-                              className="inline-flex items-center gap-2 font-semibold text-slate-900 hover:text-blue-700"
-                            >
-                              {isCollapsed ? (
-                                <ChevronRight className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              )}
-                              <span>{bucket.label}</span>
-                              <span className="font-mono text-[11px] font-normal text-slate-500 tabular-nums">
-                                ({bucket.assets.length})
-                              </span>
-                            </button>
+                            <div className="flex items-center justify-between gap-3">
+                              <button
+                                type="button"
+                                onClick={() => toggleGroupCollapse(bucket.key)}
+                                className="inline-flex items-center gap-2 font-semibold text-slate-900 hover:text-blue-700"
+                              >
+                                {isCollapsed ? (
+                                  <ChevronRight className="w-3.5 h-3.5" />
+                                ) : (
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                )}
+                                <span className={groupBy === 'subnet24' || groupBy === 'subnet16' ? 'font-mono' : ''}>
+                                  {bucket.label}
+                                </span>
+                                <span className="font-mono text-[11px] font-normal text-slate-500 tabular-nums">
+                                  ({bucket.assets.length})
+                                </span>
+                              </button>
+                              <div className="flex items-center gap-3 text-[11px] font-mono tabular-nums text-slate-500">
+                                <span>
+                                  {bucket.assets.filter((a) => a.connectorHealth === 'Healthy').length} healthy
+                                </span>
+                                {bucket.assets.some(
+                                  (a) =>
+                                    a.connectorHealth === 'Unreachable' ||
+                                    a.connectorHealth === 'Stale'
+                                ) && (
+                                  <span className="text-rose-700">
+                                    {
+                                      bucket.assets.filter(
+                                        (a) =>
+                                          a.connectorHealth === 'Unreachable' ||
+                                          a.connectorHealth === 'Stale'
+                                      ).length
+                                    }{' '}
+                                    attention
+                                  </span>
+                                )}
+                              </div>
+                            </div>
                           </td>
                         </tr>
                       )}
@@ -1121,6 +1377,16 @@ export function AssetsView({
             </div>
           </div>
         </div>
+      )}
+      {/* Auto-Group Studio Modal */}
+      {showAutoGroupModal && (
+        <AssetAutoGroupModal
+          allAssets={workspace.assets}
+          filteredAssets={sorted}
+          selectedIds={selectedIds}
+          onClose={() => setShowAutoGroupModal(false)}
+          onApply={onAutoGroupAssets}
+        />
       )}
     </div>
   );

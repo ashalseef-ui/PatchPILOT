@@ -16,19 +16,45 @@ export type AssetSortField =
 export type AssetGroupByField =
   | 'none'
   | 'groupTag'
+  | 'subnet24'
+  | 'subnet16'
+  | 'nameSeries'
+  | 'domain'
+  | 'osFamily'
+  | 'vendor'
+  | 'chassis'
   | 'site'
   | 'department'
   | 'assetType'
   | 'environment'
   | 'criticality'
   | 'connectorHealth'
-  | 'osFamily'
   | 'ringId';
+
+export type AutoGroupStrategy =
+  | 'subnet24'
+  | 'subnet16'
+  | 'nameSeries'
+  | 'domain'
+  | 'osFamily'
+  | 'vendorChassis'
+  | 'assetType'
+  | 'customRule';
+
+export type CustomRuleField = 'hostname' | 'ip' | 'os' | 'manufacturer' | 'site' | 'department' | 'tag';
+export type CustomRuleOp = 'startsWith' | 'contains' | 'endsWith' | 'cidr' | 'regex';
+
+export interface AutoGroupPreviewBucket {
+  groupName: string;
+  assets: Asset[];
+  willChangeCount: number;
+}
 
 export interface AssetFilterState {
   search: string;
   assetType: string;
   groupTag: string;
+  subnet: string;
   site: string;
   department: string;
   environment: string;
@@ -73,13 +99,247 @@ export function extractOsFamily(version: string): string {
   return version.split(' ')[0] || 'Other OS';
 }
 
+function parseIpv4Parts(ip: string): number[] | null {
+  const clean = ip.trim().split('/')[0];
+  const parts = clean.split('.');
+  if (parts.length !== 4) return null;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return nums;
+}
+
 function ipToComparableNumber(ip: string): number {
-  const clean = ip.split(':')[0];
-  const parts = clean.split('.').map((n) => Number(n));
-  if (parts.length !== 4 || parts.some((n) => !Number.isFinite(n) || n < 0 || n > 255)) {
-    return Number.MAX_SAFE_INTEGER;
+  const parts = parseIpv4Parts(ip);
+  if (!parts) return Number.MAX_SAFE_INTEGER;
+  return (((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0);
+}
+
+export function getPrimaryIpv4(asset: Asset): string | null {
+  for (const ip of asset.ipAddresses) {
+    const parts = parseIpv4Parts(ip);
+    if (!parts) continue;
+    if (parts[0] === 127) continue;
+    return ip.trim();
   }
-  return ((parts[0] << 24) >>> 0) + (parts[1] << 16) + (parts[2] << 8) + parts[3];
+  const fallback = asset.ipAddresses.find((ip) => Boolean(parseIpv4Parts(ip)));
+  return fallback ? fallback.trim() : null;
+}
+
+export function extractSubnetCidr(asset: Asset, prefix: 24 | 16 = 24): string {
+  const ip = getPrimaryIpv4(asset);
+  if (!ip) return 'No IPv4';
+  const parts = parseIpv4Parts(ip);
+  if (!parts) return 'No IPv4';
+  if (parts[0] === 127) return 'Loopback (127.0.0.0/8)';
+  if (prefix === 16) return `${parts[0]}.${parts[1]}.0.0/16`;
+  return `${parts[0]}.${parts[1]}.${parts[2]}.0/24`;
+}
+
+/**
+ * Extracts a clean naming-series group from a hostname.
+ * Examples:
+ * - "FIN-PC-014.corp.local" -> depth 1: "FIN-*", depth 2: "FIN-PC-*", beforeDigits: "FIN-PC-*"
+ * - "NYC_LAPTOP_09" -> depth 1: "NYC-*", depth 2: "NYC-LAPTOP-*"
+ * - "DESKTOP-AB12CD3" -> "DESKTOP-*"
+ * - "SRV04" -> "SRV-*"
+ */
+export function extractHostnameSeries(
+  hostname: string,
+  seriesMode: 'alphaPrefix' | 'firstSegment' | 'twoSegments' = 'alphaPrefix'
+): string {
+  const short = (hostname || '').trim().split('.')[0];
+  if (!short) return 'Unnamed';
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(short)) return 'IP-Only Hosts';
+
+  const normalized = short.toUpperCase();
+  const segments = normalized.split(/[-_\s]+/).filter(Boolean);
+
+  if (seriesMode === 'firstSegment') {
+    const first = segments[0] || normalized;
+    const stripped = first.replace(/\d+$/, '');
+    return `${stripped || first}-*`;
+  }
+
+  if (seriesMode === 'twoSegments') {
+    if (segments.length >= 2) {
+      const s2 = segments[1].replace(/\d+$/, '');
+      if (s2.length > 0 && s2 !== segments[1] && segments.length === 2) {
+        return `${segments[0]}-${s2}-*`;
+      }
+      if (segments.length >= 3) {
+        return `${segments[0]}-${segments[1]}-*`;
+      }
+      if (/^[A-Z0-9]{5,}$/.test(segments[1]) && /\d/.test(segments[1])) {
+        return `${segments[0]}-*`;
+      }
+      return `${segments[0]}-${segments[1]}-*`;
+    }
+    const stripped = normalized.replace(/\d+$/, '');
+    return `${stripped || normalized}-*`;
+  }
+
+  // Default: smart prefix before trailing digits / random hardware suffix
+  if (segments.length >= 3) {
+    // e.g. FIN-PC-014 -> FIN-PC-*
+    const lastIsSerial = /^\d+$/.test(segments[segments.length - 1]);
+    if (lastIsSerial) {
+      return `${segments.slice(0, -1).join('-')}-*`;
+    }
+    return `${segments.slice(0, 2).join('-')}-*`;
+  }
+  if (segments.length === 2) {
+    // e.g. DESKTOP-7F9A2K -> DESKTOP-*, SRV-01 -> SRV-*
+    const right = segments[1];
+    if (/^\d+$/.test(right) || (right.length >= 5 && /[0-9]/.test(right))) {
+      return `${segments[0]}-*`;
+    }
+    const rightStripped = right.replace(/\d+$/, '');
+    if (rightStripped.length > 0) return `${segments[0]}-${rightStripped}-*`;
+    return `${segments[0]}-*`;
+  }
+
+  const alphaPrefix = normalized.match(/^([A-Z]{2,})/)?.[1];
+  if (alphaPrefix && alphaPrefix !== normalized) return `${alphaPrefix}-*`;
+  return normalized;
+}
+
+export function extractDomainName(asset: Asset): string {
+  const hwDom = asset.hardware?.domainOrWorkgroup?.trim();
+  if (hwDom) return hwDom;
+  const parts = asset.hostname.trim().split('.');
+  if (parts.length >= 3 && !/^\d+$/.test(parts[parts.length - 1])) {
+    return parts.slice(1).join('.').toLowerCase();
+  }
+  return 'Workgroup / Standalone';
+}
+
+export function extractChassisLabel(asset: Asset): string {
+  if (asset.hardware?.virtualization) return `Virtual (${asset.hardware.virtualization})`;
+  if (asset.hardware?.chassisType?.trim()) return asset.hardware.chassisType.trim();
+  return asset.assetType;
+}
+
+export function extractVendorChassis(asset: Asset): string {
+  const vendor = (asset.hardware?.systemManufacturer || asset.manufacturer || 'Unknown').trim();
+  const shortVendor = vendor.split(/\s+/)[0].replace(/[.,]+$/, '') || vendor;
+  if (asset.hardware?.virtualization) return `${asset.hardware.virtualization} VM`;
+  const chassis = asset.hardware?.chassisType?.trim();
+  if (chassis) return `${shortVendor} ${chassis}`;
+  return shortVendor;
+}
+
+export function matchIpv4Cidr(ip: string, cidrText: string): boolean {
+  const match = cidrText.trim().match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+  if (!match) return false;
+  const prefix = Number(match[2]);
+  if (prefix < 0 || prefix > 32) return false;
+  const targetNum = ipToComparableNumber(ip);
+  const netNum = ipToComparableNumber(match[1]);
+  if (targetNum === Number.MAX_SAFE_INTEGER || netNum === Number.MAX_SAFE_INTEGER) return false;
+  const mask = prefix === 0 ? 0 : (0xffffffff << (32 - prefix)) >>> 0;
+  return ((targetNum & mask) >>> 0) === ((netNum & mask) >>> 0);
+}
+
+export function buildAutoGroupPreview(params: {
+  assets: Asset[];
+  strategy: AutoGroupStrategy;
+  onlyUngrouped: boolean;
+  prefix?: string;
+  seriesMode?: 'alphaPrefix' | 'firstSegment' | 'twoSegments';
+  customField?: CustomRuleField;
+  customOp?: CustomRuleOp;
+  customPattern?: string;
+  customGroupName?: string;
+}): AutoGroupPreviewBucket[] {
+  const {
+    assets,
+    strategy,
+    onlyUngrouped,
+    prefix = '',
+    seriesMode = 'alphaPrefix',
+    customField = 'hostname',
+    customOp = 'startsWith',
+    customPattern = '',
+    customGroupName = '',
+  } = params;
+
+  const cleanPrefix = prefix.trim();
+  const buckets = new Map<string, Asset[]>();
+
+  let compiledRegex: RegExp | null = null;
+  if (strategy === 'customRule' && customOp === 'regex' && customPattern.trim()) {
+    try {
+      compiledRegex = new RegExp(customPattern.trim(), 'i');
+    } catch {
+      return [];
+    }
+  }
+
+  for (const a of assets) {
+    if (onlyUngrouped && a.groupTag && a.groupTag.trim().length > 0) continue;
+
+    let groupName: string | null = null;
+    if (strategy === 'subnet24') {
+      groupName = `${cleanPrefix}${extractSubnetCidr(a, 24)}`;
+    } else if (strategy === 'subnet16') {
+      groupName = `${cleanPrefix}${extractSubnetCidr(a, 16)}`;
+    } else if (strategy === 'nameSeries') {
+      groupName = `${cleanPrefix}${extractHostnameSeries(a.hostname, seriesMode)}`;
+    } else if (strategy === 'domain') {
+      groupName = `${cleanPrefix}${extractDomainName(a)}`;
+    } else if (strategy === 'osFamily') {
+      groupName = `${cleanPrefix}${extractOsFamily(a.osOrFirmwareVersion)}`;
+    } else if (strategy === 'vendorChassis') {
+      groupName = `${cleanPrefix}${extractVendorChassis(a)}`;
+    } else if (strategy === 'assetType') {
+      groupName = `${cleanPrefix}${a.assetType}`;
+    } else if (strategy === 'customRule') {
+      const pattern = customPattern.trim();
+      const targetName = customGroupName.trim();
+      if (!pattern || !targetName) continue;
+
+      const values: string[] =
+        customField === 'hostname'
+          ? [a.hostname]
+          : customField === 'ip'
+            ? a.ipAddresses
+            : customField === 'os'
+              ? [a.osOrFirmwareVersion, a.hardware?.osName || '']
+              : customField === 'manufacturer'
+                ? [a.manufacturer, a.hardware?.systemManufacturer || '']
+                : customField === 'site'
+                  ? [a.site]
+                  : customField === 'department'
+                    ? [a.department]
+                    : a.tags || [];
+
+      const lowerPat = pattern.toLowerCase();
+      const matched = values.some((val) => {
+        if (!val) return false;
+        const lv = val.toLowerCase();
+        if (customOp === 'startsWith') return lv.startsWith(lowerPat);
+        if (customOp === 'endsWith') return lv.endsWith(lowerPat);
+        if (customOp === 'contains') return lv.includes(lowerPat);
+        if (customOp === 'cidr') return matchIpv4Cidr(val, pattern);
+        if (customOp === 'regex') return Boolean(compiledRegex && compiledRegex.test(val));
+        return false;
+      });
+      if (matched) groupName = `${cleanPrefix}${targetName}`;
+    }
+
+    if (!groupName) continue;
+    const list = buckets.get(groupName) || [];
+    list.push(a);
+    buckets.set(groupName, list);
+  }
+
+  return Array.from(buckets.entries())
+    .map(([groupName, list]) => ({
+      groupName,
+      assets: list,
+      willChangeCount: list.filter((a) => (a.groupTag || '').trim() !== groupName).length,
+    }))
+    .sort((a, b) => b.assets.length - a.assets.length || a.groupName.localeCompare(b.groupName));
 }
 
 export function buildSoftwareCountMap(software: InstalledSoftware[]): Map<string, number> {
@@ -135,6 +395,9 @@ export function filterAssets(
       if (a.groupTag && a.groupTag.trim().length > 0) return false;
     } else if (filters.groupTag !== 'ALL' && (a.groupTag || '') !== filters.groupTag) {
       return false;
+    }
+    if (filters.subnet && filters.subnet !== 'ALL') {
+      if (extractSubnetCidr(a, 24) !== filters.subnet) return false;
     }
     if (filters.site !== 'ALL' && a.site !== filters.site) return false;
     if (filters.department !== 'ALL' && a.department !== filters.department) return false;
@@ -218,6 +481,24 @@ export function groupAssets(
       case 'groupTag':
         key = a.groupTag?.trim() || 'Ungrouped';
         break;
+      case 'subnet24':
+        key = extractSubnetCidr(a, 24);
+        break;
+      case 'subnet16':
+        key = extractSubnetCidr(a, 16);
+        break;
+      case 'nameSeries':
+        key = extractHostnameSeries(a.hostname, 'alphaPrefix');
+        break;
+      case 'domain':
+        key = extractDomainName(a);
+        break;
+      case 'vendor':
+        key = (a.hardware?.systemManufacturer || a.manufacturer || 'Unknown').trim();
+        break;
+      case 'chassis':
+        key = extractChassisLabel(a);
+        break;
       case 'site':
         key = a.site || 'Unspecified Site';
         break;
@@ -255,10 +536,11 @@ export function groupAssets(
 
 function escapeCsvCell(value: string | number | null | undefined): string {
   const s = String(value ?? '');
-  if (/[",\n]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
+  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
+  if (/[",\n]/.test(neutralized)) {
+    return `"${neutralized.replace(/"/g, '""')}"`;
   }
-  return s;
+  return neutralized;
 }
 
 export function downloadAssetsCsv(
@@ -269,6 +551,9 @@ export function downloadAssetsCsv(
   const headers = [
     'Hostname',
     'Group',
+    'Subnet (/24)',
+    'Name Series',
+    'Domain / Workgroup',
     'Tags',
     'IP Address',
     'MAC Address',
@@ -295,6 +580,9 @@ export function downloadAssetsCsv(
   const rows = assets.map((a) => [
     a.hostname,
     a.groupTag || 'Ungrouped',
+    extractSubnetCidr(a, 24),
+    extractHostnameSeries(a.hostname, 'alphaPrefix'),
+    extractDomainName(a),
     (a.tags || []).join('; '),
     a.ipAddresses.join('; '),
     a.macAddress,
@@ -318,7 +606,10 @@ export function downloadAssetsCsv(
     a.lastScanAt || 'Never',
   ]);
 
-  const csv = [headers.map(escapeCsvCell).join(','), ...rows.map((r) => r.map(escapeCsvCell).join(','))].join('\n');
+  const csv = [
+    headers.map(escapeCsvCell).join(','),
+    ...rows.map((r) => r.map(escapeCsvCell).join(',')),
+  ].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');

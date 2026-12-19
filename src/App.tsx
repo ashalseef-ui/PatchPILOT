@@ -522,6 +522,18 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Bulk delete failed', true);
                 }
               }}
+              onAutoGroupAssets={async (payload) => {
+                try {
+                  const res = await api.autoGroupAssets(payload);
+                  await refreshWorkspace();
+                  notify(
+                    `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`
+                  );
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Auto-grouping failed', true);
+                  throw err;
+                }
+              }}
               onSaveFilter={async (view, name, criteria) => {
                 await api.saveFilter(view, name, criteria);
                 await refreshWorkspace();

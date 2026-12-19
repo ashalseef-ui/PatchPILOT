@@ -192,6 +192,14 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ assetIds }),
     }),
+  autoGroupAssets: (payload: {
+    assignments: Array<{ assetId: string; groupTag: string; addTag?: string }>;
+    strategyLabel?: string;
+  }) =>
+    apiFetch<{ updatedCount: number; groupCount: number }>('/api/assets/auto-group', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   syncLiveFeeds: () =>
     apiFetch<{
       importedCount: number;

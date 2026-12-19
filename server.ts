@@ -901,6 +901,55 @@ async function createServer(): Promise<void> {
     }
   );
 
+  app.post(
+    '/api/assets/auto-group',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { assignments, strategyLabel } = (req.body || {}) as {
+        assignments?: Array<{ assetId: string; groupTag: string; addTag?: string }>;
+        strategyLabel?: string;
+      };
+      if (!Array.isArray(assignments) || assignments.length === 0) {
+        res.status(400).json({ error: 'Provide at least one asset group assignment to apply.' });
+        return;
+      }
+
+      const byId = new Map(db.assets.map((a) => [a.id, a]));
+      let updatedCount = 0;
+      const groupsTouched = new Set<string>();
+
+      for (const item of assignments) {
+        const asset = byId.get(item.assetId);
+        const cleanGroup = typeof item.groupTag === 'string' ? item.groupTag.trim() : '';
+        if (!asset || !cleanGroup) continue;
+        asset.groupTag = cleanGroup;
+        groupsTouched.add(cleanGroup);
+        if (typeof item.addTag === 'string' && item.addTag.trim()) {
+          const cleanTag = item.addTag.trim();
+          asset.tags = Array.from(new Set([...(asset.tags || []), cleanTag])).slice(0, 20);
+        }
+        updatedCount++;
+      }
+
+      appendAudit(
+        db,
+        actor,
+        'ASSET_AUTO_GROUPED',
+        'AssetBatch',
+        'auto-group',
+        strategyLabel || 'Auto-Group Rules',
+        'Prior group assignments',
+        `${updatedCount} asset(s) assigned across ${groupsTouched.size} group(s)`,
+        'Applied auto-grouping rules in inventory catalog (no device changes)'
+      );
+      persistDatabase();
+      res.json({ updatedCount, groupCount: groupsTouched.size });
+    }
+  );
+
   // =========================================================================
   // Updates Catalog, Live Feeds & Metadata Import
   // =========================================================================
