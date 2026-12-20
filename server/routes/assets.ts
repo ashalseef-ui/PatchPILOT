@@ -3,11 +3,13 @@ import { Router } from 'express';
 import type {
   Asset,
   AssetType,
+  AutoGroupRule,
   DomainDiscoveredHost,
   DomainScanRequest,
   InstalledSoftware,
 } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
+import { runAutoDiscoveryForCurrentTenant } from '../discoveryScheduler.ts';
 import {
   type EphemeralAdAuth,
   detectLocalDomainContext,
@@ -808,7 +810,13 @@ export function createAssetsRouter(): Router {
                     ? 'WMI / CIM'
                     : 'Manual / CSV';
         const inferredEnv: Asset['environment'] =
-          h.suggestedAssetType === 'Windows Desktop' ? 'Corporate' : 'Production';
+          h.suggestedAssetType === 'Windows Desktop' ||
+          h.suggestedAssetType === 'Windows Laptop' ||
+          h.suggestedAssetType === 'macOS Laptop' ||
+          h.suggestedAssetType === 'macOS Desktop' ||
+          h.suggestedAssetType === 'Mobile Device'
+            ? 'Corporate'
+            : 'Production';
 
         if (existing) {
           if (cleanIp && !existing.ipAddresses.includes(cleanIp)) {
@@ -841,7 +849,11 @@ export function createAssetsRouter(): Router {
           macAddress: '00:00:00:00:00:00',
           serialNumber: `DISC-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
           assetType: h.suggestedAssetType || 'Windows Desktop',
-          manufacturer: h.osHint.toLowerCase().includes('windows') ? 'Microsoft / PC' : 'Discovered Host',
+          manufacturer: h.suggestedAssetType?.startsWith('macOS')
+            ? 'Apple'
+            : h.osHint.toLowerCase().includes('windows')
+              ? 'Microsoft / PC'
+              : 'Discovered Host',
           model: h.source,
           osOrFirmwareVersion: h.osVersion ? `${h.osHint} (${h.osVersion})` : h.osHint || 'Unscanned',
           site: defaultSite?.trim() || h.domain || 'Primary Site',
@@ -851,6 +863,7 @@ export function createAssetsRouter(): Router {
           criticality:
             h.suggestedAssetType === 'Windows Server' ||
             h.suggestedAssetType === 'Linux Server' ||
+            h.suggestedAssetType === 'Virtual Machine' ||
             isInfraAsset
               ? 'High'
               : 'Medium',
@@ -1081,7 +1094,9 @@ export function createAssetsRouter(): Router {
           lastScanAt: null,
           lastSuccessfulUpdateAt: null,
           connectionMethod:
-            safeAssetType === 'Windows Desktop' || safeAssetType === 'Windows Server'
+            safeAssetType === 'Windows Desktop' ||
+            safeAssetType === 'Windows Laptop' ||
+            safeAssetType === 'Windows Server'
               ? 'AD / WinRM'
               : safeAssetType === 'Network Switch' ||
                   safeAssetType === 'Router' ||
@@ -1091,7 +1106,8 @@ export function createAssetsRouter(): Router {
                 : safeAssetType === 'Firewall' ||
                     safeAssetType === 'Storage Array' ||
                     safeAssetType === 'Backup Appliance' ||
-                    safeAssetType === 'Hypervisor'
+                    safeAssetType === 'Hypervisor' ||
+                    safeAssetType === 'Mobile Device'
                   ? 'Vendor REST API'
                   : 'SSH',
           connectorId:
@@ -1581,6 +1597,31 @@ export function createAssetsRouter(): Router {
     }
   );
 
+  router.post(
+    '/assets/auto-discovery/run',
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const body = (req.body || {}) as {
+        cidrOverride?: string;
+        autoEnroll?: boolean;
+      };
+      try {
+        const result = await runAutoDiscoveryForCurrentTenant(req.tenantId!, actor, {
+          cidrOverride: typeof body.cidrOverride === 'string' ? body.cidrOverride : undefined,
+          autoEnroll: typeof body.autoEnroll === 'boolean' ? body.autoEnroll : undefined,
+        });
+        res.json({ result, settings: getDatabase().settings });
+      } catch (err) {
+        void db;
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Auto-discovery sweep failed.',
+        });
+      }
+    }
+  );
+
   router.get('/auto-group-rules', (_req, res) => {
     const db = getDatabase();
     res.json({ rules: db.autoGroupRules ?? [] });
@@ -1594,18 +1635,45 @@ export function createAssetsRouter(): Router {
       const actor = req.user!;
       const { name, field, op, pattern, targetGroup, addTag, runNow } = (req.body || {}) as {
         name?: string;
-        field?: 'hostname' | 'ip' | 'os' | 'vendor' | 'domain' | 'assetType' | 'site';
-        op?: 'startsWith' | 'endsWith' | 'contains' | 'equals' | 'cidrPrefix';
+        field?: AutoGroupRule['field'];
+        op?: AutoGroupRule['op'];
         pattern?: string;
         targetGroup?: string;
         addTag?: string;
         runNow?: boolean;
       };
+      const validFields: AutoGroupRule['field'][] = [
+        'hostname',
+        'ip',
+        'os',
+        'vendor',
+        'domain',
+        'assetType',
+        'site',
+        'department',
+        'criticality',
+        'environment',
+      ];
+      const validOps: AutoGroupRule['op'][] = [
+        'startsWith',
+        'endsWith',
+        'contains',
+        'equals',
+        'cidrPrefix',
+      ];
       if (!name?.trim() || !field || !op || !pattern?.trim() || !targetGroup?.trim()) {
         res.status(400).json({ error: 'name, field, op, pattern, and targetGroup are required.' });
         return;
       }
-      const rule = {
+      if (!validFields.includes(field)) {
+        res.status(400).json({ error: `Invalid rule field: ${String(field)}` });
+        return;
+      }
+      if (!validOps.includes(op)) {
+        res.status(400).json({ error: `Invalid rule operator: ${String(op)}` });
+        return;
+      }
+      const rule: AutoGroupRule = {
         id: `agr-${crypto.randomUUID().slice(0, 8)}`,
         name: name.trim().slice(0, 80),
         field,

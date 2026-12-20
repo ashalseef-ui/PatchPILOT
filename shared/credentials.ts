@@ -106,7 +106,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Preferred Windows patch transport using Kerberos tickets and TLS encryption (TCP 5986) without sending NTLM hashes.',
     description:
       'WS-Management PowerShell Remoting for Windows Server & Workstation cumulative updates, registry inventory, and service restarts.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Hypervisor'],
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine', 'Hypervisor'],
     compatibleConnectionMethods: ['AD / WinRM'],
     secretFields: [
       {
@@ -140,7 +140,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'NTLM fallback for non-domain workgroup hosts; always enforce HTTPS (TCP 5986) and migrate domain assets to Kerberos.',
     description:
       'WinRM over NTLMv2 for DMZ or workgroup Windows machines where Kerberos KDC tickets are unavailable.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop'],
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine'],
     compatibleConnectionMethods: ['AD / WinRM'],
     secretFields: [
       {
@@ -174,7 +174,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Read-only LDAP bind over LDAPS (TCP 636) for computer OU discovery and AD site topology synchronization.',
     description:
       'Active Directory directory-bind profile for automated computer object enumeration and OU filter queries.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop'],
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine'],
     compatibleConnectionMethods: ['AD / WinRM', 'WMI / CIM'],
     secretFields: [
       {
@@ -207,7 +207,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Legacy Windows RPC/CIMv2 management over TCP 135 + dynamic RPC ports; restrict via host firewall or prefer WinRM over HTTPS.',
     description:
       'Queries Win32_QuickFixEngineering hotfixes, hardware CIM classes, and remote MSI installers on legacy Windows servers.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop'],
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine'],
     compatibleConnectionMethods: ['WMI / CIM'],
     secretFields: [
       {
@@ -240,7 +240,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'SMBv3 encryption required for staging .msu/.msi installers directly into ADMIN$ without external download.',
     description:
       'Agentless administrative file-share push for offline Windows patch staging and log collection over TCP 445.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Storage Array'],
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine', 'Storage Array'],
     compatibleConnectionMethods: ['AD / WinRM', 'WMI / CIM'],
     secretFields: [
       {
@@ -273,7 +273,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Password-less Group Managed Service Account rotated automatically by Active Directory KDS every 30 days.',
     description:
       'Delegated identity binding for Windows on-prem connectors using a Group Managed Service Account.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop'],
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine'],
     compatibleConnectionMethods: ['Local Host Agent', 'AD / WinRM'],
     secretFields: [
       {
@@ -304,7 +304,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Gold-standard Linux/Unix key authentication using Ed25519 keys encrypted with a passphrase and least-privilege sudoers rules.',
     description:
       'Secure shell authentication with an Ed25519 private key for apt/dnf/zypper patching and dpkg/rpm verification.',
-    compatibleAssetTypes: ['Linux Server', 'Hypervisor', 'Backup Appliance', 'Storage Array', 'Firewall', 'Router'],
+    compatibleAssetTypes: ['Linux Server', 'macOS Laptop', 'macOS Desktop', 'Virtual Machine', 'Hypervisor', 'Backup Appliance', 'Storage Array', 'Firewall', 'Router'],
     compatibleConnectionMethods: ['SSH'],
     secretFields: [
       {
@@ -348,7 +348,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'RSA-4096 or ECDSA P-256 SSH private key for legacy appliances or hardened SSH daemons alongside sudo elevation.',
     description:
       'PEM/OpenSSH RSA or ECDSA key credential for Unix servers, hypervisors, and network OS CLI automation.',
-    compatibleAssetTypes: ['Linux Server', 'Hypervisor', 'Network Switch', 'Router', 'Firewall', 'Storage Array'],
+    compatibleAssetTypes: ['Linux Server', 'macOS Laptop', 'macOS Desktop', 'Virtual Machine', 'Hypervisor', 'Network Switch', 'Router', 'Firewall', 'Storage Array'],
     compatibleConnectionMethods: ['SSH'],
     secretFields: [
       {
@@ -392,7 +392,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Interactive SSH password login; rotate frequently and migrate production Linux fleets to SSH Ed25519 keys.',
     description:
       'Username and password SSH access for initial bootstrap, embedded appliances, or switches without key support.',
-    compatibleAssetTypes: ['Linux Server', 'Network Switch', 'Router', 'Firewall', 'Storage Array', 'Backup Appliance'],
+    compatibleAssetTypes: ['Linux Server', 'macOS Laptop', 'macOS Desktop', 'Virtual Machine', 'Network Switch', 'Router', 'Firewall', 'Storage Array', 'Backup Appliance'],
     compatibleConnectionMethods: ['SSH'],
     secretFields: [
       {
@@ -429,7 +429,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Dedicated elevation profile kept separate from login SSH keys so package install commands run with scoped privilege.',
     description:
       'Secondary privilege escalation credential (sudo, su, doas, pbrun) for non-root Linux patch accounts.',
-    compatibleAssetTypes: ['Linux Server', 'Hypervisor', 'Backup Appliance'],
+    compatibleAssetTypes: ['Linux Server', 'macOS Laptop', 'macOS Desktop', 'Virtual Machine', 'Hypervisor', 'Backup Appliance'],
     compatibleConnectionMethods: ['SSH', 'Local Host Agent'],
     secretFields: [
       {
@@ -565,7 +565,7 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
       'Short-lived OAuth2 client-credentials flow that acquires ephemeral access tokens without storing user passwords.',
     description:
       'M2M OAuth2 client ID + secret for cloud vendor APIs, Microsoft Graph / Intune, Meraki, and EDR telemetry correlation.',
-    compatibleAssetTypes: ['Firewall', 'Wireless AP', 'Hypervisor', 'Backup Appliance', 'Windows Desktop'],
+    compatibleAssetTypes: ['Firewall', 'Wireless AP', 'Hypervisor', 'Backup Appliance', 'Windows Desktop', 'Windows Laptop', 'macOS Laptop', 'Mobile Device'],
     compatibleConnectionMethods: ['Vendor REST API'],
     secretFields: [
       {

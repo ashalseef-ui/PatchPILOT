@@ -301,6 +301,8 @@ export function createAdminRouter(): Router {
       alertLastDispatchAt: _a,
       alertLastDispatchStatus: _b,
       lastFeedSyncAt: _c,
+      lastAutoDiscoveryAt: _d,
+      lastAutoDiscoverySummary: _e,
       ...safePatch
     } = patch;
     if (typeof safePatch.orgName === 'string') {
@@ -313,6 +315,17 @@ export function createAdminRouter(): Router {
       const hrs = Number(safePatch.autoSyncFeedsHours);
       safePatch.autoSyncFeedsHours =
         Number.isFinite(hrs) && hrs > 0 ? Math.min(168, Math.round(hrs)) : 0;
+    }
+    if (safePatch.autoDiscoveryIntervalHours !== undefined) {
+      const hrs = Number(safePatch.autoDiscoveryIntervalHours);
+      safePatch.autoDiscoveryIntervalHours =
+        Number.isFinite(hrs) && hrs > 0 ? Math.min(168, Math.round(hrs)) : 0;
+    }
+    if (typeof safePatch.autoDiscoveryCidrs === 'string') {
+      safePatch.autoDiscoveryCidrs = safePatch.autoDiscoveryCidrs.trim().slice(0, 240);
+    }
+    if (safePatch.autoImportDiscoveredHosts !== undefined) {
+      safePatch.autoImportDiscoveredHosts = Boolean(safePatch.autoImportDiscoveredHosts);
     }
     if (safePatch.riskSlaDays !== undefined) {
       safePatch.riskSlaDays = resolveRiskSlaTargets({

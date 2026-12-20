@@ -36,7 +36,12 @@ import { SectionTabs } from './ui/SectionTabs.tsx';
 const ALL_ASSET_TYPES: AssetType[] = [
   'Windows Server',
   'Windows Desktop',
+  'Windows Laptop',
+  'macOS Laptop',
+  'macOS Desktop',
   'Linux Server',
+  'Virtual Machine',
+  'Mobile Device',
   'Network Switch',
   'Firewall',
   'Router',

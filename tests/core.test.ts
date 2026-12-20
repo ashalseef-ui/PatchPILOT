@@ -62,11 +62,17 @@ import {
   parseLdifComputerEntries,
 } from '../server/domainScan.ts';
 import {
+  parseFlatpakListOutput,
+  parseHomebrewListOutput,
+  parseSnapListOutput,
+} from '../server/inventory/posix.ts';
+import {
   buildSnmpV2cSysDescrPacket,
   discoverRemoteAssetWithCredential,
   isSafeRemoteHost,
   isSafeRemoteUsername,
   parseSnmpV2cSysDescrResponse,
+  parseSshInventoryOutput,
 } from '../server/remoteScan.ts';
 import {
   applyAutoGroupAssignments,
@@ -81,8 +87,11 @@ import {
 } from '../server/patchRepo.ts';
 import { validateSafeHttpsUrl } from '../server/sso.ts';
 import {
+  buildAutoGroupPreview,
+  classifyEnvironmentCriticalityGroup,
   extractHostnameSeries,
   extractOsFamily,
+  extractOsPlatform,
   extractSubnetCidr,
 } from '../src/utils/assetManagement.ts';
 import {
@@ -883,6 +892,146 @@ describe('Dashboard KPI consistency (src/utils/dashboardAnalytics.ts)', () => {
       branchAnalytics.openCriticalCves.map((c) => c.updateId),
       ['br-c', 'br-b', 'br-a']
     );
+  });
+
+  it('computes SLA breach metrics, OS/role composition, rollout rings, and per-asset compliancePct cleanly', () => {
+    const nowMs = Date.parse('2026-06-15T12:00:00.000Z');
+    const freshIso = new Date(nowMs - 2 * 3600_000).toISOString();
+    const oldExposedIso = new Date(nowMs - 20 * 86400_000).toISOString();
+
+    const winAsset = makeAsset({
+      id: 'w-1',
+      hostname: 'WIN-SRV-01',
+      assetType: 'Windows Server',
+      environment: 'Production',
+      criticality: 'Critical',
+      ringId: 'ring-pilot',
+      osOrFirmwareVersion: 'Windows Server 2022',
+      lastCheckInAt: freshIso,
+      lastScanAt: freshIso,
+    });
+    const linuxAsset = makeAsset({
+      id: 'l-1',
+      hostname: 'LNX-APP-01',
+      assetType: 'Linux Server',
+      environment: 'Staging',
+      criticality: 'Medium',
+      ringId: 'ring-test',
+      osOrFirmwareVersion: 'Ubuntu 24.04 LTS',
+      lastCheckInAt: freshIso,
+      lastScanAt: freshIso,
+    });
+
+    const kevUpd: UpdateItem = {
+      id: 'u-kev',
+      externalId: 'CVE-2026-9999',
+      title: 'Critical KEV Ransomware Bug',
+      updateType: 'OS Patch',
+      vendor: 'Microsoft',
+      category: 'Security',
+      bulletinId: 'KB9999',
+      cves: ['CVE-2026-9999'],
+      severity: 'Critical',
+      cvssScore: 9.8,
+      knownExploited: true,
+      knownRansomwareCampaign: true,
+      affectedProducts: ['Windows Server 2022'],
+      targetVersion: '22H2',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      releaseDate: oldExposedIso,
+      downloadSizeMb: 80,
+      source: 'CISA KEV Live',
+      supersededBy: null,
+      prerequisites: [],
+      rebootRequired: true,
+      serviceDisruption: false,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+    };
+
+    const pairs: AssetUpdate[] = [
+      {
+        id: 'au-w1',
+        assetId: 'w-1',
+        updateId: 'u-kev',
+        status: 'Reboot required',
+        evidence: 'installed pending reboot',
+        detectedVersion: '21H2',
+        targetVersion: '22H2',
+        assessedAt: oldExposedIso,
+        updatedAt: freshIso,
+        verifiedAt: null,
+        exclusionId: null,
+      },
+      {
+        id: 'au-l1',
+        assetId: 'l-1',
+        updateId: 'u-kev',
+        status: 'Compliant',
+        evidence: 'patched',
+        detectedVersion: '22H2',
+        targetVersion: '22H2',
+        assessedAt: freshIso,
+        updatedAt: freshIso,
+        verifiedAt: freshIso,
+        exclusionId: null,
+      },
+    ];
+
+    const analytics = computeDashboardAnalytics({
+      assets: [winAsset, linuxAsset],
+      installedSoftware: [],
+      updates: [kevUpd],
+      assetUpdates: pairs,
+      rings: [
+        { id: 'ring-test', name: 'Test', order: 1, description: 'Canary', criteriaSummary: '' },
+        { id: 'ring-pilot', name: 'Pilot', order: 2, description: 'Pilot', criteriaSummary: '' },
+      ],
+      ringMembers: [],
+      deployments: [
+        {
+          id: 'dep-1',
+          name: 'Emergency KEV Rollout',
+          updateId: 'u-kev',
+          ringId: 'ring-pilot',
+          maintenanceWindowId: null,
+          status: 'Running',
+          requestedByUserId: 'u1',
+          requestedByName: 'Admin',
+          outsideWindowOverride: false,
+          overrideReason: null,
+          requirePreBackup: true,
+          adapterMode: 'Local Host Agent',
+          createdAt: freshIso,
+          startedAt: freshIso,
+          completedAt: null,
+          failureCount: 0,
+          successCount: 1,
+          pausedReason: null,
+          rollbackPlan: 'Revert',
+          validationSummary: 'Ok',
+        },
+      ],
+      staleHours: 72,
+      nowMs,
+    });
+
+    assert.equal(analytics.ransomwareLinkedCount, 1);
+    assert.equal(analytics.slaMetrics.breachedCount, 1);
+    assert.equal(analytics.missingUpdatePairs, 1);
+    assert.equal(analytics.deploymentStats.active, 1);
+    assert.equal(analytics.osBreakdown.find((b) => b.label === 'Windows')?.count, 1);
+    assert.equal(analytics.osBreakdown.find((b) => b.label === 'Linux')?.count, 1);
+    assert.equal(analytics.endpointCategoryBreakdown.find((b) => b.label === 'Servers')?.count, 2);
+    assert.equal(analytics.ringRolloutStats.find((r) => r.name === 'Pilot')?.assetCount, 1);
+    const winRow = analytics.matrixRows.find((r) => r.asset.id === 'w-1')!;
+    assert.equal(winRow.compliancePct, 0);
+    assert.equal(winRow.rebootPending, true);
+    const linuxRow = analytics.matrixRows.find((r) => r.asset.id === 'l-1')!;
+    assert.equal(linuxRow.compliancePct, 100);
+    assert.equal(linuxRow.rebootPending, false);
   });
 
   it('keeps computeDashboardSummary pure without mutating trendHistory and caps recordDailyTrendSnapshot at 30', () => {
@@ -3537,5 +3686,130 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     });
     assert.equal(blocked.result.reachable, false);
     assert.match(blocked.result.error || '', /restricted target address/i);
+  });
+
+  it('detects laptops, servers, VMs, mobile devices and parses macOS/Linux third-party software catalogs', () => {
+    assert.equal(inferAssetType('Windows 11 Pro', [445, 5985], 'FIN-LT-042'), 'Windows Laptop');
+    assert.equal(inferAssetType('macOS 15.2 Sequoia', [22, 548], 'eng-macbook-pro.local'), 'macOS Laptop');
+    assert.equal(inferAssetType('Darwin 24.2', [548], 'studio-imac-02.corp.local'), 'macOS Desktop');
+    assert.equal(inferAssetType('Ubuntu 24.04 LTS', [22], 'k8s-worker-vm01'), 'Virtual Machine');
+    assert.equal(inferAssetType('Apple iOS', [62078], 'exec-iphone-16'), 'Mobile Device');
+    assert.equal(inferAssetType('Android 15', [5555], 'warehouse-tablet-03'), 'Mobile Device');
+
+    const brewApps = parseHomebrewListOutput('git 2.47.1\npython@3.12 3.12.7\n', 'brew formula');
+    assert.equal(brewApps.length, 2);
+    assert.equal(brewApps[0].name, 'git');
+    assert.equal(brewApps[0].version, '2.47.1');
+
+    const snapApps = parseSnapListOutput(
+      'Name   Version  Rev   Tracking  Publisher  Notes\nfirefox  134.0.2  5437  latest/stable  mozilla  -\n'
+    );
+    assert.equal(snapApps.length, 1);
+    assert.equal(snapApps[0].name, 'firefox');
+    assert.equal(snapApps[0].vendor, 'mozilla');
+
+    const flatApps = parseFlatpakListOutput('org.mozilla.firefox\t134.0\tflathub\n');
+    assert.equal(flatApps.length, 1);
+    assert.equal(flatApps[0].source, 'flatpak list');
+
+    const macParsed = parseSshInventoryOutput(
+      [
+        'MAC_PRODUCT=macOS',
+        'MAC_VERSION=15.2',
+        'MAC_BUILD=24C101',
+        '===PKG:MACAPP===',
+        'Slack\t4.41.98\tcom.tinyspeck.slackmacgap\t/Applications/Slack.app',
+        'Google Chrome\t132.0.6834.110\tcom.google.Chrome\t/Applications/Google Chrome.app',
+        '===PKG:BREW===',
+        'jq 1.7.1',
+        'visual-studio-code 1.96.2',
+      ].join('\n')
+    );
+    assert.equal(macParsed.osOrFirmwareVersion, 'macOS 15.2 (24C101)');
+    assert.equal(macParsed.software.length, 4);
+    assert.equal(macParsed.software.some((s) => s.name === 'Slack' && s.sourceCategory === 'On-Device'), true);
+    assert.equal(macParsed.software.some((s) => s.name === 'visual-studio-code' && s.source === 'SSH brew list'), true);
+
+    const linuxParsed = parseSshInventoryOutput(
+      [
+        'PRETTY_NAME="Ubuntu 24.04.1 LTS"',
+        '===PKG:APT===',
+        'openssl\t3.0.13-0ubuntu3.4\tamd64\tUbuntu Developers',
+        '===PKG:SNAP===',
+        'Name   Version  Rev  Tracking  Publisher  Notes',
+        'code   1.96.0   178  latest/stable  vscode  classic',
+      ].join('\n')
+    );
+    assert.equal(linuxParsed.osOrFirmwareVersion, 'Ubuntu 24.04.1 LTS');
+    assert.equal(linuxParsed.software.length, 2);
+    assert.equal(linuxParsed.software[1].name, 'code');
+  });
+
+  it('groups endpoints cleanly by department, OS platform, criticality, and prod-vs-test rules', () => {
+    const prodCrit = makeAsset({
+      id: 'prod-crit',
+      hostname: 'DB-PROD-01',
+      assetType: 'Linux Server',
+      osOrFirmwareVersion: 'Ubuntu 24.04 LTS',
+      department: 'Core Banking',
+      environment: 'Production',
+      criticality: 'Critical',
+    });
+    const macLaptop = makeAsset({
+      id: 'mac-lt',
+      hostname: 'ENG-MBP-11',
+      assetType: 'macOS Laptop',
+      osOrFirmwareVersion: 'macOS 15.2',
+      department: 'Engineering',
+      environment: 'Corporate',
+      criticality: 'Medium',
+    });
+    const testLab = makeAsset({
+      id: 'test-vm',
+      hostname: 'QA-VM-04',
+      assetType: 'Virtual Machine',
+      osOrFirmwareVersion: 'Windows 11 Pro',
+      department: 'QA',
+      environment: 'Lab',
+      criticality: 'Low',
+    });
+
+    assert.equal(extractOsPlatform(macLaptop), 'macOS');
+    assert.equal(classifyEnvironmentCriticalityGroup(prodCrit), 'Mission-Critical Production');
+    assert.equal(classifyEnvironmentCriticalityGroup(testLab), 'Test & Validation (Lab)');
+
+    const deptPreview = buildAutoGroupPreview({
+      assets: [prodCrit, macLaptop, testLab],
+      strategy: 'department',
+      onlyUngrouped: true,
+    });
+    assert.equal(deptPreview.length, 3);
+
+    const tierPreview = buildAutoGroupPreview({
+      assets: [prodCrit, testLab],
+      strategy: 'environmentCriticality',
+      onlyUngrouped: true,
+    });
+    assert.deepEqual(
+      tierPreview.map((b) => b.groupName).sort(),
+      ['Mission-Critical Production', 'Test & Validation (Lab)']
+    );
+
+    const rule: AutoGroupRule = {
+      id: 'rule-dept-1',
+      name: 'Core Banking Production',
+      field: 'department',
+      op: 'equals',
+      pattern: 'Core Banking',
+      targetGroup: 'Banking / Prod',
+      addTag: 'tier:critical',
+      enabled: true,
+      createdAt: new Date().toISOString(),
+    };
+    assert.equal(doesRuleMatchAsset(rule, prodCrit), true);
+    assert.equal(doesRuleMatchAsset(rule, testLab), false);
+    const applied = applySavedAutoGroupRules([rule], [prodCrit, macLaptop, testLab], true);
+    assert.equal(applied.length, 1);
+    assert.equal(prodCrit.groupTag, 'Banking / Prod');
   });
 });

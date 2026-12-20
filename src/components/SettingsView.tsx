@@ -281,6 +281,74 @@ export function SettingsView({
                 </div>
               )}
             </div>
+            <div className="col-span-2 p-2.5 rounded border border-slate-200 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[11px] font-medium text-slate-700">
+                  Auto Network Endpoint Discovery (Laptops, Servers, VMs &amp; Mobile)
+                </div>
+                {settings.lastAutoDiscoveryAt && (
+                  <span className="text-[10px] font-mono text-slate-500">
+                    Last sweep: {formatShortDate(settings.lastAutoDiscoveryAt)}
+                    {settings.lastAutoDiscoverySummary ? ` · ${settings.lastAutoDiscoverySummary}` : ''}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <div>
+                  <div className="text-[10px] text-slate-500">Interval (hrs, 0 = manual)</div>
+                  <input
+                    type="number"
+                    min={0}
+                    max={168}
+                    disabled={!isAdmin}
+                    value={settings.autoDiscoveryIntervalHours ?? 0}
+                    onChange={(e) =>
+                      setSettings({
+                        ...settings,
+                        autoDiscoveryIntervalHours: Number(e.target.value),
+                      })
+                    }
+                    className="w-full mt-0.5 font-mono text-xs border border-slate-300 rounded px-2 py-1"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <div className="text-[10px] text-slate-500">
+                    Target CIDRs / IP Ranges (blank = local server subnets)
+                  </div>
+                  <input
+                    type="text"
+                    disabled={!isAdmin}
+                    placeholder="e.g. 192.168.1.0/24, 10.20.0.0/24"
+                    value={settings.autoDiscoveryCidrs ?? ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, autoDiscoveryCidrs: e.target.value })
+                    }
+                    className="w-full mt-0.5 font-mono text-xs border border-slate-300 rounded px-2 py-1"
+                  />
+                </div>
+              </div>
+              <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={Boolean(settings.autoImportDiscoveredHosts)}
+                  onChange={(e) =>
+                    setSettings({
+                      ...settings,
+                      autoImportDiscoveredHosts: e.target.checked,
+                    })
+                  }
+                />
+                <span>
+                  Automatically enroll newly discovered endpoints into Asset Inventory (applies saved Auto-Group rules)
+                </span>
+              </label>
+              {settings.manualScanOnly && (settings.autoDiscoveryIntervalHours ?? 0) > 0 && (
+                <div className="text-[10px] text-amber-700">
+                  Scheduled discovery sweeps remain paused while &ldquo;Manual Scan Only&rdquo; is enabled above.
+                </div>
+              )}
+            </div>
             <div className="col-span-2 p-2.5 rounded border border-slate-200">
               <div className="text-[11px] text-slate-500 mb-1.5">
                 Risk Remediation SLA Targets (days)

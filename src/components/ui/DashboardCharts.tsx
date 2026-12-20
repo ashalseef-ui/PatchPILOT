@@ -695,3 +695,168 @@ export function MicroMeter({
     </div>
   );
 }
+
+export function InteractiveDonutChart({
+  data,
+  centerValue,
+  centerLabel,
+  emptyMessage = 'No composition data available.',
+  onSelect,
+}: {
+  data: ChartDatum[];
+  centerValue: string | number;
+  centerLabel: string;
+  emptyMessage?: string;
+  onSelect?: (datum: ChartDatum) => void;
+}) {
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+  const nonZero = useMemo(() => data.filter((d) => d.value > 0), [data]);
+  const total = useMemo(() => nonZero.reduce((sum, d) => sum + d.value, 0), [nonZero]);
+
+  if (total === 0 || nonZero.length === 0) {
+    return (
+      <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
+        {emptyMessage}
+      </div>
+    );
+  }
+
+  const size = 148;
+  const strokeWidth = 18;
+  const radius = (size - strokeWidth) / 2 - 4;
+  const circumference = 2 * Math.PI * radius;
+
+  let cumulativeOffset = 0;
+  const slices = nonZero.map((d) => {
+    const ratio = d.value / total;
+    const arcLen = ratio * circumference;
+    const dashArray = `${Math.max(0, arcLen - 1.5)} ${circumference}`;
+    const dashOffset = -cumulativeOffset;
+    cumulativeOffset += arcLen;
+    return { datum: d, ratio, dashArray, dashOffset };
+  });
+
+  const hoveredSlice = slices.find((s) => s.datum.key === hoveredKey) || null;
+  const readoutValue = hoveredSlice ? hoveredSlice.datum.value.toLocaleString() : centerValue;
+  const readoutLabel = hoveredSlice
+    ? `${hoveredSlice.datum.label} (${Math.round(hoveredSlice.ratio * 100)}%)`
+    : centerLabel;
+
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
+      <div className="sm:col-span-5 flex items-center justify-center">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="select-none overflow-visible"
+          role="img"
+          aria-label={`${centerLabel}: ${centerValue}`}
+        >
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="#f1f5f9"
+            strokeWidth={strokeWidth}
+          />
+          <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
+            {slices.map((s) => {
+              const isHovered = hoveredKey === s.datum.key;
+              return (
+                <circle
+                  key={s.datum.key}
+                  cx={size / 2}
+                  cy={size / 2}
+                  r={radius}
+                  fill="none"
+                  stroke={s.datum.color}
+                  strokeWidth={isHovered ? strokeWidth + 3 : strokeWidth}
+                  strokeDasharray={s.dashArray}
+                  strokeDashoffset={s.dashOffset}
+                  style={{
+                    opacity: hoveredKey && !isHovered ? 0.45 : 1,
+                    transition: 'stroke-width 150ms ease, opacity 150ms ease',
+                  }}
+                  className={onSelect ? 'cursor-pointer' : 'cursor-default'}
+                  onMouseEnter={() => setHoveredKey(s.datum.key)}
+                  onMouseLeave={() => setHoveredKey(null)}
+                  onClick={() => onSelect?.(s.datum)}
+                />
+              );
+            })}
+          </g>
+          <text
+            x={size / 2}
+            y={size / 2 - 2}
+            textAnchor="middle"
+            className="fill-slate-900 font-display font-bold tabular-nums"
+            style={{ fontSize: '22px' }}
+          >
+            {readoutValue}
+          </text>
+          <text
+            x={size / 2}
+            y={size / 2 + 15}
+            textAnchor="middle"
+            className="fill-slate-500 font-sans"
+            style={{ fontSize: '10px' }}
+          >
+            {readoutLabel.length > 20 ? `${readoutLabel.slice(0, 19)}…` : readoutLabel}
+          </text>
+        </svg>
+      </div>
+
+      <div className="sm:col-span-7 divide-y divide-slate-100 text-xs">
+        {slices.slice(0, 6).map((s) => {
+          const isHovered = hoveredKey === s.datum.key;
+          const pct = Math.round(s.ratio * 100);
+          const content = (
+            <>
+              <span className="flex items-center gap-2 min-w-0">
+                <span
+                  className="w-2.5 h-2.5 rounded-[2px] shrink-0"
+                  style={{ backgroundColor: s.datum.color }}
+                />
+                <span className="truncate font-medium text-slate-800">{s.datum.label}</span>
+              </span>
+              <span className="flex items-center gap-2 shrink-0 font-mono text-[11px] tabular-nums">
+                <span className="text-slate-400">{pct}%</span>
+                <span className="font-semibold text-slate-900">
+                  {s.datum.value.toLocaleString()}
+                </span>
+              </span>
+            </>
+          );
+          return onSelect ? (
+            <button
+              key={s.datum.key}
+              type="button"
+              onMouseEnter={() => setHoveredKey(s.datum.key)}
+              onMouseLeave={() => setHoveredKey(null)}
+              onClick={() => onSelect(s.datum)}
+              className={`w-full py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 text-left transition-colors ${
+                isHovered ? 'bg-slate-50' : ''
+              }`}
+            >
+              {content}
+            </button>
+          ) : (
+            <div
+              key={s.datum.key}
+              onMouseEnter={() => setHoveredKey(s.datum.key)}
+              onMouseLeave={() => setHoveredKey(null)}
+              className={`py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 ${
+                isHovered ? 'bg-slate-50' : ''
+              }`}
+            >
+              {content}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+

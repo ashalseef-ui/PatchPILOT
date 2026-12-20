@@ -10,11 +10,14 @@ import {
 import { SegmentedToggle } from './ui/DashboardCharts.tsx';
 
 const STRATEGY_LABELS: Record<AutoGroupStrategy, string> = {
+  department: 'Department',
+  criticality: 'Criticality Tier',
+  environmentCriticality: 'Prod vs Test Tiers',
+  osFamily: 'OS Family',
   subnet24: 'Subnet (/24)',
   subnet16: 'Supernet (/16)',
   nameSeries: 'Name Series',
   domain: 'Domain / Workgroup',
-  osFamily: 'OS Family',
   vendorChassis: 'Vendor + Chassis',
   assetType: 'Asset Type',
   customRule: 'Custom Rule',

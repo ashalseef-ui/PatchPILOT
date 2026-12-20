@@ -16,6 +16,12 @@ function fieldValueForRule(asset: Asset, field: AutoGroupRule['field']): string 
       return asset.assetType || '';
     case 'site':
       return asset.site || '';
+    case 'department':
+      return asset.department || '';
+    case 'criticality':
+      return asset.criticality || '';
+    case 'environment':
+      return asset.environment || '';
     default:
       return '';
   }
@@ -113,6 +119,9 @@ const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   requireStagedPackageChecksum: 'Require SHA-256 Checksum',
   auditRetentionDays: 'Audit Retention (days)',
   autoSyncFeedsHours: 'Auto Feed Sync (hrs)',
+  autoDiscoveryIntervalHours: 'Auto Network Discovery (hrs)',
+  autoDiscoveryCidrs: 'Auto-Discovery CIDRs',
+  autoImportDiscoveredHosts: 'Auto-Enroll Discovered Hosts',
   riskSlaDays: 'Risk SLA Targets (days)',
 };
 

@@ -754,6 +754,40 @@ export function AssetsView({
           </button>
         </div>
 
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
+          <span className="text-slate-500 font-medium mr-1">Quick categorize:</span>
+          {(
+            [
+              { field: 'none', label: 'Flat List' },
+              { field: 'department', label: 'Department' },
+              { field: 'osFamily', label: 'OS Type' },
+              { field: 'criticality', label: 'Criticality' },
+              { field: 'environment', label: 'Prod vs Test / Lab' },
+              { field: 'groupTag', label: 'Saved Groups' },
+            ] as Array<{ field: AssetGroupByField; label: string }>
+          ).map((item) => {
+            const active = groupBy === item.field;
+            return (
+              <button
+                key={item.field}
+                type="button"
+                onClick={() => {
+                  setGroupBy(item.field);
+                  setCollapsedGroups(new Set());
+                  setPage(1);
+                }}
+                className={`px-2 py-0.5 rounded border font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'border-blue-600 bg-blue-50 text-blue-800'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                }`}
+              >
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2">
           <select
             aria-label="Filter by asset group"
@@ -1343,8 +1377,13 @@ export function AssetsView({
                   >
                     {[
                       'Windows Desktop',
+                      'Windows Laptop',
                       'Windows Server',
+                      'macOS Laptop',
+                      'macOS Desktop',
                       'Linux Server',
+                      'Virtual Machine',
+                      'Mobile Device',
                       'Network Switch',
                       'Firewall',
                       'Router',
@@ -1655,8 +1694,40 @@ export function AssetsView({
             {/* Persistent Auto-Group Rules */}
             <div className="space-y-3 border-t border-slate-200 pt-4">
               <div>
-                <div className="font-semibold text-slate-900">
-                  Saved Auto-Group Rules ({(workspace.autoGroupRules || []).length})
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="font-semibold text-slate-900">
+                    Saved Auto-Group Rules ({(workspace.autoGroupRules || []).length})
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRuleName('Mission-Critical Prod');
+                        setRuleField('criticality');
+                        setRuleOp('equals');
+                        setRulePattern('Critical');
+                        setRuleTargetGroup('Mission-Critical Production');
+                        setRuleAddTag('tier:critical-prod');
+                      }}
+                      className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Preset: Critical Prod
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRuleName('Test & Staging Lab');
+                        setRuleField('environment');
+                        setRuleOp('equals');
+                        setRulePattern('Lab');
+                        setRuleTargetGroup('Test & Validation Lab');
+                        setRuleAddTag('tier:test-lab');
+                      }}
+                      className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      Preset: Test / Lab
+                    </button>
+                  </div>
                 </div>
                 <p className="text-[11px] text-slate-500">
                   Automatically applied whenever new assets are created or imported from Domain Scan.
@@ -1667,7 +1738,7 @@ export function AssetsView({
                 <input
                   value={ruleName}
                   onChange={(e) => setRuleName(e.target.value)}
-                  placeholder="Rule name (e.g. Finance Subnet)"
+                  placeholder="Rule name (e.g. Finance Department)"
                   className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
                 />
                 <select
@@ -1676,9 +1747,12 @@ export function AssetsView({
                   className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
                 >
                   <option value="hostname">Hostname</option>
-                  <option value="ip">IPv4 Address</option>
+                  <option value="department">Department</option>
                   <option value="os">OS / Firmware</option>
+                  <option value="criticality">Criticality</option>
+                  <option value="environment">Environment (Prod / Staging / Lab)</option>
                   <option value="assetType">Asset Type</option>
+                  <option value="ip">IPv4 Address</option>
                   <option value="site">Site</option>
                   <option value="domain">Domain / Workgroup</option>
                   <option value="vendor">Manufacturer</option>

@@ -282,6 +282,22 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  runAutoDiscovery: (payload?: { cidrOverride?: string; autoEnroll?: boolean }) =>
+    apiFetch<{
+      result: {
+        cidrsScanned: string[];
+        totalFound: number;
+        reachableCount: number;
+        enrolledCount: number;
+        updatedExistingCount: number;
+        warnings: string[];
+        summary: string;
+      };
+      settings: GovernanceSettings;
+    }>('/api/assets/auto-discovery/run', {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
   createAsset: (payload: Partial<Asset>) =>
     apiFetch<{ asset: Asset }>('/api/assets', { method: 'POST', body: JSON.stringify(payload) }),
   importAssetsCsv: (

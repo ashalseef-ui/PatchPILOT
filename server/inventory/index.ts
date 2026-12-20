@@ -15,13 +15,33 @@ export type { CollectedSoftwareItem, FullDeviceInventory } from './helpers.ts';
 
 function resolveSuggestedAssetType(
   platform: string,
-  _chassisType: string | null,
-  _hasBattery: boolean,
-  osName: string
+  chassisType: string | null,
+  hasBattery: boolean,
+  osName: string,
+  virtualization: string | null
 ): Asset['assetType'] {
   if (platform === 'win32') {
     if (/server/i.test(osName)) return 'Windows Server';
+    if (hasBattery || /laptop|notebook|portable|convertible|detachable/i.test(chassisType || '')) {
+      return 'Windows Laptop';
+    }
+    if (virtualization && !/hyper-v host/i.test(virtualization)) {
+      return 'Virtual Machine';
+    }
     return 'Windows Desktop';
+  }
+  if (platform === 'darwin') {
+    if (hasBattery || /laptop|macbook/i.test(chassisType || '')) {
+      return 'macOS Laptop';
+    }
+    return 'macOS Desktop';
+  }
+  if (
+    virtualization &&
+    /vmware|virtualbox|kvm|qemu|xen|hyper-v/i.test(virtualization) &&
+    !/server/i.test(osName)
+  ) {
+    return 'Virtual Machine';
   }
   return 'Linux Server';
 }
@@ -142,7 +162,8 @@ export async function collectLocalHostInventory(): Promise<FullDeviceInventory> 
     platform,
     platformHw.chassisType,
     Boolean(platformHw.battery),
-    platformHw.osName
+    platformHw.osName,
+    platformHw.virtualization
   );
 
   return {

@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserAccount } from './shared/types.ts';
+import { startDiscoveryScheduler } from './server/discoveryScheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from './server/engine/context.ts';
 import { recordDailyTrendSnapshot } from './server/engine/reporting.ts';
 import { syncLiveVulnerabilityFeeds } from './server/feeds.ts';
@@ -169,6 +170,7 @@ async function createServer(): Promise<void> {
   });
 
   startFeedSyncScheduler();
+  startDiscoveryScheduler();
 }
 
 const isMainEntry =

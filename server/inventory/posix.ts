@@ -223,6 +223,78 @@ async function collectLinuxGpus(): Promise<AssetGpuInfo[]> {
   return gpus;
 }
 
+function readMacOsBattery(pmsetStdout: string): AssetBatteryInfo | null {
+  const m = pmsetStdout.match(/(\d{1,3})%;\s*([^;\r\n]+)/i);
+  if (!m) return null;
+  const pct = Number(m[1]);
+  return {
+    chargePercent: Number.isFinite(pct) ? pct : null,
+    status: m[2].trim() || 'Present',
+  };
+}
+
+export function parseHomebrewListOutput(stdout: string, sourceLabel: string): CollectedSoftwareItem[] {
+  const items: CollectedSoftwareItem[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    const name = parts[0]?.trim();
+    const version = parts.slice(1).join(', ').trim() || 'Unknown';
+    if (!name) continue;
+    items.push({
+      name,
+      version,
+      vendor: sourceLabel.includes('Cask') ? 'macOS Third-Party (Homebrew Cask)' : 'Homebrew Formula',
+      source: sourceLabel,
+      sourceCategory: 'Package Manager',
+    });
+  }
+  return items;
+}
+
+export function parseSnapListOutput(stdout: string): CollectedSoftwareItem[] {
+  const items: CollectedSoftwareItem[] = [];
+  const lines = stdout.split(/\r?\n/).filter((l) => l.trim());
+  for (let i = 0; i < lines.length; i++) {
+    const cols = lines[i].trim().split(/\s+/);
+    if (i === 0 && cols[0]?.toLowerCase() === 'name') continue;
+    const name = cols[0]?.trim();
+    const version = cols[1]?.trim();
+    if (!name || !version) continue;
+    const publisher = (cols[4] || '').replace(/\*+$/, '').trim() || 'Snapcraft Publisher';
+    items.push({
+      name,
+      version,
+      vendor: publisher === '-' ? 'Snapcraft Publisher' : publisher,
+      source: 'snap list',
+      sourceCategory: 'Package Manager',
+    });
+  }
+  return items;
+}
+
+export function parseFlatpakListOutput(stdout: string): CollectedSoftwareItem[] {
+  const items: CollectedSoftwareItem[] = [];
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+    const cols = line.split('\t').map((c) => c.trim());
+    const name = cols[0];
+    const version = cols[1] || 'installed';
+    const origin = cols[2] || 'Flathub / Flatpak';
+    if (!name || name.toLowerCase() === 'application' || name.toLowerCase() === 'name') continue;
+    items.push({
+      name,
+      version,
+      vendor: origin,
+      source: 'flatpak list',
+      sourceCategory: 'Package Manager',
+    });
+  }
+  return items;
+}
+
 export async function collectPosixHardware(): Promise<PlatformHardwareResult> {
   const platform = os.platform();
   const sources: string[] = [];
@@ -231,20 +303,21 @@ export async function collectPosixHardware(): Promise<PlatformHardwareResult> {
   if (disks.length > 0) sources.push('df -P -k');
 
   if (platform === 'darwin') {
-    const sw = await safeExecFile('sw_vers', [], 3000);
-    const osName = (sw.stdout.match(/ProductName:\s*(.+)/) || [])[1]?.trim() || 'macOS';
+    const [sw, sp, physCoresRes, pmsetRes] = await Promise.all([
+      safeExecFile('sw_vers', [], 3000),
+      safeExecFile('system_profiler', ['SPHardwareDataType', '-json'], 8000, 2 * 1024 * 1024),
+      safeExecFile('sysctl', ['-n', 'hw.physicalcpu'], 2000),
+      safeExecFile('pmset', ['-g', 'batt'], 2000),
+    ]);
+    const prodName = (sw.stdout.match(/ProductName:\s*(.+)/) || [])[1]?.trim() || 'macOS';
     const osVersion = (sw.stdout.match(/ProductVersion:\s*(.+)/) || [])[1]?.trim() || os.release();
     const osBuild = (sw.stdout.match(/BuildVersion:\s*(.+)/) || [])[1]?.trim() || null;
+    const osName = osVersion && !prodName.includes(osVersion) ? `${prodName} ${osVersion}` : prodName;
 
-    const sp = await safeExecFile(
-      'system_profiler',
-      ['SPHardwareDataType', '-json'],
-      8000,
-      2 * 1024 * 1024
-    );
     const spJson = parseJsonSafe<{
       SPHardwareDataType?: Array<{
         machine_model?: string;
+        machine_name?: string;
         chip_type?: string;
         cpu_type?: string;
         serial_number?: string;
@@ -254,16 +327,24 @@ export async function collectPosixHardware(): Promise<PlatformHardwareResult> {
       }>;
     }>(sp.stdout);
     const hwItem = spJson?.SPHardwareDataType?.[0];
-    const physCoresRes = await safeExecFile('sysctl', ['-n', 'hw.physicalcpu'], 2000);
     const physCores = Number(physCoresRes.stdout.trim()) || null;
+    const battery = readMacOsBattery(pmsetRes.stdout);
+    const modelStr = cleanStr(hwItem?.machine_name) || cleanStr(hwItem?.machine_model);
+    const isMacBook = Boolean(battery || (modelStr && /macbook/i.test(modelStr)));
+    const virtualization = detectVirtualizationFromStrings(
+      modelStr,
+      cleanStr(hwItem?.boot_rom_version),
+      os.hostname()
+    );
     if (hwItem) sources.push('system_profiler');
+    if (battery) sources.push('pmset');
     sources.push('sw_vers');
 
     return {
       systemManufacturer: 'Apple',
-      systemModel: cleanStr(hwItem?.machine_model),
-      systemFamily: null,
-      chassisType: 'Mac',
+      systemModel: modelStr,
+      systemFamily: cleanStr(hwItem?.machine_model),
+      chassisType: isMacBook ? 'Laptop' : 'Mac Desktop',
       domainOrWorkgroup: null,
       serialNumber: cleanStr(hwItem?.serial_number),
       systemUuid: cleanStr(hwItem?.platform_UUID),
@@ -287,7 +368,7 @@ export async function collectPosixHardware(): Promise<PlatformHardwareResult> {
       physicalDisks: [],
       disks,
       gpus: [],
-      battery: null,
+      battery,
       networkEnrichment: [],
       osName,
       osVersion,
@@ -295,7 +376,7 @@ export async function collectPosixHardware(): Promise<PlatformHardwareResult> {
       osDisplayVersion: osVersion,
       osInstallDate: null,
       kernelVersion: os.release(),
-      virtualization: null,
+      virtualization,
       sources,
       warnings,
     };
@@ -377,39 +458,69 @@ export async function collectPosixSoftware(): Promise<{
   const platform = os.platform();
 
   if (platform === 'darwin') {
-    if (fs.existsSync('/Applications')) {
+    const appRoots = ['/Applications', '/Applications/Utilities', path.join(os.homedir(), 'Applications')];
+    for (const root of appRoots) {
+      if (!fs.existsSync(root)) continue;
       try {
-        const apps = fs.readdirSync('/Applications').filter((f) => f.endsWith('.app'));
+        const apps = fs.readdirSync(root).filter((f) => f.endsWith('.app'));
         for (const app of apps.slice(0, 200)) {
-          const plist = path.join('/Applications', app, 'Contents', 'Info.plist');
+          const plist = path.join(root, app, 'Contents', 'Info.plist');
           if (!fs.existsSync(plist)) continue;
-          const ver = await safeExecFile('defaults', ['read', plist, 'CFBundleShortVersionString'], 2000);
-          if (ver.stdout.trim()) {
+          const [verRes, bundleRes] = await Promise.all([
+            safeExecFile('defaults', ['read', plist, 'CFBundleShortVersionString'], 2000),
+            safeExecFile('defaults', ['read', plist, 'CFBundleIdentifier'], 2000),
+          ]);
+          const verStr = verRes.stdout.trim();
+          const bundleId = bundleRes.stdout.trim();
+          if (verStr) {
+            const vendorFromBundle = bundleId.startsWith('com.apple.')
+              ? 'Apple'
+              : bundleId.split('.')[1]
+                ? bundleId.split('.')[1].charAt(0).toUpperCase() + bundleId.split('.')[1].slice(1)
+                : 'macOS Application';
             items.push({
               name: app.replace(/\.app$/, ''),
-              version: ver.stdout.trim(),
-              vendor: 'macOS App',
-              installPath: path.join('/Applications', app),
-              source: '/Applications Info.plist',
+              version: verStr,
+              vendor: vendorFromBundle,
+              installPath: path.join(root, app),
+              source: `${root} Info.plist`,
               sourceCategory: 'On-Device',
             });
           }
         }
-        if (items.length > 0) sources.push('/Applications Info.plist');
       } catch {
         // Ignore unreadable app bundles
       }
     }
+    if (items.length > 0) sources.push('/Applications Info.plist');
+
+    const [brewFormula, brewCask] = await Promise.all([
+      safeExecFile('brew', ['list', '--formula', '--versions'], 5000),
+      safeExecFile('brew', ['list', '--cask', '--versions'], 5000),
+    ]);
+    if (brewFormula.ok && brewFormula.stdout.trim()) {
+      items.push(...parseHomebrewListOutput(brewFormula.stdout, 'Homebrew Formula'));
+      sources.push('Homebrew Formula');
+    }
+    if (brewCask.ok && brewCask.stdout.trim()) {
+      items.push(...parseHomebrewListOutput(brewCask.stdout, 'Homebrew Cask'));
+      sources.push('Homebrew Cask');
+    }
+
     return { items: dedupeSoftware(items, 2000), sources };
   }
 
-  // Linux dpkg-query -> rpm fallback
-  const dpkg = await safeExecFile(
-    'dpkg-query',
-    ['-W', '-f=${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${Maintainer}\n'],
-    6000,
-    10 * 1024 * 1024
-  );
+  // Linux dpkg-query -> rpm fallback, plus third-party Snap & Flatpak
+  const [dpkg, snapRes, flatpakRes] = await Promise.all([
+    safeExecFile(
+      'dpkg-query',
+      ['-W', '-f=${Package}\t${Version}\t${Architecture}\t${Installed-Size}\t${Maintainer}\n'],
+      6000,
+      10 * 1024 * 1024
+    ),
+    safeExecFile('snap', ['list', '--color=never'], 4000),
+    safeExecFile('flatpak', ['list', '--app', '--columns=application,version,origin'], 4000),
+  ]);
   if (dpkg.stdout.trim()) {
     for (const line of dpkg.stdout.split('\n')) {
       const trimmed = line.trim();
@@ -456,6 +567,21 @@ export async function collectPosixSoftware(): Promise<{
         });
       }
       if (items.length > 0) sources.push('rpm -qa (Package Registry)');
+    }
+  }
+
+  if (snapRes.ok && snapRes.stdout.trim()) {
+    const snapPkgs = parseSnapListOutput(snapRes.stdout);
+    if (snapPkgs.length > 0) {
+      items.push(...snapPkgs);
+      sources.push('snap list');
+    }
+  }
+  if (flatpakRes.ok && flatpakRes.stdout.trim()) {
+    const flatpakPkgs = parseFlatpakListOutput(flatpakRes.stdout);
+    if (flatpakPkgs.length > 0) {
+      items.push(...flatpakPkgs);
+      sources.push('flatpak list');
     }
   }
 

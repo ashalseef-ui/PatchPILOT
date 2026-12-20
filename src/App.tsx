@@ -50,6 +50,7 @@ import { DomainScanView } from './components/DomainScanView.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
+import { SoftwareCatalogTab } from './components/SoftwareCatalogTab.tsx';
 import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
 import { UninstallSoftwareView } from './components/UninstallSoftwareView.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
@@ -90,7 +91,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
-  const [assetsTab, setAssetsTab] = useState<'inventory' | 'domain' | 'cidr'>('inventory');
+  const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'domain' | 'cidr'>('inventory');
   const [deploymentsTab, setDeploymentsTab] = useState<
     'rollouts' | 'approvals' | 'maintenance' | 'uninstalls'
   >('rollouts');
@@ -625,6 +626,7 @@ export default function App() {
               workspace={workspace}
               canOperate={canOperate}
               onNavigate={navigateTo}
+              onRefreshWorkspace={refreshWorkspace}
               onDiscoverLocal={async () => {
                 try {
                   const res = await api.discoverLocalHost();
@@ -634,6 +636,15 @@ export default function App() {
                   );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Local host discovery failed', true);
+                }
+              }}
+              onRunAutoDiscovery={async () => {
+                try {
+                  const res = await api.runAutoDiscovery();
+                  await refreshWorkspace();
+                  notify(res.result.summary);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Network discovery failed', true);
                 }
               }}
               onSyncFeeds={async () => {
@@ -661,11 +672,17 @@ export default function App() {
                 onChange={setAssetsTab}
                 tabs={[
                   { id: 'inventory', label: 'Inventory', count: workspace.assets.length },
+                  { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
                   { id: 'domain', label: 'Domain Scan' },
                   { id: 'cidr', label: 'CIDR Scan' },
                 ]}
               />
-              {assetsTab === 'inventory' ? (
+              {assetsTab === 'software' ? (
+                <SoftwareCatalogTab
+                  workspace={workspace}
+                  onSelectAsset={(a) => setSelectedAssetId(a.id)}
+                />
+              ) : assetsTab === 'inventory' ? (
                 <AssetsView
                   workspace={workspace}
                   canOperate={canOperate}
@@ -801,6 +818,7 @@ export default function App() {
                   canOperate={canOperate}
                   initialProfiles={workspace.discoveryProfiles || []}
                   credentialRefs={workspace.credentialRefs || []}
+                  settings={workspace.settings}
                   onImported={refreshWorkspace}
                   onRefreshWorkspace={refreshWorkspace}
                   onNotify={notify}

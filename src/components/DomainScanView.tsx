@@ -25,8 +25,10 @@ import type {
   DomainScanJobRecord,
   DomainScanRequest,
   DomainScanResult,
+  GovernanceSettings,
 } from '../../shared/types.ts';
 import { api } from '../api.ts';
+import { formatShortDate } from './StatusBadge.tsx';
 import { SegmentedToggle } from './ui/DashboardCharts.tsx';
 
 const DEFAULT_PORTS_TEXT = '445, 135, 5985, 3389, 22, 443';
@@ -143,6 +145,7 @@ export function DomainScanView({
   canOperate,
   initialProfiles = [],
   credentialRefs = [],
+  settings,
   onImported,
   onRefreshWorkspace,
   onNotify,
@@ -153,12 +156,17 @@ export function DomainScanView({
   canOperate: boolean;
   initialProfiles?: DiscoveryProfile[];
   credentialRefs?: CredentialRef[];
+  settings?: GovernanceSettings;
   onImported: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenAssets: () => void;
   onSwitchToCidr?: () => void;
 }) {
+  const [autoDiscoveryBusy, setAutoDiscoveryBusy] = useState(false);
+  const [autoDiscoveryEnroll, setAutoDiscoveryEnroll] = useState(
+    Boolean(settings?.autoImportDiscoveredHosts)
+  );
   const isDomain = kind === 'ad';
   const [context, setContext] = useState<DomainContextInfo | null>(null);
   const [loadingContext, setLoadingContext] = useState(true);
@@ -779,11 +787,63 @@ export function DomainScanView({
         </div>
       )}
       {!loadingContext && !isDomain && (
-        <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 flex items-start gap-2">
-          <Radar className="w-4 h-4 shrink-0 mt-0.5 text-slate-500" />
-          <span>
-            CIDR scans probe only hosts reachable on the network from this server. To discover an isolated corporate LAN, run PatchPilot inside that network or connect an edge agent under <span className="font-semibold">Connectors</span>.
-          </span>
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <Radar className="w-4 h-4 shrink-0 mt-0.5 text-blue-700" />
+            <div className="space-y-0.5">
+              <div className="font-semibold text-slate-900">
+                Automatic Network Discovery Sweep (Laptops, Servers, VMs &amp; Mobile)
+              </div>
+              <div className="text-[11px] text-slate-500">
+                {settings?.autoDiscoveryIntervalHours && settings.autoDiscoveryIntervalHours > 0
+                  ? settings.manualScanOnly
+                    ? `Schedule: Every ${settings.autoDiscoveryIntervalHours}h (paused while Manual Scan Only is enabled in Settings).`
+                    : `Schedule: Runs automatically every ${settings.autoDiscoveryIntervalHours}h.`
+                  : 'Schedule: Manual sweep only (configure interval under Settings → General).'}
+                {settings?.lastAutoDiscoveryAt && (
+                  <span className="font-mono ml-2 text-slate-600">
+                    Last sweep: {formatShortDate(settings.lastAutoDiscoveryAt)}
+                    {settings.lastAutoDiscoverySummary ? ` · ${settings.lastAutoDiscoverySummary}` : ''}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+          {canOperate && (
+            <div className="flex flex-wrap items-center gap-3 shrink-0">
+              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer whitespace-nowrap">
+                <input
+                  type="checkbox"
+                  checked={autoDiscoveryEnroll}
+                  onChange={(e) => setAutoDiscoveryEnroll(e.target.checked)}
+                />
+                <span>Auto-enroll new endpoints</span>
+              </label>
+              <button
+                type="button"
+                disabled={autoDiscoveryBusy}
+                onClick={async () => {
+                  setAutoDiscoveryBusy(true);
+                  try {
+                    const res = await api.runAutoDiscovery({
+                      cidrOverride: cidrInput.trim() || undefined,
+                      autoEnroll: autoDiscoveryEnroll,
+                    });
+                    await (onRefreshWorkspace ? onRefreshWorkspace() : onImported());
+                    onNotify(res.result.summary);
+                  } catch (err) {
+                    onNotify(err instanceof Error ? err.message : 'Auto-discovery sweep failed', true);
+                  } finally {
+                    setAutoDiscoveryBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${autoDiscoveryBusy ? 'animate-spin' : ''}`} />
+                <span>{autoDiscoveryBusy ? 'Sweeping…' : 'Run Auto-Discovery Sweep'}</span>
+              </button>
+            </div>
+          )}
         </div>
       )}
 

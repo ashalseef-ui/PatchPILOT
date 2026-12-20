@@ -32,11 +32,14 @@ export type AssetGroupByField =
   | 'ringId';
 
 export type AutoGroupStrategy =
+  | 'department'
+  | 'criticality'
+  | 'environmentCriticality'
+  | 'osFamily'
   | 'subnet24'
   | 'subnet16'
   | 'nameSeries'
   | 'domain'
-  | 'osFamily'
   | 'vendorChassis'
   | 'assetType'
   | 'customRule';
@@ -97,6 +100,62 @@ export function extractOsFamily(version: string): string {
   if (v.includes('linux')) return 'Linux';
   if (v.includes('unknown') || v.includes('unscanned')) return 'Unscanned';
   return version.split(' ')[0] || 'Other OS';
+}
+
+export type OsPlatformBucket =
+  | 'Windows'
+  | 'macOS'
+  | 'Linux'
+  | 'Virtualization'
+  | 'Mobile'
+  | 'Network & Infrastructure';
+
+export function extractOsPlatform(asset: Asset): OsPlatformBucket {
+  const os = (asset.osOrFirmwareVersion || '').toLowerCase();
+  if (asset.assetType === 'Mobile Device' || os.includes('ios') || os.includes('android')) {
+    return 'Mobile';
+  }
+  if (asset.assetType === 'macOS Laptop' || asset.assetType === 'macOS Desktop' || os.includes('macos') || os.includes('darwin')) {
+    return 'macOS';
+  }
+  if (
+    asset.assetType === 'Windows Server' ||
+    asset.assetType === 'Windows Desktop' ||
+    asset.assetType === 'Windows Laptop' ||
+    os.includes('windows')
+  ) {
+    return 'Windows';
+  }
+  if (
+    asset.assetType === 'Linux Server' ||
+    os.includes('linux') ||
+    os.includes('ubuntu') ||
+    os.includes('debian') ||
+    os.includes('rhel') ||
+    os.includes('red hat') ||
+    os.includes('rocky') ||
+    os.includes('alma') ||
+    os.includes('centos') ||
+    os.includes('suse')
+  ) {
+    return 'Linux';
+  }
+  if (asset.assetType === 'Hypervisor' || asset.assetType === 'Virtual Machine') {
+    return 'Virtualization';
+  }
+  return 'Network & Infrastructure';
+}
+
+export function classifyEnvironmentCriticalityGroup(asset: Asset): string {
+  if (asset.environment === 'Lab' || asset.environment === 'Staging') {
+    return `Test & Validation (${asset.environment})`;
+  }
+  if (asset.environment === 'Production') {
+    if (asset.criticality === 'Critical') return 'Mission-Critical Production';
+    if (asset.criticality === 'High') return 'Production High-Priority';
+    return 'Production Standard';
+  }
+  return `${asset.environment} (${asset.criticality})`;
 }
 
 function parseIpv4Parts(ip: string): number[] | null {
@@ -281,7 +340,13 @@ export function buildAutoGroupPreview(params: {
     if (onlyUngrouped && a.groupTag && a.groupTag.trim().length > 0) continue;
 
     let groupName: string | null = null;
-    if (strategy === 'subnet24') {
+    if (strategy === 'department') {
+      groupName = `${cleanPrefix}${a.department?.trim() || 'Unspecified Department'}`;
+    } else if (strategy === 'criticality') {
+      groupName = `${cleanPrefix}${a.criticality} Criticality`;
+    } else if (strategy === 'environmentCriticality') {
+      groupName = `${cleanPrefix}${classifyEnvironmentCriticalityGroup(a)}`;
+    } else if (strategy === 'subnet24') {
       groupName = `${cleanPrefix}${extractSubnetCidr(a, 24)}`;
     } else if (strategy === 'subnet16') {
       groupName = `${cleanPrefix}${extractSubnetCidr(a, 16)}`;

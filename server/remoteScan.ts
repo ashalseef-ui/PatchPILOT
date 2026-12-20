@@ -212,14 +212,17 @@ function spawnWithEnv(
   });
 }
 
-function parseSshInventoryOutput(stdout: string, nowIso: string): {
+export function parseSshInventoryOutput(stdout: string, _nowIso?: string): {
   osOrFirmwareVersion?: string;
   software: CollectedSoftwareItem[];
 } {
   const lines = stdout.split(/\r?\n/);
   let prettyName = '';
+  let macProd = '';
+  let macVer = '';
+  let macBuild = '';
   let unameStr = '';
-  let mode: 'none' | 'apt' | 'rpm' = 'none';
+  let mode: 'none' | 'apt' | 'rpm' | 'snap' | 'flatpak' | 'macapp' | 'brew' = 'none';
   const rawPkgs: CollectedSoftwareItem[] = [];
 
   for (const rawLine of lines) {
@@ -233,11 +236,67 @@ function parseSshInventoryOutput(stdout: string, nowIso: string): {
       mode = 'rpm';
       continue;
     }
+    if (line === '===PKG:SNAP===') {
+      mode = 'snap';
+      continue;
+    }
+    if (line === '===PKG:FLATPAK===') {
+      mode = 'flatpak';
+      continue;
+    }
+    if (line === '===PKG:MACAPP===') {
+      mode = 'macapp';
+      continue;
+    }
+    if (line === '===PKG:BREW===') {
+      mode = 'brew';
+      continue;
+    }
     if (mode === 'none') {
       if (line.startsWith('PRETTY_NAME=')) {
         prettyName = line.slice('PRETTY_NAME='.length).replace(/^["']|["']$/g, '').trim();
+      } else if (line.startsWith('MAC_PRODUCT=')) {
+        macProd = line.slice('MAC_PRODUCT='.length).trim();
+      } else if (line.startsWith('MAC_VERSION=')) {
+        macVer = line.slice('MAC_VERSION='.length).trim();
+      } else if (line.startsWith('MAC_BUILD=')) {
+        macBuild = line.slice('MAC_BUILD='.length).trim();
       } else if (!line.includes('=') && !unameStr) {
         unameStr = line;
+      }
+      continue;
+    }
+
+    if (mode === 'brew') {
+      const spaceParts = line.split(/\s+/);
+      const name = spaceParts[0]?.trim();
+      const version = spaceParts.slice(1).join(', ').trim() || 'Unknown';
+      if (name) {
+        rawPkgs.push({
+          name: name.slice(0, 120),
+          version: version.slice(0, 80),
+          vendor: 'Homebrew',
+          source: 'SSH brew list',
+          sourceCategory: 'Package Manager',
+        });
+      }
+      continue;
+    }
+
+    if (mode === 'snap') {
+      const cols = line.split(/\s+/);
+      if (cols[0]?.toLowerCase() === 'name') continue;
+      const name = cols[0]?.trim();
+      const version = cols[1]?.trim();
+      const vendor = cols[4] && cols[4] !== '-' ? cols[4].replace(/\*+$/, '').trim() : 'Snapcraft';
+      if (name && version) {
+        rawPkgs.push({
+          name: name.slice(0, 120),
+          version: version.slice(0, 80),
+          vendor: vendor.slice(0, 120),
+          source: 'SSH snap list',
+          sourceCategory: 'Package Manager',
+        });
       }
       continue;
     }
@@ -245,6 +304,31 @@ function parseSshInventoryOutput(stdout: string, nowIso: string): {
     const parts = line.split('\t');
     const name = parts[0]?.trim();
     const version = parts[1]?.trim() || '0';
+    if (mode === 'flatpak') {
+      if (!name || name.toLowerCase() === 'application') continue;
+      rawPkgs.push({
+        name: name.slice(0, 120),
+        version: version.slice(0, 80),
+        vendor: (parts[2]?.trim() || 'Flathub / Flatpak').slice(0, 120),
+        source: 'SSH flatpak list',
+        sourceCategory: 'Package Manager',
+      });
+      continue;
+    }
+    if (mode === 'macapp') {
+      if (name && version) {
+        rawPkgs.push({
+          name: name.replace(/\.app$/, '').slice(0, 120),
+          version: version.slice(0, 80),
+          vendor: (parts[2]?.trim() || 'macOS Application').slice(0, 120),
+          installPath: parts[3]?.trim() || undefined,
+          source: 'SSH /Applications Info.plist',
+          sourceCategory: 'On-Device',
+        });
+      }
+      continue;
+    }
+
     const arch = parts[2]?.trim() || undefined;
     const vendor = parts[3]?.trim() || (mode === 'apt' ? 'Debian/Ubuntu' : 'RPM Vendor');
     if (name && version) {
@@ -259,10 +343,14 @@ function parseSshInventoryOutput(stdout: string, nowIso: string): {
     }
   }
 
-  const osOrFirmwareVersion = prettyName || unameStr || undefined;
+  const macOsName =
+    macProd && macVer
+      ? `${macProd} ${macVer}${macBuild ? ` (${macBuild})` : ''}`
+      : macProd || '';
+  const osOrFirmwareVersion = prettyName || macOsName || unameStr || undefined;
   return {
     osOrFirmwareVersion,
-    software: dedupeSoftware(rawPkgs).slice(0, 400),
+    software: dedupeSoftware(rawPkgs).slice(0, 600),
   };
 }
 
@@ -369,9 +457,26 @@ async function runSshInventoryScan(
     }
 
     const remoteScript =
-      'uname -srm; grep -E "^PRETTY_NAME=" /etc/os-release 2>/dev/null; ' +
+      'uname -srm; ' +
+      'if [ "$(uname -s)" = "Darwin" ]; then ' +
+      'echo "MAC_PRODUCT=$(sw_vers -productName 2>/dev/null)"; ' +
+      'echo "MAC_VERSION=$(sw_vers -productVersion 2>/dev/null)"; ' +
+      'echo "MAC_BUILD=$(sw_vers -buildVersion 2>/dev/null)"; ' +
+      'echo "===PKG:MACAPP==="; ' +
+      'for app in /Applications/*.app /Applications/Utilities/*.app; do ' +
+      '[ -f "$app/Contents/Info.plist" ] || continue; ' +
+      'ver=$(defaults read "$app/Contents/Info.plist" CFBundleShortVersionString 2>/dev/null); ' +
+      'bid=$(defaults read "$app/Contents/Info.plist" CFBundleIdentifier 2>/dev/null); ' +
+      'if [ -n "$ver" ]; then printf "%s\\t%s\\t%s\\t%s\\n" "$(basename "$app")" "$ver" "${bid:-macOS Application}" "$app"; fi; ' +
+      'done | head -n 250; ' +
+      'if command -v brew >/dev/null 2>&1; then echo "===PKG:BREW==="; brew list --versions 2>/dev/null | head -n 250; fi; ' +
+      'else ' +
+      'grep -E "^PRETTY_NAME=" /etc/os-release 2>/dev/null; ' +
       'if command -v dpkg-query >/dev/null 2>&1; then echo "===PKG:APT==="; dpkg-query -W -f="${Package}\\t${Version}\\t${Architecture}\\t${Maintainer}\\n" 2>/dev/null | head -n 400; ' +
-      'elif command -v rpm >/dev/null 2>&1; then echo "===PKG:RPM==="; rpm -qa --queryformat "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\n" 2>/dev/null | head -n 400; fi';
+      'elif command -v rpm >/dev/null 2>&1; then echo "===PKG:RPM==="; rpm -qa --queryformat "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\n" 2>/dev/null | head -n 400; fi; ' +
+      'if command -v snap >/dev/null 2>&1; then echo "===PKG:SNAP==="; snap list --color=never 2>/dev/null | head -n 150; fi; ' +
+      'if command -v flatpak >/dev/null 2>&1; then echo "===PKG:FLATPAK==="; flatpak list --app --columns=application,version,origin 2>/dev/null | head -n 150; fi; ' +
+      'fi';
 
     args.push('--', host, remoteScript);
 

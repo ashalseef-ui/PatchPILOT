@@ -343,6 +343,22 @@ async function collectPosix() {
         }
       } catch {}
     }
+    try {
+      const { stdout } = await execFileAsync('snap', ['list', '--color=never'], { timeout: 4000 });
+      for (const l of stdout.split('\\n').slice(1).filter(Boolean)) {
+        const parts = l.trim().split(/\\s+/);
+        if (parts.length >= 2) {
+          items.push({ name: parts[0], version: parts[1], vendor: parts[3] || 'Snapcraft', source: 'snap list', sourceCategory: 'Package Manager' });
+        }
+      }
+    } catch {}
+    try {
+      const { stdout } = await execFileAsync('flatpak', ['list', '--app', '--columns=application,version,origin'], { timeout: 4000 });
+      for (const l of stdout.split('\\n').filter(Boolean)) {
+        const [name, version, vendor] = l.split('\\t');
+        if (name && version) items.push({ name, version, vendor: vendor || 'Flatpak', source: 'flatpak list', sourceCategory: 'Package Manager' });
+      }
+    } catch {}
   } else if (platform === 'darwin') {
     try {
       for (const app of fs.readdirSync('/Applications').filter((f) => f.endsWith('.app')).slice(0, 200)) {
@@ -352,6 +368,20 @@ async function collectPosix() {
           const { stdout } = await execFileAsync('defaults', ['read', plist, 'CFBundleShortVersionString'], { timeout: 2000 });
           items.push({ name: app.replace(/\\.app$/, ''), version: stdout.trim(), vendor: 'macOS App', installPath: path.join('/Applications', app), source: '/Applications Info.plist', sourceCategory: 'On-Device' });
         } catch {}
+      }
+    } catch {}
+    try {
+      const { stdout } = await execFileAsync('brew', ['list', '--formula', '--versions'], { timeout: 4000 });
+      for (const l of stdout.split('\\n').filter(Boolean)) {
+        const parts = l.trim().split(/\\s+/);
+        if (parts.length >= 2) items.push({ name: parts[0], version: parts[parts.length - 1], vendor: 'Homebrew Formula', source: 'brew formula', sourceCategory: 'Package Manager' });
+      }
+    } catch {}
+    try {
+      const { stdout } = await execFileAsync('brew', ['list', '--cask', '--versions'], { timeout: 4000 });
+      for (const l of stdout.split('\\n').filter(Boolean)) {
+        const parts = l.trim().split(/\\s+/);
+        if (parts.length >= 2) items.push({ name: parts[0], version: parts[parts.length - 1], vendor: 'Homebrew Cask', source: 'brew cask', sourceCategory: 'Package Manager' });
       }
     } catch {}
   }
@@ -378,12 +408,20 @@ async function collectTelemetry() {
 
   if (platform === 'win32') {
     const { hw, software } = await collectWindows();
+    const isLaptop = /laptop|notebook|portable|sub notebook/i.test(hw.chassisType || '');
+    const assetType = /server/i.test(hw.osName || '')
+      ? 'Windows Server'
+      : hw.hypervisorPresent && !isLaptop
+        ? 'Virtual Machine'
+        : isLaptop
+          ? 'Windows Laptop'
+          : 'Windows Desktop';
     return {
       hostname: os.hostname(),
       ipAddresses: ips,
       macAddress: mac,
       serialNumber: hw.serial || undefined,
-      assetType: /server/i.test(hw.osName || '') ? 'Windows Server' : 'Windows Desktop',
+      assetType,
       manufacturer: hw.systemManufacturer || hw.boardManufacturer || 'Windows PC',
       model: hw.systemModel || hw.boardProduct || 'Endpoint',
       osOrFirmwareVersion: \`\${hw.osName || 'Windows'}\${hw.osDisplayVersion ? ' ' + hw.osDisplayVersion : ''}\${hw.osBuild ? ' (Build ' + hw.osBuild + ')' : ''}\`,
@@ -408,15 +446,35 @@ async function collectTelemetry() {
   const { disks, software } = await collectPosix();
   const ramTotalMb = Math.round(os.totalmem() / (1024 * 1024));
   const ramTotalGb = Number((os.totalmem() / 1024 ** 3).toFixed(2));
+  let model = readTrimmed('/sys/class/dmi/id/product_name') || os.arch();
+  let manufacturer = readTrimmed('/sys/class/dmi/id/sys_vendor') || (platform === 'darwin' ? 'Apple' : platform);
+  let osPretty = \`\${os.type()} (Kernel \${os.release()})\`;
+  let posixAssetType = 'Linux Server';
+  if (platform === 'darwin') {
+    let macVer = os.release();
+    try {
+      const { stdout } = await execFileAsync('sw_vers', ['-productVersion'], { timeout: 2000 });
+      if (stdout.trim()) macVer = stdout.trim();
+    } catch {}
+    osPretty = \`macOS \${macVer} (Darwin \${os.release()})\`;
+    let isMacBook = /macbook/i.test(model);
+    try {
+      const { stdout } = await execFileAsync('pmset', ['-g', 'batt'], { timeout: 2000 });
+      if (/InternalBattery/i.test(stdout)) isMacBook = true;
+    } catch {}
+    posixAssetType = isMacBook ? 'macOS Laptop' : 'macOS Desktop';
+  } else if (/kvm|qemu|vmware|virtualbox|xen|hyper-v/i.test(\`\${manufacturer} \${model}\`)) {
+    posixAssetType = 'Virtual Machine';
+  }
   return {
     hostname: os.hostname(),
     ipAddresses: ips,
     macAddress: mac,
     serialNumber: readTrimmed('/sys/class/dmi/id/product_serial') || undefined,
-    assetType: 'Linux Server',
-    manufacturer: readTrimmed('/sys/class/dmi/id/sys_vendor') || platform,
-    model: readTrimmed('/sys/class/dmi/id/product_name') || os.arch(),
-    osOrFirmwareVersion: \`\${os.type()} (Kernel \${os.release()})\`,
+    assetType: posixAssetType,
+    manufacturer,
+    model,
+    osOrFirmwareVersion: osPretty,
     hardware: {
       cpuModel: cpus[0]?.model?.trim() || os.arch(),
       cpuCores: cpus.length,
@@ -433,13 +491,13 @@ async function collectTelemetry() {
       boardManufacturer: readTrimmed('/sys/class/dmi/id/board_vendor'),
       boardProduct: readTrimmed('/sys/class/dmi/id/board_name'),
       systemUuid: readTrimmed('/sys/class/dmi/id/product_uuid'),
-      osName: os.type(),
+      osName: platform === 'darwin' ? 'macOS' : os.type(),
       osVersion: os.release(),
       osBuild: null,
       kernelVersion: os.release(),
       uptimeHours: Number((os.uptime() / 3600).toFixed(1)),
       platform,
-      virtualization: null,
+      virtualization: posixAssetType === 'Virtual Machine' ? 'Virtualized Host' : null,
       collectedAt: new Date().toISOString(),
       collectionSources: ['Package Manager', 'OS/DMI', 'df -P -k'],
     },

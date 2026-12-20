@@ -9,6 +9,11 @@ export type AssetType =
   | 'Linux Server'
   | 'Windows Server'
   | 'Windows Desktop'
+  | 'Windows Laptop'
+  | 'macOS Laptop'
+  | 'macOS Desktop'
+  | 'Virtual Machine'
+  | 'Mobile Device'
   | 'Network Switch'
   | 'Firewall'
   | 'Router'
@@ -716,6 +721,11 @@ export interface GovernanceSettings {
   riskSlaDays?: RiskSlaTargets;
   autoSyncFeedsHours?: number;
   lastFeedSyncAt?: string | null;
+  autoDiscoveryIntervalHours?: number;
+  autoDiscoveryCidrs?: string;
+  autoImportDiscoveredHosts?: boolean;
+  lastAutoDiscoveryAt?: string | null;
+  lastAutoDiscoverySummary?: string | null;
 }
 
 export interface PatchRepoHealth {
@@ -954,7 +964,17 @@ export interface DomainScanResult {
 export interface AutoGroupRule {
   id: string;
   name: string;
-  field: 'hostname' | 'ip' | 'os' | 'vendor' | 'domain' | 'assetType' | 'site';
+  field:
+    | 'hostname'
+    | 'ip'
+    | 'os'
+    | 'vendor'
+    | 'domain'
+    | 'assetType'
+    | 'site'
+    | 'department'
+    | 'criticality'
+    | 'environment';
   op: 'startsWith' | 'endsWith' | 'contains' | 'equals' | 'cidrPrefix';
   pattern: string;
   targetGroup: string; // Supports hierarchical paths like "HQ / Workstations"

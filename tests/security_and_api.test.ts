@@ -1048,4 +1048,109 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       await new Promise<void>((resolve) => apiServer.close(() => resolve()));
     }
   });
+
+  it('supports laptops, VMs, mobile endpoints, department/criticality grouping rules, and auto-discovery sweeps', async () => {
+    const critRuleRes = await fetch(`${baseUrl}/api/auto-group-rules`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Lab Separation Rule',
+        field: 'environment',
+        op: 'equals',
+        pattern: 'Lab',
+        targetGroup: 'Test & Lab Machines',
+        addTag: 'non-prod',
+        runNow: true,
+      }),
+    });
+    assert.equal(critRuleRes.status, 201);
+
+    const invalidRuleRes = await fetch(`${baseUrl}/api/auto-group-rules`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Invalid Field',
+        field: 'unsupportedField',
+        op: 'equals',
+        pattern: 'x',
+        targetGroup: 'Y',
+      }),
+    });
+    assert.equal(invalidRuleRes.status, 400);
+
+    const createdLaptopRes = await fetch(`${baseUrl}/api/assets`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        hostname: 'macbook-qa-01',
+        ipAddresses: ['10.99.1.44'],
+        assetType: 'macOS Laptop',
+        osOrFirmwareVersion: 'macOS 15.2 Sequoia',
+        department: 'QA Engineering',
+        environment: 'Lab',
+        criticality: 'Low',
+      }),
+    });
+    assert.equal(createdLaptopRes.status, 201);
+    const createdLaptopJson = (await createdLaptopRes.json()) as {
+      asset: { assetType: string; groupTag?: string };
+    };
+    assert.equal(createdLaptopJson.asset.assetType, 'macOS Laptop');
+    assert.equal(createdLaptopJson.asset.groupTag, 'Test & Lab Machines');
+
+    const settingsRes = await fetch(`${baseUrl}/api/settings`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        autoDiscoveryIntervalHours: 12,
+        autoDiscoveryCidrs: '127.0.0.1/32',
+        autoImportDiscoveredHosts: false,
+        lastAutoDiscoveryAt: '1999-01-01T00:00:00.000Z',
+      }),
+    });
+    assert.equal(settingsRes.status, 200);
+    const settingsJson = (await settingsRes.json()) as {
+      settings: {
+        autoDiscoveryIntervalHours?: number;
+        autoDiscoveryCidrs?: string;
+        lastAutoDiscoveryAt?: string | null;
+      };
+    };
+    assert.equal(settingsJson.settings.autoDiscoveryIntervalHours, 12);
+    assert.equal(settingsJson.settings.autoDiscoveryCidrs, '127.0.0.1/32');
+    assert.notEqual(settingsJson.settings.lastAutoDiscoveryAt, '1999-01-01T00:00:00.000Z');
+
+    const sweepRes = await fetch(`${baseUrl}/api/assets/auto-discovery/run`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        cidrOverride: '127.0.0.1/32',
+        autoEnroll: false,
+      }),
+    });
+    assert.equal(sweepRes.status, 200);
+    const sweepJson = (await sweepRes.json()) as {
+      result: { cidrsScanned: string[]; totalFound: number; summary: string };
+      settings: { lastAutoDiscoveryAt: string | null };
+    };
+    assert.deepEqual(sweepJson.result.cidrsScanned, ['127.0.0.1/32']);
+    assert.equal(typeof sweepJson.result.totalFound, 'number');
+    assert.match(sweepJson.result.summary, /Scanned 127\.0\.0\.1\/32:/);
+    assert.ok(sweepJson.settings.lastAutoDiscoveryAt);
+  });
 });

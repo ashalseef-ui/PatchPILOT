@@ -195,10 +195,60 @@ function extractOuGroup(distinguishedName: string | null): string {
   return 'Domain Computers';
 }
 
-export function inferAssetType(osHint: string, openPorts: number[]): AssetType {
+export function inferAssetType(
+  osHint: string,
+  openPorts: number[],
+  hostnameOrMeta = ''
+): AssetType {
   const lower = osHint.toLowerCase();
+  const metaLower = `${osHint} ${hostnameOrMeta}`.toLowerCase();
+
+  // Mobile devices (MDM / iOS / Android / ADB / iPhone lockdown)
+  if (
+    openPorts.includes(62078) ||
+    openPorts.includes(5555) ||
+    /\b(?:ios|iphone|ipad|ipados|android|mobile|pixel|galaxy)\b/.test(metaLower)
+  ) {
+    return 'Mobile Device';
+  }
+
+  // Apple macOS endpoints (laptops vs desktops)
+  if (
+    lower.includes('macos') ||
+    lower.includes('mac os') ||
+    lower.includes('os x') ||
+    lower.includes('darwin') ||
+    lower.includes('macbook') ||
+    /\b(?:imac|mac mini|mac studio|mac pro)\b/.test(metaLower) ||
+    (openPorts.includes(548) && !lower.includes('linux'))
+  ) {
+    if (
+      /\b(?:imac|mac mini|mac studio|mac pro)\b/.test(metaLower) ||
+      /^(?:imac|macmini|macstudio|macpro)/i.test(hostnameOrMeta.trim())
+    ) {
+      return 'macOS Desktop';
+    }
+    return 'macOS Laptop';
+  }
+
+  // Virtual Machines (distinguished from Hypervisor hosts like ESXi / Proxmox VE host)
+  if (
+    /\b(?:virtual machine|guest vm|kvm guest|qemu|virtualbox|vmware guest|xen guest)\b/.test(metaLower) ||
+    /(?:^|[-_.])vm(?:[-_.]?\d+|$)/i.test(hostnameOrMeta.trim())
+  ) {
+    return 'Virtual Machine';
+  }
+
   if (lower.includes('windows server')) return 'Windows Server';
-  if (lower.includes('windows')) return 'Windows Desktop';
+  if (lower.includes('windows')) {
+    if (
+      /\b(?:laptop|notebook|surface|thinkpad|latitude|elitebook|probook|zenbook|xps)\b/.test(metaLower) ||
+      /(?:^|[-_.])(?:lt|lpt|nb|laptop|notebook)(?:[-_.]?\d+|$)/i.test(hostnameOrMeta.trim())
+    ) {
+      return 'Windows Laptop';
+    }
+    return 'Windows Desktop';
+  }
   if (
     lower.includes('linux') ||
     lower.includes('ubuntu') ||
@@ -216,7 +266,8 @@ export function inferAssetType(osHint: string, openPorts: number[]): AssetType {
     lower.includes('vmware') ||
     lower.includes('esxi') ||
     lower.includes('proxmox') ||
-    lower.includes('hypervisor')
+    lower.includes('hypervisor') ||
+    openPorts.includes(902)
   ) {
     return 'Hypervisor';
   }
@@ -271,10 +322,10 @@ export function inferAssetType(osHint: string, openPorts: number[]): AssetType {
     return 'Network Switch';
   }
   if (openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)) {
-    return 'Windows Server';
+    return /^(?:lt|lpt|nb|laptop)-/i.test(hostnameOrMeta.trim()) ? 'Windows Laptop' : 'Windows Server';
   }
   if ((openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)) && !openPorts.includes(22)) {
-    return 'Windows Desktop';
+    return /^(?:lt|lpt|nb|laptop)-/i.test(hostnameOrMeta.trim()) ? 'Windows Laptop' : 'Windows Desktop';
   }
   if (openPorts.includes(22)) return 'Linux Server';
   if (openPorts.includes(161)) return 'Network Switch';
@@ -293,7 +344,7 @@ function isRoutableLocalInterfaceIpv4(ip: string): boolean {
   return true;
 }
 
-function suggestLocalCidrs(): string[] {
+export function suggestLocalCidrs(): string[] {
   const nets = os.networkInterfaces();
   const cidrs = new Set<string>();
   for (const entries of Object.values(nets)) {
@@ -1353,7 +1404,11 @@ export async function scanDomainAndNetwork(
           ip,
           osHint: comp.disabled ? `${osHint} (Disabled in AD)` : osHint,
           osVersion: cleanStr(comp.operatingSystemVersion),
-          suggestedAssetType: inferAssetType(osHint, openPorts),
+          suggestedAssetType: inferAssetType(
+            osHint,
+            openPorts,
+            `${fqdn || shortName} ${cleanStr(comp.description) || ''}`
+          ),
           ouGroup: extractOuGroup(cleanStr(comp.distinguishedName)),
           distinguishedName: cleanStr(comp.distinguishedName),
           domain: domainQueried,
@@ -1419,15 +1474,21 @@ export async function scanDomainAndNetwork(
           const displayHost = rdns || ip;
           const existing = findExistingAssetIndexed(assetIndex, displayHost, rdns, ip);
           const osHint =
-            openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
-              ? 'Windows Host (port signature)'
-              : openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)
-                ? 'SMB / Windows or NAS Host'
-                : openPorts.includes(22)
-                  ? 'Linux / SSH Managed Host'
-                  : openPorts.includes(161) || openPorts.includes(9100)
-                    ? 'Network / SNMP / Printer Device'
-                    : 'Network / Web Managed Host';
+            openPorts.includes(62078) || openPorts.includes(5555)
+              ? 'Mobile Device (iOS / Android)'
+              : openPorts.includes(548)
+                ? 'macOS / Apple Host'
+                : openPorts.includes(902)
+                  ? 'VMware ESXi / Hypervisor'
+                  : openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
+                    ? 'Windows Host (port signature)'
+                    : openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)
+                      ? 'SMB / Windows or NAS Host'
+                      : openPorts.includes(22)
+                        ? 'Linux / SSH Managed Host'
+                        : openPorts.includes(161) || openPorts.includes(9100)
+                          ? 'Network / SNMP / Printer Device'
+                          : 'Network / Web Managed Host';
 
           hostMap.set(ip, {
             id: `disc-${crypto.createHash('sha1').update(ip).digest('hex').slice(0, 10)}`,
@@ -1436,7 +1497,7 @@ export async function scanDomainAndNetwork(
             ip,
             osHint,
             osVersion: null,
-            suggestedAssetType: inferAssetType(osHint, openPorts),
+            suggestedAssetType: inferAssetType(osHint, openPorts, displayHost),
             ouGroup: `Subnet ${rawCidr.split(/[\s,;]+/)[0]}`,
             distinguishedName: null,
             domain: domainQueried,

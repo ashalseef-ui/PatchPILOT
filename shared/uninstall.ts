@@ -169,6 +169,7 @@ export function getUninstallCommandPreview(
   const osLower = (asset.osOrFirmwareVersion || '').toLowerCase();
   const isWindows =
     asset.assetType === 'Windows Desktop' ||
+    asset.assetType === 'Windows Laptop' ||
     asset.assetType === 'Windows Server' ||
     osLower.includes('windows');
 
@@ -182,6 +183,15 @@ export function getUninstallCommandPreview(
       return `PowerShell/WinRM: winget uninstall --exact "${safeName}" || Get-Package "${safeName}" | Uninstall-Package -Force`;
     }
     return `PowerShell/WinRM: Uninstall-Package / msiexec /x "${safeName}" /qn /norestart`;
+  }
+
+  if (
+    asset.assetType === 'macOS Laptop' ||
+    asset.assetType === 'macOS Desktop' ||
+    osLower.includes('macos') ||
+    osLower.includes('darwin')
+  ) {
+    return `brew uninstall "${safeName}" || rm -rf "/Applications/${safeName}.app"`;
   }
 
   if (

@@ -14,11 +14,13 @@ import type {
   ConfigurationBackup,
   Connector,
   Deployment,
+  DeploymentRing,
   DeploymentTarget,
   DomainScanJobRecord,
   InstalledSoftware,
   Job,
   MaintenanceWindow,
+  RingMember,
   RiskSlaTargets,
   UpdateItem,
 } from '../../shared/types.ts';
@@ -60,8 +62,30 @@ export interface FleetMatrixRow {
   diskTotalGb: number;
   softwareCount: number;
   openCriticalCount: number;
+  openPairsCount: number;
+  applicablePairsCount: number;
+  compliantPairsCount: number;
+  compliancePct: number | null;
+  rebootPending: boolean;
   lastScanAgeHours: number | null;
   lastScanLabel: string;
+}
+
+export interface CompositionBucket {
+  key: string;
+  label: string;
+  count: number;
+  pct: number;
+}
+
+export interface RingRolloutStat {
+  ringId: string;
+  name: string;
+  order: number;
+  description: string;
+  assetCount: number;
+  healthyCount: number;
+  openCriticalCount: number;
 }
 
 export interface HighDiskVolumeRow {
@@ -204,6 +228,56 @@ export function getShortOsName(asset: Asset): string {
   return cleaned.length > 30 ? `${cleaned.slice(0, 29)}…` : cleaned;
 }
 
+export function classifyOsPlatform(asset: Asset): string {
+  const text = `${asset.hardware?.platform || ''} ${asset.hardware?.osName || ''} ${asset.osOrFirmwareVersion || ''} ${asset.assetType}`.toLowerCase();
+  if (NETWORK_INFRA_ASSET_TYPES.has(asset.assetType)) return 'Network & Infra';
+  if (text.includes('windows') || asset.assetType.startsWith('Windows')) return 'Windows';
+  if (text.includes('macos') || text.includes('darwin') || asset.assetType.startsWith('macOS')) {
+    return 'macOS';
+  }
+  if (
+    text.includes('linux') ||
+    text.includes('ubuntu') ||
+    text.includes('debian') ||
+    text.includes('rhel') ||
+    text.includes('centos') ||
+    text.includes('alma') ||
+    text.includes('rocky') ||
+    text.includes('suse')
+  ) {
+    return 'Linux';
+  }
+  if (asset.assetType === 'Mobile Device' || text.includes('ios') || text.includes('android')) {
+    return 'Mobile';
+  }
+  if (asset.assetType === 'Virtual Machine') return 'Virtual / Other';
+  return 'Other / Unscanned';
+}
+
+export function classifyEndpointCategory(asset: Asset): string {
+  if (asset.assetType === 'Windows Server' || asset.assetType === 'Linux Server') {
+    return 'Servers';
+  }
+  if (
+    asset.assetType === 'Windows Desktop' ||
+    asset.assetType === 'Windows Laptop' ||
+    asset.assetType === 'macOS Desktop' ||
+    asset.assetType === 'macOS Laptop'
+  ) {
+    return 'Workstations';
+  }
+  if (asset.assetType === 'Virtual Machine' || asset.assetType === 'Hypervisor') {
+    return 'Virtualization';
+  }
+  if (NETWORK_INFRA_ASSET_TYPES.has(asset.assetType)) {
+    return 'Network & Infra';
+  }
+  if (asset.assetType === 'Mobile Device') {
+    return 'Mobile';
+  }
+  return asset.assetType;
+}
+
 export function extractFilterOptions(assets: Asset[]): DashboardFilterOptions {
   const uniq = (vals: string[]) =>
     Array.from(new Set(vals.map((v) => v.trim()).filter(Boolean))).sort((a, b) =>
@@ -264,6 +338,8 @@ export function computeDashboardAnalytics(params: {
   jobs?: Job[];
   deployments?: Deployment[];
   deploymentTargets?: DeploymentTarget[];
+  rings?: DeploymentRing[];
+  ringMembers?: RingMember[];
   configurationBackups?: ConfigurationBackup[];
   approvals?: ApprovalRequest[];
   maintenanceWindows?: MaintenanceWindow[];
@@ -281,6 +357,8 @@ export function computeDashboardAnalytics(params: {
     jobs = [],
     deployments = [],
     deploymentTargets = [],
+    rings = [],
+    ringMembers = [],
     configurationBackups = [],
     approvals = [],
     maintenanceWindows = [],
@@ -341,10 +419,14 @@ export function computeDashboardAnalytics(params: {
   }
 
   const openCriticalByAsset = new Map<string, number>();
+  const openPairsByAsset = new Map<string, number>();
+  const applicablePairsByAsset = new Map<string, number>();
+  const compliantPairsByAsset = new Map<string, number>();
   const openCriticalCves: OpenCriticalCveRow[] = [];
   let compliantPairs = 0;
   let excludedPairs = 0;
   let applicablePairs = 0;
+  let unassessedPairs = 0;
 
   const severityMap: Record<'Critical' | 'Important' | 'Moderate' | 'Low', SeverityExposureRow> = {
     Critical: { severity: 'Critical', compliant: 0, open: 0, excluded: 0, total: 0 },
@@ -370,6 +452,8 @@ export function computeDashboardAnalytics(params: {
     }
 
     applicablePairs++;
+    applicablePairsByAsset.set(au.assetId, (applicablePairsByAsset.get(au.assetId) || 0) + 1);
+    if (au.status === 'Not assessed') unassessedPairs++;
     bucket.total++;
 
     // Enforce the same single source of truth as server/engine.ts and ReportsView:
@@ -377,8 +461,10 @@ export function computeDashboardAnalytics(params: {
     const isCompliant = isPairVerifiedCompliant(au, asset, staleHours, nowMs);
     if (isCompliant) {
       compliantPairs++;
+      compliantPairsByAsset.set(au.assetId, (compliantPairsByAsset.get(au.assetId) || 0) + 1);
       bucket.compliant++;
     } else {
+      openPairsByAsset.set(au.assetId, (openPairsByAsset.get(au.assetId) || 0) + 1);
       bucket.open++;
       if (upd.severity === 'Critical') {
         missingCriticalCount++;
@@ -418,7 +504,7 @@ export function computeDashboardAnalytics(params: {
   const compliancePct =
     applicablePairs > 0 ? computeCompliancePercent(compliantPairs, applicablePairs, 1) : null;
 
-  const { rows: rankedRiskRows } = rankVulnerabilitiesByRisk({
+  const { rows: rankedRiskRows, summary: riskSummary } = rankVulnerabilitiesByRisk({
     assets,
     updates,
     assetUpdates: scopedPairs,
@@ -429,6 +515,35 @@ export function computeDashboardAnalytics(params: {
   const topRiskPriorities: RankedVulnerabilityRow[] = rankedRiskRows.filter(
     (r) => r.exposedAssetCount > 0
   );
+
+  let slaBreachedCount = 0;
+  let slaDueSoonCount = 0;
+  let slaOnTrackCount = 0;
+  let maxOverdueDays = 0;
+  for (const row of topRiskPriorities) {
+    if (row.risk.isSlaBreached) {
+      slaBreachedCount++;
+      if (typeof row.risk.slaDaysRemaining === 'number') {
+        maxOverdueDays = Math.max(maxOverdueDays, Math.abs(row.risk.slaDaysRemaining));
+      }
+    } else if (
+      typeof row.risk.slaDaysRemaining === 'number' &&
+      row.risk.slaDaysRemaining <= 3
+    ) {
+      slaDueSoonCount++;
+    } else {
+      slaOnTrackCount++;
+    }
+  }
+  const slaMetrics = {
+    breachedCount: slaBreachedCount,
+    dueSoonCount: slaDueSoonCount,
+    onTrackCount: slaOnTrackCount,
+    overdueKevCount: riskSummary.overdueKevCount,
+    maxOverdueDays,
+  };
+  const ransomwareLinkedCount = riskSummary.ransomwareOpenCount;
+  const avgOpenRiskScore = riskSummary.avgOpenRiskScore;
 
   const matrixRows: FleetMatrixRow[] = [];
   const attentionAssets: Array<Asset & { effectiveHealth: Asset['connectorHealth'] }> = [];
@@ -519,6 +634,8 @@ export function computeDashboardAnalytics(params: {
       }
     }
 
+    const assetApplicable = applicablePairsByAsset.get(a.id) || 0;
+    const assetCompliant = compliantPairsByAsset.get(a.id) || 0;
     matrixRows.push({
       asset: a,
       effectiveHealth,
@@ -531,12 +648,37 @@ export function computeDashboardAnalytics(params: {
       diskTotalGb: assetDiskTotal,
       softwareCount: softwareByAsset.get(a.id) || 0,
       openCriticalCount: openCriticalByAsset.get(a.id) || 0,
+      openPairsCount: openPairsByAsset.get(a.id) || 0,
+      applicablePairsCount: assetApplicable,
+      compliantPairsCount: assetCompliant,
+      compliancePct:
+        assetApplicable > 0 ? computeCompliancePercent(assetCompliant, assetApplicable, 1) : null,
+      rebootPending: false,
       lastScanAgeHours: scanAgeHours,
       lastScanLabel: formatAgeFromHours(scanAgeHours),
     });
   }
 
   highDiskVolumes.sort((a, b) => b.usedPct - a.usedPct);
+
+  const buildBuckets = (classifier: (asset: Asset) => string): CompositionBucket[] => {
+    const counts = new Map<string, number>();
+    for (const a of assets) {
+      const k = classifier(a);
+      counts.set(k, (counts.get(k) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+      .map(([label, count]) => ({
+        key: label,
+        label,
+        count,
+        pct: totalAssets > 0 ? Math.round((count / totalAssets) * 100) : 0,
+      }));
+  };
+  const osBreakdown = buildBuckets(classifyOsPlatform);
+  const endpointCategoryBreakdown = buildBuckets(classifyEndpointCategory);
+  const environmentBreakdown = buildBuckets((a) => a.environment);
 
   // ─── Network-Admin Capabilities ─────────────────────────────────────────────
   // 1. Connector Heartbeat & Job Queue Health (15-min heartbeat freshness SLA)
@@ -803,6 +945,47 @@ export function computeDashboardAnalytics(params: {
         a.asset.hostname.localeCompare(b.asset.hostname)
     );
 
+  for (const row of matrixRows) {
+    if (rebootMap.has(row.asset.id)) {
+      row.rebootPending = true;
+    }
+  }
+
+  const ringRolloutStats: RingRolloutStat[] = rings
+    .slice()
+    .sort((a, b) => a.order - b.order)
+    .map((ring) => {
+      const explicitIds = new Set(
+        ringMembers.filter((m) => m.ringId === ring.id).map((m) => m.assetId)
+      );
+      const ringAssets = assets.filter(
+        (a) => a.ringId === ring.id || explicitIds.has(a.id)
+      );
+      let healthyCount = 0;
+      let openCriticalCount = 0;
+      for (const ra of ringAssets) {
+        if (getEffectiveAssetHealth(ra, staleHours, nowMs) === 'Healthy') healthyCount++;
+        openCriticalCount += openCriticalByAsset.get(ra.id) || 0;
+      }
+      return {
+        ringId: ring.id,
+        name: ring.name,
+        order: ring.order,
+        description: ring.description,
+        assetCount: ringAssets.length,
+        healthyCount,
+        openCriticalCount,
+      };
+    });
+
+  const deploymentStats = {
+    total: deployments.length,
+    active: deployments.filter((d) => d.status === 'Running' || d.status === 'Queued').length,
+    pausedOrFailed: failedRollouts.length,
+    completed: deployments.filter((d) => d.status === 'Completed').length,
+    rebootPendingHosts: rebootRequiredHosts.length,
+  };
+
   return {
     totalAssets,
     healthCounts,
@@ -837,11 +1020,21 @@ export function computeDashboardAnalytics(params: {
     compliantPairs,
     excludedPairs,
     applicablePairs,
+    unassessedPairs,
+    missingUpdatePairs: Math.max(0, applicablePairs - compliantPairs),
     compliancePct,
     missingCriticalCount,
     missingKevCount,
+    ransomwareLinkedCount,
+    avgOpenRiskScore,
+    slaMetrics,
     openCriticalCves,
     topRiskPriorities,
+    osBreakdown,
+    endpointCategoryBreakdown,
+    environmentBreakdown,
+    ringRolloutStats,
+    deploymentStats,
     severityExposure: [
       severityMap.Critical,
       severityMap.Important,
