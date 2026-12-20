@@ -5,9 +5,11 @@ import type {
   AssetType,
   DomainDiscoveredHost,
   DomainScanRequest,
+  InstalledSoftware,
 } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import {
+  type EphemeralAdAuth,
   detectLocalDomainContext,
   parseIpv4TargetSpans,
   scanDomainAndNetwork,
@@ -27,11 +29,115 @@ import {
   upsertRingMember,
 } from '../middleware.ts';
 import {
+  applyCredentialVerificationStatus,
+  discoverRemoteAssetWithCredential,
+  resolveVaultedCredentialContext,
+} from '../remoteScan.ts';
+import {
   buildPaginatedAssetsResult,
   buildSoftwareCountsByAsset,
   checkAssetQuota,
   runInTenantContext,
 } from '../storage.ts';
+
+function sanitizeDomainScanRequestPayload(
+  raw: Partial<DomainScanRequest>
+): DomainScanRequest {
+  const mode = raw.mode === 'ad' || raw.mode === 'subnet' || raw.mode === 'both' ? raw.mode : 'both';
+  const cidrTrimmed = typeof raw.cidr === 'string' ? raw.cidr.trim() : '';
+  return {
+    mode,
+    domain: typeof raw.domain === 'string' ? raw.domain.trim() || undefined : undefined,
+    ouFilter: typeof raw.ouFilter === 'string' ? raw.ouFilter.trim() || undefined : undefined,
+    cidr: cidrTrimmed || undefined,
+    maxHosts: raw.maxHosts,
+    probePorts: raw.probePorts,
+    ports: Array.isArray(raw.ports) ? raw.ports : undefined,
+    timeoutMs: raw.timeoutMs,
+    concurrency: raw.concurrency,
+    delayMs: raw.delayMs,
+    portProbeMode:
+      raw.portProbeMode === 'parallel' || raw.portProbeMode === 'sequential'
+        ? raw.portProbeMode
+        : undefined,
+    includeDisabled: raw.includeDisabled,
+    adCredentialRefId:
+      mode !== 'subnet' && typeof raw.adCredentialRefId === 'string' && raw.adCredentialRefId.trim()
+        ? raw.adCredentialRefId.trim()
+        : null,
+  };
+}
+
+function buildAdAuthForDomainScan(
+  db: ReturnType<typeof getDatabase>,
+  tenantId: string,
+  mode: DomainScanRequest['mode'],
+  body: Partial<DomainScanRequest> & { bindUsername?: unknown; bindPassword?: unknown }
+): { auth?: EphemeralAdAuth; error?: string } {
+  // Basic subnet/CIDR scan never uses credentials
+  if (mode === 'subnet') return {};
+
+  const adCredId =
+    typeof body.adCredentialRefId === 'string' && body.adCredentialRefId.trim()
+      ? body.adCredentialRefId.trim()
+      : null;
+
+  const manualUser =
+    typeof body.bindUsername === 'string' && body.bindUsername.trim()
+      ? body.bindUsername.trim()
+      : undefined;
+  const manualPass =
+    typeof body.bindPassword === 'string' && body.bindPassword.length > 0
+      ? body.bindPassword
+      : undefined;
+
+  if (adCredId) {
+    const ctx = resolveVaultedCredentialContext(db, tenantId, adCredId);
+    if (!ctx) {
+      return { error: 'Selected vaulted AD credential profile was not found.' };
+    }
+    if (!ctx.hasSecret && ctx.cred.protocol !== 'Windows gMSA / Local System') {
+      return {
+        error: `Vaulted credential "${ctx.cred.name}" has no secret stored. Rotate or update it in Credentials.`,
+      };
+    }
+    const vaultedPass = ctx.secrets.password || ctx.secrets.rawSecret;
+    const effectivePass = manualPass ?? vaultedPass;
+    const effectiveUser = manualUser ?? ctx.cred.username;
+    return {
+      auth: {
+        username: effectiveUser,
+        password: effectivePass,
+        domain:
+          (typeof body.domain === 'string' && body.domain.trim()) ||
+          ctx.cred.domain ||
+          undefined,
+        port: ctx.cred.port,
+        useTls: ctx.cred.useTls,
+        credentialRefId: ctx.cred.id,
+        credentialName: ctx.cred.name,
+        onAuthOutcome: ({ verified, detail }) => {
+          const liveDb = getDatabase();
+          const liveCred = liveDb.credentialRefs.find((c) => c.id === ctx.cred.id);
+          if (liveCred) {
+            applyCredentialVerificationStatus(liveCred, verified, detail);
+          }
+        },
+      },
+    };
+  }
+
+  if (manualUser && manualPass) {
+    return {
+      auth: {
+        username: manualUser,
+        password: manualPass,
+      },
+    };
+  }
+
+  return {};
+}
 
 export function createAssetsRouter(): Router {
   const router = Router();
@@ -127,9 +233,20 @@ export function createAssetsRouter(): Router {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { assetIds } = (req.body || {}) as {
+      const tenantId = req.tenantId!;
+      const { assetIds, credentialRefId } = (req.body || {}) as {
         assetIds?: string[];
+        credentialRefId?: string | null;
       };
+
+      const overrideCredId =
+        typeof credentialRefId === 'string' && credentialRefId.trim()
+          ? credentialRefId.trim()
+          : null;
+      if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
+        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+        return;
+      }
 
       const requestedSelection = Array.isArray(assetIds) && assetIds.length > 0;
       const targets = requestedSelection
@@ -144,6 +261,8 @@ export function createAssetsRouter(): Router {
       let discoveredCount = 0;
       let unreachableCount = 0;
       let queuedConnectorCount = 0;
+      let credentialedCount = 0;
+      let authFailedCount = 0;
 
       const localTargets = targets.filter((a) => isLocalHostAsset(a));
       const remoteTargets = targets.filter((a) => !isLocalHostAsset(a));
@@ -158,19 +277,60 @@ export function createAssetsRouter(): Router {
         const batch = remoteTargets.slice(i, i + PROBE_CONCURRENCY);
         const batchResults = await Promise.all(
           batch.map(async (asset) => {
-            const adapter = resolveAdapterForAsset(asset);
-            const result = await adapter.discover(asset);
-            return { asset, result };
+            const effectiveCredId = overrideCredId ?? asset.credentialRefId;
+            const ctx = resolveVaultedCredentialContext(db, tenantId, effectiveCredId);
+            const outcome = await discoverRemoteAssetWithCredential(asset, ctx, (a) =>
+              resolveAdapterForAsset(a).discover(a)
+            );
+            return { asset, ctx, outcome };
           })
         );
 
-        for (const { asset, result } of batchResults) {
+        for (const { asset, ctx, outcome } of batchResults) {
+          const { result } = outcome;
+          if (outcome.credentialUsed) {
+            credentialedCount++;
+            if (ctx?.cred && outcome.credentialVerified !== undefined) {
+              applyCredentialVerificationStatus(
+                ctx.cred,
+                outcome.credentialVerified,
+                outcome.credentialDetail ||
+                  (outcome.credentialVerified
+                    ? `Verified against ${asset.hostname}`
+                    : `Authentication failed on ${asset.hostname}`)
+              );
+            }
+            if (outcome.credentialVerified === false) {
+              authFailedCount++;
+            }
+          }
+
           if (result.reachable) {
             asset.lastDiscoveryAt = result.timestamp;
             asset.lastScanAt = result.timestamp;
             asset.lastCheckInAt = result.timestamp;
             asset.connectorHealth = 'Healthy';
             asset.discoveryError = null;
+            if (outcome.collectedOsVersion) {
+              asset.osOrFirmwareVersion = outcome.collectedOsVersion;
+            }
+            if (outcome.collectedSoftware && outcome.collectedSoftware.length > 0) {
+              db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== asset.id);
+              const swRows: InstalledSoftware[] = outcome.collectedSoftware.slice(0, 1000).map((p) => ({
+                id: `sw-${crypto.randomUUID().slice(0, 8)}`,
+                assetId: asset.id,
+                name: p.name,
+                vendor: p.vendor,
+                version: p.version,
+                installDate: result.timestamp,
+                source: p.source,
+                sourceCategory: p.sourceCategory,
+                architecture: p.architecture,
+                installPath: p.installPath,
+                sizeMb: p.sizeMb,
+              }));
+              db.installedSoftware.push(...swRows);
+            }
             discoveredCount++;
             continue;
           }
@@ -182,7 +342,7 @@ export function createAssetsRouter(): Router {
               ? db.connectors.find((c) => c.id === asset.connectorId && c.status === 'Online')
               : undefined;
 
-          if (onlineConn) {
+          if (onlineConn && outcome.credentialVerified !== false) {
             const existingQueued = db.jobs.find(
               (j) =>
                 j.jobType === 'Discovery' &&
@@ -199,6 +359,7 @@ export function createAssetsRouter(): Router {
                 jobType: 'Discovery',
                 state: 'Queued',
                 targetAssetIds: [asset.id],
+                credentialRefId: ctx?.cred.id ?? asset.credentialRefId ?? null,
                 idempotencyKey: `idem-disc-${asset.id}-${Date.now()}`,
                 attempts: 0,
                 maxRetries: 2,
@@ -230,8 +391,8 @@ export function createAssetsRouter(): Router {
         'scan-batch',
         `${targets.length} infrastructure asset(s)`,
         'Prior scan state',
-        `${discoveredCount} reachable, ${unreachableCount} unreachable${queuedConnectorCount ? `, ${queuedConnectorCount} queued via connector` : ''}`,
-        'On-demand live host & network protocol probe scan'
+        `${discoveredCount} reachable, ${unreachableCount} unreachable${credentialedCount ? `, ${credentialedCount} credentialed` : ''}${authFailedCount ? `, ${authFailedCount} auth failure(s)` : ''}${queuedConnectorCount ? `, ${queuedConnectorCount} queued via connector` : ''}`,
+        'On-demand live host & credentialed protocol scan'
       );
       recordDailyTrendSnapshot(db);
       persistDatabase();
@@ -240,6 +401,8 @@ export function createAssetsRouter(): Router {
         discoveredCount,
         unreachableCount,
         queuedConnectorCount,
+        credentialedCount,
+        authFailedCount,
         matchedPairs,
         timestamp: new Date().toISOString(),
       });
@@ -267,17 +430,23 @@ export function createAssetsRouter(): Router {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      const tenantId = req.tenantId!;
       const body = (req.body || {}) as Partial<DomainScanRequest> & {
         bindUsername?: unknown;
         bindPassword?: unknown;
       };
-      const ephemeralAdAuth =
-        typeof body.bindUsername === 'string' &&
-        body.bindUsername.trim() &&
-        typeof body.bindPassword === 'string' &&
-        body.bindPassword.length > 0
-          ? { username: body.bindUsername.trim(), password: body.bindPassword }
-          : undefined;
+      const reqPayload = sanitizeDomainScanRequestPayload(body);
+      const { auth: ephemeralAdAuth, error: authErr } = buildAdAuthForDomainScan(
+        db,
+        tenantId,
+        reqPayload.mode,
+        body
+      );
+      if (authErr) {
+        res.status(400).json({ error: authErr });
+        return;
+      }
+
       const abortController = new AbortController();
       const onClose = () => {
         if (!res.writableEnded) {
@@ -287,23 +456,7 @@ export function createAssetsRouter(): Router {
       res.on('close', onClose);
       try {
         const result = await scanDomainAndNetwork(
-          {
-            mode: body.mode || 'both',
-            domain: typeof body.domain === 'string' ? body.domain : undefined,
-            ouFilter: typeof body.ouFilter === 'string' ? body.ouFilter : undefined,
-            cidr: typeof body.cidr === 'string' ? body.cidr : undefined,
-            maxHosts: body.maxHosts,
-            probePorts: body.probePorts,
-            ports: Array.isArray(body.ports) ? body.ports : undefined,
-            timeoutMs: body.timeoutMs,
-            concurrency: body.concurrency,
-            delayMs: body.delayMs,
-            portProbeMode:
-              body.portProbeMode === 'parallel' || body.portProbeMode === 'sequential'
-                ? body.portProbeMode
-                : undefined,
-            includeDisabled: body.includeDisabled,
-          },
+          reqPayload,
           db.assets,
           abortController.signal,
           ephemeralAdAuth
@@ -317,7 +470,7 @@ export function createAssetsRouter(): Router {
           'domain-scan',
           result.domainQueried || result.cidrScanned || result.mode,
           'Manual trigger',
-          `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)${result.aborted ? ' [stopped early]' : ''}`,
+          `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)${ephemeralAdAuth?.credentialName ? ` [vault: ${ephemeralAdAuth.credentialName}]` : ''}${result.aborted ? ' [stopped early]' : ''}`,
           'Manual read-only domain and/or subnet discovery scan'
         );
         persistDatabase();
@@ -344,13 +497,6 @@ export function createAssetsRouter(): Router {
         bindUsername?: unknown;
         bindPassword?: unknown;
       };
-      const ephemeralAdAuth =
-        typeof body.bindUsername === 'string' &&
-        body.bindUsername.trim() &&
-        typeof body.bindPassword === 'string' &&
-        body.bindPassword.length > 0
-          ? { username: body.bindUsername.trim(), password: body.bindPassword }
-          : undefined;
       const mode = body.mode || 'both';
       if (mode !== 'ad' && mode !== 'subnet' && mode !== 'both') {
         res.status(400).json({ error: 'Invalid domain scan mode.' });
@@ -371,23 +517,19 @@ export function createAssetsRouter(): Router {
           return;
         }
       }
-      const reqPayload: DomainScanRequest = {
-        mode,
-        domain: typeof body.domain === 'string' ? body.domain : undefined,
-        ouFilter: typeof body.ouFilter === 'string' ? body.ouFilter : undefined,
-        cidr: cidrTrimmed || undefined,
-        maxHosts: body.maxHosts,
-        probePorts: body.probePorts,
-        ports: Array.isArray(body.ports) ? body.ports : undefined,
-        timeoutMs: body.timeoutMs,
-        concurrency: body.concurrency,
-        delayMs: body.delayMs,
-        portProbeMode:
-          body.portProbeMode === 'parallel' || body.portProbeMode === 'sequential'
-            ? body.portProbeMode
-            : undefined,
-        includeDisabled: body.includeDisabled,
-      };
+
+      const reqPayload = sanitizeDomainScanRequestPayload(body);
+      const { auth: ephemeralAdAuth, error: authErr } = buildAdAuthForDomainScan(
+        db,
+        tenantId,
+        reqPayload.mode,
+        body
+      );
+      if (authErr) {
+        res.status(400).json({ error: authErr });
+        return;
+      }
+
       const jobId = `dscan-${crypto.randomUUID().slice(0, 8)}`;
       const label = reqPayload.domain || reqPayload.cidr || reqPayload.mode.toUpperCase();
       const job = {
@@ -452,7 +594,7 @@ export function createAssetsRouter(): Router {
               jobId,
               result.domainQueried || result.cidrScanned || result.mode,
               'Background scan job',
-              `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)${result.aborted ? ' [stopped early]' : ''}`,
+              `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)${ephemeralAdAuth?.credentialName ? ` [vault: ${ephemeralAdAuth.credentialName}]` : ''}${result.aborted ? ' [stopped early]' : ''}`,
               'Manual read-only domain/subnet discovery job'
             );
             persistDatabase();
@@ -530,10 +672,18 @@ export function createAssetsRouter(): Router {
         res.status(400).json({ error: 'Profile name and scan request settings are required.' });
         return;
       }
+      const sanitizedReq = sanitizeDomainScanRequestPayload(request);
+      if (
+        sanitizedReq.adCredentialRefId &&
+        !db.credentialRefs.some((c) => c.id === sanitizedReq.adCredentialRefId)
+      ) {
+        res.status(400).json({ error: 'Referenced vaulted AD credential profile does not exist.' });
+        return;
+      }
       const profile = {
         id: `dp-${crypto.randomUUID().slice(0, 8)}`,
         name: name.trim().slice(0, 80),
-        request,
+        request: sanitizedReq,
         createdAt: new Date().toISOString(),
         lastRunAt: null,
       };
@@ -780,6 +930,16 @@ export function createAssetsRouter(): Router {
         ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(ip.trim().toLowerCase())
       );
 
+    let validCredId: string | null = null;
+    if (typeof body.credentialRefId === 'string' && body.credentialRefId.trim()) {
+      const candidate = body.credentialRefId.trim();
+      if (!db.credentialRefs.some((c) => c.id === candidate)) {
+        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+        return;
+      }
+      validCredId = candidate;
+    }
+
     const newAsset: Asset = {
       id: `ast-${crypto.randomUUID().slice(0, 8)}`,
       hostname: body.hostname.trim(),
@@ -811,7 +971,7 @@ export function createAssetsRouter(): Router {
       discoveryError: 'Pending initial live connectivity probe',
       supportStatus: body.supportStatus || 'Supported',
       eolDate: body.eolDate ?? null,
-      credentialRefId: null,
+      credentialRefId: validCredId,
     };
 
     db.assets.unshift(newAsset);
@@ -991,6 +1151,7 @@ export function createAssetsRouter(): Router {
         | 'ringId'
         | 'maintenanceGroup'
         | 'assetType'
+        | 'credentialRefId'
       >
     >;
     if (patch.environment !== undefined && !VALID_ENVIRONMENTS.includes(patch.environment)) {
@@ -1007,6 +1168,15 @@ export function createAssetsRouter(): Router {
     }
     if (patch.ringId !== undefined && !db.rings.some((r) => r.id === patch.ringId)) {
       res.status(400).json({ error: 'Invalid deployment ringId.' });
+      return;
+    }
+    if (
+      patch.credentialRefId !== undefined &&
+      patch.credentialRefId !== null &&
+      patch.credentialRefId !== '' &&
+      !db.credentialRefs.some((c) => c.id === patch.credentialRefId)
+    ) {
+      res.status(400).json({ error: 'Invalid credentialRefId.' });
       return;
     }
     const prev = `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`;
@@ -1039,6 +1209,9 @@ export function createAssetsRouter(): Router {
       asset.ringId = patch.ringId;
       upsertRingMember(db, asset.id, patch.ringId);
     }
+    if (patch.credentialRefId !== undefined) {
+      asset.credentialRefId = patch.credentialRefId ? patch.credentialRefId : null;
+    }
 
     appendAudit(
       db,
@@ -1061,7 +1234,7 @@ export function createAssetsRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { assetIds, groupTag, site, department, environment, criticality, ringId, addTag } = (
+      const { assetIds, groupTag, site, department, environment, criticality, ringId, addTag, credentialRefId } = (
         req.body || {}
       ) as {
         assetIds?: string[];
@@ -1072,6 +1245,7 @@ export function createAssetsRouter(): Router {
         criticality?: Asset['criticality'];
         ringId?: string;
         addTag?: string;
+        credentialRefId?: string | null;
       };
       if (!Array.isArray(assetIds) || assetIds.length === 0) {
         res.status(400).json({ error: 'Select at least one asset to update.' });
@@ -1087,6 +1261,15 @@ export function createAssetsRouter(): Router {
       }
       if (ringId !== undefined && !db.rings.some((r) => r.id === ringId)) {
         res.status(400).json({ error: 'Invalid deployment ringId.' });
+        return;
+      }
+      if (
+        credentialRefId !== undefined &&
+        credentialRefId !== null &&
+        credentialRefId !== '' &&
+        !db.credentialRefs.some((c) => c.id === credentialRefId)
+      ) {
+        res.status(400).json({ error: 'Invalid credentialRefId.' });
         return;
       }
 
@@ -1114,6 +1297,9 @@ export function createAssetsRouter(): Router {
         if (ringId) {
           asset.ringId = ringId;
           upsertRingMember(db, asset.id, ringId);
+        }
+        if (credentialRefId !== undefined) {
+          asset.credentialRefId = credentialRefId ? credentialRefId : null;
         }
         if (cleanTag) {
           asset.tags = Array.from(new Set([...(asset.tags || []), cleanTag])).slice(0, 20);

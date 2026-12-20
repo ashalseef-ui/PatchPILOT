@@ -2,6 +2,7 @@ import { AlertTriangle, Download, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   Asset,
+  CredentialRef,
   Criticality,
   EnvironmentType,
   InstalledSoftware,
@@ -563,10 +564,12 @@ export function AssetSoftwareTab({
 export function AssetMetadataEditor({
   asset,
   existingGroups,
+  credentialRefs = [],
   onSave,
 }: {
   asset: Asset;
   existingGroups: string[];
+  credentialRefs?: CredentialRef[];
   onSave: (patch: {
     groupTag?: string;
     site?: string;
@@ -576,6 +579,7 @@ export function AssetMetadataEditor({
     criticality?: Criticality;
     tags?: string[];
     internetFacing?: boolean;
+    credentialRefId?: string | null;
   }) => Promise<void>;
 }) {
   const [groupTag, setGroupTag] = useState(asset.groupTag || '');
@@ -586,6 +590,7 @@ export function AssetMetadataEditor({
   const [criticality, setCriticality] = useState<Criticality>(asset.criticality);
   const [tagsText, setTagsText] = useState((asset.tags || []).join(', '));
   const [internetFacing, setInternetFacing] = useState(Boolean(asset.internetFacing));
+  const [credentialRefId, setCredentialRefId] = useState(asset.credentialRefId || '');
   const [saving, setSaving] = useState(false);
 
   return (
@@ -660,6 +665,24 @@ export function AssetMetadataEditor({
           </select>
         </div>
         <div className="sm:col-span-2">
+          <label className="block text-[11px] text-slate-500 mb-1">
+            Bound Credential Profile (Vault Ref)
+          </label>
+          <select
+            value={credentialRefId}
+            onChange={(e) => setCredentialRefId(e.target.value)}
+            className="w-full rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+          >
+            <option value="">Unassigned (use discovery defaults)</option>
+            {credentialRefs.map((cr) => (
+              <option key={cr.id} value={cr.id}>
+                {cr.name} — {cr.protocol}
+                {cr.username ? ` (${cr.username})` : ''}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="sm:col-span-2">
           <label className="block text-[11px] text-slate-500 mb-1">Tags (comma-separated)</label>
           <input
             value={tagsText}
@@ -696,6 +719,7 @@ export function AssetMetadataEditor({
                 environment,
                 criticality,
                 internetFacing,
+                credentialRefId: credentialRefId || null,
                 tags: tagsText
                   .split(',')
                   .map((t) => t.trim())

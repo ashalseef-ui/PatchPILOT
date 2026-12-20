@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
-import type http from 'node:http';
+import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
@@ -607,5 +608,444 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(dualJson.uninstallJob.requiredApprovals, 2);
     assert.equal(dualJson.uninstallJob.status, 'Pending Approval');
   });
-});
 
+  it('manages multi-protocol vaulted credentials, blocks secret disclosure, probes endpoints safely, and unlinks on delete', async () => {
+    // Catalog endpoint returns all 19 supported protocols
+    const protoRes = await fetch(`${baseUrl}/api/credentials/protocols`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(protoRes.status, 200);
+    const protoJson = (await protoRes.json()) as { protocols: Array<{ protocol: string }> };
+    assert.equal(protoJson.protocols.length, 19);
+
+    const secretPrivateKey = '-----BEGIN OPENSSH PRIVATE KEY-----\nTOP_SECRET_SSH_KEY_MATERIAL_987\n-----END OPENSSH PRIVATE KEY-----';
+    const secretSudoPass = 'TOP_SECRET_SUDO_PASS_654';
+
+    // Create SSH Ed25519 profile with sudo privilege escalation
+    const createSshRes = await fetch(`${baseUrl}/api/credentials`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Prod Linux Root Key',
+        protocol: 'SSH Ed25519',
+        username: 'patchpilot',
+        port: 22,
+        privilegeEscalation: 'sudo',
+        scope: 'Production Linux Fleet',
+        rotationIntervalDays: 90,
+        secrets: {
+          privateKeyPem: secretPrivateKey,
+          escalationPassword: secretSudoPass,
+        },
+      }),
+    });
+    assert.equal(createSshRes.status, 201);
+    const sshJson = (await createSshRes.json()) as {
+      credentialRef: {
+        id: string;
+        fingerprint?: string;
+        keyVersion?: number;
+        secretPresent?: boolean;
+        privilegeEscalation?: string;
+      };
+    };
+    const sshId = sshJson.credentialRef.id;
+    assert.ok(sshJson.credentialRef.fingerprint?.startsWith('sha256:'));
+    assert.equal(sshJson.credentialRef.secretPresent, true);
+    assert.equal(sshJson.credentialRef.privilegeEscalation, 'sudo');
+
+    // SNMPv3 authPriv requires privacy key; omitting privPassphrase returns 400
+    const badSnmpRes = await fetch(`${baseUrl}/api/credentials`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Core Switch SNMP',
+        protocol: 'SNMPv3',
+        username: 'snmp-ops',
+        snmpConfig: { securityLevel: 'authPriv', authProtocol: 'SHA-256', privProtocol: 'AES-128' },
+        secrets: { authPassphrase: 'auth-only-missing-priv' },
+      }),
+    });
+    assert.equal(badSnmpRes.status, 400);
+
+    // Verify secrets are NEVER leaked in GET /api/credentials or GET /api/workspace
+    const listRes = await fetch(`${baseUrl}/api/credentials`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    const listText = await listRes.text();
+    assert.equal(listText.includes('TOP_SECRET_SSH_KEY_MATERIAL_987'), false);
+    assert.equal(listText.includes('TOP_SECRET_SUDO_PASS_654'), false);
+
+    const wsRes = await fetch(`${baseUrl}/api/workspace`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    const wsText = await wsRes.text();
+    assert.equal(wsText.includes('TOP_SECRET_SSH_KEY_MATERIAL_987'), false);
+    assert.equal(wsText.includes('TOP_SECRET_SUDO_PASS_654'), false);
+
+    // Spin up ephemeral local TCP listener to test real transport probe path + block metadata IP
+    const tcpServer = net.createServer((sock) => sock.end());
+    await new Promise<void>((resolve) => tcpServer.listen(0, '127.0.0.1', () => resolve()));
+    const tcpAddr = tcpServer.address();
+    assert.ok(tcpAddr && typeof tcpAddr === 'object');
+
+    try {
+      const ssrfTest = await fetch(`${baseUrl}/api/credentials/${sshId}/test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({ targetHost: '169.254.169.254', port: 80 }),
+      });
+      assert.equal(ssrfTest.status, 400);
+
+      const liveProbe = await fetch(`${baseUrl}/api/credentials/${sshId}/test`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({ targetHost: '127.0.0.1', port: tcpAddr.port }),
+      });
+      assert.equal(liveProbe.status, 200);
+      const probeJson = (await liveProbe.json()) as {
+        ok: boolean;
+        transportProbe: { tested: boolean; reachable: boolean; port: number };
+      };
+      assert.equal(probeJson.ok, true);
+      assert.equal(probeJson.transportProbe.tested, true);
+      assert.equal(probeJson.transportProbe.reachable, true);
+      assert.equal(probeJson.transportProbe.port, tcpAddr.port);
+    } finally {
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    }
+
+    // Rotate secret increments keyVersion and changes non-reversible fingerprint
+    const rotateRes = await fetch(`${baseUrl}/api/credentials/${sshId}/rotate`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        secrets: {
+          privateKeyPem: '-----BEGIN OPENSSH PRIVATE KEY-----\nROTATED_KEY_V2\n-----END OPENSSH PRIVATE KEY-----',
+        },
+        reason: 'Quarterly key rotation',
+      }),
+    });
+    assert.equal(rotateRes.status, 200);
+    const rotateJson = (await rotateRes.json()) as {
+      credentialRef: { keyVersion: number; fingerprint: string };
+    };
+    assert.equal(rotateJson.credentialRef.keyVersion, 2);
+    assert.notEqual(rotateJson.credentialRef.fingerprint, sshJson.credentialRef.fingerprint);
+
+    // Assign credential to asset and verify asset binding & RBAC enforcement
+    const assignRes = await fetch(`${baseUrl}/api/credentials/${sshId}/assign`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ assetIds: ['asset-uninst-1'], mode: 'replace' }),
+    });
+    assert.equal(assignRes.status, 200);
+    const assignJson = (await assignRes.json()) as { totalBound: number; boundCount: number };
+    assert.equal(assignJson.totalBound, 1);
+
+    // Create an Operator user and confirm Operator cannot create or delete credentials
+    const createOpRes = await fetch(`${baseUrl}/api/users`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Ops User',
+        email: 'ops@alphasec.test',
+        role: 'Operator',
+        department: 'IT Ops',
+        password: 'OperatorPass#2026',
+      }),
+    });
+    assert.equal(createOpRes.status, 201);
+    const loginOpRes = await fetch(`${baseUrl}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: 'ops@alphasec.test', password: 'OperatorPass#2026' }),
+    });
+    assert.equal(loginOpRes.status, 200);
+    const { token: opToken } = (await loginOpRes.json()) as { token: string };
+
+    const opCreateBlocked = await fetch(`${baseUrl}/api/credentials`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${opToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Unauthorized Token',
+        protocol: 'Vendor API Token',
+        secrets: { apiToken: 'tok-123' },
+      }),
+    });
+    assert.equal(opCreateBlocked.status, 403);
+
+    // Delete credential unlinks bound assets cleanly
+    const delRes = await fetch(`${baseUrl}/api/credentials/${sshId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(delRes.status, 200);
+    const delJson = (await delRes.json()) as { ok: boolean; clearedAssets: number };
+    assert.equal(delJson.ok, true);
+    assert.equal(delJson.clearedAssets, 1);
+
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const unboundAsset = db.assets.find((a) => a.id === 'asset-uninst-1');
+      assert.equal(unboundAsset?.credentialRefId, null);
+    });
+  });
+
+  it('uses vaulted credentials for remote & AD scans while keeping basic CIDR scan uncredentialed', async () => {
+    const validToken = 'ULTRA_SECRET_SCAN_TOKEN_555';
+    const seenAuthHeaders: string[] = [];
+
+    const apiServer = http.createServer((req, res) => {
+      const auth = String(req.headers.authorization || '');
+      seenAuthHeaders.push(auth);
+      if (auth === `Bearer ${validToken}`) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ FirmwareVersion: 'FW 9.4.2-Enterprise' }));
+        return;
+      }
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'Invalid token' }));
+    });
+    await new Promise<void>((resolve) => apiServer.listen(0, '127.0.0.1', () => resolve()));
+    const apiAddr = apiServer.address();
+    assert.ok(apiAddr && typeof apiAddr === 'object');
+
+    let credId = '';
+    let adCredId = '';
+    let testAssetId = '';
+    let profileId = '';
+
+    try {
+      // 1) Create a vaulted Vendor API Token credential pointing at loopback HTTP server
+      const createCredRes = await fetch(`${baseUrl}/api/credentials`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({
+          name: 'Edge Firewall API Token',
+          protocol: 'Vendor API Token',
+          useTls: false,
+          port: apiAddr.port,
+          endpointUrl: `http://127.0.0.1:${apiAddr.port}/api/v2/status`,
+          scope: 'Network Infrastructure',
+          secrets: { apiToken: validToken },
+        }),
+      });
+      assert.equal(createCredRes.status, 201);
+      credId = ((await createCredRes.json()) as { credentialRef: { id: string } }).credentialRef.id;
+
+      // Create an asset bound to that vaulted credential
+      const createAssetRes = await fetch(`${baseUrl}/api/assets`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({
+          hostname: `fw-edge-test:${apiAddr.port}`,
+          ipAddresses: ['127.0.0.1'],
+          assetType: 'Firewall',
+          connectionMethod: 'Vendor REST API',
+          site: 'HQ',
+          department: 'NetOps',
+          environment: 'Production',
+          criticality: 'High',
+          credentialRefId: credId,
+        }),
+      });
+      assert.equal(createAssetRes.status, 201);
+      testAssetId = ((await createAssetRes.json()) as { asset: { id: string } }).asset.id;
+
+      // 2) Run authenticated discovery scan against the asset
+      const scanRes = await fetch(`${baseUrl}/api/assets/discover`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({ assetIds: [testAssetId] }),
+      });
+      assert.equal(scanRes.status, 200);
+      const scanJson = (await scanRes.json()) as {
+        discoveredCount: number;
+        unreachableCount: number;
+        credentialedCount: number;
+        authFailedCount: number;
+      };
+      assert.equal(scanJson.discoveredCount, 1);
+      assert.equal(scanJson.credentialedCount, 1);
+      assert.equal(scanJson.authFailedCount, 0);
+      assert.equal(seenAuthHeaders[0], `Bearer ${validToken}`);
+
+      // Asset OS/firmware & credential verification telemetry updated
+      storageMod.runInTenantContext(tenantAId, () => {
+        const db = contextMod.getDatabase();
+        const scannedAsset = db.assets.find((a) => a.id === testAssetId)!;
+        const verifiedCred = db.credentialRefs.find((c) => c.id === credId)!;
+        assert.equal(scannedAsset.connectorHealth, 'Healthy');
+        assert.equal(scannedAsset.osOrFirmwareVersion, 'FW 9.4.2-Enterprise');
+        assert.equal(verifiedCred.lastVerifiedStatus, 'Verified');
+      });
+
+      // 3) Rotate credential to wrong token & re-scan -> auth rejection marks Failed without leaking token
+      await fetch(`${baseUrl}/api/credentials/${credId}/rotate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({ secrets: { apiToken: 'WRONG_SECRET_999' } }),
+      });
+
+      const badScanRes = await fetch(`${baseUrl}/api/assets/discover`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({ assetIds: [testAssetId] }),
+      });
+      assert.equal(badScanRes.status, 200);
+      const badScanJson = (await badScanRes.json()) as {
+        discoveredCount: number;
+        unreachableCount: number;
+        authFailedCount: number;
+      };
+      assert.equal(badScanJson.discoveredCount, 0);
+      assert.equal(badScanJson.unreachableCount, 1);
+      assert.equal(badScanJson.authFailedCount, 1);
+
+      storageMod.runInTenantContext(tenantAId, () => {
+        const db = contextMod.getDatabase();
+        const failedAsset = db.assets.find((a) => a.id === testAssetId)!;
+        const failedCred = db.credentialRefs.find((c) => c.id === credId)!;
+        assert.equal(failedAsset.connectorHealth, 'Unreachable');
+        assert.match(failedAsset.discoveryError || '', /401/);
+        assert.equal(failedAsset.discoveryError?.includes('WRONG_SECRET_999'), false);
+        assert.equal(failedCred.lastVerifiedStatus, 'Failed');
+      });
+
+      // 4) Vaulted AD credential wiring & rejection of unknown adCredentialRefId + zero secrets stored
+      const badAdRes = await fetch(`${baseUrl}/api/assets/domain-scan`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({
+          mode: 'ad',
+          domain: 'corp.example.com',
+          adCredentialRefId: 'cred-does-not-exist',
+        }),
+      });
+      assert.equal(badAdRes.status, 400);
+
+      const createAdCredRes = await fetch(`${baseUrl}/api/credentials`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({
+          name: 'AD ReadOnly Bind',
+          protocol: 'AD / LDAP Bind',
+          username: 'CN=svc-ldap,DC=corp,DC=example,DC=com',
+          domain: 'corp.example.com',
+          useTls: true,
+          port: 636,
+          scope: 'AD Directory',
+          secrets: { password: 'AD_SECRET_DO_NOT_LEAK_777' },
+        }),
+      });
+      assert.equal(createAdCredRes.status, 201);
+      adCredId = ((await createAdCredRes.json()) as { credentialRef: { id: string } }).credentialRef.id;
+
+      const profRes = await fetch(`${baseUrl}/api/discovery-profiles`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({
+          name: 'Corp AD Profile',
+          request: {
+            mode: 'ad',
+            domain: 'corp.example.com',
+            adCredentialRefId: adCredId,
+          },
+        }),
+      });
+      assert.equal(profRes.status, 201);
+      const profJson = (await profRes.json()) as { profile: { id: string; request: { adCredentialRefId?: string } } };
+      profileId = profJson.profile.id;
+      assert.equal(profJson.profile.request.adCredentialRefId, adCredId);
+
+      // 5) Basic CIDR scan stays completely uncredentialed
+      const cidrRes = await fetch(`${baseUrl}/api/assets/domain-scan`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${tenantAToken}`,
+        },
+        body: JSON.stringify({
+          mode: 'subnet',
+          cidr: '127.0.0.1/32',
+          ports: [apiAddr.port],
+          timeoutMs: 250,
+          adCredentialRefId: adCredId,
+        }),
+      });
+      assert.equal(cidrRes.status, 200);
+      const cidrJson = (await cidrRes.json()) as { mode: string; cidrScanned: string };
+      assert.equal(cidrJson.mode, 'subnet');
+      assert.equal(cidrJson.cidrScanned, '127.0.0.1/32');
+    } finally {
+      if (profileId) {
+        await fetch(`${baseUrl}/api/discovery-profiles/${profileId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${tenantAToken}` },
+        });
+      }
+      if (credId) {
+        await fetch(`${baseUrl}/api/credentials/${credId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${tenantAToken}` },
+        });
+      }
+      if (adCredId) {
+        await fetch(`${baseUrl}/api/credentials/${adCredId}`, {
+          method: 'DELETE',
+          headers: { Authorization: `Bearer ${tenantAToken}` },
+        });
+      }
+      await new Promise<void>((resolve) => apiServer.close(() => resolve()));
+    }
+  });
+});

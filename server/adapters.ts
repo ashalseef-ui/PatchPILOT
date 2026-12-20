@@ -334,7 +334,7 @@ export async function probeSnmpV3Udp(
   });
 }
 
-async function probeTcpPort(
+export async function probeTcpPort(
   host: string,
   port: number,
   timeoutMs = 2500

@@ -67,6 +67,7 @@ export function AssetDetailDrawer({
       criticality?: Criticality;
       tags?: string[];
       internetFacing?: boolean;
+      credentialRefId?: string | null;
     }
   ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
@@ -107,6 +108,9 @@ export function AssetDetailDrawer({
   const isReadOnly = workspace.settings.readOnlyMode;
   const ring = workspace.rings.find((r) => r.id === asset.ringId);
   const connector = workspace.connectors.find((c) => c.id === asset.connectorId);
+  const boundCredential = asset.credentialRefId
+    ? workspace.credentialRefs.find((c) => c.id === asset.credentialRefId)
+    : undefined;
   const software = workspace.installedSoftware.filter((s) => s.assetId === asset.id);
   const pairs = workspace.assetUpdates.filter((au) => au.assetId === asset.id);
   const installedPatchCount = aggregateInstalledPatchesAndUpdates({
@@ -313,6 +317,14 @@ export function AssetDetailDrawer({
                     {formatShortDate(asset.lastScanAt)}
                   </dd>
                 </div>
+                <div>
+                  <dt className="text-xs text-slate-500">Bound Credential Profile</dt>
+                  <dd className="text-xs text-slate-900 mt-0.5">
+                    {boundCredential
+                      ? `${boundCredential.name} · ${boundCredential.protocol}`
+                      : 'Unassigned'}
+                  </dd>
+                </div>
               </dl>
 
               {canOperate && (
@@ -320,6 +332,7 @@ export function AssetDetailDrawer({
                   key={asset.id}
                   asset={asset}
                   existingGroups={existingGroups}
+                  credentialRefs={workspace.credentialRefs}
                   onSave={(patch) => onUpdateAsset(asset.id, patch)}
                 />
               )}

@@ -8,6 +8,7 @@ import {
   FileBarChart2,
   GitBranch,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -37,6 +38,7 @@ import { AuditLogView } from './components/AuditLogView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
 import { ComplianceView } from './components/ComplianceView.tsx';
 import { ConnectorsView } from './components/ConnectorsView.tsx';
+import { CredentialsView } from './components/CredentialsView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
 import { DeploymentsView } from './components/DeploymentsView.tsx';
 import {
@@ -61,6 +63,7 @@ type PrimaryView =
   | 'deployments'
   | 'reports'
   | 'connectors'
+  | 'credentials'
   | 'settings';
 
 const PRIMARY_NAV: Array<{
@@ -76,6 +79,7 @@ const PRIMARY_NAV: Array<{
   { id: 'deployments', label: 'Deployments', Icon: GitBranch, group: 'core' },
   { id: 'reports', label: 'Reports', Icon: FileBarChart2, group: 'system' },
   { id: 'connectors', label: 'Connectors', Icon: Cable, group: 'system' },
+  { id: 'credentials', label: 'Credentials', Icon: KeyRound, group: 'system' },
   { id: 'settings', label: 'Settings', Icon: Settings, group: 'system' },
 ];
 
@@ -682,6 +686,14 @@ export default function App() {
                     try {
                       const res = await api.discoverAssets(ids);
                       await refreshWorkspace();
+                      const credPart =
+                        res.credentialedCount && res.credentialedCount > 0
+                          ? ` · ${res.credentialedCount} credentialed`
+                          : '';
+                      const authFailPart =
+                        res.authFailedCount && res.authFailedCount > 0
+                          ? `, ${res.authFailedCount} auth failure(s)`
+                          : '';
                       const queuedPart =
                         res.queuedConnectorCount && res.queuedConnectorCount > 0
                           ? `, ${res.queuedConnectorCount} queued via Online connector`
@@ -691,8 +703,8 @@ export default function App() {
                         res.unreachableCount > 0 &&
                         !(res.queuedConnectorCount && res.queuedConnectorCount > 0);
                       notify(
-                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${queuedPart}.`,
-                        isOnlyUnreachable
+                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${credPart}${authFailPart}${queuedPart}.`,
+                        isOnlyUnreachable || Boolean(res.authFailedCount && res.authFailedCount > 0)
                       );
                       return true;
                     } catch (err) {
@@ -788,6 +800,7 @@ export default function App() {
                   kind={assetsTab === 'cidr' ? 'subnet' : 'ad'}
                   canOperate={canOperate}
                   initialProfiles={workspace.discoveryProfiles || []}
+                  credentialRefs={workspace.credentialRefs || []}
                   onImported={refreshWorkspace}
                   onRefreshWorkspace={refreshWorkspace}
                   onNotify={notify}
@@ -1160,6 +1173,16 @@ export default function App() {
             />
           )}
 
+          {effectiveView === 'credentials' && (
+            <CredentialsView
+              workspace={workspace}
+              isAdmin={isAdmin}
+              canOperate={canOperate}
+              onRefreshWorkspace={refreshWorkspace}
+              onNotify={notify}
+            />
+          )}
+
           {effectiveView === 'settings' && (
             <SettingsView
               workspace={workspace}
@@ -1175,33 +1198,7 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Update failed', true);
                 }
               }}
-              onCreateCredentialRef={async (payload) => {
-                try {
-                  await api.createCredentialRef(payload);
-                  await refreshWorkspace();
-                  notify('Encrypted credential reference persisted in server-side vault.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Credential creation failed', true);
-                }
-              }}
-              onRotateCredentialRef={async (id, secretMaterial) => {
-                try {
-                  await api.rotateCredentialRef(id, secretMaterial);
-                  await refreshWorkspace();
-                  notify('Encrypted credential secret rotated.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Rotation failed', true);
-                }
-              }}
-              onDeleteCredentialRef={async (id) => {
-                try {
-                  await api.deleteCredentialRef(id);
-                  await refreshWorkspace();
-                  notify('Credential reference deleted from vault.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Delete failed', true);
-                }
-              }}
+              onOpenCredentials={() => navigateTo('credentials')}
               onCreateUser={async (payload) => {
                 try {
                   const res = await api.createUser(payload);
@@ -1262,10 +1259,14 @@ export default function App() {
               notify(
                 'Direct probe unreachable; queued Discovery job for the asset’s Online connector.'
               );
+            } else if (res.authFailedCount && res.authFailedCount > 0) {
+              notify('Credentialed scan failed authentication — inspect error details or rotate secret.', true);
             } else {
               notify(
                 res.discoveredCount > 0
-                  ? 'Manual read-only scan succeeded.'
+                  ? res.credentialedCount
+                    ? 'Credentialed read-only scan succeeded.'
+                    : 'Manual read-only scan succeeded.'
                   : 'Manual scan confirmed asset unreachable.',
                 res.unreachableCount > 0
               );

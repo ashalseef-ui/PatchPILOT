@@ -42,6 +42,7 @@ export type NavView =
   | 'reports'
   | 'audit'
   | 'connectors'
+  | 'credentials'
   | 'settings';
 
 const PALETTE = ['#1d4ed8', '#0284c7', '#0d9488', '#4f46e5', '#d97706', '#475569'];

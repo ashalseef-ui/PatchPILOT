@@ -14,6 +14,16 @@ import {
   computeVulnerabilityRiskScore,
   rankVulnerabilitiesByRisk,
 } from '../shared/risk.ts';
+import {
+  CREDENTIAL_PROTOCOL_CATALOG,
+  buildVaultedSecretPayload,
+  computeCredentialRotationHealth,
+  doesAssetMatchCredential,
+  getProtocolDefinition,
+  hasRequiredSecretsForProtocol,
+  sanitizePrivilegeEscalation,
+  sanitizeSnmpV3Config,
+} from '../shared/credentials.ts';
 import type {
   ApprovalRequest,
   Asset,
@@ -49,7 +59,15 @@ import {
   indexAdDiscoveredEntry,
   inferAssetType,
   parseIpv4TargetSpans,
+  parseLdifComputerEntries,
 } from '../server/domainScan.ts';
+import {
+  buildSnmpV2cSysDescrPacket,
+  discoverRemoteAssetWithCredential,
+  isSafeRemoteHost,
+  isSafeRemoteUsername,
+  parseSnmpV2cSysDescrResponse,
+} from '../server/remoteScan.ts';
 import {
   applyAutoGroupAssignments,
   applySavedAutoGroupRules,
@@ -3331,5 +3349,193 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
     const reverted = markUninstalledUpdatesPending(db, 'win-kb-1', 'curl', now);
     assert.equal(reverted, 1);
     assert.equal(db.assetUpdates[1].status, 'Pending');
+  });
+});
+
+describe('Enterprise Credential Manager protocols & helpers (shared/credentials.ts)', () => {
+  it('exposes full 19-protocol catalog across all 6 infrastructure categories', () => {
+    assert.equal(CREDENTIAL_PROTOCOL_CATALOG.length, 19);
+    const categories = new Set(CREDENTIAL_PROTOCOL_CATALOG.map((p) => p.category));
+    assert.deepEqual(
+      Array.from(categories).sort(),
+      [
+        'API & Cloud',
+        'Certificates & Elev.',
+        'Linux / Unix',
+        'Network / SNMP',
+        'Out-of-Band / BMC',
+        'Windows / AD',
+      ].sort()
+    );
+    assert.equal(getProtocolDefinition('SSH Ed25519').defaultPort, 22);
+    assert.equal(getProtocolDefinition('WinRM / Kerberos').tlsPort, 5986);
+    assert.equal(getProtocolDefinition('SNMPv3').transport, 'UDP');
+    assert.equal(getProtocolDefinition('Redfish / BMC').defaultPort, 443);
+    assert.equal(getProtocolDefinition('IPMI v2.0').defaultPort, 623);
+  });
+
+  it('validates structured protocol secrets, SNMPv3 security levels, mTLS pairs, and legacy strings', () => {
+    const sshMissing = hasRequiredSecretsForProtocol('SSH Ed25519', { passphrase: 'p' });
+    assert.equal(sshMissing.ok, false);
+    assert.match(sshMissing.missingLabels[0], /Ed25519 Private Key/);
+
+    const sshOk = hasRequiredSecretsForProtocol('SSH Ed25519', {
+      privateKeyPem: '-----BEGIN OPENSSH PRIVATE KEY-----\nTEST\n-----END OPENSSH PRIVATE KEY-----',
+      escalationPassword: 'sudo-secret',
+    });
+    assert.equal(sshOk.ok, true);
+
+    const authPrivMissing = hasRequiredSecretsForProtocol(
+      'SNMPv3',
+      { authPassphrase: 'auth-passphrase-1' },
+      sanitizeSnmpV3Config({ securityLevel: 'authPriv', authProtocol: 'SHA-256', privProtocol: 'AES-128' })
+    );
+    assert.equal(authPrivMissing.ok, false);
+    assert.match(authPrivMissing.missingLabels.join(' '), /Privacy Encryption Key/);
+
+    const authNoPrivOk = hasRequiredSecretsForProtocol(
+      'SNMPv3',
+      { authPassphrase: 'auth-passphrase-1' },
+      sanitizeSnmpV3Config({ securityLevel: 'authNoPriv', authProtocol: 'SHA-256' })
+    );
+    assert.equal(authNoPrivOk.ok, true);
+
+    const mtlsMissingKey = hasRequiredSecretsForProtocol('TLS Client Certificate (mTLS)', {
+      clientCertPem: '-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----',
+    });
+    assert.equal(mtlsMissingKey.ok, false);
+
+    // Backward-compatible legacy secret mapping
+    const legacyMapped = buildVaultedSecretPayload({
+      protocol: 'Vendor API Token',
+      secretMaterial: 'tok_live_12345',
+    });
+    assert.equal(legacyMapped.apiToken, 'tok_live_12345');
+    assert.equal(hasRequiredSecretsForProtocol('Vendor API Token', 'legacy-raw-secret').ok, true);
+
+    assert.equal(sanitizePrivilegeEscalation('sudo'), 'sudo');
+    assert.equal(sanitizePrivilegeEscalation('rm -rf'), 'None');
+  });
+
+  it('computes rotation health accurately and matches compatible fleet assets', () => {
+    const baseNow = Date.parse('2026-06-15T12:00:00.000Z');
+    const rotatedCurrent = new Date(baseNow - 20 * 86_400_000).toISOString();
+    const rotatedDueSoon = new Date(baseNow - 80 * 86_400_000).toISOString();
+    const rotatedOverdue = new Date(baseNow - 100 * 86_400_000).toISOString();
+
+    assert.equal(
+      computeCredentialRotationHealth({ rotatedAt: rotatedCurrent, rotationIntervalDays: 90, secretPresent: true }, baseNow).status,
+      'Current'
+    );
+    assert.equal(
+      computeCredentialRotationHealth({ rotatedAt: rotatedDueSoon, rotationIntervalDays: 90, secretPresent: true }, baseNow).status,
+      'Due Soon'
+    );
+    assert.equal(
+      computeCredentialRotationHealth({ rotatedAt: rotatedOverdue, rotationIntervalDays: 90, secretPresent: true }, baseNow).status,
+      'Overdue'
+    );
+    assert.equal(
+      computeCredentialRotationHealth({ rotatedAt: rotatedOverdue, rotationIntervalDays: 0, secretPresent: true }, baseNow).status,
+      'Manual'
+    );
+    assert.equal(
+      computeCredentialRotationHealth({ rotatedAt: rotatedCurrent, rotationIntervalDays: 90, secretPresent: false }, baseNow).status,
+      'Missing Secret'
+    );
+
+    const linuxProd = makeAsset({
+      id: 'lin-prod',
+      hostname: 'APP-01',
+      assetType: 'Linux Server',
+      connectionMethod: 'SSH',
+      site: 'DC-East',
+      environment: 'Production',
+    });
+    const linuxCorp = makeAsset({
+      id: 'lin-corp',
+      hostname: 'LAB-01',
+      assetType: 'Linux Server',
+      connectionMethod: 'SSH',
+      site: 'HQ',
+      environment: 'Corporate',
+    });
+    const winProd = makeAsset({
+      id: 'win-prod',
+      hostname: 'DC-01',
+      assetType: 'Windows Server',
+      connectionMethod: 'AD / WinRM',
+      site: 'DC-East',
+      environment: 'Production',
+    });
+
+    const sshCred = {
+      protocol: 'SSH Ed25519' as const,
+      targetAssetTypes: ['Linux Server' as const],
+      targetSites: ['DC-East'],
+      scope: 'Production Linux Servers',
+    };
+    assert.equal(doesAssetMatchCredential(linuxProd, sshCred), true);
+    assert.equal(doesAssetMatchCredential(linuxCorp, sshCred), false);
+    assert.equal(doesAssetMatchCredential(winProd, sshCred), false);
+  });
+
+  it('validates remote scan hosts/usernames, LDIF computer parsing, and SNMPv2c packets safely', async () => {
+    assert.equal(isSafeRemoteHost('10.0.10.25'), true);
+    assert.equal(isSafeRemoteHost('srv-app-01.corp.local'), true);
+    assert.equal(isSafeRemoteHost('169.254.169.254'), false);
+    assert.equal(isSafeRemoteHost('metadata.google.internal'), false);
+    assert.equal(isSafeRemoteHost('-oProxyCommand=id'), false);
+    assert.equal(isSafeRemoteHost('host;rm -rf /'), false);
+
+    assert.equal(isSafeRemoteUsername('patchpilot', false), true);
+    assert.equal(isSafeRemoteUsername('-oBatchMode=no', false), false);
+    assert.equal(isSafeRemoteUsername('CORP\\svc-winrm', false), false);
+    assert.equal(isSafeRemoteUsername('CORP\\gmsa-patch$', true), true);
+
+    const ldif = [
+      'dn: CN=APP-01,OU=Servers,DC=corp,DC=local',
+      'name: APP-01',
+      'dNSHostName: app-01.corp.local',
+      'operatingSystem: Windows Server 2022 Standard',
+      'operatingSystemVersion: 10.0 (20348)',
+      'userAccountControl: 4096',
+      '',
+      'dn: CN=OLD-PC,OU=Archive,DC=corp,DC=local',
+      'name: OLD-PC',
+      'userAccountControl: 4098',
+    ].join('\n');
+    const comps = parseLdifComputerEntries(ldif);
+    assert.equal(comps.length, 2);
+    assert.equal(comps[0].dnsHostName, 'app-01.corp.local');
+    assert.equal(comps[0].disabled, false);
+    assert.equal(comps[1].disabled, true);
+
+    const pkt = buildSnmpV2cSysDescrPacket('public-ro', 0x2001);
+    assert.equal(pkt[0], 0x30);
+    // Construct minimal GetResponse (0xa2) with errorStatus=0 + OID + OctetString "Linux 6.8"
+    const oid = Buffer.from([0x06, 0x08, 0x2b, 0x06, 0x01, 0x02, 0x01, 0x01, 0x01, 0x00]);
+    const val = Buffer.from([0x04, 0x09, ...Buffer.from('Linux 6.8', 'utf8')]);
+    const inner = Buffer.concat([
+      Buffer.from([0x02, 0x01, 0x01]), // req id
+      Buffer.from([0x02, 0x01, 0x00]), // error-status 0
+      Buffer.from([0x02, 0x01, 0x00]), // error-index 0
+      Buffer.from([0x30, oid.length + val.length + 2, 0x30, oid.length + val.length, ...oid, ...val]),
+    ]);
+    const resp = Buffer.from([0x30, inner.length + 2 + 5, 0x02, 0x01, 0x01, 0x04, 0x02, 0x72, 0x6f, 0xa2, inner.length, ...inner]);
+    const decoded = parseSnmpV2cSysDescrResponse(resp);
+    assert.equal(decoded.ok, true);
+    assert.equal(decoded.sysDescr, 'Linux 6.8');
+
+    const metaAsset = makeAsset({
+      id: 'meta-blocked',
+      hostname: '169.254.169.254',
+      ipAddresses: ['169.254.169.254'],
+    });
+    const blocked = await discoverRemoteAssetWithCredential(metaAsset, null, async () => {
+      throw new Error('should not call fallback');
+    });
+    assert.equal(blocked.result.reachable, false);
+    assert.match(blocked.result.error || '', /restricted target address/i);
   });
 });

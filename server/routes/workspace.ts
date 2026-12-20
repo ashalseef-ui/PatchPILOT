@@ -20,6 +20,7 @@ import {
   getStorageHealth,
   sanitizeUserForClient,
 } from '../storage.ts';
+import { getProtocolDefinition } from '../../shared/credentials.ts';
 import type { AuditEvent } from '../../shared/types.ts';
 import { hasVaultSecret } from '../vault.ts';
 
@@ -106,10 +107,18 @@ export function createWorkspaceRouter(): Router {
       configurationBackups: db.configurationBackups,
       auditLog: db.auditLog.slice(0, auditLimit),
       totalAuditCount: db.auditLog.length,
-      credentialRefs: db.credentialRefs.map((cr) => ({
-        ...cr,
-        secretPresent: hasVaultSecret(cr.vaultKeyId, tenantId),
-      })),
+      credentialRefs: db.credentialRefs.map((cr) => {
+        const def = getProtocolDefinition(cr.protocol);
+        return {
+          ...cr,
+          category: cr.category || def.category,
+          authType: cr.authType || def.authType,
+          port: cr.port ?? (cr.useTls && def.tlsPort ? def.tlsPort : def.defaultPort),
+          useTls: cr.useTls ?? def.defaultTls,
+          rotationIntervalDays: cr.rotationIntervalDays ?? 90,
+          secretPresent: hasVaultSecret(cr.vaultKeyId, tenantId),
+        };
+      }),
       savedFilters: db.savedFilters,
       settings: db.settings,
       alerts: computeAlerts(db),

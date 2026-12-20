@@ -1,18 +1,18 @@
 import {
   AlertTriangle,
+  ArrowRight,
   Download,
   Edit3,
   KeyRound,
   Plus,
   Send,
   Settings as SettingsIcon,
-  ShieldCheck,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { computeCredentialRotationHealth, CREDENTIAL_PROTOCOL_CATALOG } from "../../shared/credentials.ts";
 import { DEFAULT_RISK_SLA_DAYS, type RiskTier } from "../../shared/risk.ts";
 import type {
-  CredentialRef,
   GovernanceSettings,
   UserAccount,
   UserRole,
@@ -28,9 +28,7 @@ export function SettingsView({
   onRefreshWorkspace,
   onNotify,
   onUpdateSettings,
-  onCreateCredentialRef,
-  onRotateCredentialRef,
-  onDeleteCredentialRef,
+  onOpenCredentials,
   onCreateUser,
   onToggleUserActive,
   onClearAll,
@@ -40,14 +38,7 @@ export function SettingsView({
   onRefreshWorkspace: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onUpdateSettings: (patch: Partial<GovernanceSettings>) => Promise<void>;
-  onCreateCredentialRef: (payload: {
-    name: string;
-    protocol: CredentialRef['protocol'];
-    scope: string;
-    secretMaterial: string;
-  }) => Promise<void>;
-  onRotateCredentialRef: (id: string, secretMaterial: string) => Promise<void>;
-  onDeleteCredentialRef: (id: string) => Promise<void>;
+  onOpenCredentials: () => void;
   onCreateUser: (payload: {
     name: string;
     email: string;
@@ -62,18 +53,6 @@ export function SettingsView({
   useEffect(() => {
     setSettings(workspace.settings);
   }, [workspace.settings]);
-  const [credName, setCredName] = useState('');
-  const [credProtocol, setCredProtocol] =
-    useState<CredentialRef['protocol']>('WinRM / Kerberos');
-  const [credScope, setCredScope] = useState('');
-  const [credSecret, setCredSecret] = useState('');
-  const [rotatingCredId, setRotatingCredId] = useState<string | null>(null);
-  const [rotateSecretVal, setRotateSecretVal] = useState('');
-  const [editingCredId, setEditingCredId] = useState<string | null>(null);
-  const [editCredName, setEditCredName] = useState('');
-  const [editCredProtocol, setEditCredProtocol] =
-    useState<CredentialRef['protocol']>('WinRM / Kerberos');
-  const [editCredScope, setEditCredScope] = useState('');
 
   const [userName, setUserName] = useState('');
   const [userEmail, setUserEmail] = useState('');
@@ -502,268 +481,65 @@ export function SettingsView({
       </section>
       )}
 
-      {/* Restricted Credential References */}
+      {/* Server-Side Vault Overview (managed via Credential Manager module) */}
       {activeTab === 'vault' && (
       <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-blue-700" />
-            <span>Restricted Credential References (Server-Side AES-256-GCM Vault)</span>
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Secrets are encrypted server-side and never transmitted to browser state, logs, or CSV
-            exports.
-          </p>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-blue-700" />
+              <span>Enterprise Credential Vault (AES-256-GCM)</span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
+              Multi-protocol credential profiles (WinRM/Kerberos, SSH keys &amp; sudo elevation,
+              SNMPv3 USM, Active Directory LDAP, Redfish/IPMI, and API/OAuth2/mTLS tokens) are
+              encrypted per tenant and managed in the Credential Manager module.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCredentials}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 whitespace-nowrap"
+          >
+            <span>Open Credential Manager</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
 
-        {isAdmin && (
-          <div className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <input
-              value={credName}
-              onChange={(e) => setCredName(e.target.value)}
-              placeholder="Profile name"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <select
-              value={credProtocol}
-              onChange={(e) => setCredProtocol(e.target.value as CredentialRef['protocol'])}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            >
-              <option value="WinRM / Kerberos">WinRM / Kerberos</option>
-              <option value="SNMPv3">SNMPv3</option>
-              <option value="SSH Ed25519">SSH Ed25519</option>
-              <option value="Vendor API Token">Vendor API Token</option>
-            </select>
-            <input
-              value={credScope}
-              onChange={(e) => setCredScope(e.target.value)}
-              placeholder="Target scope"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <input
-              type="password"
-              value={credSecret}
-              onChange={(e) => setCredSecret(e.target.value)}
-              placeholder="Secret material (vaulted)"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <button
-              disabled={!credName.trim() || !credSecret}
-              onClick={async () => {
-                if (!credName.trim() || !credSecret) return;
-                await onCreateCredentialRef({
-                  name: credName.trim(),
-                  protocol: credProtocol,
-                  scope: credScope,
-                  secretMaterial: credSecret,
-                });
-                setCredName('');
-                setCredScope('');
-                setCredSecret('');
-              }}
-              className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-45"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Store Ref</span>
-            </button>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <div className="text-slate-500">Vaulted Profiles</div>
+            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
+              {workspace.credentialRefs.length}
+            </div>
           </div>
-        )}
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border border-slate-200">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-              <tr>
-                <th className="px-3 py-2 font-medium">Profile Name</th>
-                <th className="px-3 py-2 font-medium">Protocol</th>
-                <th className="px-3 py-2 font-medium">Scope</th>
-                <th className="px-3 py-2 font-medium">Vault Key ID</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">Last Rotated</th>
-                {isAdmin && <th className="px-3 py-2 font-medium text-right">Actions</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {workspace.credentialRefs.length === 0 ? (
-                <tr>
-                  <td colSpan={isAdmin ? 7 : 6} className="px-4 py-6 text-center text-slate-500">
-                    No vaulted credential profiles stored yet.
-                  </td>
-                </tr>
-              ) : (
-                workspace.credentialRefs.map((cr) => (
-                  <tr key={cr.id}>
-                    <td className="px-3 py-2 font-medium text-slate-900">
-                      {editingCredId === cr.id ? (
-                        <input
-                          value={editCredName}
-                          onChange={(e) => setEditCredName(e.target.value)}
-                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                        />
-                      ) : (
-                        cr.name
-                      )}
-                    </td>
-                    <td className="px-3 py-2">
-                      {editingCredId === cr.id ? (
-                        <select
-                          value={editCredProtocol}
-                          onChange={(e) =>
-                            setEditCredProtocol(e.target.value as CredentialRef['protocol'])
-                          }
-                          className="rounded border border-slate-300 px-2 py-1 text-xs bg-white"
-                        >
-                          <option value="WinRM / Kerberos">WinRM / Kerberos</option>
-                          <option value="SNMPv3">SNMPv3</option>
-                          <option value="SSH Ed25519">SSH Ed25519</option>
-                          <option value="Vendor API Token">Vendor API Token</option>
-                        </select>
-                      ) : (
-                        cr.protocol
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-slate-600">
-                      {editingCredId === cr.id ? (
-                        <input
-                          value={editCredScope}
-                          onChange={(e) => setEditCredScope(e.target.value)}
-                          className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                        />
-                      ) : (
-                        cr.scope
-                      )}
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-slate-500">
-                      {cr.vaultKeyId}
-                      {cr.keyVersion ? ` (v${cr.keyVersion})` : ''}
-                    </td>
-                    <td className="px-3 py-2">
-                      <StatusBadge
-                        label={cr.secretPresent === false ? 'Missing' : 'Persisted'}
-                        toneOverride={cr.secretPresent === false ? 'danger' : 'success'}
-                        compact
-                      />
-                    </td>
-                    <td className="px-3 py-2 font-mono text-[11px] text-slate-600 tabular-nums">
-                      {formatShortDate(cr.rotatedAt)}
-                    </td>
-                    {isAdmin && (
-                      <td className="px-3 py-2 text-right">
-                        {editingCredId === cr.id ? (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await api.updateCredentialRef(cr.id, {
-                                    name: editCredName,
-                                    protocol: editCredProtocol,
-                                    scope: editCredScope,
-                                  });
-                                  setEditingCredId(null);
-                                  await onRefreshWorkspace();
-                                  onNotify('Credential profile updated.');
-                                } catch (err) {
-                                  onNotify(
-                                    err instanceof Error ? err.message : 'Update failed',
-                                    true
-                                  );
-                                }
-                              }}
-                              className="px-2 py-1 rounded bg-blue-700 text-white text-[11px]"
-                            >
-                              Save
-                            </button>
-                            <button
-                              onClick={() => setEditingCredId(null)}
-                              className="px-2 py-1 rounded border border-slate-300 text-slate-600 text-[11px]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : rotatingCredId === cr.id ? (
-                          <div className="inline-flex items-center gap-1">
-                            <input
-                              type="password"
-                              value={rotateSecretVal}
-                              onChange={(e) => setRotateSecretVal(e.target.value)}
-                              placeholder="New secret"
-                              className="w-28 rounded border border-slate-300 px-2 py-1 text-[11px]"
-                            />
-                            <button
-                              disabled={!rotateSecretVal.trim()}
-                              onClick={async () => {
-                                await onRotateCredentialRef(cr.id, rotateSecretVal.trim());
-                                setRotatingCredId(null);
-                                setRotateSecretVal('');
-                              }}
-                              className="px-2 py-1 rounded bg-blue-700 text-white text-[11px] disabled:opacity-45"
-                            >
-                              Save
-                            </button>
-                            <button
-                              onClick={() => {
-                                setRotatingCredId(null);
-                                setRotateSecretVal('');
-                              }}
-                              className="px-2 py-1 rounded border border-slate-300 text-slate-600 text-[11px]"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="inline-flex items-center gap-1">
-                            <button
-                              onClick={async () => {
-                                try {
-                                  const res = await api.testCredentialRef(cr.id);
-                                  onNotify(
-                                    `Vault decrypt OK for ${cr.name} (v${res.keyVersion}, ${res.byteLength} bytes).`
-                                  );
-                                } catch (err) {
-                                  onNotify(
-                                    err instanceof Error ? err.message : 'Vault test failed',
-                                    true
-                                  );
-                                }
-                              }}
-                              title="Verify vault encryption integrity"
-                              className="p-1.5 rounded border border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                            >
-                              <ShieldCheck className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => {
-                                setEditingCredId(cr.id);
-                                setEditCredName(cr.name);
-                                setEditCredProtocol(cr.protocol);
-                                setEditCredScope(cr.scope);
-                              }}
-                              title="Edit metadata"
-                              className="p-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => setRotatingCredId(cr.id)}
-                              className="px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
-                            >
-                              Rotate
-                            </button>
-                            <button
-                              onClick={() => onDeleteCredentialRef(cr.id)}
-                              className="p-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50"
-                              title="Delete secret"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    )}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <div className="text-slate-500">Bound Fleet Assets</div>
+            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
+              {workspace.assets.filter((a) => Boolean(a.credentialRefId)).length}
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <div className="text-slate-500">Rotation Attention</div>
+            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
+              {
+                workspace.credentialRefs.filter((cr) => {
+                  const health = computeCredentialRotationHealth(cr);
+                  return (
+                    health.status === 'Overdue' ||
+                    health.status === 'Due Soon' ||
+                    health.status === 'Missing Secret'
+                  );
+                }).length
+              }
+            </div>
+          </div>
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+            <div className="text-slate-500">Supported Protocols</div>
+            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
+              {CREDENTIAL_PROTOCOL_CATALOG.length}
+            </div>
+          </div>
         </div>
       </section>
       )}

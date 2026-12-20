@@ -3,6 +3,7 @@ import type {
   ApprovalRequest,
   Asset,
   AssetUpdate,
+  AssetType,
   AuditEvent,
   AuthStatusResponse,
   AutoGroupRule,
@@ -29,9 +30,11 @@ import type {
   MaintenanceWindow,
   PaginationMeta,
   PatchRepoHealth,
+  PrivilegeEscalationMethod,
   PromotionGateReport,
   RingMember,
   SavedFilter,
+  SnmpV3Config,
   SoftwareSourceCategory,
   SsoConfig,
   StagedPatchFile,
@@ -43,6 +46,7 @@ import type {
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
+import type { VaultedSecretPayload } from '../shared/credentials.ts';
 import type {
   RankedVulnerabilityRow,
   RiskPrioritizationSummary,
@@ -243,14 +247,22 @@ export const api = {
       '/api/assets/discover-local',
       { method: 'POST' }
     ),
-  discoverAssets: (assetIds?: string[]) =>
+  discoverAssets: (assetIds?: string[], credentialRefId?: string | null) =>
     apiFetch<{
       discoveredCount: number;
       unreachableCount: number;
       queuedConnectorCount?: number;
+      credentialedCount?: number;
+      authFailedCount?: number;
       matchedPairs: number;
       timestamp: string;
-    }>('/api/assets/discover', { method: 'POST', body: JSON.stringify({ assetIds }) }),
+    }>('/api/assets/discover', {
+      method: 'POST',
+      body: JSON.stringify({
+        assetIds,
+        ...(credentialRefId ? { credentialRefId } : {}),
+      }),
+    }),
   getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),
   runDomainScan: (
     payload: DomainScanRequest & { bindUsername?: string; bindPassword?: string },
@@ -304,6 +316,7 @@ export const api = {
         | 'ringId'
         | 'maintenanceGroup'
         | 'assetType'
+        | 'credentialRefId'
       >
     >
   ) =>
@@ -320,6 +333,7 @@ export const api = {
     criticality?: Asset['criticality'];
     ringId?: string;
     addTag?: string;
+    credentialRefId?: string | null;
   }) =>
     apiFetch<{ updatedCount: number; skippedCount?: number; missingAssetIds?: string[] }>(
       '/api/assets/bulk-update',
@@ -612,9 +626,23 @@ export const api = {
     apiFetch<{ ok: boolean }>(`/api/connectors/${id}`, { method: 'DELETE' }),
   createCredentialRef: (payload: {
     name: string;
+    description?: string;
     protocol: CredentialRef['protocol'];
+    username?: string;
+    domain?: string;
+    port?: number;
+    useTls?: boolean;
+    privilegeEscalation?: PrivilegeEscalationMethod;
+    snmpConfig?: Partial<SnmpV3Config>;
+    endpointUrl?: string;
     scope: string;
-    secretMaterial: string;
+    targetAssetTypes?: AssetType[];
+    targetSites?: string[];
+    rotationIntervalDays?: number;
+    expiresAt?: string | null;
+    secrets?: Partial<VaultedSecretPayload>;
+    secretMaterial?: string;
+    bindAssetIds?: string[];
   }) =>
     apiFetch<{ credentialRef: CredentialRef }>('/api/credentials', {
       method: 'POST',
@@ -622,24 +650,89 @@ export const api = {
     }),
   updateCredentialRef: (
     id: string,
-    payload: { name?: string; protocol?: CredentialRef['protocol']; scope?: string }
+    payload: {
+      name?: string;
+      description?: string;
+      protocol?: CredentialRef['protocol'];
+      username?: string;
+      domain?: string;
+      port?: number;
+      useTls?: boolean;
+      privilegeEscalation?: PrivilegeEscalationMethod;
+      snmpConfig?: Partial<SnmpV3Config>;
+      endpointUrl?: string;
+      scope?: string;
+      targetAssetTypes?: AssetType[];
+      targetSites?: string[];
+      rotationIntervalDays?: number;
+      expiresAt?: string | null;
+    }
   ) =>
     apiFetch<{ credentialRef: CredentialRef }>(`/api/credentials/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
-  testCredentialRef: (id: string) =>
-    apiFetch<{ ok: boolean; keyVersion: number; byteLength: number; verifiedAt: string }>(
-      `/api/credentials/${id}/test`,
-      { method: 'POST' }
-    ),
-  rotateCredentialRef: (id: string, secretMaterial: string) =>
+  testCredentialRef: (
+    id: string,
+    target?: { assetId?: string; targetHost?: string; port?: number }
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      keyVersion: number;
+      byteLength: number;
+      verifiedAt: string;
+      transportProbe?: {
+        tested: boolean;
+        target?: string;
+        port?: number;
+        transport?: 'TCP' | 'UDP';
+        reachable?: boolean;
+        latencyMs?: number;
+        detail?: string;
+      };
+      credentialRef?: CredentialRef;
+    }>(`/api/credentials/${id}/test`, {
+      method: 'POST',
+      body: JSON.stringify(target || {}),
+    }),
+  rotateCredentialRef: (
+    id: string,
+    payload:
+      | string
+      | {
+          secretMaterial?: string;
+          secrets?: Partial<VaultedSecretPayload>;
+          reason?: string;
+        }
+  ) =>
     apiFetch<{ credentialRef: CredentialRef }>(`/api/credentials/${id}/rotate`, {
       method: 'POST',
-      body: JSON.stringify({ secretMaterial }),
+      body: JSON.stringify(
+        typeof payload === 'string' ? { secretMaterial: payload } : payload
+      ),
+    }),
+  assignCredentialAssets: (
+    id: string,
+    payload: {
+      assetIds?: string[];
+      mode?: 'add' | 'replace' | 'unassign';
+      autoMatch?: boolean;
+      overwriteExisting?: boolean;
+    }
+  ) =>
+    apiFetch<{
+      boundCount: number;
+      unassignedCount: number;
+      totalBound: number;
+      credentialRef: CredentialRef;
+    }>(`/api/credentials/${id}/assign`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
   deleteCredentialRef: (id: string) =>
-    apiFetch<{ ok: boolean }>(`/api/credentials/${id}`, { method: 'DELETE' }),
+    apiFetch<{ ok: boolean; clearedAssets?: number }>(`/api/credentials/${id}`, {
+      method: 'DELETE',
+    }),
   saveFilter: (view: string, name: string, criteria: Record<string, string>) =>
     apiFetch<{ savedFilter: SavedFilter }>('/api/saved-filters', {
       method: 'POST',

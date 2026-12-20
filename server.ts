@@ -12,6 +12,7 @@ import { createAdminRouter } from './server/routes/admin.ts';
 import { createAssetsRouter } from './server/routes/assets.ts';
 import { createAuthRouter } from './server/routes/auth.ts';
 import { createConnectorRouter } from './server/routes/connector.ts';
+import { createCredentialsRouter } from './server/routes/credentials.ts';
 import { createDeploymentsRouter } from './server/routes/deployments.ts';
 import { createPatchRepoRouter } from './server/routes/patchRepo.ts';
 import { createTenantRouter } from './server/routes/tenant.ts';
@@ -55,6 +56,7 @@ export function createApiApp(): express.Express {
   app.use('/api', createAssetsRouter());
   app.use('/api', createUpdatesRouter());
   app.use('/api', createDeploymentsRouter());
+  app.use('/api', createCredentialsRouter());
   app.use('/api', createAdminRouter());
 
   // Return structured JSON 404 for unknown API endpoints instead of falling through to SPA HTML

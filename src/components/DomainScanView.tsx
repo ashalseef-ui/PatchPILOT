@@ -6,6 +6,7 @@ import {
   Globe,
   HardDrive,
   History,
+  KeyRound,
   Network,
   Radar,
   RefreshCw,
@@ -17,6 +18,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  CredentialRef,
   DiscoveryProfile,
   DomainContextInfo,
   DomainDiscoveredHost,
@@ -140,6 +142,7 @@ export function DomainScanView({
   kind,
   canOperate,
   initialProfiles = [],
+  credentialRefs = [],
   onImported,
   onRefreshWorkspace,
   onNotify,
@@ -149,6 +152,7 @@ export function DomainScanView({
   kind: 'ad' | 'subnet';
   canOperate: boolean;
   initialProfiles?: DiscoveryProfile[];
+  credentialRefs?: CredentialRef[];
   onImported: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
@@ -162,6 +166,7 @@ export function DomainScanView({
   const [domainInput, setDomainInput] = useState('');
   const [manualDomainOverride, setManualDomainOverride] = useState(false);
   const [ouFilter, setOuFilter] = useState('');
+  const [adCredentialRefId, setAdCredentialRefId] = useState('');
   const [bindUsername, setBindUsername] = useState('');
   const [bindPassword, setBindPassword] = useState('');
   const [cidrInput, setCidrInput] = useState('');
@@ -206,6 +211,23 @@ export function DomainScanView({
   const scopedProfiles = useMemo(
     () => profiles.filter((p) => p.request.mode === kind || p.request.mode === 'both'),
     [profiles, kind]
+  );
+
+  const adCredentials = useMemo(
+    () =>
+      credentialRefs.filter(
+        (c) =>
+          c.protocol === 'AD / LDAP Bind' ||
+          c.protocol === 'WinRM / Kerberos' ||
+          c.protocol === 'WinRM / NTLM' ||
+          c.protocol === 'Windows gMSA / Local System'
+      ),
+    [credentialRefs]
+  );
+
+  const selectedAdCred = useMemo(
+    () => adCredentials.find((c) => c.id === adCredentialRefId) || null,
+    [adCredentials, adCredentialRefId]
   );
 
   const scopedHistory = useMemo(
@@ -374,6 +396,7 @@ export function DomainScanView({
       delayMs,
       portProbeMode,
       includeDisabled: isDomain ? includeDisabled : false,
+      ...(isDomain && adCredentialRefId ? { adCredentialRefId } : {}),
     };
   };
 
@@ -388,6 +411,8 @@ export function DomainScanView({
         setDomainInput('');
       }
       setOuFilter(req.ouFilter || '');
+      setAdCredentialRefId(req.adCredentialRefId || '');
+      setBindPassword('');
       setProbePorts(Boolean(req.probePorts));
       setIncludeDisabled(req.includeDisabled !== false);
     } else {
@@ -567,10 +592,19 @@ export function DomainScanView({
 
   const isNonWindows = Boolean(context && context.platform !== 'win32');
   const adUnavailableHere = isDomain && !loadingContext && Boolean(context && !context.adAvailable);
+  const hasEffectiveAdDomain = Boolean(
+    (manualDomainOverride && domainInput.trim()) || selectedAdCred?.domain?.trim()
+  );
+  const canQueryWithVaultFromNonWindows = Boolean(
+    isNonWindows &&
+      selectedAdCred &&
+      hasEffectiveAdDomain &&
+      selectedAdCred.secretPresent !== false
+  );
   const adScanBlocked =
     isDomain &&
-    (isNonWindows ||
-      Boolean(context && !context.adAvailable && (!manualDomainOverride || !domainInput.trim())));
+    ((isNonWindows && !canQueryWithVaultFromNonWindows) ||
+      Boolean(!isNonWindows && context && !context.adAvailable && !hasEffectiveAdDomain));
 
   const cidrEstimate = useMemo(() => {
     if (isDomain) return null;
@@ -716,18 +750,18 @@ export function DomainScanView({
       )}
 
       {/* Context Warning Banner */}
-      {adUnavailableHere && (
+      {adUnavailableHere && !canQueryWithVaultFromNonWindows && (
         <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-950 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-start gap-2">
             <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
             <span>
               {isNonWindows ? (
                 <>
-                  This server runs <span className="font-mono">{context?.platform}</span> and is not joined to an Active Directory domain, so AD LDAP discovery cannot run here. Run PatchPilot on a domain-joined Windows host inside your network to enumerate AD computers (no RSAT required).
+                  This server runs <span className="font-mono">{context?.platform}</span> and is not AD-joined. Select a vaulted <span className="font-semibold">AD / LDAP Bind</span> credential profile below (requires OpenLDAP <span className="font-mono">ldapsearch</span>) or run PatchPilot on a domain-joined Windows host inside your network.
                 </>
               ) : (
                 <>
-                  This Windows host is not joined to an Active Directory domain. Join it to AD or enter a <span className="font-semibold">Custom</span> domain with LDAP access to query computer objects.
+                  This Windows host is not joined to an Active Directory domain. Select a vaulted AD credential or enter a <span className="font-semibold">Custom</span> domain with LDAP access to query computer objects.
                 </>
               )}
             </span>
@@ -835,11 +869,55 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
-            {!isNonWindows && (
+            <div className="md:col-span-2 lg:col-span-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="font-medium text-slate-800 flex items-center gap-1.5">
+                  <KeyRound className="w-3.5 h-3.5 text-blue-700" />
+                  <span>Vaulted AD Credential Profile</span>
+                </label>
+                {selectedAdCred && (
+                  <span className="text-[11px] font-mono text-slate-600">
+                    {selectedAdCred.protocol}
+                    {selectedAdCred.useTls ? ' · TLS/LDAPS' : ''}
+                    {selectedAdCred.port ? ` :${selectedAdCred.port}` : ''}
+                    {selectedAdCred.username ? ` · ${selectedAdCred.username}` : ''}
+                  </span>
+                )}
+              </div>
+              <select
+                value={adCredentialRefId}
+                onChange={(e) => setAdCredentialRefId(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+              >
+                <option value="">
+                  None — use ephemeral manual bind or current domain-joined Windows session
+                </option>
+                {adCredentials.map((cred) => (
+                  <option key={cred.id} value={cred.id}>
+                    {cred.name} ({cred.protocol}
+                    {cred.domain ? ` · ${cred.domain}` : ''}
+                    {cred.username ? ` · ${cred.username}` : ''}
+                    {cred.secretPresent === false ? ' · Missing Secret' : ''})
+                  </option>
+                ))}
+              </select>
+              {selectedAdCred?.secretPresent === false && (
+                <p className="text-[11px] text-amber-700">
+                  This credential profile does not currently have stored secret material in the vault. Update or rotate it in Credentials before running a domain scan.
+                </p>
+              )}
+              {adCredentials.length === 0 && (
+                <p className="text-[11px] text-slate-500">
+                  No AD / Windows credentials saved yet. Create an AD / LDAP Bind or WinRM profile under Credentials to run credentialed domain scans without typing secrets.
+                </p>
+              )}
+            </div>
+
+            {!isNonWindows && !adCredentialRefId && (
               <>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">
-                    LDAP Bind Username (Optional)
+                    Ephemeral Bind Username (Optional)
                   </label>
                   <input
                     type="text"
@@ -852,7 +930,7 @@ export function DomainScanView({
                 </div>
                 <div className="lg:col-span-2">
                   <label className="block font-medium text-slate-700 mb-1">
-                    LDAP Bind Password (Optional · never saved)
+                    Ephemeral Bind Password (Optional · never saved)
                   </label>
                   <input
                     type="password"

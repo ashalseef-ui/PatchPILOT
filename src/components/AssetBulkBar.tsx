@@ -1,6 +1,6 @@
 import { Download, RefreshCw, Tag, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
-import type { Criticality, DeploymentRing, EnvironmentType } from '../../shared/types.ts';
+import type { CredentialRef, Criticality, DeploymentRing, EnvironmentType } from '../../shared/types.ts';
 
 export function AssetBulkBar({
   selectedCount,
@@ -8,6 +8,7 @@ export function AssetBulkBar({
   allFilteredSelected,
   existingGroups,
   rings,
+  credentialRefs = [],
   busy,
   onSelectAllFiltered,
   onClearSelection,
@@ -22,6 +23,7 @@ export function AssetBulkBar({
   allFilteredSelected: boolean;
   existingGroups: string[];
   rings: DeploymentRing[];
+  credentialRefs?: CredentialRef[];
   busy: boolean;
   onSelectAllFiltered: () => void;
   onClearSelection: () => void;
@@ -33,6 +35,7 @@ export function AssetBulkBar({
     environment?: EnvironmentType;
     ringId?: string;
     addTag?: string;
+    credentialRefId?: string | null;
   }) => Promise<void>;
   onExportSelected: () => void;
   onDeleteSelected: () => Promise<void>;
@@ -42,6 +45,7 @@ export function AssetBulkBar({
   const [envValue, setEnvValue] = useState<EnvironmentType | ''>('');
   const [critValue, setCritValue] = useState<Criticality | ''>('');
   const [ringValue, setRingValue] = useState('');
+  const [credValue, setCredValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   if (selectedCount === 0) return null;
@@ -247,6 +251,33 @@ export function AssetBulkBar({
             </option>
           ))}
         </select>
+
+        {credentialRefs.length > 0 && (
+          <select
+            aria-label="Bulk bind credential profile"
+            value={credValue}
+            onChange={async (e) => {
+              const val = e.target.value;
+              setCredValue(val);
+              if (val === '__UNASSIGN__') {
+                await onBulkUpdate({ credentialRefId: null });
+                setCredValue('');
+              } else if (val) {
+                await onBulkUpdate({ credentialRefId: val });
+                setCredValue('');
+              }
+            }}
+            className="rounded border border-blue-300 bg-white px-2 py-1 text-xs max-w-[220px]"
+          >
+            <option value="">Bind Credential...</option>
+            <option value="__UNASSIGN__">Unassign Credential</option>
+            {credentialRefs.map((cr) => (
+              <option key={cr.id} value={cr.id}>
+                {cr.name} ({cr.protocol})
+              </option>
+            ))}
+          </select>
+        )}
       </div>
     </div>
   );

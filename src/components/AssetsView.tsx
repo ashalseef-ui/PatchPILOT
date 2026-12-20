@@ -88,6 +88,7 @@ export function AssetsView({
     criticality?: Criticality;
     ringId?: string;
     addTag?: string;
+    credentialRefId?: string | null;
   }) => Promise<void>;
   onBulkDeleteAssets: (assetIds: string[]) => Promise<void>;
   onAutoGroupAssets: (payload: {
@@ -904,6 +905,7 @@ export function AssetsView({
           allFilteredSelected={allFilteredSelected}
           existingGroups={existingGroups}
           rings={workspace.rings}
+          credentialRefs={workspace.credentialRefs}
           busy={busy}
           onSelectAllFiltered={() => setSelectedIds(sorted.map((a) => a.id))}
           onClearSelection={() => setSelectedIds([])}

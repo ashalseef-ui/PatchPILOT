@@ -530,6 +530,7 @@ export interface Job {
   maxRetries: number;
   timeoutSeconds: number;
   targetAssetIds?: string[];
+  credentialRefId?: string | null;
   stagedPatch?: {
     filename: string;
     sha256: string;
@@ -581,15 +582,98 @@ export interface AuditEvent {
   correlationId: string;
 }
 
+export type CredentialProtocol =
+  | 'WinRM / Kerberos'
+  | 'WinRM / NTLM'
+  | 'AD / LDAP Bind'
+  | 'WMI / DCOM'
+  | 'SMB / C$ Admin Share'
+  | 'Windows gMSA / Local System'
+  | 'SSH Ed25519'
+  | 'SSH Private Key'
+  | 'SSH Password'
+  | 'Sudo / Privilege Escalation'
+  | 'SNMPv3'
+  | 'SNMPv2c / Community'
+  | 'Vendor API Token'
+  | 'OAuth2 Client Credentials'
+  | 'HTTP Basic / Registry Auth'
+  | 'Redfish / BMC'
+  | 'IPMI v2.0'
+  | 'VMware vCenter / ESXi API'
+  | 'TLS Client Certificate (mTLS)';
+
+export type CredentialCategory =
+  | 'Windows / AD'
+  | 'Linux / Unix'
+  | 'Network / SNMP'
+  | 'API & Cloud'
+  | 'Out-of-Band / BMC'
+  | 'Certificates & Elev.';
+
+export type CredentialAuthType =
+  | 'Password'
+  | 'Kerberos'
+  | 'Private Key'
+  | 'API Token'
+  | 'OAuth2 Client'
+  | 'SNMPv3 USM'
+  | 'SNMP Community'
+  | 'Client Certificate'
+  | 'Managed Identity / gMSA'
+  | 'Privilege Escalation';
+
+export type PrivilegeEscalationMethod =
+  | 'None'
+  | 'sudo'
+  | 'su'
+  | 'doas'
+  | 'pbrun'
+  | 'dzdo'
+  | 'RunAs Administrator';
+
+export type CredentialRotationHealth =
+  | 'Current'
+  | 'Due Soon'
+  | 'Overdue'
+  | 'Missing Secret'
+  | 'Manual';
+
+export interface SnmpV3Config {
+  securityLevel: 'authPriv' | 'authNoPriv' | 'noAuthNoPriv';
+  authProtocol: 'SHA-256' | 'SHA-512' | 'SHA-1' | 'MD5';
+  privProtocol: 'AES-128' | 'AES-256' | 'DES' | 'None';
+  contextName?: string;
+}
+
 export interface CredentialRef {
   id: string;
   name: string;
-  protocol: 'WinRM / Kerberos' | 'SNMPv3' | 'SSH Ed25519' | 'Vendor API Token';
+  description?: string;
+  protocol: CredentialProtocol;
+  category?: CredentialCategory;
+  authType?: CredentialAuthType;
+  username?: string;
+  domain?: string;
+  port?: number;
+  useTls?: boolean;
+  privilegeEscalation?: PrivilegeEscalationMethod;
+  snmpConfig?: SnmpV3Config;
+  endpointUrl?: string;
   scope: string;
+  targetAssetTypes?: AssetType[];
+  targetSites?: string[];
+  rotationIntervalDays?: number;
+  expiresAt?: string | null;
   rotatedAt: string;
   vaultKeyId: string;
   secretPresent?: boolean;
   keyVersion?: number;
+  fingerprint?: string | null;
+  lastVerifiedAt?: string | null;
+  lastVerifiedStatus?: 'Verified' | 'Failed' | 'Untested';
+  lastVerifiedDetail?: string | null;
+  createdAt?: string;
 }
 
 export interface SavedFilter {
@@ -847,6 +931,7 @@ export interface DomainScanRequest {
   delayMs?: number;
   portProbeMode?: 'parallel' | 'sequential';
   includeDisabled?: boolean;
+  adCredentialRefId?: string | null;
 }
 
 export interface DomainScanResult {

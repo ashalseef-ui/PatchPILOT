@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -30,6 +31,12 @@ export const DEFAULT_READ_ONLY_PORTS = [445, 135, 5985, 3389, 22, 443];
 export interface EphemeralAdAuth {
   username?: string;
   password?: string;
+  domain?: string;
+  port?: number;
+  useTls?: boolean;
+  credentialRefId?: string;
+  credentialName?: string;
+  onAuthOutcome?: (outcome: { verified: boolean; detail: string }) => void;
 }
 
 function sleepMs(ms: number): Promise<void> {
@@ -445,6 +452,129 @@ interface RawAdComputer {
   disabled?: boolean;
 }
 
+function parseAdFileTimeOrIso(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (/^\d{15,}$/.test(trimmed)) {
+    const fileTime = BigInt(trimmed);
+    if (fileTime > 0n) {
+      const unixMs = Number(fileTime / 10000n - 11644473600000n);
+      if (Number.isFinite(unixMs) && unixMs > 0) {
+        return new Date(unixMs).toISOString().slice(0, 10);
+      }
+    }
+  }
+  const genMatch = trimmed.match(/^(\d{4})(\d{2})(\d{2})/);
+  if (genMatch) {
+    return `${genMatch[1]}-${genMatch[2]}-${genMatch[3]}`;
+  }
+  return normalizeDateString(trimmed);
+}
+
+export function parseLdifComputerEntries(ldifText: string, maxHosts = 0): RawAdComputer[] {
+  const blocks = ldifText.replace(/\r\n /g, '').replace(/\n /g, '').split(/\r?\n\r?\n/);
+  const computers: RawAdComputer[] = [];
+  for (const block of blocks) {
+    if (maxHosts > 0 && computers.length >= maxHosts) break;
+    const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length === 0) continue;
+    const attrs = new Map<string, string>();
+    for (const line of lines) {
+      if (line.startsWith('#') || line.startsWith('version:') || line.startsWith('search:') || line.startsWith('result:')) {
+        continue;
+      }
+      const sepIdx = line.indexOf(':');
+      if (sepIdx <= 0) continue;
+      const key = line.slice(0, sepIdx).trim().toLowerCase();
+      let val = line.slice(sepIdx + 1);
+      if (val.startsWith(':')) {
+        // Base64-encoded LDIF attribute
+        try {
+          val = Buffer.from(val.slice(1).trim(), 'base64').toString('utf8');
+        } catch {
+          val = val.slice(1).trim();
+        }
+      } else {
+        val = val.trim();
+      }
+      if (!attrs.has(key) && val) attrs.set(key, val);
+    }
+    const name = attrs.get('name');
+    const dn = attrs.get('distinguishedname') || attrs.get('dn');
+    if (!name && !dn) continue;
+    const uac = Number(attrs.get('useraccountcontrol') || '0');
+    computers.push({
+      name: name || attrs.get('dnshostname')?.split('.')[0],
+      dnsHostName: attrs.get('dnshostname'),
+      operatingSystem: attrs.get('operatingsystem'),
+      operatingSystemVersion: attrs.get('operatingsystemversion'),
+      distinguishedName: dn,
+      lastLogonTimestamp: parseAdFileTimeOrIso(attrs.get('lastlogontimestamp')),
+      whenChanged: parseAdFileTimeOrIso(attrs.get('whenchanged')),
+      description: attrs.get('description') || null,
+      disabled: Number.isFinite(uac) ? (uac & 2) !== 0 : false,
+    });
+  }
+  return computers;
+}
+
+function runLdapSearchWithStdin(
+  args: string[],
+  password: string,
+  timeoutMs = 15_000
+): Promise<{ ok: boolean; stdout: string; stderr: string; enoent?: boolean }> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let stdout = '';
+    let stderr = '';
+    const MAX_BYTES = 16 * 1024 * 1024;
+    const finish = (res: { ok: boolean; stdout: string; stderr: string; enoent?: boolean }) => {
+      if (settled) return;
+      settled = true;
+      resolve(res);
+    };
+
+    let child;
+    try {
+      child = spawn('ldapsearch', args, {
+        shell: false,
+        windowsHide: true,
+        stdio: ['pipe', 'pipe', 'pipe'],
+      });
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      finish({ ok: false, stdout: '', stderr: String(err), enoent: code === 'ENOENT' });
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      child.kill('SIGTERM');
+      finish({ ok: false, stdout, stderr: stderr || 'ldapsearch timed out.' });
+    }, timeoutMs);
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (stdout.length < MAX_BYTES) stdout += chunk.toString('utf8');
+    });
+    child.stderr?.on('data', (chunk: Buffer) => {
+      if (stderr.length < 65536) stderr += chunk.toString('utf8');
+    });
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      clearTimeout(timer);
+      finish({ ok: false, stdout, stderr: err.message, enoent: err.code === 'ENOENT' });
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      finish({ ok: code === 0, stdout, stderr });
+    });
+
+    try {
+      child.stdin?.end(password);
+    } catch {
+      // ignore closed stdin
+    }
+  });
+}
+
 async function queryActiveDirectoryComputers(
   domain: string | undefined,
   ouFilter: string | undefined,
@@ -454,13 +584,13 @@ async function queryActiveDirectoryComputers(
 ): Promise<{ computers: RawAdComputer[]; domainName: string | null; warnings: string[] }> {
   const warnings: string[] = [];
 
+  const effectiveDomainInput = cleanStr(domain) || cleanStr(ephemeralAuth?.domain) || undefined;
   let safeDomain = '';
-  if (domain && domain.trim()) {
-    const d = domain.trim();
-    if (!DOMAIN_REGEX.test(d)) {
+  if (effectiveDomainInput) {
+    if (!DOMAIN_REGEX.test(effectiveDomainInput)) {
       throw new Error('Invalid domain name. Use a DNS domain such as corp.example.com.');
     }
-    safeDomain = d;
+    safeDomain = effectiveDomainInput;
   }
 
   let safeOu = '';
@@ -472,18 +602,116 @@ async function queryActiveDirectoryComputers(
     safeOu = o;
   }
 
+  const ldapFilter = includeDisabled
+    ? '(&(objectCategory=computer)(objectClass=computer))'
+    : '(&(objectCategory=computer)(objectClass=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))';
+
+  const ldapPort =
+    typeof ephemeralAuth?.port === 'number' &&
+    Number.isInteger(ephemeralAuth.port) &&
+    ephemeralAuth.port >= 1 &&
+    ephemeralAuth.port <= 65535
+      ? ephemeralAuth.port
+      : 0;
+  const useTls = Boolean(ephemeralAuth?.useTls || ldapPort === 636);
+
   if (os.platform() !== 'win32') {
+    const hasBindCreds = Boolean(ephemeralAuth?.username?.trim() && ephemeralAuth?.password);
+    if (hasBindCreds && safeDomain) {
+      const bindUser = ephemeralAuth!.username!.trim();
+      if (/[\0\r\n]/.test(bindUser) || bindUser.startsWith('-')) {
+        ephemeralAuth?.onAuthOutcome?.({
+          verified: false,
+          detail: 'Rejected invalid LDAP bind username format.',
+        });
+        throw new Error('Invalid LDAP bind username format.');
+      }
+      const defaultNc = safeDomain
+        .split('.')
+        .filter(Boolean)
+        .map((dc) => `DC=${dc}`)
+        .join(',');
+      const baseDn =
+        safeOu && safeOu.toUpperCase().includes('DC=')
+          ? safeOu
+          : safeOu
+            ? `${safeOu},${defaultNc}`
+            : defaultNc;
+      const scheme = useTls ? 'ldaps' : 'ldap';
+      const effPort = ldapPort || (useTls ? 636 : 389);
+      const uri = `${scheme}://${safeDomain}:${effPort}`;
+      const args = [
+        '-x',
+        '-LLL',
+        '-o',
+        'nettimeout=8',
+        '-H',
+        uri,
+        '-D',
+        bindUser,
+        '-y',
+        '/dev/stdin',
+        '-b',
+        baseDn,
+      ];
+      if (maxHosts > 0) {
+        args.push('-z', String(Math.floor(maxHosts)));
+      }
+      args.push(
+        ldapFilter,
+        'name',
+        'dNSHostName',
+        'operatingSystem',
+        'operatingSystemVersion',
+        'distinguishedName',
+        'lastLogonTimestamp',
+        'whenChanged',
+        'description',
+        'userAccountControl'
+      );
+
+      const ldapRes = await runLdapSearchWithStdin(args, ephemeralAuth!.password!, 25_000);
+      if (ldapRes.ok) {
+        const computers = parseLdifComputerEntries(ldapRes.stdout, maxHosts);
+        ephemeralAuth?.onAuthOutcome?.({
+          verified: true,
+          detail: `AD LDAP bind succeeded against ${safeDomain}:${effPort} (${computers.length} computer object(s))`,
+        });
+        if (computers.length === 0) {
+          warnings.push(
+            `LDAP query succeeded against ${safeDomain}:${effPort}, but returned 0 computer objects${safeOu ? ` under "${safeOu}"` : ''}.`
+          );
+        }
+        return { computers, domainName: safeDomain, warnings };
+      }
+
+      if (ldapRes.enoent) {
+        const credNote = ephemeralAuth?.credentialName
+          ? `Vaulted credential "${ephemeralAuth.credentialName}" decrypted successfully, but `
+          : '';
+        warnings.push(
+          `${credNote}Active Directory LDAP queries from ${os.platform()} require either the OpenLDAP "ldapsearch" CLI utility or running PatchPilot / an on-prem Windows connector on a domain-joined Windows host.`
+        );
+        return { computers: [], domainName: safeDomain || null, warnings };
+      }
+
+      const cleanErr = (ldapRes.stderr || 'LDAP bind failed').replace(/[\r\n]+/g, ' ').trim().slice(0, 220);
+      ephemeralAuth?.onAuthOutcome?.({
+        verified: false,
+        detail: `AD LDAP bind failed (${safeDomain}:${effPort}): ${cleanErr}`,
+      });
+      warnings.push(`AD LDAP query failed for ${safeDomain}:${effPort}: ${cleanErr}`);
+      return { computers: [], domainName: safeDomain || null, warnings };
+    }
+
     warnings.push(
-      'Active Directory LDAP discovery requires running PatchPilot on a domain-joined Windows host (this server is Linux/macOS with no AD LDAP access). Use the CIDR Scan tab to probe reachable IPv4 addresses.'
+      'Active Directory LDAP discovery requires running PatchPilot on a domain-joined Windows host (or providing a vaulted AD / LDAP Bind credential with OpenLDAP ldapsearch installed). Use the CIDR Scan tab to probe reachable IPv4 addresses.'
     );
     return { computers: [], domainName: safeDomain || null, warnings };
   }
 
   // SizeLimit = 0 in System.DirectoryServices.DirectorySearcher means NO cap (returns all paged results).
   const sizeLimit = maxHosts > 0 ? Math.floor(maxHosts) : 0;
-  const ldapFilter = includeDisabled
-    ? '(&(objectCategory=computer)(objectClass=computer))'
-    : '(&(objectCategory=computer)(objectClass=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))';
 
   const stdinCredsPayload =
     ephemeralAuth?.username && ephemeralAuth?.password
@@ -501,6 +729,8 @@ $domainInput = '${escapePsSingleQuoted(safeDomain)}'
 $ouInput = '${escapePsSingleQuoted(safeOu)}'
 $limit = ${sizeLimit}
 $ldapFilter = '${escapePsSingleQuoted(ldapFilter)}'
+$ldapPort = ${ldapPort}
+$useTls = ${useTls ? '$true' : '$false'}
 $bindUser = $null
 $bindPass = $null
 try {
@@ -513,9 +743,27 @@ try {
 } catch {}
 $hasCreds = (-not [string]::IsNullOrWhiteSpace($bindUser)) -and (-not [string]::IsNullOrEmpty($bindPass))
 
+function Format-LdapPath([string]$server, [string]$suffix) {
+  $authority = $server
+  if ($authority -and $ldapPort -gt 0) {
+    $authority = "$authority:$ldapPort"
+  }
+  if ($authority) {
+    return "LDAP://$authority/$suffix"
+  }
+  return "LDAP://$suffix"
+}
+
 function New-AdEntry([string]$path) {
   if ($hasCreds) {
-    return New-Object System.DirectoryServices.DirectoryEntry($path, $bindUser, $bindPass, [System.DirectoryServices.AuthenticationTypes]::Secure)
+    $authFlags = [System.DirectoryServices.AuthenticationTypes]::Secure
+    if ($useTls) {
+      $authFlags = $authFlags -bor [System.DirectoryServices.AuthenticationTypes]::SecureSocketsLayer
+    }
+    return New-Object System.DirectoryServices.DirectoryEntry($path, $bindUser, $bindPass, $authFlags)
+  }
+  if ($useTls) {
+    return New-Object System.DirectoryServices.DirectoryEntry($path, $null, $null, [System.DirectoryServices.AuthenticationTypes]::SecureSocketsLayer)
   }
   return New-Object System.DirectoryServices.DirectoryEntry($path)
 }
@@ -533,7 +781,7 @@ try {
     } catch {}
   }
 
-  $rootDsePath = if ($targetServer) { "LDAP://$targetServer/RootDSE" } else { "LDAP://RootDSE" }
+  $rootDsePath = Format-LdapPath $targetServer "RootDSE"
   $rootDse = $null
   $defaultNc = $null
   try {
@@ -548,7 +796,7 @@ try {
         if ($dc -and $dc.Name) {
           $targetServer = [string]$dc.Name
           $resolvedDomain = [string]$domObj.Name
-          $rootDse = New-AdEntry "LDAP://$targetServer/RootDSE"
+          $rootDse = New-AdEntry (Format-LdapPath $targetServer "RootDSE")
           $defaultNc = [string]$rootDse.Properties["defaultNamingContext"][0]
           $lastError = $null
         }
@@ -570,7 +818,7 @@ try {
   }
 
   $baseDn = if ($ouInput -and $ouInput.ToUpper().Contains("DC=")) { $ouInput } elseif ($ouInput) { "$ouInput,$defaultNc" } else { $defaultNc }
-  $searchPath = if ($targetServer) { "LDAP://$targetServer/$baseDn" } else { "LDAP://$baseDn" }
+  $searchPath = Format-LdapPath $targetServer $baseDn
   $searchRoot = New-AdEntry $searchPath
 
   $searcher = New-Object System.DirectoryServices.DirectorySearcher($searchRoot)
@@ -689,28 +937,45 @@ try {
 
   if (!parsed) {
     const detail = res.stderr.trim() || res.errorMessage || '';
-    warnings.push(
-      detail
-        ? `Active Directory query failed: ${detail}`
-        : 'Active Directory query returned no structured output. Confirm the host can reach a domain controller on LDAP port 389 and that PowerShell is available.'
-    );
+    const msg = detail
+      ? `Active Directory query failed: ${detail}`
+      : 'Active Directory query returned no structured output. Confirm the host can reach a domain controller on LDAP port 389/636 and that PowerShell is available.';
+    warnings.push(msg);
+    if (ephemeralAuth?.credentialRefId || ephemeralAuth?.username) {
+      ephemeralAuth?.onAuthOutcome?.({ verified: false, detail: msg.slice(0, 220) });
+    }
     return { computers: [], domainName: safeDomain || null, warnings };
   }
 
   if (parsed.error) {
     warnings.push(`AD query error: ${parsed.error}`);
+    if (ephemeralAuth?.credentialRefId || ephemeralAuth?.username) {
+      ephemeralAuth?.onAuthOutcome?.({
+        verified: false,
+        detail: `AD query error (${cleanStr(parsed.domain) || safeDomain || 'AD'}): ${parsed.error}`.slice(0, 220),
+      });
+    }
   }
 
   const computers = ensureArray(parsed.computers);
-  if (!parsed.error && computers.length === 0) {
-    warnings.push(
-      `LDAP query succeeded against ${cleanStr(parsed.domain) || safeDomain || 'AD'}, but returned 0 computer objects${safeOu ? ` under "${safeOu}"` : ''}. Verify the OU/Base DN filter and that this account has Read permission on Computers.`
-    );
+  const effectiveResolvedDomain = cleanStr(parsed.domain) || safeDomain || null;
+  if (!parsed.error) {
+    if (ephemeralAuth?.credentialRefId || ephemeralAuth?.username) {
+      ephemeralAuth?.onAuthOutcome?.({
+        verified: true,
+        detail: `AD bind succeeded against ${effectiveResolvedDomain || 'AD'} (${computers.length} computer object(s))`,
+      });
+    }
+    if (computers.length === 0) {
+      warnings.push(
+        `LDAP query succeeded against ${effectiveResolvedDomain || 'AD'}, but returned 0 computer objects${safeOu ? ` under "${safeOu}"` : ''}. Verify the OU/Base DN filter and that this account has Read permission on Computers.`
+      );
+    }
   }
 
   return {
     computers,
-    domainName: cleanStr(parsed.domain) || safeDomain || null,
+    domainName: effectiveResolvedDomain,
     warnings,
   };
 }
