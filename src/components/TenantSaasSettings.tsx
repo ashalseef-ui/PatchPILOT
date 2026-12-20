@@ -140,8 +140,8 @@ export function TenantSaasSettings({
             </div>
             <div className="text-[11px] text-slate-500">
               {usage.billingProviderConfigured
-                ? 'Stripe live billing connected'
-                : 'Manual billing mode (set STRIPE_SECRET_KEY for live checkout)'}
+                ? 'Automated billing connected'
+                : 'Manual plan management'}
             </div>
           </div>
         </div>

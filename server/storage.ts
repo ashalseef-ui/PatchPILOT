@@ -607,7 +607,7 @@ export function computeTenantUsage(tenantId = getCurrentTenantId()): TenantUsage
     seatQuota: tenant.seatQuota,
     usedConnectors: db.connectors.length,
     storageBytes: getTenantStorageBytes(tenantId),
-    billingProviderConfigured: Boolean(process.env.STRIPE_SECRET_KEY?.trim()),
+    billingProviderConfigured: false,
   };
 }
 

@@ -9,10 +9,6 @@ export interface WebhookDispatchResult {
   error?: string;
 }
 
-export function isSmtpConfigured(): boolean {
-  return Boolean(process.env.SMTP_HOST && process.env.SMTP_HOST.trim().length > 0);
-}
-
 export async function validateAlertWebhookUrl(rawUrl: string): Promise<string> {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';

@@ -9,23 +9,33 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import React, { useMemo, useState } from 'react';
-import type { SoftwareSourceCategory, UninstallJob } from '../../shared/types.ts';
+import React, { useEffect, useMemo, useState } from 'react';
+import type { SoftwareSourceCategory, UninstallJob, UpdateItem } from '../../shared/types.ts';
 import {
   aggregateFleetSoftware,
+  aggregateInstalledPatchesAndUpdates,
   getProtectedPackageReason,
   getUninstallCommandPreview,
   isSafeUninstallPackageName,
+  type FleetInstalledPatchGroup,
   type FleetSoftwareGroup,
 } from '../../shared/uninstall.ts';
 import { validateMaintenanceWindowEligibility } from '../../shared/maintenance.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { InstalledPatchesTab } from './InstalledPatchesTab.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
+import { SectionTabs } from './ui/SectionTabs.tsx';
 
 export function UninstallSoftwareView({
   workspace,
   canOperate,
   isAdmin,
+  readOnlyMode = false,
+  preselectedAssetIds,
+  onClearPreselectedAssets,
+  onOpenSettings,
+  onSelectUpdate,
+  onRollbackDeployment,
   onCreateUninstall,
   onApproveUninstall,
   onExecuteUninstall,
@@ -34,6 +44,12 @@ export function UninstallSoftwareView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   isAdmin: boolean;
+  readOnlyMode?: boolean;
+  preselectedAssetIds?: string[] | null;
+  onClearPreselectedAssets?: () => void;
+  onOpenSettings?: () => void;
+  onSelectUpdate?: (update: UpdateItem) => void;
+  onRollbackDeployment?: (deploymentId: string) => Promise<void>;
   onCreateUninstall: (payload: {
     packageName: string;
     targetAssetIds: string[];
@@ -48,9 +64,13 @@ export function UninstallSoftwareView({
   onExecuteUninstall: (id: string) => Promise<void>;
   onCancelUninstall: (id: string) => Promise<void>;
 }) {
+  const [catalogTab, setCatalogTab] = useState<'software' | 'patches'>('software');
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | SoftwareSourceCategory>('ALL');
   const [hideProtected, setHideProtected] = useState(true);
+  const [selectedSoftwareKeys, setSelectedSoftwareKeys] = useState<string[]>([]);
+  const [bulkSwConfirmOpen, setBulkSwConfirmOpen] = useState(false);
+  const [bulkSwReason, setBulkSwReason] = useState('');
   const [busy, setBusy] = useState(false);
 
   // Modal / Drawer builder state
@@ -66,10 +86,54 @@ export function UninstallSoftwareView({
   const [executeNow, setExecuteNow] = useState(true);
   const [expandedJobId, setExpandedJobId] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (preselectedAssetIds && preselectedAssetIds.length > 0) {
+      setPackageName('');
+      setSourceCategory('Package Manager');
+      setSelectedAssetIds(preselectedAssetIds);
+      setReason('');
+      setAssetSearch('');
+      setMaintenanceWindowId('');
+      setOutsideOverride(false);
+      setOverrideReason('');
+      setExecuteNow(true);
+      setShowBuilder(true);
+      onClearPreselectedAssets?.();
+    }
+  }, [preselectedAssetIds, onClearPreselectedAssets]);
+
   const fleetSoftware = useMemo(
     () => aggregateFleetSoftware(workspace.assets, workspace.installedSoftware),
     [workspace.assets, workspace.installedSoftware]
   );
+
+  const fleetPatches = useMemo(
+    () =>
+      aggregateInstalledPatchesAndUpdates({
+        assets: workspace.assets,
+        installedSoftware: workspace.installedSoftware,
+        updates: workspace.updates,
+        assetUpdates: workspace.assetUpdates,
+        deployments: workspace.deployments,
+        deploymentTargets: workspace.deploymentTargets,
+      }),
+    [
+      workspace.assets,
+      workspace.installedSoftware,
+      workspace.updates,
+      workspace.assetUpdates,
+      workspace.deployments,
+      workspace.deploymentTargets,
+    ]
+  );
+
+  useEffect(() => {
+    const valid = new Set(fleetSoftware.map((s) => s.key));
+    setSelectedSoftwareKeys((prev) => {
+      const next = prev.filter((k) => valid.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [fleetSoftware]);
 
   const filteredSoftware = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -88,6 +152,18 @@ export function UninstallSoftwareView({
     });
   }, [fleetSoftware, query, sourceFilter, hideProtected]);
 
+  const selectableSoftware = useMemo(
+    () => filteredSoftware.slice(0, 100).filter((s) => !s.protectedReason),
+    [filteredSoftware]
+  );
+  const allVisibleSoftwareChecked =
+    selectableSoftware.length > 0 &&
+    selectableSoftware.every((s) => selectedSoftwareKeys.includes(s.key));
+  const selectedSoftwareItems = useMemo(
+    () => fleetSoftware.filter((s) => selectedSoftwareKeys.includes(s.key)),
+    [fleetSoftware, selectedSoftwareKeys]
+  );
+
   const uninstallJobs: UninstallJob[] = workspace.uninstallJobs ?? [];
 
   const openBuilderForPackage = (pkg?: FleetSoftwareGroup) => {
@@ -102,6 +178,19 @@ export function UninstallSoftwareView({
       setSelectedAssetIds([]);
       setReason('');
     }
+    setAssetSearch('');
+    setMaintenanceWindowId('');
+    setOutsideOverride(false);
+    setOverrideReason('');
+    setExecuteNow(true);
+    setShowBuilder(true);
+  };
+
+  const openBuilderForPatch = (patch: FleetInstalledPatchGroup) => {
+    setPackageName(patch.uninstallPackageName);
+    setSourceCategory(patch.sourceCategory);
+    setSelectedAssetIds(patch.assetIds);
+    setReason(`Uninstall installed patch/update "${patch.name}"`);
     setAssetSearch('');
     setMaintenanceWindowId('');
     setOutsideOverride(false);
@@ -206,110 +295,331 @@ export function UninstallSoftwareView({
         )}
       </div>
 
-      {/* Fleet Software Catalog */}
-      <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
-          <div className="relative flex-1 min-w-[240px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search discovered software across fleet..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <select
-              aria-label="Filter software source category"
-              value={sourceFilter}
-              onChange={(e) =>
-                setSourceFilter(e.target.value as 'ALL' | SoftwareSourceCategory)
-              }
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-            >
-              <option value="ALL">All Sources</option>
-              <option value="Package Manager">Package Manager</option>
-              <option value="Registry">Registry</option>
-              <option value="On-Device">On-Device</option>
-              <option value="Runtime">Runtime</option>
-            </select>
-            <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer select-none px-2 py-1">
-              <input
-                type="checkbox"
-                checked={hideProtected}
-                onChange={(e) => setHideProtected(e.target.checked)}
-              />
-              <span>Hide protected OS packages</span>
-            </label>
-          </div>
-        </div>
+      <SectionTabs
+        ariaLabel="Software and installed patches catalog"
+        active={catalogTab}
+        onChange={setCatalogTab}
+        tabs={[
+          { id: 'software', label: 'Software Inventory', count: fleetSoftware.length },
+          { id: 'patches', label: 'Installed Patches & Updates', count: fleetPatches.length },
+        ]}
+      />
 
-        <div className="overflow-x-auto max-h-[360px]">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
-              <tr>
-                <th className="px-4 py-2.5 font-medium">Software / Package</th>
-                <th className="px-4 py-2.5 font-medium">Source</th>
-                <th className="px-4 py-2.5 font-medium">Detected Versions</th>
-                <th className="px-4 py-2.5 font-medium text-right">Hosts</th>
-                <th className="px-4 py-2.5 font-medium text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {filteredSoftware.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
-                    {fleetSoftware.length === 0
-                      ? 'No software inventory scanned yet. Run Manual Scan Local Host or connect an On-Premises Connector first.'
-                      : 'No discovered packages match your current filters.'}
-                  </td>
-                </tr>
-              ) : (
-                filteredSoftware.slice(0, 100).map((pkg) => (
-                  <tr key={pkg.key} className="hover:bg-slate-50">
-                    <td className="px-4 py-2.5">
-                      <div className="font-medium text-slate-900">{pkg.name}</div>
-                      <div className="text-[11px] text-slate-500">{pkg.vendor}</div>
-                    </td>
-                    <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
-                      {pkg.sourceCategory}
-                    </td>
-                    <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700 max-w-[260px] truncate">
-                      {pkg.versions.slice(0, 3).join(', ')}
-                      {pkg.versions.length > 3 ? ` (+${pkg.versions.length - 3})` : ''}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900 font-semibold">
-                      {pkg.hostCount}
-                    </td>
-                    <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                      {pkg.protectedReason ? (
-                        <span
-                          title={pkg.protectedReason}
-                          className="text-[11px] text-slate-400 font-medium"
-                        >
-                          Protected OS
-                        </span>
-                      ) : canOperate ? (
-                        <button
-                          type="button"
-                          onClick={() => openBuilderForPackage(pkg)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 bg-white text-red-700 font-medium hover:bg-red-50"
-                        >
-                          <Trash2 className="w-3 h-3" />
-                          <span>Uninstall</span>
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-slate-400">Read-only role</span>
-                      )}
-                    </td>
-                  </tr>
-                ))
+      {catalogTab === 'patches' ? (
+        <InstalledPatchesTab
+          workspace={workspace}
+          canOperate={canOperate}
+          isAdmin={isAdmin}
+          readOnlyMode={readOnlyMode}
+          onOpenSettings={onOpenSettings}
+          onSelectUpdate={onSelectUpdate}
+          onScheduleUninstall={openBuilderForPatch}
+          onBulkUninstallPatches={async (patches, bulkReasonText) => {
+            for (const p of patches) {
+              await onCreateUninstall({
+                packageName: p.uninstallPackageName,
+                targetAssetIds: p.assetIds,
+                sourceCategory: p.sourceCategory,
+                reason: bulkReasonText,
+                executeNow: true,
+              });
+            }
+          }}
+          onRollbackDeployment={onRollbackDeployment}
+        />
+      ) : (
+        <>
+          {readOnlyMode && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Read-Only Inventory Mode is active.</strong> You can browse discovered
+                  fleet software, select target hosts, and preview removal commands, while executing
+                  uninstalls is disabled until Managed Mode is enabled.
+                </span>
+              </div>
+              {onOpenSettings && isAdmin && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap"
+                >
+                  Open Settings to Enable
+                </button>
               )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            </div>
+          )}
+
+          {/* Fleet Software Catalog */}
+          <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[240px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                <input
+                  type="text"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search discovered software across fleet..."
+                  className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <select
+                  aria-label="Filter software source category"
+                  value={sourceFilter}
+                  onChange={(e) =>
+                    setSourceFilter(e.target.value as 'ALL' | SoftwareSourceCategory)
+                  }
+                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                >
+                  <option value="ALL">All Sources</option>
+                  <option value="Package Manager">Package Manager</option>
+                  <option value="Registry">Registry</option>
+                  <option value="On-Device">On-Device</option>
+                  <option value="Runtime">Runtime</option>
+                </select>
+                <label className="inline-flex items-center gap-1.5 text-slate-600 cursor-pointer select-none px-2 py-1">
+                  <input
+                    type="checkbox"
+                    checked={hideProtected}
+                    onChange={(e) => setHideProtected(e.target.checked)}
+                  />
+                  <span>Hide protected OS packages</span>
+                </label>
+              </div>
+            </div>
+
+            {canOperate && selectedSoftwareItems.length > 0 && (
+              <div className="px-4 py-2.5 border-b border-blue-200 bg-blue-50 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-blue-950 tabular-nums">
+                  {selectedSoftwareItems.length} software package(s) selected
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBulkSwReason(
+                        `Uninstall ${selectedSoftwareItems.length} selected package(s) (${selectedSoftwareItems
+                          .slice(0, 3)
+                          .map((s) => s.name)
+                          .join(', ')}${selectedSoftwareItems.length > 3 ? '...' : ''})`
+                      );
+                      setBulkSwConfirmOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>
+                      {readOnlyMode
+                        ? `Preview Uninstall (${selectedSoftwareItems.length})`
+                        : `Uninstall Selected (${selectedSoftwareItems.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedSoftwareKeys([]);
+                      setBulkSwConfirmOpen(false);
+                    }}
+                    className="px-2 py-1 text-slate-600 hover:text-slate-900"
+                  >
+                    Clear
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {bulkSwConfirmOpen && selectedSoftwareItems.length > 0 && (
+              <div className="p-4 border-b border-red-200 bg-red-50/70 space-y-2.5 text-xs">
+                <div className="font-semibold text-red-950">
+                  {readOnlyMode ? 'Preview Uninstall: ' : 'Confirm Uninstall: '}
+                  {selectedSoftwareItems.length} package(s) across affected hosts
+                </div>
+                <div className="space-y-1 max-h-36 overflow-y-auto">
+                  {selectedSoftwareItems.map((pkg) => {
+                    const sampleHost =
+                      workspace.assets.find((a) => pkg.assetIds.includes(a.id)) ||
+                      workspace.assets[0];
+                    return (
+                      <div
+                        key={pkg.key}
+                        className="font-mono text-[11px] text-slate-800 bg-white border border-red-200 rounded px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2"
+                      >
+                        <span>
+                          {sampleHost
+                            ? getUninstallCommandPreview(sampleHost, pkg.name, pkg.sourceCategory)
+                            : pkg.name}
+                        </span>
+                        <span className="text-slate-500">
+                          {pkg.hostCount} host{pkg.hostCount === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+                <input
+                  value={bulkSwReason}
+                  onChange={(e) => setBulkSwReason(e.target.value)}
+                  placeholder="Change reason / justification..."
+                  className="w-full rounded border border-red-200 bg-white px-2.5 py-1.5"
+                />
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setBulkSwConfirmOpen(false)}
+                    className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={readOnlyMode || busy || !bulkSwReason.trim()}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        for (const pkg of selectedSoftwareItems) {
+                          await onCreateUninstall({
+                            packageName: pkg.name,
+                            targetAssetIds: pkg.assetIds,
+                            sourceCategory: pkg.sourceCategory,
+                            reason: bulkSwReason.trim(),
+                            executeNow: true,
+                          });
+                        }
+                        setSelectedSoftwareKeys([]);
+                        setBulkSwConfirmOpen(false);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
+                  >
+                    {readOnlyMode
+                      ? 'Locked (Read-Only Mode)'
+                      : busy
+                        ? 'Submitting...'
+                        : `Confirm Uninstall (${selectedSoftwareItems.length})`}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="overflow-x-auto max-h-[360px]">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                  <tr>
+                    {canOperate && (
+                      <th className="px-3 py-2.5 w-8">
+                        <input
+                          type="checkbox"
+                          aria-label="Select all uninstallable fleet software"
+                          disabled={selectableSoftware.length === 0}
+                          checked={allVisibleSoftwareChecked}
+                          onChange={() => {
+                            if (allVisibleSoftwareChecked) {
+                              const vis = new Set(selectableSoftware.map((s) => s.key));
+                              setSelectedSoftwareKeys((prev) => prev.filter((k) => !vis.has(k)));
+                            } else {
+                              setSelectedSoftwareKeys((prev) =>
+                                Array.from(new Set([...prev, ...selectableSoftware.map((s) => s.key)]))
+                              );
+                            }
+                          }}
+                        />
+                      </th>
+                    )}
+                    <th className="px-4 py-2.5 font-medium">Software / Package</th>
+                    <th className="px-4 py-2.5 font-medium">Source</th>
+                    <th className="px-4 py-2.5 font-medium">Detected Versions</th>
+                    <th className="px-4 py-2.5 font-medium text-right">Hosts</th>
+                    <th className="px-4 py-2.5 font-medium text-right">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredSoftware.length === 0 ? (
+                    <tr>
+                      <td colSpan={canOperate ? 6 : 5} className="px-4 py-8 text-center text-slate-500">
+                        {fleetSoftware.length === 0
+                          ? 'No software inventory scanned yet. Run Manual Scan Local Host or connect an On-Premises Connector first.'
+                          : 'No discovered packages match your current filters.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredSoftware.slice(0, 100).map((pkg) => {
+                      const checked = selectedSoftwareKeys.includes(pkg.key);
+                      return (
+                        <tr
+                          key={pkg.key}
+                          className={`hover:bg-slate-50 ${checked ? 'bg-blue-50/40' : ''}`}
+                        >
+                          {canOperate && (
+                            <td className="px-3 py-2.5">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select ${pkg.name}`}
+                                disabled={Boolean(pkg.protectedReason)}
+                                title={pkg.protectedReason || `Select ${pkg.name}`}
+                                checked={checked}
+                                onChange={() =>
+                                  setSelectedSoftwareKeys((prev) =>
+                                    prev.includes(pkg.key)
+                                      ? prev.filter((k) => k !== pkg.key)
+                                      : [...prev, pkg.key]
+                                  )
+                                }
+                              />
+                            </td>
+                          )}
+                          <td className="px-4 py-2.5">
+                            <div className="font-medium text-slate-900">{pkg.name}</div>
+                            <div className="text-[11px] text-slate-500">{pkg.vendor}</div>
+                          </td>
+                          <td className="px-4 py-2.5 text-slate-700 whitespace-nowrap">
+                            {pkg.sourceCategory}
+                          </td>
+                          <td className="px-4 py-2.5 font-mono text-[11px] text-slate-700 max-w-[260px] truncate">
+                            {pkg.versions.slice(0, 3).join(', ')}
+                            {pkg.versions.length > 3 ? ` (+${pkg.versions.length - 3})` : ''}
+                          </td>
+                          <td className="px-4 py-2.5 text-right font-mono tabular-nums text-slate-900 font-semibold">
+                            {pkg.hostCount}
+                          </td>
+                          <td className="px-4 py-2.5 text-right whitespace-nowrap">
+                            {pkg.protectedReason ? (
+                              <span
+                                title={pkg.protectedReason}
+                                className="text-[11px] text-slate-400 font-medium"
+                              >
+                                Protected OS
+                              </span>
+                            ) : canOperate ? (
+                              <button
+                                type="button"
+                                onClick={() => openBuilderForPackage(pkg)}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-medium ${
+                                  readOnlyMode
+                                    ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                    : 'border-red-200 bg-white text-red-700 hover:bg-red-50'
+                                }`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                                <span>{readOnlyMode ? 'Preview' : 'Uninstall'}</span>
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-slate-400">Read-only role</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
 
       {/* Uninstall Jobs Queue & Audit Verification History */}
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
@@ -365,7 +675,7 @@ export function UninstallSoftwareView({
                       </span>
                       <StatusBadge label={job.status} compact />
 
-                      {job.status === 'Pending Approval' && isAdmin && (
+                      {job.status === 'Pending Approval' && isAdmin && !readOnlyMode && (
                         <button
                           type="button"
                           disabled={busy}
@@ -389,7 +699,8 @@ export function UninstallSoftwareView({
                       {(job.status === 'Queued' ||
                         job.status === 'Partially Completed' ||
                         job.status === 'Failed') &&
-                        canOperate && (
+                        canOperate &&
+                        !readOnlyMode && (
                           <button
                             type="button"
                             disabled={busy}
@@ -413,7 +724,8 @@ export function UninstallSoftwareView({
                       {(job.status === 'Pending Approval' ||
                         job.status === 'Queued' ||
                         job.status === 'Running') &&
-                        canOperate && (
+                        canOperate &&
+                        !readOnlyMode && (
                           <button
                             type="button"
                             disabled={busy}
@@ -721,6 +1033,27 @@ export function UninstallSoftwareView({
                   Administrator sign-off before execution.
                 </div>
               )}
+
+              {readOnlyMode && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    Read-Only Inventory Mode is enabled. Turn off Read-Only Mode in Settings to
+                    submit or execute this uninstall job.
+                  </span>
+                  {onOpenSettings && isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowBuilder(false);
+                        onOpenSettings();
+                      }}
+                      className="px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800"
+                    >
+                      Open Settings
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-slate-200 bg-slate-50">
@@ -735,6 +1068,7 @@ export function UninstallSoftwareView({
                 type="button"
                 disabled={
                   busy ||
+                  readOnlyMode ||
                   !trimmedPkg ||
                   !safeNameOk ||
                   Boolean(protectedWarning) ||
@@ -762,13 +1096,15 @@ export function UninstallSoftwareView({
                 }}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-red-700 text-white hover:bg-red-800 disabled:opacity-45"
               >
-                {busy
-                  ? 'Submitting...'
-                  : selectedTargetsRequireApproval
-                    ? 'Submit for Approval'
-                    : executeNow
-                      ? 'Create & Uninstall'
-                      : 'Queue Uninstall Job'}
+                {readOnlyMode
+                  ? 'Locked in Read-Only Mode'
+                  : busy
+                    ? 'Submitting...'
+                    : selectedTargetsRequireApproval
+                      ? 'Submit for Approval'
+                      : executeNow
+                        ? 'Create & Uninstall'
+                        : 'Queue Uninstall Job'}
               </button>
             </div>
           </div>

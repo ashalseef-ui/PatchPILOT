@@ -84,8 +84,11 @@ import {
 } from '../server/engine.ts';
 import {
   aggregateFleetSoftware,
+  aggregateInstalledPatchesAndUpdates,
+  extractKbId,
   getProtectedPackageReason,
   getUninstallCommandPreview,
+  isInstalledPatchRecord,
   isSafeUninstallPackageName,
 } from '../shared/uninstall.ts';
 import { createLiveDatabase } from '../server/seed.ts';
@@ -2916,6 +2919,250 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
     const cancelled = cancelUninstallJob(db, job2.id, admin2);
     assert.equal(cancelled.status, 'Cancelled');
     assert.equal(cancelled.targets[0].status, 'Skipped');
+  });
+
+  it('aggregates installed patches, Windows KB hotfixes, Linux distro patches, and rollback deployments', () => {
+    assert.equal(extractKbId('Security Update for Microsoft Windows (KB5046617)'), 'KB5046617');
+    assert.equal(extractKbId('regular-app 1.2.3'), null);
+    assert.ok(getProtectedPackageReason('base-files'));
+
+    const winHost = makeAsset({
+      id: 'win-patch-1',
+      hostname: 'WIN-APP-01',
+      assetType: 'Windows Server',
+      osOrFirmwareVersion: 'Windows Server 2022',
+    });
+    const debHost = makeAsset({
+      id: 'deb-patch-1',
+      hostname: 'DEB-WEB-01',
+      assetType: 'Linux Server',
+      osOrFirmwareVersion: 'Debian 12 (bookworm)',
+    });
+
+    assert.equal(
+      getUninstallCommandPreview(winHost, 'KB5046617', 'On-Device'),
+      'PowerShell/WinRM: wusa.exe /uninstall /kb:5046617 /quiet /norestart'
+    );
+
+    assert.equal(
+      isInstalledPatchRecord({
+        name: 'Security Update for Microsoft Windows (KB5046617)',
+        version: 'KB5046617',
+        source: 'Win32_QuickFixEngineering',
+        sourceCategory: 'On-Device',
+      }),
+      true
+    );
+    assert.equal(
+      isInstalledPatchRecord({
+        name: 'curl',
+        version: '7.88.1-10+deb12u8',
+        source: 'dpkg-query',
+        sourceCategory: 'Package Manager',
+      }),
+      true
+    );
+    assert.equal(
+      isInstalledPatchRecord({
+        name: 'htop',
+        version: '3.2.2-2',
+        source: 'dpkg-query',
+        sourceCategory: 'Package Manager',
+      }),
+      false
+    );
+
+    const kbUpdate: UpdateItem = {
+      id: 'upd-kb-1',
+      externalId: 'KB5046617',
+      title: '2026-11 Cumulative Update for Windows Server 2022',
+      vendor: 'Microsoft',
+      updateType: 'OS Patch',
+      category: 'Security Update',
+      bulletinId: 'KB5046617',
+      severity: 'Critical',
+      cvssScore: 9.8,
+      cves: ['CVE-2026-1100'],
+      releaseDate: '2026-11-12',
+      affectedProducts: ['Windows Server 2022'],
+      targetVersion: '10.0.20348.2849',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      downloadSizeMb: 420,
+      rebootRequired: true,
+      serviceDisruption: true,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+      supersededBy: null,
+      prerequisites: [],
+      knownExploited: false,
+      knownRansomwareCampaign: false,
+      source: 'Microsoft MSRC Live',
+    };
+
+    const appUpdate: UpdateItem = {
+      id: 'upd-app-1',
+      externalId: 'DSA-5800-1',
+      title: 'curl security update',
+      vendor: 'Debian',
+      updateType: 'Application Update',
+      category: 'Security Update',
+      bulletinId: 'DSA-5800-1',
+      severity: 'Important',
+      cvssScore: 7.5,
+      cves: ['CVE-2026-2200'],
+      releaseDate: '2026-11-14',
+      affectedProducts: ['curl'],
+      targetVersion: '7.88.1-10+deb12u8',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      downloadSizeMb: 1.5,
+      rebootRequired: false,
+      serviceDisruption: false,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+      supersededBy: null,
+      prerequisites: [],
+      knownExploited: false,
+      knownRansomwareCampaign: false,
+      source: 'OS Package Repo',
+    };
+
+    const now = new Date().toISOString();
+    const groups = aggregateInstalledPatchesAndUpdates({
+      assets: [winHost, debHost],
+      installedSoftware: [
+        {
+          id: 'sw-kb',
+          assetId: 'win-patch-1',
+          name: 'Security Update for Microsoft Windows (KB5046617)',
+          vendor: 'Microsoft Corporation',
+          version: 'KB5046617',
+          installDate: '2026-11-13',
+          source: 'Win32_QuickFixEngineering',
+          sourceCategory: 'On-Device',
+        },
+        {
+          id: 'sw-curl',
+          assetId: 'deb-patch-1',
+          name: 'curl',
+          vendor: 'Debian',
+          version: '7.88.1-10+deb12u8',
+          installDate: '2026-11-15',
+          source: 'dpkg-query',
+          sourceCategory: 'Package Manager',
+        },
+        {
+          id: 'sw-base',
+          assetId: 'deb-patch-1',
+          name: 'base-files',
+          vendor: 'Debian',
+          version: '12.4+deb12u15',
+          installDate: '2026-11-15',
+          source: 'dpkg-query',
+          sourceCategory: 'Package Manager',
+        },
+        {
+          id: 'sw-htop',
+          assetId: 'deb-patch-1',
+          name: 'htop',
+          vendor: 'Debian',
+          version: '3.2.2-2',
+          installDate: '2026-11-15',
+          source: 'dpkg-query',
+          sourceCategory: 'Package Manager',
+        },
+      ],
+      updates: [kbUpdate, appUpdate],
+      assetUpdates: [
+        {
+          id: 'au-kb',
+          assetId: 'win-patch-1',
+          updateId: 'upd-kb-1',
+          status: 'Compliant',
+          evidence: 'KB5046617 installed',
+          detectedVersion: 'KB5046617',
+          targetVersion: '10.0.20348.2849',
+          assessedAt: now,
+          updatedAt: now,
+          verifiedAt: now,
+          exclusionId: null,
+        },
+        {
+          id: 'au-curl',
+          assetId: 'deb-patch-1',
+          updateId: 'upd-app-1',
+          status: 'Compliant',
+          evidence: 'curl 7.88.1-10+deb12u8 installed',
+          detectedVersion: '7.88.1-10+deb12u8',
+          targetVersion: '7.88.1-10+deb12u8',
+          assessedAt: now,
+          updatedAt: now,
+          verifiedAt: now,
+          exclusionId: null,
+        },
+      ],
+      deployments: [
+        {
+          id: 'dep-curl-1',
+          name: 'Deploy curl patch',
+          updateId: 'upd-app-1',
+          ringId: 'ring-1',
+          maintenanceWindowId: null,
+          outsideWindowOverride: false,
+          overrideReason: '',
+          requirePreBackup: false,
+          adapterMode: 'Local Host Agent',
+          requestedByUserId: 'adm-1',
+          requestedByName: 'Alice Admin',
+          createdAt: now,
+          startedAt: now,
+          completedAt: now,
+          status: 'Completed',
+          rollbackPlan: 'apt-get install curl=previous',
+          validationSummary: 'Pre-checks passed',
+          failureCount: 0,
+          successCount: 1,
+          pausedReason: null,
+        },
+      ],
+      deploymentTargets: [
+        {
+          id: 'dt-curl-1',
+          deploymentId: 'dep-curl-1',
+          assetId: 'deb-patch-1',
+          status: 'Succeeded',
+          progressPercent: 100,
+          preBackupId: null,
+          attempts: 1,
+          lastError: null,
+          verifiedByScanAt: now,
+        },
+      ],
+    });
+
+    assert.equal(groups.length, 3);
+    const kbGroup = groups.find((g) => g.kbId === 'KB5046617');
+    assert.ok(kbGroup);
+    assert.equal(kbGroup.uninstallPackageName, 'KB5046617');
+    assert.equal(kbGroup.kind, 'Windows Hotfix (KB)');
+    assert.equal(kbGroup.relatedUpdate?.id, 'upd-kb-1');
+    assert.deepEqual(kbGroup.cves, ['CVE-2026-1100']);
+    assert.equal(kbGroup.protectedReason, null);
+    assert.ok(kbGroup.statuses.includes('Compliant'));
+
+    const curlGroup = groups.find((g) => g.uninstallPackageName === 'curl');
+    assert.ok(curlGroup);
+    assert.equal(curlGroup.rollbackDeploymentId, 'dep-curl-1');
+    assert.equal(curlGroup.relatedUpdate?.id, 'upd-app-1');
+    assert.equal(curlGroup.protectedReason, null);
+
+    const baseGroup = groups.find((g) => g.uninstallPackageName === 'base-files');
+    assert.ok(baseGroup);
+    assert.ok(baseGroup.protectedReason);
+    assert.equal(groups.some((g) => g.uninstallPackageName === 'htop'), false);
   });
 });
 

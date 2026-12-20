@@ -12,7 +12,12 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { rankVulnerabilitiesByRisk } from '../../shared/risk.ts';
 import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
+import {
+  aggregateInstalledPatchesAndUpdates,
+  type FleetInstalledPatchGroup,
+} from '../../shared/uninstall.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { InstalledPatchesTab } from './InstalledPatchesTab.tsx';
 import { RiskPriorityTab } from './RiskPriorityTab.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 import { SectionTabs } from './ui/SectionTabs.tsx';
@@ -37,6 +42,9 @@ export function UpdatesView({
   onStagePatchFile,
   onCollectPatchFromUrl,
   onDeleteStagedPatch,
+  onOpenSettings,
+  onUninstallPatches,
+  onRollbackDeployment,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
@@ -66,8 +74,11 @@ export function UpdatesView({
     expectedSha256?: string;
   }) => Promise<void>;
   onDeleteStagedPatch: (id: string) => Promise<void>;
+  onOpenSettings?: () => void;
+  onUninstallPatches?: (patches: FleetInstalledPatchGroup[], reason: string) => Promise<void>;
+  onRollbackDeployment?: (deploymentId: string) => Promise<void>;
 }) {
-  const [activeTab, setActiveTab] = useState<'risk' | 'catalog' | 'repo'>('risk');
+  const [activeTab, setActiveTab] = useState<'risk' | 'catalog' | 'installed' | 'repo'>('risk');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [severityFilter, setSeverityFilter] = useState('ALL');
@@ -106,6 +117,26 @@ export function UpdatesView({
     workspace.stagedPatches,
     workspace.settings.staleAssetHours,
   ]);
+
+  const installedPatchCount = useMemo(
+    () =>
+      aggregateInstalledPatchesAndUpdates({
+        assets: workspace.assets,
+        installedSoftware: workspace.installedSoftware,
+        updates: workspace.updates,
+        assetUpdates: workspace.assetUpdates,
+        deployments: workspace.deployments,
+        deploymentTargets: workspace.deploymentTargets,
+      }).length,
+    [
+      workspace.assets,
+      workspace.installedSoftware,
+      workspace.updates,
+      workspace.assetUpdates,
+      workspace.deployments,
+      workspace.deploymentTargets,
+    ]
+  );
 
   // Local Patch Storage state
   const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | 'config' | null>(null);
@@ -267,6 +298,7 @@ export function UpdatesView({
           tabs={[
             { id: 'risk', label: 'Risk Priority', count: riskBadgeCount },
             { id: 'catalog', label: 'Update Catalog', count: workspace.updates.length },
+            { id: 'installed', label: 'Installed Patches', count: installedPatchCount },
             { id: 'repo', label: 'Central Repo Storage', count: workspace.stagedPatches.length },
           ]}
         />
@@ -567,6 +599,17 @@ export function UpdatesView({
             )}
           </div>
         </>
+      ) : activeTab === 'installed' ? (
+        <InstalledPatchesTab
+          workspace={workspace}
+          canOperate={canOperate}
+          isAdmin={isAdmin}
+          readOnlyMode={isReadOnly}
+          onOpenSettings={onOpenSettings}
+          onSelectUpdate={onSelectUpdate}
+          onBulkUninstallPatches={onUninstallPatches}
+          onRollbackDeployment={onRollbackDeployment}
+        />
       ) : (
         <div className="space-y-4">
           {/* Central Repository Folder Path Configuration */}

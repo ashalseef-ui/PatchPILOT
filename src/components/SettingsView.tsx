@@ -385,9 +385,7 @@ export function SettingsView({
                 className="w-full font-mono text-xs border border-slate-300 rounded px-2.5 py-1.5"
               />
               <div className="mt-1 text-[11px] text-amber-700">
-                {workspace.smtpConfigured
-                  ? 'SMTP host detected — email digests active.'
-                  : 'SMTP_HOST is not configured — email digests will not send until an SMTP relay is set. Use the live HTTPS webhook below for immediate alert delivery.'}
+                Outbound SMTP email delivery is not enabled in this build; recipient addresses are saved for audit/reference only. Use the HTTPS webhook below for live alert delivery.
               </div>
             </div>
             <div>

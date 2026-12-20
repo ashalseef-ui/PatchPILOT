@@ -22,10 +22,15 @@ import type { WorkspacePayload } from '../api.ts';
 import { isPairVerifiedCompliant } from '../../shared/compliance.ts';
 import { computeVulnerabilityRiskScore } from '../../shared/risk.ts';
 import {
+  aggregateInstalledPatchesAndUpdates,
+  type FleetInstalledPatchGroup,
+} from '../../shared/uninstall.ts';
+import {
   AssetHardwareTab,
   AssetMetadataEditor,
   AssetSoftwareTab,
 } from './AssetDetailTabs.tsx';
+import { AssetInstalledPatchesTab } from './AssetInstalledPatchesTab.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetDetailDrawer({
@@ -39,6 +44,9 @@ export function AssetDetailDrawer({
   onOpenExclude,
   onSelectUpdate,
   onUninstallSoftware,
+  onUninstallPatches,
+  onRollbackDeployment,
+  onOpenSettings,
 }: {
   asset: Asset | null;
   workspace: WorkspacePayload;
@@ -61,12 +69,15 @@ export function AssetDetailDrawer({
   ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
   onSelectUpdate: (update: UpdateItem) => void;
-  onUninstallSoftware?: (assetId: string, sw: InstalledSoftware, reason: string) => Promise<void>;
+  onUninstallSoftware?: (assetId: string, items: InstalledSoftware[], reason: string) => Promise<void>;
+  onUninstallPatches?: (assetId: string, patches: FleetInstalledPatchGroup[], reason: string) => Promise<void>;
+  onRollbackDeployment?: (deploymentId: string) => Promise<void>;
+  onOpenSettings?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'hardware' | 'software' | 'updates'>(
-    'overview'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'hardware' | 'software' | 'patches' | 'updates'
+  >('overview');
 
   useEffect(() => {
     setActiveTab('overview');
@@ -87,6 +98,14 @@ export function AssetDetailDrawer({
   const connector = workspace.connectors.find((c) => c.id === asset.connectorId);
   const software = workspace.installedSoftware.filter((s) => s.assetId === asset.id);
   const pairs = workspace.assetUpdates.filter((au) => au.assetId === asset.id);
+  const installedPatchCount = aggregateInstalledPatchesAndUpdates({
+    assets: [asset],
+    installedSoftware: software,
+    updates: workspace.updates,
+    assetUpdates: pairs,
+    deployments: workspace.deployments,
+    deploymentTargets: workspace.deploymentTargets,
+  }).length;
   const backups = workspace.configurationBackups.filter((b) => b.assetId === asset.id);
   const supportsBackup = [
     'Linux Server',
@@ -150,6 +169,7 @@ export function AssetDetailDrawer({
               { id: 'overview', label: 'Overview & Grouping' },
               { id: 'hardware', label: 'Hardware' },
               { id: 'software', label: `Software (${software.length})` },
+              { id: 'patches', label: `Installed Patches (${installedPatchCount})` },
               { id: 'updates', label: `Updates (${pairs.length})` },
             ] as const
           ).map((tab) => (
@@ -301,10 +321,39 @@ export function AssetDetailDrawer({
             <AssetSoftwareTab
               asset={asset}
               software={software}
-              canUninstall={canOperate && !isReadOnly}
+              canOperate={canOperate}
+              readOnlyMode={isReadOnly}
+              onOpenSettings={() => {
+                onClose();
+                onOpenSettings?.();
+              }}
               onUninstallSoftware={
                 onUninstallSoftware
-                  ? (sw, reason) => onUninstallSoftware(asset.id, sw, reason)
+                  ? (items, reason) => onUninstallSoftware(asset.id, items, reason)
+                  : undefined
+              }
+            />
+          )}
+
+          {activeTab === 'patches' && (
+            <AssetInstalledPatchesTab
+              asset={asset}
+              software={software}
+              updates={workspace.updates}
+              assetUpdates={pairs}
+              deployments={workspace.deployments}
+              deploymentTargets={workspace.deploymentTargets}
+              canOperate={canOperate}
+              readOnlyMode={isReadOnly}
+              onOpenSettings={() => {
+                onClose();
+                onOpenSettings?.();
+              }}
+              onSelectUpdate={onSelectUpdate}
+              onRollbackDeployment={onRollbackDeployment}
+              onUninstallPatches={
+                onUninstallPatches
+                  ? (items, reason) => onUninstallPatches(asset.id, items, reason)
                   : undefined
               }
             />

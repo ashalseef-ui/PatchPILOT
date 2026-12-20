@@ -91,7 +91,6 @@ export interface WorkspacePayload {
   credentialRefs: CredentialRef[];
   savedFilters: SavedFilter[];
   settings: GovernanceSettings;
-  smtpConfigured?: boolean;
   alerts: AlertNotification[];
   autoGroupRules?: AutoGroupRule[];
   lastAutoGroupUndo?: AutoGroupUndoSnapshot | null;

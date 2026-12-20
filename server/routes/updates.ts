@@ -1,0 +1,268 @@
+import crypto from 'node:crypto';
+import { Router } from 'express';
+import type { AssetUpdate, AssetUpdateStatus, UpdateItem } from '../../shared/types.ts';
+import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
+import { assessAllAssetsAgainstUpdates, syncLiveVulnerabilityFeeds } from '../feeds.ts';
+import {
+  type AuthedRequest,
+  requireAuth,
+  requireRole,
+  triggerAlertWebhookAsync,
+} from '../middleware.ts';
+
+export function createUpdatesRouter(): Router {
+  const router = Router();
+  router.use(requireAuth);
+
+  router.post(
+    '/updates/sync-feeds',
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const result = await syncLiveVulnerabilityFeeds(db);
+      db.settings.lastFeedSyncAt = new Date().toISOString();
+
+      appendAudit(
+        db,
+        actor,
+        'LIVE_FEEDS_SYNCED',
+        'UpdateCatalog',
+        'cisa-msrc-epss',
+        'CISA KEV, Microsoft MSRC, NVD & FIRST EPSS Live Feeds',
+        'Prior catalog',
+        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
+        result.errors.length > 0
+          ? `Synced with warnings: ${result.errors.join('; ')}`
+          : 'Live HTTPS sync completed cleanly'
+      );
+      recordDailyTrendSnapshot(db);
+      persistDatabase();
+      if (result.importedCount > 0 || result.matchedPairs > 0) {
+        triggerAlertWebhookAsync(req.tenantId!, 'KEV / Vulnerability Feed Match', 'Vulnerability', actor);
+      }
+      res.json(result);
+    }
+  );
+
+  router.post(
+    '/updates/import',
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const body = req.body as Partial<UpdateItem>;
+      if (!body.externalId || !body.title || !body.updateType) {
+        res.status(400).json({ error: 'externalId, title, and updateType are required.' });
+        return;
+      }
+
+      const externalId = body.externalId.trim();
+      const rawCves = Array.isArray(body.cves) ? body.cves : [];
+      const normalizedCveSet = new Set(
+        rawCves
+          .map((c) => String(c || '').trim().toUpperCase())
+          .filter(Boolean)
+      );
+      if (/^CVE-\d{4}-\d{4,}$/i.test(externalId)) {
+        normalizedCveSet.add(externalId.toUpperCase());
+      }
+      const rawCvss = Number(body.cvssScore ?? 7.0);
+      const cvssScore = Number.isFinite(rawCvss) ? Math.min(10, Math.max(0, rawCvss)) : 7.0;
+      const rawEpss =
+        body.epssScore === null || body.epssScore === undefined || body.epssScore === ('' as unknown)
+          ? null
+          : Number(body.epssScore);
+      const epssScore =
+        rawEpss !== null && Number.isFinite(rawEpss) ? Math.min(1, Math.max(0, rawEpss)) : null;
+      const rawPct =
+        body.epssPercentile === null || body.epssPercentile === undefined
+          ? null
+          : Number(body.epssPercentile);
+      const epssPercentile =
+        rawPct !== null && Number.isFinite(rawPct) ? Math.min(1, Math.max(0, rawPct)) : null;
+      const knownRansomwareCampaign = Boolean(body.knownRansomwareCampaign);
+      const knownExploited = Boolean(body.knownExploited) || knownRansomwareCampaign;
+      const kevDueDate =
+        typeof body.kevDueDate === 'string' && body.kevDueDate.trim()
+          ? body.kevDueDate.trim()
+          : null;
+      const cwes = Array.isArray(body.cwes)
+        ? body.cwes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+
+      const item: UpdateItem = {
+        id: `upd-${crypto.randomUUID().slice(0, 8)}`,
+        externalId,
+        title: body.title.trim(),
+        updateType: body.updateType,
+        vendor: body.vendor || 'Manual Vendor',
+        category: body.category || 'Imported Metadata',
+        bulletinId: body.bulletinId || externalId,
+        cves: Array.from(normalizedCveSet),
+        severity: body.severity || 'Important',
+        cvssScore,
+        knownExploited,
+        knownRansomwareCampaign,
+        kevDueDate,
+        cwes,
+        epssScore,
+        epssPercentile,
+        threatIntelUpdatedAt:
+          knownExploited || epssScore !== null ? new Date().toISOString() : null,
+        affectedProducts: body.affectedProducts ?? [body.vendor || body.title.trim()],
+        targetVersion: body.targetVersion || '1.0.0',
+        minRequiredVersion: body.minRequiredVersion ?? null,
+        intermediateReleases: body.intermediateReleases ?? [],
+        releaseDate: body.releaseDate || new Date().toISOString(),
+        downloadSizeMb: Number(body.downloadSizeMb ?? 0),
+        source: 'Manual Import',
+        supersededBy: null,
+        prerequisites: body.prerequisites ?? [],
+        rebootRequired: Boolean(body.rebootRequired),
+        serviceDisruption: Boolean(body.serviceDisruption),
+        upgradePathNotes: body.upgradePathNotes || 'Imported manually; verify vendor release notes.',
+        supportStatus: 'Supported',
+        eolDate: null,
+      };
+      db.updates.unshift(item);
+      assessAllAssetsAgainstUpdates(db);
+
+      appendAudit(
+        db,
+        actor,
+        'UPDATE_CATALOG_IMPORTED',
+        'Update',
+        item.id,
+        `${item.externalId} — ${item.title}`,
+        'None',
+        `${item.severity} (${item.source})`,
+        'Manual update catalog metadata import'
+      );
+      persistDatabase();
+      res.status(201).json({ update: item });
+    }
+  );
+
+  router.post(
+    '/exclusions',
+    requireRole(['Administrator', 'Operator', 'Approver']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { assetId, updateId, reason, owner, expiresAt } = req.body as {
+        assetId?: string;
+        updateId?: string;
+        reason?: string;
+        owner?: string;
+        expiresAt?: string;
+      };
+      if (!assetId || !updateId || !reason || !owner || !expiresAt) {
+        res.status(400).json({
+          error: 'assetId, updateId, reason, owner, and expiresAt are all required for exclusions.',
+        });
+        return;
+      }
+
+      const asset = db.assets.find((a) => a.id === assetId);
+      const upd = db.updates.find((u) => u.id === updateId);
+      if (!asset || !upd) {
+        res.status(404).json({ error: 'Asset or Update not found.' });
+        return;
+      }
+
+      const excId = `exc-${crypto.randomUUID().slice(0, 8)}`;
+      const exclusion = {
+        id: excId,
+        assetId,
+        updateId,
+        reason: reason.trim(),
+        owner: owner.trim(),
+        approvedBy: `${actor.name} (${actor.role})`,
+        createdAt: new Date().toISOString(),
+        expiresAt,
+        active: true,
+      };
+      db.exclusions.unshift(exclusion);
+
+      let au: AssetUpdate | undefined = db.assetUpdates.find(
+        (x) => x.assetId === assetId && x.updateId === updateId
+      );
+      const prevStatus: AssetUpdateStatus = au?.status ?? 'Not assessed';
+      if (au) {
+        au.status = 'Excluded';
+        au.exclusionId = excId;
+        au.evidence = `Excluded: ${reason.trim()} (expires ${expiresAt.slice(0, 10)})`;
+        au.updatedAt = new Date().toISOString();
+      } else {
+        au = {
+          id: `au-${crypto.randomUUID().slice(0, 8)}`,
+          assetId,
+          updateId,
+          status: 'Excluded',
+          evidence: `Excluded: ${reason.trim()}`,
+          detectedVersion: asset.osOrFirmwareVersion,
+          targetVersion: upd.targetVersion,
+          assessedAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          verifiedAt: null,
+          exclusionId: excId,
+        };
+        db.assetUpdates.push(au);
+      }
+
+      appendAudit(
+        db,
+        actor,
+        'EXCLUSION_CREATED',
+        'Exclusion',
+        excId,
+        `${asset.hostname} / ${upd.externalId}`,
+        prevStatus,
+        `Excluded (until ${expiresAt.slice(0, 10)})`,
+        reason.trim()
+      );
+      persistDatabase();
+
+      res.status(201).json({ exclusion, assetUpdate: au });
+    }
+  );
+
+  router.post(
+    '/exclusions/:id/revoke',
+    requireRole(['Administrator', 'Approver']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const exc = db.exclusions.find((e) => e.id === req.params.id);
+      if (!exc) {
+        res.status(404).json({ error: 'Exclusion not found.' });
+        return;
+      }
+      exc.active = false;
+      const au = db.assetUpdates.find((x) => x.exclusionId === exc.id);
+      if (au) {
+        au.status = 'Pending';
+        au.exclusionId = null;
+        au.evidence = 'Exclusion revoked; re-queued as Pending';
+        au.updatedAt = new Date().toISOString();
+      }
+      appendAudit(
+        db,
+        actor,
+        'EXCLUSION_REVOKED',
+        'Exclusion',
+        exc.id,
+        `${exc.assetId} / ${exc.updateId}`,
+        'Excluded',
+        'Pending',
+        'Exclusion manually revoked'
+      );
+      persistDatabase();
+      res.json({ exclusion: exc });
+    }
+  );
+
+  return router;
+}

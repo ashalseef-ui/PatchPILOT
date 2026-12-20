@@ -24,6 +24,7 @@ import type {
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
+import type { FleetInstalledPatchGroup } from '../shared/uninstall.ts';
 import {
   api,
   setMemorySessionToken,
@@ -102,6 +103,9 @@ export default function App() {
   const [schedulePreselectedUpdateId, setSchedulePreselectedUpdateId] = useState<string | null>(
     null
   );
+  const [preselectedUninstallAssetIds, setPreselectedUninstallAssetIds] = useState<
+    string[] | null
+  >(null);
 
   // Exclude Modal state
   const [excludeTarget, setExcludeTarget] = useState<{
@@ -314,11 +318,68 @@ export default function App() {
   };
 
   const readOnlyMode = Boolean(workspace.settings.readOnlyMode);
-  const visibleNavItems = readOnlyMode
-    ? PRIMARY_NAV.filter((n) => n.id !== 'deployments')
-    : PRIMARY_NAV;
-  const effectiveView: PrimaryView =
-    readOnlyMode && activeView === 'deployments' ? 'assets' : activeView;
+  const visibleNavItems = PRIMARY_NAV;
+  const effectiveView: PrimaryView = activeView;
+
+  const handleUninstallPatches = async (
+    patches: FleetInstalledPatchGroup[],
+    reason: string,
+    targetAssetIdsOverride?: string[]
+  ) => {
+    try {
+      let completedCount = 0;
+      let pendingApprovalCount = 0;
+      let failedCount = 0;
+      let lastStatus = '';
+      for (const patch of patches) {
+        const res = await api.createUninstallJob({
+          packageName: patch.uninstallPackageName,
+          targetAssetIds: targetAssetIdsOverride || patch.assetIds,
+          sourceCategory: patch.sourceCategory,
+          reason,
+          executeNow: true,
+        });
+        lastStatus = res.uninstallJob.status;
+        if (lastStatus === 'Completed') completedCount++;
+        else if (lastStatus === 'Pending Approval') pendingApprovalCount++;
+        else if (lastStatus === 'Failed') failedCount++;
+      }
+      await refreshWorkspace();
+      if (patches.length === 1) {
+        const p = patches[0];
+        const label = p.kbId || p.uninstallPackageName;
+        notify(
+          lastStatus === 'Completed'
+            ? `Uninstalled patch "${label}" and verified removal.`
+            : lastStatus === 'Pending Approval'
+              ? `Patch uninstall request for "${label}" submitted for Administrator approval.`
+              : `Patch uninstall job for "${label}" finished as ${lastStatus}.`,
+          lastStatus === 'Failed'
+        );
+      } else {
+        notify(
+          `Processed ${patches.length} patch uninstall job(s): ${completedCount} removed, ${pendingApprovalCount} pending approval, ${failedCount} failed.`,
+          failedCount > 0 && completedCount === 0 && pendingApprovalCount === 0
+        );
+      }
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Patch uninstall failed', true);
+      throw err;
+    }
+  };
+
+  const handleRollbackDeployment = async (deploymentId: string) => {
+    try {
+      const res = await api.rollbackDeployment(
+        deploymentId,
+        'Rollback initiated from Installed Patches & Updates'
+      );
+      await refreshWorkspace();
+      notify(`Rollback recorded across ${res.rolledBackCount} target(s) (audit logged).`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Rollback failed', true);
+    }
+  };
 
   const coreNav = visibleNavItems.filter((n) => n.group === 'core');
   const systemNav = visibleNavItems.filter((n) => n.group === 'system');
@@ -655,6 +716,11 @@ export default function App() {
                     await refreshWorkspace();
                     notify(`Saved filter "${name}".`);
                   }}
+                  onUninstallSelected={(assetIds) => {
+                    setPreselectedUninstallAssetIds(assetIds);
+                    setDeploymentsTab('uninstalls');
+                    setActiveView('deployments');
+                  }}
                   onRefreshWorkspace={refreshWorkspace}
                   onNotify={notify}
                 />
@@ -756,6 +822,9 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Delete failed', true);
                 }
               }}
+              onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
+              onUninstallPatches={(patches, reason) => handleUninstallPatches(patches, reason)}
+              onRollbackDeployment={handleRollbackDeployment}
             />
           )}
 
@@ -805,11 +874,28 @@ export default function App() {
                   },
                 ]}
               />
+              {readOnlyMode && deploymentsTab !== 'uninstalls' && (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
+                  <span>
+                    <strong>Read-Only Inventory Mode is active.</strong> Rollouts, approvals, and
+                    maintenance modifications are locked until Managed Mode is enabled.
+                  </span>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => navigateTo('settings')}
+                      className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap"
+                    >
+                      Open Settings to Enable
+                    </button>
+                  )}
+                </div>
+              )}
               {deploymentsTab === 'rollouts' && (
                 <DeploymentsView
                   workspace={workspace}
-                  canOperate={canOperate}
-                  isAdmin={isAdmin}
+                  canOperate={canOperate && !readOnlyMode}
+                  isAdmin={isAdmin && !readOnlyMode}
                   preselectedUpdateId={schedulePreselectedUpdateId}
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                   onRefresh={refreshWorkspace}
@@ -831,8 +917,8 @@ export default function App() {
               {deploymentsTab === 'approvals' && (
                 <ApprovalsView
                   workspace={workspace}
-                  isAdmin={isAdmin}
-                  canApprove={canApprove}
+                  isAdmin={isAdmin && !readOnlyMode}
+                  canApprove={canApprove && !readOnlyMode}
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                   onDecide={async (id, decision, comment) => {
                     try {
@@ -850,7 +936,7 @@ export default function App() {
               {deploymentsTab === 'maintenance' && (
                 <MaintenanceView
                   workspace={workspace}
-                  canOperate={canOperate}
+                  canOperate={canOperate && !readOnlyMode}
                   onCreateWindow={async (payload) => {
                     try {
                       await api.createMaintenanceWindow(payload);
@@ -876,6 +962,12 @@ export default function App() {
                   workspace={workspace}
                   canOperate={canOperate}
                   isAdmin={isAdmin}
+                  readOnlyMode={readOnlyMode}
+                  preselectedAssetIds={preselectedUninstallAssetIds}
+                  onClearPreselectedAssets={() => setPreselectedUninstallAssetIds(null)}
+                  onOpenSettings={() => navigateTo('settings')}
+                  onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+                  onRollbackDeployment={handleRollbackDeployment}
                   onCreateUninstall={async (payload) => {
                     try {
                       const res = await api.createUninstallJob(payload);
@@ -1154,30 +1246,52 @@ export default function App() {
           setSelectedAssetId(null);
           setSelectedUpdateId(u.id);
         }}
-        onUninstallSoftware={async (assetId, sw, reason) => {
+        onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
+        onUninstallSoftware={async (assetId, items, reason) => {
           try {
-            const res = await api.createUninstallJob({
-              packageName: sw.name,
-              targetAssetIds: [assetId],
-              sourceCategory: sw.sourceCategory,
-              reason,
-              executeNow: true,
-            });
+            let completedCount = 0;
+            let pendingApprovalCount = 0;
+            let failedCount = 0;
+            let lastStatus = '';
+            for (const sw of items) {
+              const res = await api.createUninstallJob({
+                packageName: sw.name,
+                targetAssetIds: [assetId],
+                sourceCategory: sw.sourceCategory,
+                reason,
+                executeNow: true,
+              });
+              lastStatus = res.uninstallJob.status;
+              if (lastStatus === 'Completed') completedCount++;
+              else if (lastStatus === 'Pending Approval') pendingApprovalCount++;
+              else if (lastStatus === 'Failed') failedCount++;
+            }
             await refreshWorkspace();
-            const job = res.uninstallJob;
-            notify(
-              job.status === 'Completed'
-                ? `Uninstalled "${sw.name}" and verified removal.`
-                : job.status === 'Pending Approval'
-                  ? `Uninstall request for "${sw.name}" submitted for Administrator approval.`
-                  : `Uninstall job for "${sw.name}" finished as ${job.status}.`,
-              job.status === 'Failed'
-            );
+            if (items.length === 1) {
+              const sw = items[0];
+              notify(
+                lastStatus === 'Completed'
+                  ? `Uninstalled "${sw.name}" and verified removal.`
+                  : lastStatus === 'Pending Approval'
+                    ? `Uninstall request for "${sw.name}" submitted for Administrator approval.`
+                    : `Uninstall job for "${sw.name}" finished as ${lastStatus}.`,
+                lastStatus === 'Failed'
+              );
+            } else {
+              notify(
+                `Processed ${items.length} uninstall job(s): ${completedCount} removed, ${pendingApprovalCount} pending approval, ${failedCount} failed.`,
+                failedCount > 0 && completedCount === 0 && pendingApprovalCount === 0
+              );
+            }
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Uninstall failed', true);
             throw err;
           }
         }}
+        onUninstallPatches={(assetId, patches, reason) =>
+          handleUninstallPatches(patches, reason, [assetId])
+        }
+        onRollbackDeployment={handleRollbackDeployment}
       />
 
       <UpdateDetailDrawer
