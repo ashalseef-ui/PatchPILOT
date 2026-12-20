@@ -1468,6 +1468,10 @@ async function createServer(): Promise<void> {
             timeoutMs: body.timeoutMs,
             concurrency: body.concurrency,
             delayMs: body.delayMs,
+            portProbeMode:
+              body.portProbeMode === 'parallel' || body.portProbeMode === 'sequential'
+                ? body.portProbeMode
+                : undefined,
             includeDisabled: body.includeDisabled,
           },
           db.assets,
@@ -1539,6 +1543,10 @@ async function createServer(): Promise<void> {
         timeoutMs: body.timeoutMs,
         concurrency: body.concurrency,
         delayMs: body.delayMs,
+        portProbeMode:
+          body.portProbeMode === 'parallel' || body.portProbeMode === 'sequential'
+            ? body.portProbeMode
+            : undefined,
         includeDisabled: body.includeDisabled,
       };
       const jobId = `dscan-${crypto.randomUUID().slice(0, 8)}`;
@@ -1557,6 +1565,7 @@ async function createServer(): Promise<void> {
         durationMs: 0,
         warnings: [] as string[],
         error: null as string | null,
+        progress: null as { checked: number; total: number; found: number; phase: 'ad' | 'subnet' } | null,
         result: null as Awaited<ReturnType<typeof scanDomainAndNetwork>> | null,
       };
       db.domainScanJobs = [job, ...(db.domainScanJobs ?? [])].slice(0, 20);
@@ -1570,11 +1579,18 @@ async function createServer(): Promise<void> {
           const startedMs = Date.now();
           try {
             const tenantDb = getDatabase();
+            const activeJob = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
             const result = await scanDomainAndNetwork(
               reqPayload,
               tenantDb.assets,
               controller.signal,
-              ephemeralAdAuth
+              ephemeralAdAuth,
+              (progress) => {
+                if (activeJob && activeJob.status === 'Running') {
+                  activeJob.progress = progress;
+                  activeJob.totalFound = progress.found;
+                }
+              }
             );
             const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
             if (target) {
@@ -1586,6 +1602,7 @@ async function createServer(): Promise<void> {
               target.existingCount = result.existingCount;
               target.durationMs = result.durationMs;
               target.warnings = result.warnings;
+              target.progress = null;
               target.result = result;
             }
             appendAudit(
@@ -2561,18 +2578,59 @@ async function createServer(): Promise<void> {
         return;
       }
 
+      const externalId = body.externalId.trim();
+      const rawCves = Array.isArray(body.cves) ? body.cves : [];
+      const normalizedCveSet = new Set(
+        rawCves
+          .map((c) => String(c || '').trim().toUpperCase())
+          .filter(Boolean)
+      );
+      if (/^CVE-\d{4}-\d{4,}$/i.test(externalId)) {
+        normalizedCveSet.add(externalId.toUpperCase());
+      }
+      const rawCvss = Number(body.cvssScore ?? 7.0);
+      const cvssScore = Number.isFinite(rawCvss) ? Math.min(10, Math.max(0, rawCvss)) : 7.0;
+      const rawEpss =
+        body.epssScore === null || body.epssScore === undefined || body.epssScore === ('' as unknown)
+          ? null
+          : Number(body.epssScore);
+      const epssScore =
+        rawEpss !== null && Number.isFinite(rawEpss) ? Math.min(1, Math.max(0, rawEpss)) : null;
+      const rawPct =
+        body.epssPercentile === null || body.epssPercentile === undefined
+          ? null
+          : Number(body.epssPercentile);
+      const epssPercentile =
+        rawPct !== null && Number.isFinite(rawPct) ? Math.min(1, Math.max(0, rawPct)) : null;
+      const knownRansomwareCampaign = Boolean(body.knownRansomwareCampaign);
+      const knownExploited = Boolean(body.knownExploited) || knownRansomwareCampaign;
+      const kevDueDate =
+        typeof body.kevDueDate === 'string' && body.kevDueDate.trim()
+          ? body.kevDueDate.trim()
+          : null;
+      const cwes = Array.isArray(body.cwes)
+        ? body.cwes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+
       const item: UpdateItem = {
         id: `upd-${crypto.randomUUID().slice(0, 8)}`,
-        externalId: body.externalId.trim(),
+        externalId,
         title: body.title.trim(),
         updateType: body.updateType,
         vendor: body.vendor || 'Manual Vendor',
         category: body.category || 'Imported Metadata',
-        bulletinId: body.bulletinId || body.externalId.trim(),
-        cves: Array.isArray(body.cves) ? body.cves : [],
+        bulletinId: body.bulletinId || externalId,
+        cves: Array.from(normalizedCveSet),
         severity: body.severity || 'Important',
-        cvssScore: Number(body.cvssScore ?? 7.0),
-        knownExploited: Boolean(body.knownExploited),
+        cvssScore,
+        knownExploited,
+        knownRansomwareCampaign,
+        kevDueDate,
+        cwes,
+        epssScore,
+        epssPercentile,
+        threatIntelUpdatedAt:
+          knownExploited || epssScore !== null ? new Date().toISOString() : null,
         affectedProducts: body.affectedProducts ?? [body.vendor || body.title.trim()],
         targetVersion: body.targetVersion || '1.0.0',
         minRequiredVersion: body.minRequiredVersion ?? null,

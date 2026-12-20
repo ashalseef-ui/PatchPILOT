@@ -24,7 +24,9 @@ import {
   UNSPECIFIED_TARGET_VERSION,
 } from '../server/adapters.ts';
 import { assessAllAssetsAgainstUpdates } from '../server/feeds.ts';
+import { buildStandaloneReadOnlyAgentScript } from '../server/connectorAgent.ts';
 import {
+  buildAssetLookupIndex,
   countSpanTargets,
   expandIpv4Cidr,
   parseIpv4TargetSpans,
@@ -1503,6 +1505,135 @@ describe('Vulnerability risk prioritization (shared/risk.ts)', () => {
     assert.equal(ranked.summary.kevOpenCount, 1);
     assert.equal(ranked.summary.overdueKevCount, 1);
     assert.equal(ranked.summary.highEpssCount, 1);
+  });
+
+  it('treats stale or unverified Compliant pairs as exposed and breaks ties using overdue KEV', () => {
+    const nowMs = Date.parse('2026-12-20T00:00:00.000Z');
+    const freshIso = new Date(nowMs - 2 * 3600_000).toISOString();
+    const staleIso = new Date(nowMs - 96 * 3600_000).toISOString();
+
+    const staleHost = makeAsset({
+      id: 'srv-stale',
+      hostname: 'STALE-01',
+      criticality: 'High',
+      environment: 'Production',
+      lastCheckInAt: staleIso,
+      lastScanAt: staleIso,
+    });
+    const freshHost = makeAsset({
+      id: 'srv-fresh',
+      hostname: 'FRESH-01',
+      criticality: 'High',
+      environment: 'Production',
+      lastCheckInAt: freshIso,
+      lastScanAt: freshIso,
+    });
+
+    const baseUpd: UpdateItem = {
+      id: 'u-tie-1',
+      externalId: 'CVE-2026-1111',
+      title: 'Overdue KEV',
+      updateType: 'OS Patch',
+      vendor: 'Vendor',
+      category: 'Security',
+      bulletinId: 'B-11',
+      cves: ['CVE-2026-1111'],
+      severity: 'Critical',
+      cvssScore: 0, // force severity fallback (9.0)
+      knownExploited: true,
+      knownRansomwareCampaign: true,
+      kevDueDate: '2026-12-15',
+      epssScore: 0.7,
+      affectedProducts: ['Linux'],
+      targetVersion: '2.0',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      releaseDate: freshIso,
+      downloadSizeMb: 10,
+      source: 'Manual Import',
+      supersededBy: null,
+      prerequisites: [],
+      rebootRequired: true,
+      serviceDisruption: false,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+    };
+
+    const unverifiedOnFresh = {
+      ...baseUpd,
+      id: 'u-tie-2',
+      externalId: 'CVE-2026-2222',
+      title: 'Same score, not overdue',
+      kevDueDate: '2027-01-15',
+    };
+
+    const ranked = rankVulnerabilitiesByRisk({
+      assets: [staleHost, freshHost],
+      updates: [unverifiedOnFresh, baseUpd],
+      assetUpdates: [
+        {
+          id: 'au-stale-compliant',
+          assetId: staleHost.id,
+          updateId: baseUpd.id,
+          status: 'Compliant',
+          evidence: 'claimed compliant but host is stale',
+          detectedVersion: '2.0',
+          targetVersion: '2.0',
+          assessedAt: staleIso,
+          updatedAt: staleIso,
+          verifiedAt: staleIso,
+          exclusionId: null,
+        },
+        {
+          id: 'au-unverified-compliant',
+          assetId: freshHost.id,
+          updateId: unverifiedOnFresh.id,
+          status: 'Compliant',
+          evidence: 'missing verifiedAt',
+          detectedVersion: '2.0',
+          targetVersion: '2.0',
+          assessedAt: freshIso,
+          updatedAt: freshIso,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+      ],
+      staleHours: 72,
+      nowMs,
+    });
+
+    assert.equal(ranked.summary.exposedUpdatesCount, 2);
+    assert.equal(ranked.rows[0].update.id, 'u-tie-1');
+    assert.equal(ranked.rows[0].exposedAssetCount, 1);
+    assert.equal(ranked.rows[0].risk.isOverdueKev, true);
+    assert.ok(ranked.rows[0].risk.factors.includes('High EPSS 70%'));
+    assert.equal(ranked.rows[0].risk.breakdown.cvssBase, 25); // fallback 9.0/10 * 28 = 25
+  });
+});
+
+describe('Discovery robustness (server/domainScan.ts & server/connectorAgent.ts)', () => {
+  it('builds O(1) asset lookup indexes by hostname, short host, and IPv4 address', () => {
+    const a1 = makeAsset({
+      id: 'a-1',
+      hostname: 'APP-01.corp.local',
+      ipAddresses: ['10.20.30.10', '10.20.30.11'],
+    });
+    const idx = buildAssetLookupIndex([a1]);
+    assert.equal(idx.byHost.get('app-01.corp.local')?.id, 'a-1');
+    assert.equal(idx.byShortHost.get('app-01')?.id, 'a-1');
+    assert.equal(idx.byIp.get('10.20.30.11')?.id, 'a-1');
+    assert.equal(idx.byIp.get('10.20.30.99'), undefined);
+  });
+
+  it('generates standalone connector script with direct PowerShell args, RPM fallback, usedPercent, and retry', () => {
+    const script = buildStandaloneReadOnlyAgentScript();
+    assert.match(script, /script\.length >= 20000/);
+    assert.match(script, /HardwareInformation\.qwMemorySize/);
+    assert.match(script, /Sort-Object -Property InstalledOn -Descending/);
+    assert.match(script, /execFileAsync\('rpm'/);
+    assert.match(script, /usedPercent:/);
+    assert.match(script, /postHeartbeatWithRetry/);
   });
 });
 

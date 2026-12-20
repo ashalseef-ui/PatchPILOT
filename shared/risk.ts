@@ -101,10 +101,12 @@ export function computeVulnerabilityRiskScore(params: {
   if (typeof update.epssScore === 'number' && Number.isFinite(update.epssScore) && update.epssScore > 0) {
     const clampedEpss = Math.min(1, Math.max(0, update.epssScore));
     epssProbability = Math.round(clampedEpss * 12);
-    if (clampedEpss >= 0.5) {
-      factors.push(`EPSS ${(clampedEpss * 100).toFixed(0)}%`);
-    } else if (clampedEpss >= 0.2) {
-      factors.push(`EPSS ${(clampedEpss * 100).toFixed(0)}%`);
+    if (clampedEpss >= 0.2) {
+      factors.push(
+        clampedEpss >= 0.5
+          ? `High EPSS ${(clampedEpss * 100).toFixed(0)}%`
+          : `EPSS ${(clampedEpss * 100).toFixed(0)}%`
+      );
     }
   }
 
@@ -272,10 +274,15 @@ export function rankVulnerabilitiesByRisk(params: {
     const aKev = a.update.knownExploited ? 1 : 0;
     const bKev = b.update.knownExploited ? 1 : 0;
     if (bKev !== aKev) return bKev - aKev;
+    const aOverdue = a.risk.isOverdueKev ? 1 : 0;
+    const bOverdue = b.risk.isOverdueKev ? 1 : 0;
+    if (bOverdue !== aOverdue) return bOverdue - aOverdue;
     if (b.exposedAssetCount !== a.exposedAssetCount) {
       return b.exposedAssetCount - a.exposedAssetCount;
     }
-    return b.update.cvssScore - a.update.cvssScore;
+    const aCvss = Number.isFinite(a.update.cvssScore) ? a.update.cvssScore : 0;
+    const bCvss = Number.isFinite(b.update.cvssScore) ? b.update.cvssScore : 0;
+    return bCvss - aCvss;
   });
 
   rows.forEach((row, idx) => {

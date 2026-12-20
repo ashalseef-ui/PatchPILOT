@@ -18,6 +18,7 @@ import type {
   UpdateItem,
 } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { isPairVerifiedCompliant } from '../../shared/compliance.ts';
 import { computeVulnerabilityRiskScore } from '../../shared/risk.ts';
 import {
   AssetHardwareTab,
@@ -523,14 +524,20 @@ export function UpdateDetailDrawer({
             </dl>
 
             {(() => {
+              const staleHours = workspace.settings.staleAssetHours || 72;
               const exposedAssets = pairs
-                .filter(
-                  (p) =>
-                    p.status !== 'Compliant' &&
-                    p.status !== 'Not applicable' &&
-                    p.status !== 'Excluded' &&
-                    p.status !== 'Not assessed'
-                )
+                .filter((p) => {
+                  if (
+                    p.status === 'Not applicable' ||
+                    p.status === 'Excluded' ||
+                    p.status === 'Not assessed'
+                  ) {
+                    return false;
+                  }
+                  const asset = workspace.assets.find((a) => a.id === p.assetId);
+                  if (!asset) return false;
+                  return !isPairVerifiedCompliant(p, asset, staleHours);
+                })
                 .map((p) => workspace.assets.find((a) => a.id === p.assetId))
                 .filter((a): a is NonNullable<typeof a> => Boolean(a));
               const risk = computeVulnerabilityRiskScore({ update, exposedAssets });

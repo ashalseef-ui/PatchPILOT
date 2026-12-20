@@ -10,6 +10,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { rankVulnerabilitiesByRisk } from '../../shared/risk.ts';
 import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { RiskPriorityTab } from './RiskPriorityTab.tsx';
@@ -81,7 +82,30 @@ export function UpdatesView({
   const [sev, setSev] = useState<Severity>('Important');
   const [cvss, setCvss] = useState('7.5');
   const [targetVer, setTargetVer] = useState('');
+  const [cvesInput, setCvesInput] = useState('');
+  const [importKev, setImportKev] = useState(false);
+  const [importRansomware, setImportRansomware] = useState(false);
+  const [importEpssPct, setImportEpssPct] = useState('');
   const [importing, setImporting] = useState(false);
+
+  const riskBadgeCount = useMemo(() => {
+    const { summary } = rankVulnerabilitiesByRisk({
+      assets: workspace.assets,
+      updates: workspace.updates,
+      assetUpdates: workspace.assetUpdates,
+      stagedPatches: workspace.stagedPatches,
+      staleHours: workspace.settings.staleAssetHours || 72,
+    });
+    return summary.exposedUpdatesCount > 0
+      ? summary.exposedUpdatesCount
+      : workspace.updates.filter((u) => u.knownExploited).length;
+  }, [
+    workspace.assets,
+    workspace.updates,
+    workspace.assetUpdates,
+    workspace.stagedPatches,
+    workspace.settings.staleAssetHours,
+  ]);
 
   // Local Patch Storage state
   const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | 'config' | null>(null);
@@ -241,7 +265,7 @@ export function UpdatesView({
           active={activeTab}
           onChange={setActiveTab}
           tabs={[
-            { id: 'risk', label: 'Risk Priority', count: workspace.updates.filter((u) => u.knownExploited).length },
+            { id: 'risk', label: 'Risk Priority', count: riskBadgeCount },
             { id: 'catalog', label: 'Update Catalog', count: workspace.updates.length },
             { id: 'repo', label: 'Central Repo Storage', count: workspace.stagedPatches.length },
           ]}
@@ -504,13 +528,16 @@ export function UpdatesView({
                       <span className="font-mono text-xs font-semibold text-blue-700">
                         {upd.externalId}
                       </span>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap justify-end">
                         {staged && (
                           <span className="rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800">
                             Staged Locally
                           </span>
                         )}
                         <StatusBadge label={upd.severity} compact />
+                        {upd.knownRansomwareCampaign && (
+                          <StatusBadge label="Ransomware" toneOverride="danger" compact />
+                        )}
                         {upd.knownExploited && (
                           <StatusBadge label="KEV" toneOverride="danger" compact />
                         )}
@@ -522,7 +549,12 @@ export function UpdatesView({
                       <span>·</span>
                       <span>{upd.vendor}</span>
                       <span>·</span>
-                      <span className="font-mono tabular-nums">CVSS {upd.cvssScore.toFixed(1)}</span>
+                      <span className="font-mono tabular-nums">
+                        CVSS {upd.cvssScore.toFixed(1)}
+                        {typeof upd.epssScore === 'number'
+                          ? ` · EPSS ${(upd.epssScore * 100).toFixed(1)}%`
+                          : ''}
+                      </span>
                       <span>·</span>
                       <span className="font-mono tabular-nums text-slate-700">
                         {compliant}/{applicable} verified
@@ -1149,6 +1181,38 @@ export function UpdatesView({
                 placeholder="Target Version"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
               />
+              <div className="grid grid-cols-2 gap-2">
+                <input
+                  value={cvesInput}
+                  onChange={(e) => setCvesInput(e.target.value)}
+                  placeholder="CVEs (comma-separated)"
+                  className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
+                <input
+                  value={importEpssPct}
+                  onChange={(e) => setImportEpssPct(e.target.value)}
+                  placeholder="EPSS % (optional)"
+                  className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importKev || importRansomware}
+                    onChange={(e) => setImportKev(e.target.checked)}
+                  />
+                  <span>Active Exploitation (KEV)</span>
+                </label>
+                <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={importRansomware}
+                    onChange={(e) => setImportRansomware(e.target.checked)}
+                  />
+                  <span>Ransomware-Linked</span>
+                </label>
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
@@ -1163,6 +1227,15 @@ export function UpdatesView({
                   if (importing || !extId.trim() || !title.trim()) return;
                   setImporting(true);
                   try {
+                    const parsedCves = cvesInput
+                      .split(/[,\s]+/)
+                      .map((c) => c.trim().toUpperCase())
+                      .filter(Boolean);
+                    const epssNum = Number.parseFloat(importEpssPct);
+                    const epssScore =
+                      importEpssPct.trim() && Number.isFinite(epssNum)
+                        ? Math.min(1, Math.max(0, epssNum / 100))
+                        : null;
                     await onImportUpdate({
                       externalId: extId.trim(),
                       title: title.trim(),
@@ -1171,12 +1244,20 @@ export function UpdatesView({
                       severity: sev,
                       cvssScore: Number(cvss) || 7.0,
                       targetVersion: targetVer || '1.0.0',
+                      cves: parsedCves,
+                      knownExploited: importKev || importRansomware,
+                      knownRansomwareCampaign: importRansomware,
+                      epssScore,
                     });
                     setExtId('');
                     setTitle('');
                     setVendor('');
                     setCvss('7.5');
                     setTargetVer('');
+                    setCvesInput('');
+                    setImportKev(false);
+                    setImportRansomware(false);
+                    setImportEpssPct('');
                     setShowImport(false);
                   } finally {
                     setImporting(false);

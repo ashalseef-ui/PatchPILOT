@@ -70,15 +70,19 @@ function normalizeDate(raw) {
 }
 
 async function runPs(script, timeout = 25000) {
+  const useStdin = script.length >= 20000;
   for (const shell of ['powershell.exe', 'pwsh.exe']) {
+    const args = useStdin
+      ? ['-NoProfile', '-NonInteractive', '-Command', '-']
+      : ['-NoProfile', '-NonInteractive', '-Command', script];
     const out = await new Promise((resolve) => {
       const child = execFile(
         shell,
-        ['-NoProfile', '-NonInteractive', '-Command', '-'],
+        args,
         { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true },
         (err, stdout) => resolve(!err && stdout && stdout.trim() ? stdout : (stdout && stdout.trim() ? stdout : ''))
       );
-      if (child.stdin) {
+      if (useStdin && child.stdin) {
         child.stdin.on('error', () => {});
         child.stdin.end(script + '\\n', 'utf8');
       }
@@ -103,7 +107,8 @@ $mem=@(SC 'Win32_PhysicalMemory'|ForEach-Object{[PSCustomObject]@{slot=[string]$
 $pd=@();try{$pd=@(Get-PhysicalDisk|ForEach-Object{[PSCustomObject]@{model=[string]$_.FriendlyName;mediaType=[string]$_.MediaType;busType=[string]$_.BusType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.HealthStatus}})}catch{}
 if($pd.Count -eq 0){$pd=@(SC 'Win32_DiskDrive'|ForEach-Object{[PSCustomObject]@{model=[string]$_.Model;mediaType=[string]$_.MediaType;busType=[string]$_.InterfaceType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.Status}})}
 $disks=@(SC 'Win32_LogicalDisk' 'DriveType=3'|Where-Object{$_.Size -gt 0}|ForEach-Object{$t=[math]::Round($_.Size/1GB,2);$f=[math]::Round($_.FreeSpace/1GB,2);[PSCustomObject]@{device=$_.DeviceID;mount=$_.DeviceID;label=[string]$_.VolumeName;filesystem=[string]$_.FileSystem;totalGb=$t;freeGb=$f;usedGb=[math]::Round($t-$f,2);usedPercent=[math]::Round((($t-$f)/$t)*100,1)}})
-$gpus=@(SC 'Win32_VideoController'|ForEach-Object{[PSCustomObject]@{name=[string]$_.Name;vendor=[string]$_.AdapterCompatibility;vramMb=if($_.AdapterRAM -gt 0){[math]::Round([double]$_.AdapterRAM/1MB,0)}else{$null};driverVersion=[string]$_.DriverVersion;driverDate=[string]$_.DriverDate}})
+$gMap=@{};try{Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*'|ForEach-Object{$d=[string]$_.DriverDesc;$q=$_.'HardwareInformation.qwMemorySize';if($d -and $q){try{$gMap[$d]=[math]::Round([double]$q/1MB,0)}catch{}}}}catch{}
+$gpus=@(SC 'Win32_VideoController'|ForEach-Object{$gn=[string]$_.Name;$vr=if($gMap.ContainsKey($gn)){$gMap[$gn]}elseif($_.AdapterRAM -gt 0){[math]::Round([double]$_.AdapterRAM/1MB,0)}else{$null};[PSCustomObject]@{name=$gn;vendor=[string]$_.AdapterCompatibility;vramMb=$vr;driverVersion=[string]$_.DriverVersion;driverDate=[string]$_.DriverDate}})
 $bat=SC 'Win32_Battery'|Select -First 1
 $fullBuild=if($os.BuildNumber -and $null -ne $cv.UBR){"$($os.BuildNumber).$($cv.UBR)"}else{[string]$os.BuildNumber}
 [PSCustomObject]@{systemManufacturer=[string]$cs.Manufacturer;systemModel=[string]$cs.Model;domainOrWorkgroup=[string]$cs.Domain;hypervisorPresent=[bool]$cs.HypervisorPresent;serial=[string]$bios.SerialNumber;uuid=[string]$csp.UUID;biosVendor=[string]$bios.Manufacturer;biosVersion=[string]$bios.SMBIOSBIOSVersion;biosReleaseDate=[string]$bios.ReleaseDate;boardManufacturer=[string]$bb.Manufacturer;boardProduct=[string]$bb.Product;boardSerial=[string]$bb.SerialNumber;cpuModel=[string]$cf.Name;cpuManufacturer=[string]$cf.Manufacturer;cpuSocket=[string]$cf.SocketDesignation;cpuCores=[int](($cpus|Measure NumberOfCores -Sum).Sum);cpuThreads=[int](($cpus|Measure NumberOfLogicalProcessors -Sum).Sum);cpuSpeedMhz=[int]$cf.CurrentClockSpeed;cpuMaxClockMhz=[int]$cf.MaxClockSpeed;ramTotalMb=[math]::Round([double]$cs.TotalPhysicalMemory/1MB,0);ramTotalGb=[math]::Round([double]$cs.TotalPhysicalMemory/1GB,2);ramAvailableGb=[math]::Round([double]$os.FreePhysicalMemory/1MB,2);ramModules=$mem;physicalDisks=$pd;disks=$disks;gpus=$gpus;battery=if($bat){[PSCustomObject]@{chargePercent=[int]$bat.EstimatedChargeRemaining;status='Present'}}else{$null};osName=[string]$os.Caption;osVersion=[string]$os.Version;osDisplayVersion=[string]$cv.DisplayVersion;osBuild=$fullBuild;osInstallDate=[string]$os.InstallDate}|ConvertTo-Json -Compress -Depth 6
@@ -117,7 +122,7 @@ foreach($rp in @(@{P='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Unins
   Get-ItemProperty $rp.P|Where-Object{$_.DisplayName}|ForEach-Object{$items.Add([PSCustomObject]@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;source=$rp.L;sourceCategory='Registry'})}
 }
 Get-AppxPackage|Select -First 250|ForEach-Object{$items.Add([PSCustomObject]@{name=[string]$_.Name;version=[string]$_.Version;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;architecture=[string]$_.Architecture;source='AppxPackage (On-Device)';sourceCategory='On-Device'})}
-Get-CimInstance Win32_QuickFixEngineering|Select -First 150|ForEach-Object{$items.Add([PSCustomObject]@{name='Windows Hotfix '+[string]$_.HotFixID;version=[string]$_.HotFixID;vendor='Microsoft Corporation';source='Win32_QuickFixEngineering';sourceCategory='On-Device'})}
+Get-CimInstance Win32_QuickFixEngineering|Sort-Object -Property InstalledOn -Descending|Select -First 300|ForEach-Object{$items.Add([PSCustomObject]@{name='Windows Hotfix '+[string]$_.HotFixID;version=[string]$_.HotFixID;vendor='Microsoft Corporation';source='Win32_QuickFixEngineering';sourceCategory='On-Device'})}
 $items|ConvertTo-Json -Compress -Depth 3
 \`;
   const rawSw = parseJsonSafe(await runPs(psSw, 25000));
@@ -130,13 +135,47 @@ async function collectPosix() {
   const platform = os.platform();
   let disks = [];
   try {
-    const { stdout } = await execFileAsync('df', ['-P', '-k'], { timeout: 4000 });
-    disks = stdout.split('\\n').slice(1).map((l) => l.trim().split(/\\s+/)).filter((p) => p.length >= 6 && Number(p[1]) > 0 && p[0] !== 'tmpfs').slice(0, 20).map((p) => ({
-      device: p[0], mount: p[5], filesystem: 'POSIX',
-      totalGb: Number((Number(p[1]) / (1024 * 1024)).toFixed(2)),
-      usedGb: Number((Number(p[2]) / (1024 * 1024)).toFixed(2)),
-      freeGb: Number((Number(p[3]) / (1024 * 1024)).toFixed(2)),
-    }));
+    let stdout = '';
+    let hasTypeCol = false;
+    try {
+      const res = await execFileAsync('df', ['-P', '-T', '-k'], { timeout: 4000 });
+      stdout = res.stdout;
+      hasTypeCol = true;
+    } catch {
+      const res = await execFileAsync('df', ['-P', '-k'], { timeout: 4000 });
+      stdout = res.stdout;
+    }
+    const seen = new Set();
+    for (const raw of stdout.split('\\n').slice(1)) {
+      const p = raw.trim().split(/\\s+/);
+      const minCols = hasTypeCol ? 7 : 6;
+      if (p.length < minCols) continue;
+      const device = p[0];
+      const fsType = hasTypeCol ? p[1] : (device === 'none' ? 'overlay/virtual' : 'POSIX');
+      const totalKb = Number(p[hasTypeCol ? 2 : 1]);
+      const usedKb = Number(p[hasTypeCol ? 3 : 2]);
+      const freeKb = Number(p[hasTypeCol ? 4 : 3]);
+      const mount = p[hasTypeCol ? 6 : 5];
+      if (!Number.isFinite(totalKb) || totalKb <= 0) continue;
+      if (device === 'tmpfs' || device === 'devtmpfs') continue;
+      if (device === 'none' && mount !== '/') continue;
+      if (mount === '/dev' || mount === '/dev/shm' || mount.startsWith('/proc') || mount.startsWith('/sys')) continue;
+      if (seen.has(mount)) continue;
+      seen.add(mount);
+      const totalGb = Number((totalKb / (1024 * 1024)).toFixed(2));
+      const usedGb = Number((usedKb / (1024 * 1024)).toFixed(2));
+      const freeGb = Number((freeKb / (1024 * 1024)).toFixed(2));
+      disks.push({
+        device,
+        mount,
+        filesystem: fsType,
+        totalGb,
+        usedGb,
+        freeGb,
+        usedPercent: totalGb > 0 ? Number(((usedGb / totalGb) * 100).toFixed(1)) : 0,
+      });
+    }
+    disks = disks.slice(0, 24);
   } catch {}
 
   if (platform === 'linux') {
@@ -147,6 +186,17 @@ async function collectPosix() {
         items.push({ name, version, architecture: architecture || undefined, sizeMb: Number(sizeKb) > 0 ? Number((Number(sizeKb) / 1024).toFixed(2)) : undefined, vendor: (vendor || 'Linux Distro').replace(/<[^>]+>/g, '').trim(), source: 'dpkg-query', sourceCategory: 'Package Manager' });
       }
     } catch {}
+    if (items.length === 0) {
+      try {
+        const { stdout } = await execFileAsync('rpm', ['-qa', '--qf', '%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{SIZE}\\t%{VENDOR}\\n'], { timeout: 6000, maxBuffer: 10 * 1024 * 1024 });
+        for (const l of stdout.split('\\n').filter(Boolean)) {
+          const [name, version, architecture, sizeBytes, vendor] = l.split('\\t');
+          if (!name || !version) continue;
+          const bytes = Number(sizeBytes);
+          items.push({ name, version, architecture: architecture || undefined, sizeMb: Number.isFinite(bytes) && bytes > 0 ? Number((bytes / (1024 * 1024)).toFixed(2)) : undefined, vendor: vendor && vendor !== '(none)' ? vendor : 'RPM Distribution', source: 'rpm', sourceCategory: 'Package Manager' });
+        }
+      } catch {}
+    }
   } else if (platform === 'darwin') {
     try {
       for (const app of fs.readdirSync('/Applications').filter((f) => f.endsWith('.app')).slice(0, 200)) {
@@ -251,12 +301,28 @@ async function collectTelemetry() {
   };
 }
 
+async function postHeartbeatWithRetry(payload) {
+  let lastErr;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      await apiRequest('/api/connector/heartbeat', 'POST', payload);
+      return;
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err && err.message || '');
+      if (/\\((4\\d\\d)\\)/.test(msg) || attempt === 3) throw err;
+      await new Promise((r) => setTimeout(r, attempt * 1500));
+    }
+  }
+  throw lastErr;
+}
+
 async function run() {
   const hostTelemetry = await collectTelemetry();
-  await apiRequest('/api/connector/heartbeat', 'POST', {
+  await postHeartbeatWithRetry({
     connectorId: CONNECTOR_ID,
-    version: '4.0.0-readonly',
-    capabilities: ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software'],
+    version: '4.1.0-readonly',
+    capabilities: ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software', 'RPM + DEB Support'],
     timestamp: new Date().toISOString(),
     hostTelemetry,
   });

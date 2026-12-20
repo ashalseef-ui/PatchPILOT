@@ -378,7 +378,8 @@ export async function enrichUpdatesWithEpss(
 ): Promise<{ enrichedCount: number; error: string | null }> {
   const cveSet = new Set<string>();
   for (const upd of db.updates) {
-    for (const cve of upd.cves || []) {
+    const candidates = [...(upd.cves || []), upd.externalId || ''];
+    for (const cve of candidates) {
       const normalized = cve.trim().toUpperCase();
       if (/^CVE-\d{4}-\d{4,}$/.test(normalized)) {
         cveSet.add(normalized);
@@ -422,7 +423,8 @@ export async function enrichUpdatesWithEpss(
   let enrichedCount = 0;
   for (const upd of db.updates) {
     let best: { epss: number; percentile: number } | null = null;
-    for (const cve of upd.cves || []) {
+    const candidates = [...(upd.cves || []), upd.externalId || ''];
+    for (const cve of candidates) {
       const hit = epssMap.get(cve.trim().toUpperCase());
       if (hit && (!best || hit.epss > best.epss)) {
         best = hit;
@@ -472,8 +474,8 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
     const nowIso = new Date().toISOString();
     for (const existing of db.updates) {
       const hit =
-        kevByCve.get(existing.externalId.toUpperCase()) ||
-        existing.cves.map((c) => kevByCve.get(c.toUpperCase())).find(Boolean);
+        kevByCve.get((existing.externalId || '').trim().toUpperCase()) ||
+        (existing.cves || []).map((c) => kevByCve.get(c.trim().toUpperCase())).find(Boolean);
       if (hit) {
         existing.knownExploited = true;
         existing.knownRansomwareCampaign =

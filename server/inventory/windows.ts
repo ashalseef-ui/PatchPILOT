@@ -320,7 +320,7 @@ Get-AppxPackage -ErrorAction SilentlyContinue | Select-Object -First 250 | ForEa
   })
 }
 
-Get-CimInstance Win32_QuickFixEngineering -ErrorAction SilentlyContinue | Select-Object -First 150 | ForEach-Object {
+Get-CimInstance Win32_QuickFixEngineering -ErrorAction SilentlyContinue | Sort-Object -Property InstalledOn -Descending | Select-Object -First 300 | ForEach-Object {
   $items.Add([PSCustomObject]@{
     name = "Windows Hotfix " + [string]$_.HotFixID
     version = [string]$_.HotFixID

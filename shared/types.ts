@@ -778,6 +778,7 @@ export interface DomainScanRequest {
   timeoutMs?: number;
   concurrency?: number;
   delayMs?: number;
+  portProbeMode?: 'parallel' | 'sequential';
   includeDisabled?: boolean;
 }
 
@@ -824,6 +825,13 @@ export interface DiscoveryProfile {
   lastRunAt?: string | null;
 }
 
+export interface DomainScanProgress {
+  checked: number;
+  total: number;
+  found: number;
+  phase: 'ad' | 'subnet';
+}
+
 export interface DomainScanJobRecord {
   id: string;
   status: 'Running' | 'Completed' | 'Cancelled' | 'Failed';
@@ -838,6 +846,7 @@ export interface DomainScanJobRecord {
   durationMs: number;
   warnings: string[];
   error?: string | null;
+  progress?: DomainScanProgress | null;
   result: DomainScanResult | null;
 }
 

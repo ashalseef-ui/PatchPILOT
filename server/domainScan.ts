@@ -8,6 +8,7 @@ import type {
   DomainContextInfo,
   DomainDiscoveredHost,
   DomainScanMode,
+  DomainScanProgress,
   DomainScanRequest,
   DomainScanResult,
 } from '../shared/types.ts';
@@ -655,16 +656,26 @@ try {
   };
 }
 
-function probeTcpPort(host: string, port: number, timeoutMs: number): Promise<boolean> {
+function probeTcpPort(
+  host: string,
+  port: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
   return new Promise((resolve) => {
     const socket = new net.Socket();
     let settled = false;
+    const onAbort = () => finish(false);
     const finish = (open: boolean) => {
       if (settled) return;
       settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      socket.removeAllListeners();
       socket.destroy();
       resolve(open);
     };
+    signal?.addEventListener('abort', onAbort, { once: true });
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => finish(true));
     socket.once('timeout', () => finish(false));
@@ -678,19 +689,27 @@ function probeTcpPort(host: string, port: number, timeoutMs: number): Promise<bo
 }
 
 /**
- * Checks selected TCP ports sequentially per host (one socket at a time)
- * to avoid burst traffic and false-positive port-flood alerts on corporate LANs.
+ * Checks selected TCP ports either in parallel (all ports at once per host —
+ * up to Nx faster on offline/filtered IPs) or sequentially (lowest burst).
  */
 async function probeHostPorts(
   host: string,
   ports: number[],
   timeoutMs: number,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  portProbeMode: 'parallel' | 'sequential' = 'parallel'
 ): Promise<number[]> {
+  if (signal?.aborted || ports.length === 0) return [];
+  if (portProbeMode === 'parallel') {
+    const results = await Promise.all(
+      ports.map((port) => probeTcpPort(host, port, timeoutMs, signal))
+    );
+    return ports.filter((_, idx) => results[idx]);
+  }
   const open: number[] = [];
   for (const port of ports) {
     if (signal?.aborted) break;
-    const isOpen = await probeTcpPort(host, port, timeoutMs);
+    const isOpen = await probeTcpPort(host, port, timeoutMs, signal);
     if (isOpen) open.push(port);
   }
   return open;
@@ -728,21 +747,23 @@ async function scanIpSpans(
   delayMs: number,
   maxHosts: number, // 0 = unlimited
   worker: (ip: string) => Promise<void>,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onTick?: (completedCount: number) => void
 ): Promise<{ checkedCount: number; aborted: boolean }> {
   let spanIdx = 0;
   let currentIp = spans.length > 0 ? spans[0].start : 0;
-  let checkedCount = 0;
+  let dispatchedCount = 0;
+  let completedCount = 0;
   const cap = maxHosts > 0 ? maxHosts : Number.POSITIVE_INFINITY;
 
   const nextIp = (): string | null => {
     if (signal?.aborted) return null;
-    if (checkedCount >= cap) return null;
+    if (dispatchedCount >= cap) return null;
     while (spanIdx < spans.length) {
       const span = spans[spanIdx];
       if (currentIp <= span.end) {
         const ip = intToIp(currentIp);
-        checkedCount++;
+        dispatchedCount++;
         if (currentIp === span.end || currentIp === 0xffffffff) {
           spanIdx++;
           currentIp = spanIdx < spans.length ? spans[spanIdx].start : 0;
@@ -764,6 +785,8 @@ async function scanIpSpans(
         const ip = nextIp();
         if (!ip) break;
         await worker(ip);
+        completedCount++;
+        onTick?.(completedCount);
         if (delayMs > 0 && !signal?.aborted) {
           await sleepMs(delayMs);
         }
@@ -771,7 +794,7 @@ async function scanIpSpans(
     })
   );
 
-  return { checkedCount, aborted: Boolean(signal?.aborted) };
+  return { checkedCount: completedCount, aborted: Boolean(signal?.aborted) };
 }
 
 async function resolveIpv4Safe(hostname: string): Promise<string | null> {
@@ -792,8 +815,30 @@ async function reverseDnsSafe(ip: string): Promise<string | null> {
   }
 }
 
-function findExistingAsset(
-  assets: Asset[],
+export interface AssetLookupIndex {
+  byHost: Map<string, Asset>;
+  byShortHost: Map<string, Asset>;
+  byIp: Map<string, Asset>;
+}
+
+export function buildAssetLookupIndex(assets: Asset[]): AssetLookupIndex {
+  const byHost = new Map<string, Asset>();
+  const byShortHost = new Map<string, Asset>();
+  const byIp = new Map<string, Asset>();
+  for (const a of assets) {
+    const lowerHost = a.hostname.toLowerCase();
+    const shortHost = lowerHost.split('.')[0];
+    if (!byHost.has(lowerHost)) byHost.set(lowerHost, a);
+    if (shortHost && !byShortHost.has(shortHost)) byShortHost.set(shortHost, a);
+    for (const ip of a.ipAddresses || []) {
+      if (ip && !byIp.has(ip)) byIp.set(ip, a);
+    }
+  }
+  return { byHost, byShortHost, byIp };
+}
+
+function findExistingAssetIndexed(
+  index: AssetLookupIndex,
   hostname: string,
   fqdn: string | null,
   ip: string | null
@@ -801,27 +846,32 @@ function findExistingAsset(
   const lowerHost = hostname.toLowerCase();
   const shortHost = lowerHost.split('.')[0];
   const lowerFqdn = fqdn ? fqdn.toLowerCase() : null;
-
-  for (const a of assets) {
-    const aHost = a.hostname.toLowerCase();
-    const aShort = aHost.split('.')[0];
-    if (aHost === lowerHost || (lowerFqdn && aHost === lowerFqdn) || aShort === shortHost) {
-      return a;
-    }
-    if (ip && a.ipAddresses.includes(ip)) {
-      return a;
-    }
-  }
-  return null;
+  return (
+    index.byHost.get(lowerHost) ||
+    (lowerFqdn ? index.byHost.get(lowerFqdn) : undefined) ||
+    index.byShortHost.get(shortHost) ||
+    (ip ? index.byIp.get(ip) : undefined) ||
+    null
+  );
 }
 
 export async function scanDomainAndNetwork(
   request: DomainScanRequest,
   existingAssets: Asset[],
   signal?: AbortSignal,
-  ephemeralAdAuth?: EphemeralAdAuth
+  ephemeralAdAuth?: EphemeralAdAuth,
+  onProgress?: (progress: DomainScanProgress) => void
 ): Promise<DomainScanResult> {
   const startedAt = Date.now();
+  const assetIndex = buildAssetLookupIndex(existingAssets);
+  let lastProgressAt = 0;
+  const emitProgress = (progress: DomainScanProgress, force = false) => {
+    if (!onProgress) return;
+    const now = Date.now();
+    if (!force && now - lastProgressAt < 350) return;
+    lastProgressAt = now;
+    onProgress(progress);
+  };
   const mode: DomainScanMode = ['ad', 'subnet', 'both'].includes(request.mode)
     ? request.mode
     : 'both';
@@ -836,17 +886,26 @@ export async function scanDomainAndNetwork(
   // Default probePorts off for pure AD mode (read-only LDAP query only, zero direct endpoint connections).
   const probePorts = mode === 'ad' ? Boolean(request.probePorts) : request.probePorts !== false;
   const ports = sanitizePorts(request.ports);
-  const timeoutMs = Math.max(150, Math.min(Number(request.timeoutMs) || 800, 10_000));
-  // Gentle network defaults to prevent LAN congestion / switch saturation.
-  const concurrency = Math.max(1, Math.min(Number(request.concurrency) || 4, 32));
+  const portProbeMode: 'parallel' | 'sequential' =
+    request.portProbeMode === 'sequential' || request.portProbeMode === 'parallel'
+      ? request.portProbeMode
+      : mode === 'ad'
+        ? 'sequential'
+        : 'parallel';
+  const defaultTimeout = mode === 'ad' ? 800 : 300;
+  const defaultConcurrency = mode === 'ad' ? 8 : 32;
+  const defaultDelay = mode === 'ad' ? 25 : 0;
+  const timeoutMs = Math.max(100, Math.min(Number(request.timeoutMs) || defaultTimeout, 10_000));
+  const concurrency = Math.max(1, Math.min(Number(request.concurrency) || defaultConcurrency, 256));
   const delayMs =
     request.delayMs === undefined || request.delayMs === null
-      ? 50
+      ? defaultDelay
       : Math.max(0, Math.min(Number(request.delayMs) || 0, 5000));
   const includeDisabled = request.includeDisabled !== false;
 
   const warnings: string[] = [];
   const hostMap = new Map<string, DomainDiscoveredHost>();
+  const adEntriesByIp = new Map<string, DomainDiscoveredHost[]>();
 
   let domainQueried: string | null = null;
   let cidrScanned: string | null = null;
@@ -855,6 +914,7 @@ export async function scanDomainAndNetwork(
 
   // 1) Active Directory read-only LDAP enumeration (paged, unlimited when maxHosts === 0)
   if (mode === 'ad' || mode === 'both') {
+    emitProgress({ checked: 0, total: 0, found: 0, phase: 'ad' }, true);
     const adRes = await queryActiveDirectoryComputers(
       request.domain,
       request.ouFilter,
@@ -867,6 +927,8 @@ export async function scanDomainAndNetwork(
 
     const adTargets = maxHosts > 0 ? adRes.computers.slice(0, maxHosts) : adRes.computers;
     totalTargetsChecked += adTargets.length;
+    let adProcessed = 0;
+    emitProgress({ checked: 0, total: adTargets.length, found: 0, phase: 'ad' }, true);
 
     await runWithConcurrency(
       adTargets,
@@ -879,9 +941,11 @@ export async function scanDomainAndNetwork(
         const lookupTarget = fqdn || shortName;
         const ip = await resolveIpv4Safe(lookupTarget);
         const openPorts =
-          probePorts && (ip || fqdn) ? await probeHostPorts(ip || fqdn!, ports, timeoutMs, signal) : [];
+          probePorts && (ip || fqdn)
+            ? await probeHostPorts(ip || fqdn!, ports, timeoutMs, signal, portProbeMode)
+            : [];
         const osHint = cleanStr(comp.operatingSystem) || 'Windows / AD Computer';
-        const existing = findExistingAsset(existingAssets, shortName, fqdn, ip);
+        const existing = findExistingAssetIndexed(assetIndex, shortName, fqdn, ip);
 
         const entry: DomainDiscoveredHost = {
           id: `disc-${crypto
@@ -906,6 +970,13 @@ export async function scanDomainAndNetwork(
           existingAssetId: existing?.id ?? null,
         };
         hostMap.set(`ad:${entry.hostname.toLowerCase()}`, entry);
+        if (entry.ip) {
+          const list = adEntriesByIp.get(entry.ip) ?? [];
+          list.push(entry);
+          adEntriesByIp.set(entry.ip, list);
+        }
+        adProcessed++;
+        emitProgress({ checked: adProcessed, total: adTargets.length, found: hostMap.size, phase: 'ad' });
       },
       signal
     );
@@ -920,9 +991,11 @@ export async function scanDomainAndNetwork(
       const spans = parseIpv4TargetSpans(rawCidr);
       cidrScanned = rawCidr;
       const totalSpanCount = countSpanTargets(spans);
+      const effectiveTotal = maxHosts > 0 ? Math.min(totalSpanCount, maxHosts) : totalSpanCount;
+      emitProgress({ checked: 0, total: effectiveTotal, found: hostMap.size, phase: 'subnet' }, true);
       if (totalSpanCount > 65_536 && maxHosts === 0) {
         warnings.push(
-          `Scanning ${totalSpanCount.toLocaleString()} addresses across "${rawCidr}" at gentle pacing (${concurrency} workers, ${delayMs}ms delay). Click Stop Scan anytime.`
+          `Scanning ${totalSpanCount.toLocaleString()} addresses across "${rawCidr}" (${concurrency} workers, ${timeoutMs}ms timeout, ${portProbeMode} ports, ${delayMs}ms delay). Click Stop Scan anytime.`
         );
       }
 
@@ -932,11 +1005,11 @@ export async function scanDomainAndNetwork(
         delayMs,
         maxHosts,
         async (ip) => {
-          const openPorts = await probeHostPorts(ip, ports, timeoutMs, signal);
+          const openPorts = await probeHostPorts(ip, ports, timeoutMs, signal, portProbeMode);
           if (openPorts.length === 0) return;
 
           const rdns = await reverseDnsSafe(ip);
-          const matchingAdEntries = Array.from(hostMap.values()).filter((e) => e.ip === ip);
+          const matchingAdEntries = adEntriesByIp.get(ip) ?? [];
           if (matchingAdEntries.length > 0) {
             for (const existingEntry of matchingAdEntries) {
               existingEntry.openPorts = Array.from(
@@ -950,7 +1023,7 @@ export async function scanDomainAndNetwork(
           }
 
           const displayHost = rdns || ip;
-          const existing = findExistingAsset(existingAssets, displayHost, rdns, ip);
+          const existing = findExistingAssetIndexed(assetIndex, displayHost, rdns, ip);
           const osHint =
             openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
               ? 'Windows Host (port signature)'
@@ -981,7 +1054,20 @@ export async function scanDomainAndNetwork(
             existingAssetId: existing?.id ?? null,
           });
         },
-        signal
+        signal,
+        (completedCount) => {
+          emitProgress({
+            checked: completedCount,
+            total: effectiveTotal,
+            found: hostMap.size,
+            phase: 'subnet',
+          });
+        }
+      );
+
+      emitProgress(
+        { checked: scanRes.checkedCount, total: effectiveTotal, found: hostMap.size, phase: 'subnet' },
+        true
       );
 
       totalTargetsChecked += scanRes.checkedCount;

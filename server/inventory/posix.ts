@@ -118,16 +118,30 @@ function readLinuxBattery(): AssetBatteryInfo | null {
 }
 
 async function collectPosixDiskVolumes(): Promise<AssetDiskVolume[]> {
-  // df exits non-zero if a single virtual mount is unreadable, while still printing valid rows to stdout.
-  const res = await safeExecFile('df', ['-P', '-k'], 4000, 2 * 1024 * 1024);
+  // Prefer df -P -T -k on Linux for real filesystem types; fall back to df -P -k on macOS/BusyBox.
+  let res = await safeExecFile('df', ['-P', '-T', '-k'], 4000, 2 * 1024 * 1024);
+  let hasTypeCol = res.stdout.includes('Type');
+  if (!hasTypeCol) {
+    res = await safeExecFile('df', ['-P', '-k'], 4000, 2 * 1024 * 1024);
+  }
   const lines = res.stdout.split('\n').slice(1);
   const seenMounts = new Set<string>();
   const volumes: AssetDiskVolume[] = [];
 
   for (const raw of lines) {
     const parts = raw.trim().split(/\s+/);
-    if (parts.length < 6) continue;
-    const [device, totalKbStr, usedKbStr, freeKbStr, , mount] = parts;
+    const minCols = hasTypeCol ? 7 : 6;
+    if (parts.length < minCols) continue;
+    const device = parts[0];
+    const fsType = hasTypeCol
+      ? parts[1]
+      : device === 'none'
+        ? 'overlay/virtual'
+        : 'POSIX';
+    const totalKbStr = parts[hasTypeCol ? 2 : 1];
+    const usedKbStr = parts[hasTypeCol ? 3 : 2];
+    const freeKbStr = parts[hasTypeCol ? 4 : 3];
+    const mount = parts[hasTypeCol ? 6 : 5];
     if (device === 'tmpfs' || device === 'devtmpfs') continue;
     if (device === 'none' && mount !== '/') continue;
     if (
@@ -148,7 +162,7 @@ async function collectPosixDiskVolumes(): Promise<AssetDiskVolume[]> {
     volumes.push({
       device,
       mount,
-      filesystem: device === 'none' ? 'overlay/virtual' : 'POSIX',
+      filesystem: fsType,
       totalGb,
       usedGb,
       freeGb,

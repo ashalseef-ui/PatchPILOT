@@ -83,7 +83,7 @@ export function RiskPriorityTab({
         !row.update.externalId.toLowerCase().includes(q) &&
         !row.update.title.toLowerCase().includes(q) &&
         !row.update.vendor.toLowerCase().includes(q) &&
-        !row.update.cves.some((c) => c.toLowerCase().includes(q)) &&
+        !(row.update.cves || []).some((c) => c.toLowerCase().includes(q)) &&
         !row.exposedAssetNames.some((h) => h.toLowerCase().includes(q))
       ) {
         return false;
@@ -326,7 +326,7 @@ export function RiskPriorityTab({
                             {upd.knownRansomwareCampaign && (
                               <StatusBadge label="Ransomware" toneOverride="danger" compact />
                             )}
-                            {upd.knownExploited && !upd.knownRansomwareCampaign && (
+                            {upd.knownExploited && (
                               <StatusBadge label="KEV" toneOverride="danger" compact />
                             )}
                           </div>
@@ -448,6 +448,28 @@ export function RiskPriorityTab({
                   CVSS {upd.cvssScore.toFixed(1)}
                   {epssPct ? ` · EPSS ${epssPct}` : ''} · {row.exposedAssetCount} exposed
                 </div>
+                {upd.kevDueDate && (
+                  <div
+                    className={`font-mono text-[10px] tabular-nums ${
+                      row.risk.isOverdueKev ? 'text-red-700 font-semibold' : 'text-slate-500'
+                    }`}
+                  >
+                    CISA Due: {upd.kevDueDate}
+                    {row.risk.isOverdueKev ? ' (Overdue)' : ''}
+                  </div>
+                )}
+                {canOperate && onScheduleDeployment && row.exposedAssetCount > 0 && (
+                  <div className="pt-1 flex items-center justify-end">
+                    <button
+                      type="button"
+                      onClick={() => onScheduleDeployment(upd.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-blue-700 text-white hover:bg-blue-800"
+                    >
+                      <Play className="w-3 h-3" />
+                      <span>Patch</span>
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })

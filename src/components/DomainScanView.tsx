@@ -29,6 +29,105 @@ import { SegmentedToggle } from './ui/DashboardCharts.tsx';
 
 const DEFAULT_PORTS_TEXT = '445, 135, 5985, 3389, 22, 443';
 
+const CIDR_SPEED_PRESETS: Array<{
+  id: 'fast' | 'balanced' | 'wan' | 'gentle';
+  label: string;
+  hint: string;
+  timeoutMs: number;
+  concurrency: number;
+  delayMs: number;
+  portProbeMode: 'parallel' | 'sequential';
+}> = [
+  {
+    id: 'fast',
+    label: 'Fast LAN',
+    hint: '128 workers · 150ms · parallel',
+    timeoutMs: 150,
+    concurrency: 128,
+    delayMs: 0,
+    portProbeMode: 'parallel',
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    hint: '32 workers · 300ms · parallel',
+    timeoutMs: 300,
+    concurrency: 32,
+    delayMs: 0,
+    portProbeMode: 'parallel',
+  },
+  {
+    id: 'wan',
+    label: 'WAN / VPN',
+    hint: '24 workers · 700ms · parallel',
+    timeoutMs: 700,
+    concurrency: 24,
+    delayMs: 10,
+    portProbeMode: 'parallel',
+  },
+  {
+    id: 'gentle',
+    label: 'Gentle',
+    hint: '8 workers · 600ms · sequential',
+    timeoutMs: 600,
+    concurrency: 8,
+    delayMs: 25,
+    portProbeMode: 'sequential',
+  },
+];
+
+const PORT_PROFILE_PRESETS: Array<{ label: string; ports: string }> = [
+  { label: 'Default (6)', ports: DEFAULT_PORTS_TEXT },
+  { label: 'Fast Core (4)', ports: '445, 3389, 22, 443' },
+  { label: 'Windows / AD (4)', ports: '445, 135, 5985, 3389' },
+  { label: 'Linux / Net (4)', ports: '22, 443, 80, 161' },
+];
+
+function estimateIpv4TargetCount(raw: string): number {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  let total = 0;
+  for (const token of tokens) {
+    const cidr = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    if (cidr) {
+      const prefix = Number(cidr[2]);
+      if (prefix >= 0 && prefix <= 32) {
+        if (prefix === 32) total += 1;
+        else if (prefix === 31) total += 2;
+        else total += Math.max(0, Math.pow(2, 32 - prefix) - 2);
+      }
+      continue;
+    }
+    const shortRange = token.match(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3})-(\d{1,3})$/);
+    if (shortRange) {
+      total += Math.abs(Number(shortRange[2]) - Number(shortRange[1])) + 1;
+      continue;
+    }
+    const fullRange = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (fullRange) {
+      const toNum = (ip: string) =>
+        ip.split('.').reduce((acc, part) => (acc * 256) + Number(part), 0);
+      total += Math.abs(toNum(fullRange[2]) - toNum(fullRange[1])) + 1;
+      continue;
+    }
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(token)) total += 1;
+  }
+  return total;
+}
+
+function formatDurationEstimate(seconds: number): string {
+  if (seconds < 1) return '<1s';
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
 function parsePortsInput(text: string): number[] | undefined {
   const nums = text
     .split(/[\s,;]+/)
@@ -68,9 +167,12 @@ export function DomainScanView({
   const [cidrInput, setCidrInput] = useState('');
   const [maxHostsInput, setMaxHostsInput] = useState(''); // blank = unlimited
   const [portsInput, setPortsInput] = useState(DEFAULT_PORTS_TEXT);
-  const [timeoutMs, setTimeoutMs] = useState(800);
-  const [concurrency, setConcurrency] = useState(4);
-  const [delayMs, setDelayMs] = useState(50);
+  const [timeoutMs, setTimeoutMs] = useState(isDomain ? 800 : 300);
+  const [concurrency, setConcurrency] = useState(isDomain ? 8 : 32);
+  const [delayMs, setDelayMs] = useState(isDomain ? 25 : 0);
+  const [portProbeMode, setPortProbeMode] = useState<'parallel' | 'sequential'>(
+    isDomain ? 'sequential' : 'parallel'
+  );
   const [probePorts, setProbePorts] = useState(!isDomain);
   const [includeDisabled, setIncludeDisabled] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
@@ -270,6 +372,7 @@ export function DomainScanView({
       timeoutMs,
       concurrency,
       delayMs,
+      portProbeMode,
       includeDisabled: isDomain ? includeDisabled : false,
     };
   };
@@ -293,9 +396,16 @@ export function DomainScanView({
     }
     setMaxHostsInput(req.maxHosts && req.maxHosts > 0 ? String(req.maxHosts) : '');
     setPortsInput(req.ports?.length ? req.ports.join(', ') : DEFAULT_PORTS_TEXT);
-    setTimeoutMs(req.timeoutMs || 400);
-    setConcurrency(req.concurrency || 4);
-    setDelayMs(req.delayMs ?? 50);
+    setTimeoutMs(req.timeoutMs || (isDomain ? 800 : 300));
+    setConcurrency(req.concurrency || (isDomain ? 8 : 32));
+    setDelayMs(req.delayMs ?? (isDomain ? 25 : 0));
+    setPortProbeMode(
+      req.portProbeMode === 'sequential' || req.portProbeMode === 'parallel'
+        ? req.portProbeMode
+        : isDomain
+          ? 'sequential'
+          : 'parallel'
+    );
     onNotify(`Loaded profile "${profile.name}".`);
   };
 
@@ -461,6 +571,28 @@ export function DomainScanView({
     isDomain &&
     (isNonWindows ||
       Boolean(context && !context.adAvailable && (!manualDomainOverride || !domainInput.trim())));
+
+  const cidrEstimate = useMemo(() => {
+    if (isDomain) return null;
+    const rawCount = estimateIpv4TargetCount(cidrInput);
+    const cap = Number(maxHostsInput.trim());
+    const targetCount = cap > 0 ? Math.min(rawCount, Math.floor(cap)) : rawCount;
+    const portCount = (parsePortsInput(portsInput) ?? [445, 135, 5985, 3389, 22, 443]).length;
+    if (targetCount <= 0) return null;
+    const perHostWorstMs =
+      (portProbeMode === 'parallel' ? timeoutMs : timeoutMs * portCount) + delayMs;
+    const waves = Math.ceil(targetCount / Math.max(1, concurrency));
+    const worstCaseSeconds = (waves * perHostWorstMs) / 1000;
+    return { targetCount, portCount, worstCaseSeconds };
+  }, [isDomain, cidrInput, maxHostsInput, portsInput, timeoutMs, concurrency, delayMs, portProbeMode]);
+
+  const activeSpeedPresetId = CIDR_SPEED_PRESETS.find(
+    (p) =>
+      p.timeoutMs === timeoutMs &&
+      p.concurrency === concurrency &&
+      p.delayMs === delayMs &&
+      p.portProbeMode === portProbeMode
+  )?.id;
 
   return (
     <div className="space-y-5">
@@ -773,6 +905,55 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
+
+            <div className="md:col-span-12 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-500 mr-1">Speed preset:</span>
+                {CIDR_SPEED_PRESETS.map((preset) => {
+                  const selected = activeSpeedPresetId === preset.id;
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      title={preset.hint}
+                      onClick={() => {
+                        setTimeoutMs(preset.timeoutMs);
+                        setConcurrency(preset.concurrency);
+                        setDelayMs(preset.delayMs);
+                        setPortProbeMode(preset.portProbeMode);
+                      }}
+                      className={`px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors ${
+                        selected
+                          ? 'border-blue-600 bg-blue-50 text-blue-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-medium text-slate-500 mr-1">Ports:</span>
+                {PORT_PROFILE_PRESETS.map((pp) => {
+                  const selected = portsInput.trim() === pp.ports;
+                  return (
+                    <button
+                      key={pp.label}
+                      type="button"
+                      onClick={() => setPortsInput(pp.ports)}
+                      className={`px-2 py-1 rounded-md border text-[11px] transition-colors ${
+                        selected
+                          ? 'border-slate-700 bg-slate-800 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-slate-400'
+                      }`}
+                    >
+                      {pp.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
 
@@ -829,34 +1010,38 @@ export function DomainScanView({
                 />
               </div>
             )}
-            <div className={isDomain ? 'md:col-span-2' : 'md:col-span-4'}>
-              <label className="block font-medium text-slate-700 mb-1">Timeout (ms)</label>
+            <div className={isDomain ? 'md:col-span-2' : 'md:col-span-3'}>
+              <label className="block font-medium text-slate-700 mb-1">Timeout (100–10000ms)</label>
               <input
                 type="number"
-                min={150}
+                min={100}
                 max={10000}
                 step={50}
                 value={timeoutMs}
                 onChange={(e) =>
-                  setTimeoutMs(Math.max(150, Math.min(10000, Number(e.target.value) || 400)))
+                  setTimeoutMs(
+                    Math.max(100, Math.min(10000, Number(e.target.value) || (isDomain ? 800 : 300)))
+                  )
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
-            <div className={isDomain ? 'md:col-span-2' : 'md:col-span-4'}>
-              <label className="block font-medium text-slate-700 mb-1">Workers (1–32)</label>
+            <div className={isDomain ? 'md:col-span-2' : 'md:col-span-3'}>
+              <label className="block font-medium text-slate-700 mb-1">Workers (1–256)</label>
               <input
                 type="number"
                 min={1}
-                max={32}
+                max={256}
                 value={concurrency}
                 onChange={(e) =>
-                  setConcurrency(Math.max(1, Math.min(32, Number(e.target.value) || 4)))
+                  setConcurrency(
+                    Math.max(1, Math.min(256, Number(e.target.value) || (isDomain ? 8 : 32)))
+                  )
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
-            <div className={isDomain ? 'md:col-span-3' : 'md:col-span-4'}>
+            <div className={isDomain ? 'md:col-span-3' : 'md:col-span-3'}>
               <label className="block font-medium text-slate-700 mb-1">
                 Pacing Delay (ms / host)
               </label>
@@ -872,11 +1057,33 @@ export function DomainScanView({
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
               />
             </div>
+            {!isDomain && (
+              <div className="md:col-span-3">
+                <label className="block font-medium text-slate-700 mb-1">Port Probe Mode</label>
+                <select
+                  value={portProbeMode}
+                  onChange={(e) =>
+                    setPortProbeMode(e.target.value === 'sequential' ? 'sequential' : 'parallel')
+                  }
+                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs"
+                >
+                  <option value="parallel">Parallel (fastest)</option>
+                  <option value="sequential">Sequential (low burst)</option>
+                </select>
+              </div>
+            )}
           </div>
         )}
 
-        <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5">
-          Strictly read-only with no changes on remote endpoints ({concurrency} workers, {delayMs}ms delay). All discovery jobs are recorded in the audit log.
+        <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <span>
+            Strictly read-only ({concurrency} workers · {timeoutMs}ms timeout · {portProbeMode} ports · {delayMs}ms delay). Recorded in the audit log.
+          </span>
+          {cidrEstimate && (
+            <span className="font-mono text-slate-700 tabular-nums">
+              {cidrEstimate.targetCount.toLocaleString()} hosts × {cidrEstimate.portCount} ports · est. ≤{formatDurationEstimate(cidrEstimate.worstCaseSeconds)} worst-case
+            </span>
+          )}
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1">
@@ -938,32 +1145,50 @@ export function DomainScanView({
         </div>
 
         {/* Live Background Progress Bar */}
-        {scanning && (
-          <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div className="font-semibold flex items-center gap-2">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700" />
-                <span>
-                  {isDomain ? 'Background domain scan running' : 'Background CIDR scan running'}
+        {scanning && (() => {
+          const prog = activeJobMeta?.progress;
+          const pct =
+            prog && prog.total > 0
+              ? Math.min(100, Math.round((prog.checked / prog.total) * 100))
+              : null;
+          return (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 text-xs text-blue-900 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold flex items-center gap-2">
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin text-blue-700" />
+                  <span>
+                    {prog && prog.total > 0
+                      ? `${prog.phase === 'ad' ? 'Checking AD hosts' : 'Scanning subnet'}: ${prog.checked.toLocaleString()} / ${prog.total.toLocaleString()} (${pct}%) · ${prog.found.toLocaleString()} found`
+                      : isDomain
+                        ? 'Background domain scan running'
+                        : 'Background CIDR scan running'}
+                  </span>
+                </div>
+                <span className="font-mono tabular-nums text-[11px] flex items-center gap-1">
+                  <Clock className="w-3.5 h-3.5" />
+                  {elapsedSec}s elapsed
                 </span>
               </div>
-              <span className="font-mono tabular-nums text-[11px] flex items-center gap-1">
-                <Clock className="w-3.5 h-3.5" />
-                {elapsedSec}s elapsed
-              </span>
+              <div className="h-1.5 w-full rounded bg-blue-100 overflow-hidden">
+                {pct !== null ? (
+                  <div
+                    className="h-full bg-blue-600 rounded transition-all duration-300"
+                    style={{ width: `${Math.max(2, pct)}%` }}
+                  />
+                ) : (
+                  <div className="h-full w-2/5 bg-blue-600 animate-pulse rounded" />
+                )}
+              </div>
+              <div className="text-[11px] text-blue-800">
+                Job ID <span className="font-mono">{activeJobId?.slice(0, 12)}</span> ·{' '}
+                {activeJobMeta?.request.cidr ? (
+                  <span className="font-mono">{activeJobMeta.request.cidr} · </span>
+                ) : null}
+                Safe to refresh or leave this tab — results persist automatically.
+              </div>
             </div>
-            <div className="h-1.5 w-full rounded bg-blue-100 overflow-hidden">
-              <div className="h-full w-2/5 bg-blue-600 animate-pulse rounded" />
-            </div>
-            <div className="text-[11px] text-blue-800">
-              Job ID <span className="font-mono">{activeJobId?.slice(0, 12)}</span> ·{' '}
-              {activeJobMeta?.request.cidr ? (
-                <span className="font-mono">{activeJobMeta.request.cidr} · </span>
-              ) : null}
-              Safe to refresh or leave this tab — results persist automatically.
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {/* Saved Profiles for this scan type */}
         {scopedProfiles.length > 0 && (
@@ -1099,7 +1324,11 @@ export function DomainScanView({
               <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
                 {(result.durationMs / 1000).toFixed(1)}s
                 {typeof result.totalTargetsChecked === 'number'
-                  ? ` · ${result.totalTargetsChecked.toLocaleString()} checked`
+                  ? ` · ${result.totalTargetsChecked.toLocaleString()} checked${
+                      result.durationMs > 0 && result.totalTargetsChecked > 0
+                        ? ` (${Math.round(result.totalTargetsChecked / (result.durationMs / 1000))}/s)`
+                        : ''
+                    }`
                   : ''}
               </div>
             </div>
