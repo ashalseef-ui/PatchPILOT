@@ -18,7 +18,7 @@ import type {
   UserAccount,
   UserRole,
 } from './shared/types.ts';
-import { rankVulnerabilitiesByRisk } from './shared/risk.ts';
+import { rankVulnerabilitiesByRisk, resolveRiskSlaTargets } from './shared/risk.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './server/adapters.ts';
 import {
   dispatchAlertWebhook,
@@ -32,9 +32,11 @@ import {
 } from './server/groupRules.ts';
 import {
   appendAudit,
+  applyApprovalDecision,
   applyConnectorJobResult,
   computeAlerts,
   computeDashboardSummary,
+  countActiveEligibleApprovers,
   determineApprovalRequirement,
   evaluatePromotionGate,
   getDatabase,
@@ -2060,6 +2062,7 @@ async function createServer(): Promise<void> {
           Asset,
           | 'groupTag'
           | 'tags'
+          | 'internetFacing'
           | 'site'
           | 'department'
           | 'owner'
@@ -2070,7 +2073,7 @@ async function createServer(): Promise<void> {
           | 'assetType'
         >
       >;
-      const prev = `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}`;
+      const prev = `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`;
       if (typeof patch.groupTag === 'string') asset.groupTag = patch.groupTag.trim() || undefined;
       if (Array.isArray(patch.tags)) {
         asset.tags = Array.from(
@@ -2081,6 +2084,9 @@ async function createServer(): Promise<void> {
               .slice(0, 20)
           )
         );
+      }
+      if (typeof patch.internetFacing === 'boolean') {
+        asset.internetFacing = patch.internetFacing;
       }
       if (typeof patch.site === 'string' && patch.site.trim()) asset.site = patch.site.trim();
       if (typeof patch.department === 'string' && patch.department.trim()) {
@@ -2106,7 +2112,7 @@ async function createServer(): Promise<void> {
         asset.id,
         asset.hostname,
         prev,
-        `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}`,
+        `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`,
         'Asset inventory grouping/metadata updated (no device changes)'
       );
       persistDatabase();
@@ -2530,6 +2536,7 @@ async function createServer(): Promise<void> {
       const db = getDatabase();
       const actor = req.user!;
       const result = await syncLiveVulnerabilityFeeds(db);
+      db.settings.lastFeedSyncAt = new Date().toISOString();
 
       appendAudit(
         db,
@@ -2537,9 +2544,9 @@ async function createServer(): Promise<void> {
         'LIVE_FEEDS_SYNCED',
         'UpdateCatalog',
         'cisa-msrc-epss',
-        'CISA KEV, Microsoft MSRC & FIRST EPSS Live Feeds',
+        'CISA KEV, Microsoft MSRC, NVD & FIRST EPSS Live Feeds',
         'Prior catalog',
-        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored)`,
+        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
         result.errors.length > 0
           ? `Synced with warnings: ${result.errors.join('; ')}`
           : 'Live HTTPS sync completed cleanly'
@@ -2561,6 +2568,7 @@ async function createServer(): Promise<void> {
       assetUpdates: db.assetUpdates,
       stagedPatches: db.stagedPatches ?? [],
       staleHours: db.settings.staleAssetHours || 72,
+      riskSlaDays: db.settings.riskSlaDays,
     });
     res.json(ranked);
   });
@@ -3518,6 +3526,34 @@ async function createServer(): Promise<void> {
         return;
       }
 
+      // Enforce prior-ring promotion health before allowing later-ring scheduling
+      const priorRings = db.rings
+        .filter((r) => r.order < ring.order)
+        .sort((a, b) => a.order - b.order);
+      const priorRingFailures: Array<{ ringName: string; hostname: string; status: string }> = [];
+      const seenPriorAssetIds = new Set<string>();
+      for (const priorRing of priorRings) {
+        const priorGate = evaluatePromotionGate(db, updateId, priorRing.id, ringId);
+        for (const f of priorGate.previousRingFailures) {
+          if (!seenPriorAssetIds.has(f.assetId)) {
+            seenPriorAssetIds.add(f.assetId);
+            priorRingFailures.push({
+              ringName: priorRing.name,
+              hostname: f.hostname,
+              status: f.status,
+            });
+          }
+        }
+      }
+      if (priorRingFailures.length > 0 && !(outsideWindowOverride && actor.role === 'Administrator')) {
+        res.status(400).json({
+          error: `Promotion gate blocked: prior ring(s) have failed or rolled-back targets for ${update.externalId}: ${priorRingFailures
+            .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
+            .join(', ')}. Remediate prior ring or use an Administrator override.`,
+        });
+        return;
+      }
+
       const mw = maintenanceWindowId
         ? db.maintenanceWindows.find((m) => m.id === maintenanceWindowId)
         : null;
@@ -3525,7 +3561,12 @@ async function createServer(): Promise<void> {
         res.status(404).json({ error: 'Selected maintenance window not found.' });
         return;
       }
-      const winCheck = validateMaintenanceWindowEligibility(mw, Boolean(outsideWindowOverride));
+      const winCheck = validateMaintenanceWindowEligibility(
+        mw,
+        Boolean(outsideWindowOverride),
+        undefined,
+        { checkTimeWindow: false }
+      );
       if (!winCheck.valid) {
         res.status(400).json({ error: winCheck.reason });
         return;
@@ -3536,6 +3577,16 @@ async function createServer(): Promise<void> {
         updateId,
         candidateAssets
       );
+      const eligibleApproverCount = countActiveEligibleApprovers(db);
+      const dualControlNote =
+        eligibleApproverCount >= 2
+          ? `Requires ${requiredApprovals} independent approval(s)`
+          : `Requires ${requiredApprovals} approval(s) (single active approver configured)`;
+      const priorOverrideNote =
+        priorRingFailures.length > 0
+          ? ` · Prior-ring gate overridden by Admin (${priorRingFailures.length} prior issue(s))`
+          : '';
+      const slotNote = winCheck.slotNotice ? ` · ${winCheck.slotNotice}` : '';
 
       const depId = `dep-${crypto.randomUUID().slice(0, 8)}`;
 
@@ -3574,7 +3625,7 @@ async function createServer(): Promise<void> {
           (isFirmware
             ? 'Revert bootvar to prior firmware image and restore verified running-config backup.'
             : 'Revert package version via OS package manager or restore VM snapshot.'),
-        validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring via ${adapterMode}.`,
+        validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring via ${adapterMode}.${priorOverrideNote}${slotNote}`,
       };
 
       db.deployments.unshift(deployment);
@@ -3621,9 +3672,9 @@ async function createServer(): Promise<void> {
             ? `${mw.name} (${mw.dayOfWeek} ${mw.startTime}-${mw.endTime} ${mw.timezone})`
             : 'Immediate upon approval',
         rollbackPlan: deployment.rollbackPlan,
-        validationResults: `Risk: ${riskLevel} · Requires ${requiredApprovals} independent approval(s) (or Administrator authorization) · Unreachable targets in batch: ${
+        validationResults: `Risk: ${riskLevel} · ${dualControlNote} · Unreachable targets in batch: ${
           candidateAssets.filter((a) => a.connectorHealth !== 'Healthy').length
-        }`,
+        }${priorOverrideNote}${slotNote}`,
         decisions: [],
       };
       db.approvals.unshift(approval);
@@ -3661,95 +3712,14 @@ async function createServer(): Promise<void> {
         res.status(404).json({ error: 'Approval request not found.' });
         return;
       }
-      if (approval.status !== 'Pending') {
-        res.status(400).json({ error: `Approval already finalized as ${approval.status}.` });
+      const outcome = applyApprovalDecision(db, approval, actor, decision, comment);
+      if (!outcome.ok) {
+        res.status(outcome.statusCode).json({ error: outcome.error });
         return;
       }
-
-      const isAdmin = actor.role === 'Administrator';
-
-      // Segregation of duties applies to standard Approvers; Administrators hold full authority
-      if (
-        !isAdmin &&
-        decision === 'Approved' &&
-        approval.requestedByUserId === actor.id &&
-        approval.riskLevel !== 'Standard'
-      ) {
-        res.status(403).json({
-          error:
-            'Segregation of duties enforced: The requester cannot approve their own high-risk or critical production deployment.',
-        });
-        return;
-      }
-
-      if (!isAdmin && approval.decisions.some((d) => d.approverUserId === actor.id)) {
-        res.status(400).json({
-          error:
-            'You have already recorded a decision on this request. A second independent approver is required.',
-        });
-        return;
-      }
-
-      const prevState = `${approval.status} (${approval.decisions.length}/${approval.requiredApprovals})`;
-      approval.decisions.push({
-        approverUserId: actor.id,
-        approverName: actor.name,
-        approverRole: actor.role,
-        decision,
-        comment: comment?.trim() || `${decision} by ${actor.role}`,
-        decidedAt: new Date().toISOString(),
-      });
-
-      const deployment = db.deployments.find((d) => d.id === approval.deploymentId);
-
-      if (decision === 'Rejected') {
-        approval.status = 'Rejected';
-        if (deployment) {
-          deployment.status = 'Cancelled';
-          deployment.pausedReason = `Rejected by ${actor.name}: ${comment || 'No reason provided'}`;
-          db.deploymentTargets
-            .filter((t) => t.deploymentId === deployment.id)
-            .forEach((t) => {
-              if (t.status === 'Queued') t.status = 'Cancelled';
-            });
-        }
-      } else {
-        const approveCount = approval.decisions.filter((d) => d.decision === 'Approved').length;
-        if (isAdmin || approveCount >= approval.requiredApprovals) {
-          approval.status = 'Approved';
-          if (deployment) {
-            deployment.pausedReason = null;
-            if (deployment.status === 'Paused') {
-              deployment.status = 'Queued';
-            }
-            const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
-            for (const t of targets) {
-              const au = db.assetUpdates.find(
-                (x) => x.assetId === t.assetId && x.updateId === deployment.updateId
-              );
-              if (au && (au.status === 'Pending' || au.status === 'Scheduled')) {
-                au.status = 'Approved';
-                au.updatedAt = new Date().toISOString();
-              }
-            }
-          }
-        }
-      }
-
-      appendAudit(
-        db,
-        actor,
-        decision === 'Rejected' ? 'APPROVAL_REJECTED' : 'APPROVAL_RECORDED',
-        'Approval',
-        approval.id,
-        deployment?.name || approval.id,
-        prevState,
-        `${approval.status} (${approval.decisions.length}/${approval.requiredApprovals})`,
-        comment?.trim() || `${decision} via approval workflow`
-      );
       persistDatabase();
 
-      res.json({ approval, deployment });
+      res.json({ approval: outcome.approval, deployment: outcome.deployment });
     }
   );
 
@@ -4433,10 +4403,26 @@ async function createServer(): Promise<void> {
         return;
       }
       const prevSettings = { ...db.settings };
-      // Do not allow client payloads to spoof last dispatch telemetry
-      const { alertLastDispatchAt: _a, alertLastDispatchStatus: _b, ...safePatch } = patch;
+      // Do not allow client payloads to spoof last dispatch or last feed sync telemetry
+      const {
+        alertLastDispatchAt: _a,
+        alertLastDispatchStatus: _b,
+        lastFeedSyncAt: _c,
+        ...safePatch
+      } = patch;
       if (typeof safePatch.localPatchRepoPath === 'string') {
         safePatch.localPatchRepoPath = safePatch.localPatchRepoPath.trim();
+      }
+      if (safePatch.autoSyncFeedsHours !== undefined) {
+        const hrs = Number(safePatch.autoSyncFeedsHours);
+        safePatch.autoSyncFeedsHours =
+          Number.isFinite(hrs) && hrs > 0 ? Math.min(168, Math.round(hrs)) : 0;
+      }
+      if (safePatch.riskSlaDays !== undefined) {
+        safePatch.riskSlaDays = resolveRiskSlaTargets({
+          ...db.settings.riskSlaDays,
+          ...safePatch.riskSlaDays,
+        });
       }
       db.settings = { ...db.settings, ...safePatch };
       if (db.settings.requireCentralRepoOnly) {
@@ -5087,6 +5073,69 @@ async function createServer(): Promise<void> {
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`PatchPilot control plane listening on http://0.0.0.0:${PORT}`);
   });
+
+  // Periodic background vulnerability feed sync (runs per tenant only when manualScanOnly is off & autoSyncFeedsHours > 0)
+  const syncingTenants = new Set<string>();
+  const runScheduledFeedSyncCheck = async () => {
+    const tenants = getPlatformState().tenants;
+    for (const tenant of tenants) {
+      if (syncingTenants.has(tenant.id)) continue;
+      await runInTenantContext(tenant.id, async () => {
+        const db = getDatabase();
+        const intervalHours = db.settings.autoSyncFeedsHours || 0;
+        if (db.settings.manualScanOnly || intervalHours <= 0) return;
+
+        const lastMs = db.settings.lastFeedSyncAt ? Date.parse(db.settings.lastFeedSyncAt) : NaN;
+        const due = !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
+        if (!due) return;
+
+        syncingTenants.add(tenant.id);
+        try {
+          const result = await syncLiveVulnerabilityFeeds(db);
+          db.settings.lastFeedSyncAt = new Date().toISOString();
+          const sysActor: UserAccount = db.users.find((u) => u.role === 'Administrator') || {
+            id: 'usr-scheduler',
+            name: 'Scheduled Feed Sync',
+            email: 'scheduler@patchpilot.local',
+            role: 'Administrator',
+            department: 'System',
+            active: true,
+          };
+          appendAudit(
+            db,
+            sysActor,
+            'SCHEDULED_FEEDS_SYNCED',
+            'UpdateCatalog',
+            'cisa-msrc-epss',
+            'Scheduled Threat Intel Feed Sync',
+            'Prior catalog',
+            `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
+            result.errors.length > 0
+              ? `Scheduled sync warnings: ${result.errors.join('; ')}`
+              : `Automatic ${intervalHours}h schedule completed cleanly`
+          );
+          recordDailyTrendSnapshot(db);
+          persistDatabase();
+          if (result.importedCount > 0 || result.matchedPairs > 0) {
+            triggerAlertWebhookAsync(
+              tenant.id,
+              'KEV / Vulnerability Feed Match',
+              'Vulnerability',
+              sysActor
+            );
+          }
+        } catch (err) {
+          console.error(`[feeds] Scheduled sync failed for tenant ${tenant.id}:`, err);
+        } finally {
+          syncingTenants.delete(tenant.id);
+        }
+      });
+    }
+  };
+
+  setInterval(() => {
+    void runScheduledFeedSyncCheck();
+  }, 15 * 60_000).unref();
 }
 
 createServer().catch((err) => {

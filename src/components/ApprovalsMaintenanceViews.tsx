@@ -80,10 +80,21 @@ export function ApprovalsView({
           filteredApprovals.map((apr) => {
           const dep = workspace.deployments.find((d) => d.id === apr.deploymentId);
           const upd = workspace.updates.find((u) => u.id === apr.updateId);
+          const activeApprovers = workspace.users.filter(
+            (u) => u.active && (u.role === 'Administrator' || u.role === 'Approver')
+          );
+          const dualControlEnforced = activeApprovers.length >= 2;
+          const otherApproverExists = activeApprovers.some(
+            (u) => u.id !== apr.requestedByUserId
+          );
           const isRequester = apr.requestedByUserId === workspace.currentUser.id;
           const alreadyDecided =
-            !isAdmin && apr.decisions.some((d) => d.approverUserId === workspace.currentUser.id);
-          const selfBlocked = !isAdmin && isRequester && apr.riskLevel !== 'Standard';
+            (dualControlEnforced || !isAdmin) &&
+            apr.decisions.some((d) => d.approverUserId === workspace.currentUser.id);
+          const selfBlocked =
+            ((dualControlEnforced && otherApproverExists) || !isAdmin) &&
+            isRequester &&
+            apr.riskLevel !== 'Standard';
 
           return (
             <div

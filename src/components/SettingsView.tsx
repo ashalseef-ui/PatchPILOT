@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { DEFAULT_RISK_SLA_DAYS, type RiskTier } from "../../shared/risk.ts";
 import type {
   CredentialRef,
   GovernanceSettings,
@@ -272,6 +273,64 @@ export function SettingsView({
                 }
                 className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
               />
+            </div>
+            <div className="col-span-2 p-2.5 rounded border border-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-[11px] text-slate-500">
+                  Auto Vulnerability Feed Sync (hrs, 0 = manual only)
+                </div>
+                {settings.lastFeedSyncAt && (
+                  <span className="text-[10px] font-mono text-slate-500">
+                    Last sync: {formatShortDate(settings.lastFeedSyncAt)}
+                  </span>
+                )}
+              </div>
+              <input
+                type="number"
+                min={0}
+                max={168}
+                disabled={!isAdmin}
+                value={settings.autoSyncFeedsHours ?? 0}
+                onChange={(e) =>
+                  setSettings({ ...settings, autoSyncFeedsHours: Number(e.target.value) })
+                }
+                className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
+              />
+              {settings.manualScanOnly && (settings.autoSyncFeedsHours ?? 0) > 0 && (
+                <div className="mt-1 text-[10px] text-amber-700">
+                  Paused while &ldquo;Manual Scan Only&rdquo; is enabled above.
+                </div>
+              )}
+            </div>
+            <div className="col-span-2 p-2.5 rounded border border-slate-200">
+              <div className="text-[11px] text-slate-500 mb-1.5">
+                Risk Remediation SLA Targets (days)
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {(['Critical', 'High', 'Medium', 'Low'] as RiskTier[]).map((tier) => (
+                  <div key={tier}>
+                    <div className="text-[10px] text-slate-500">{tier}</div>
+                    <input
+                      type="number"
+                      min={1}
+                      max={365}
+                      disabled={!isAdmin}
+                      value={settings.riskSlaDays?.[tier] ?? DEFAULT_RISK_SLA_DAYS[tier]}
+                      onChange={(e) =>
+                        setSettings({
+                          ...settings,
+                          riskSlaDays: {
+                            ...DEFAULT_RISK_SLA_DAYS,
+                            ...settings.riskSlaDays,
+                            [tier]: Number(e.target.value),
+                          },
+                        })
+                      }
+                      className="w-full mt-0.5 font-mono text-xs border border-slate-300 rounded px-2 py-1"
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>

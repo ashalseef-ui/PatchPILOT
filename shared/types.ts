@@ -300,6 +300,7 @@ export interface Asset {
   maintenanceGroup: string;
   groupTag?: string;
   tags?: string[];
+  internetFacing?: boolean;
   hardware?: AssetHardwareDetails | null;
   lastDiscoveryAt: string | null;
   lastCheckInAt: string | null;
@@ -593,6 +594,13 @@ export interface SavedFilter {
   criteria: Record<string, string>;
 }
 
+export interface RiskSlaTargets {
+  Critical: number;
+  High: number;
+  Medium: number;
+  Low: number;
+}
+
 export interface GovernanceSettings {
   orgName: string;
   requireSecondApproverForCritical: boolean;
@@ -616,6 +624,9 @@ export interface GovernanceSettings {
   readOnlyMode: boolean;
   manualScanOnly: boolean;
   auditRetentionDays?: number;
+  riskSlaDays?: RiskSlaTargets;
+  autoSyncFeedsHours?: number;
+  lastFeedSyncAt?: string | null;
 }
 
 export interface PatchRepoHealth {

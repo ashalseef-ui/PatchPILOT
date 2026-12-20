@@ -54,6 +54,7 @@ export function AssetDetailDrawer({
       environment?: EnvironmentType;
       criticality?: Criticality;
       tags?: string[];
+      internetFacing?: boolean;
     }
   ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
@@ -117,6 +118,11 @@ export function AssetDetailDrawer({
               {asset.groupTag && (
                 <span className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
                   {asset.groupTag}
+                </span>
+              )}
+              {asset.internetFacing && (
+                <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800">
+                  Internet-Facing / DMZ
                 </span>
               )}
             </div>
@@ -525,31 +531,52 @@ export function UpdateDetailDrawer({
 
             {(() => {
               const staleHours = workspace.settings.staleAssetHours || 72;
-              const exposedAssets = pairs
-                .filter((p) => {
-                  if (
-                    p.status === 'Not applicable' ||
-                    p.status === 'Excluded' ||
-                    p.status === 'Not assessed'
-                  ) {
-                    return false;
-                  }
-                  const asset = workspace.assets.find((a) => a.id === p.assetId);
-                  if (!asset) return false;
-                  return !isPairVerifiedCompliant(p, asset, staleHours);
-                })
+              const exposedPairs = pairs.filter((p) => {
+                if (
+                  p.status === 'Not applicable' ||
+                  p.status === 'Excluded' ||
+                  p.status === 'Not assessed'
+                ) {
+                  return false;
+                }
+                const asset = workspace.assets.find((a) => a.id === p.assetId);
+                if (!asset) return false;
+                return !isPairVerifiedCompliant(p, asset, staleHours);
+              });
+              const exposedAssets = exposedPairs
                 .map((p) => workspace.assets.find((a) => a.id === p.assetId))
                 .filter((a): a is NonNullable<typeof a> => Boolean(a));
-              const risk = computeVulnerabilityRiskScore({ update, exposedAssets });
+              const earliestExposedAtMs = exposedPairs.reduce<number | null>((min, p) => {
+                const ms = p.assessedAt ? Date.parse(p.assessedAt) : NaN;
+                if (!Number.isFinite(ms)) return min;
+                return min === null || ms < min ? ms : min;
+              }, null);
+              const risk = computeVulnerabilityRiskScore({
+                update,
+                exposedAssets,
+                riskSlaDays: workspace.settings.riskSlaDays,
+                earliestExposedAtMs,
+              });
               return (
                 <div className="border border-slate-200 rounded-lg p-3.5 text-xs space-y-2">
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-slate-800">
                       Risk Priority Score ({risk.tier})
                     </span>
-                    <span className="font-mono font-bold text-slate-900 tabular-nums">
-                      {risk.score}/100
-                    </span>
+                    <div className="flex items-center gap-2 font-mono tabular-nums">
+                      {risk.slaDaysRemaining !== null && (
+                        <span
+                          className={`text-[11px] ${
+                            risk.isSlaBreached ? 'text-red-700 font-semibold' : 'text-slate-500'
+                          }`}
+                        >
+                          {risk.isSlaBreached
+                            ? `SLA Breached ${Math.abs(risk.slaDaysRemaining)}d`
+                            : `SLA ${risk.slaDaysRemaining}d/${risk.slaTargetDays}d`}
+                        </span>
+                      )}
+                      <span className="font-bold text-slate-900">{risk.score}/100</span>
+                    </div>
                   </div>
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-[11px] text-slate-600 tabular-nums">
                     <div>CVSS Base: +{risk.breakdown.cvssBase}</div>
@@ -558,6 +585,7 @@ export function UpdateDetailDrawer({
                     <div>EPSS Prob: +{risk.breakdown.epssProbability}</div>
                     <div>Due Urgency: +{risk.breakdown.kevDueUrgency}</div>
                     <div>Blast Radius: +{risk.breakdown.blastRadius}</div>
+                    <div>Internet Exposure: +{risk.breakdown.internetExposure}</div>
                   </div>
                 </div>
               );
@@ -787,6 +815,11 @@ export function DeploymentDetailDrawer({
             <div className="border border-slate-200 rounded-lg p-3.5 space-y-2 text-xs">
               <div className="font-semibold text-slate-800">Rollback Controls</div>
               <p className="text-slate-600">{deployment.rollbackPlan}</p>
+              <p className="text-[11px] text-slate-500">
+                Cancels queued jobs, clears compliance verification timestamps, and attaches any
+                verified pre-change backup ref; confirm live package/firmware downgrade on the host
+                via connector or console.
+              </p>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={rollbackReason}

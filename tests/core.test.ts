@@ -12,7 +12,14 @@ import {
   computeVulnerabilityRiskScore,
   rankVulnerabilitiesByRisk,
 } from '../shared/risk.ts';
-import type { Asset, AssetUpdate, AutoGroupRule, UpdateItem } from '../shared/types.ts';
+import type {
+  ApprovalRequest,
+  Asset,
+  AssetUpdate,
+  AutoGroupRule,
+  MaintenanceWindow,
+  UpdateItem,
+} from '../shared/types.ts';
 import {
   compareComparableVersions,
   compareLooseVersions,
@@ -23,7 +30,11 @@ import {
   isValidDebianPackageName,
   UNSPECIFIED_TARGET_VERSION,
 } from '../server/adapters.ts';
-import { assessAllAssetsAgainstUpdates } from '../server/feeds.ts';
+import {
+  assessAllAssetsAgainstUpdates,
+  selectKevsForImport,
+  type CisaKevEntry,
+} from '../server/feeds.ts';
 import { buildStandaloneReadOnlyAgentScript } from '../server/connectorAgent.ts';
 import {
   buildAssetLookupIndex,
@@ -48,10 +59,14 @@ import {
   extractSubnetCidr,
 } from '../src/utils/assetManagement.ts';
 import {
+  applyApprovalDecision,
   computeDashboardSummary,
+  determineApprovalRequirement,
   evaluatePromotionGate,
   recordDailyTrendSnapshot,
   rollbackDeployment,
+  runDeploymentExecution,
+  validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
 import { createLiveDatabase } from '../server/seed.ts';
 import {
@@ -1336,7 +1351,7 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
         },
       ];
 
-      rollbackDeployment(db, 'dep-rb', { id: 'u-1', name: 'Admin', role: 'Administrator' }, 'Health check failed');
+      rollbackDeployment(db, 'dep-rb', { id: 'u-1', name: 'Admin', role: 'Administrator' }, 'Health check failed', { skipPersist: true });
       assert.equal(db.deploymentTargets[0].status, 'Rolled Back');
       assert.equal(db.assetUpdates[0].status, 'Rolled back');
       assert.equal(db.assetUpdates[0].verifiedAt, null);
@@ -1636,5 +1651,752 @@ describe('Discovery robustness (server/domainScan.ts & server/connectorAgent.ts)
     assert.match(script, /postHeartbeatWithRetry/);
   });
 });
+
+describe('Unified risk queue & passive reassessment', () => {
+  it('surfaces Important ransomware/KEV updates first in topRiskPriorities and updates Pending pairs when package upgrades', () => {
+    const nowMs = Date.parse('2026-12-20T00:00:00.000Z');
+    const freshIso = new Date(nowMs - 3600_000).toISOString();
+    const db = createLiveDatabase();
+    const host = makeAsset({
+      id: 'ast-risk-1',
+      hostname: 'APP-EDGE-01',
+      criticality: 'Critical',
+      environment: 'Production',
+      lastCheckInAt: freshIso,
+      lastScanAt: freshIso,
+    });
+    db.assets = [host];
+    db.installedSoftware = [
+      {
+        id: 'sw-1',
+        assetId: host.id,
+        name: 'curl',
+        vendor: 'Debian',
+        version: '8.5.0',
+        installDate: freshIso,
+        source: 'dpkg',
+      },
+      {
+        id: 'sw-2',
+        assetId: host.id,
+        name: 'openssl',
+        vendor: 'Debian',
+        version: '3.0.10',
+        installDate: freshIso,
+        source: 'dpkg',
+      },
+    ];
+
+    const impRansomware: UpdateItem = {
+      id: 'u-imp-kev',
+      externalId: 'CVE-2026-7777',
+      title: 'curl active ransomware exploit',
+      updateType: 'Application Update',
+      vendor: 'curl',
+      category: 'Security',
+      bulletinId: 'CVE-2026-7777',
+      cves: ['CVE-2026-7777'],
+      severity: 'Important',
+      cvssScore: 7.8,
+      knownExploited: true,
+      knownRansomwareCampaign: true,
+      epssScore: 0.9,
+      affectedProducts: ['curl'],
+      targetVersion: '8.6.0',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      releaseDate: freshIso,
+      downloadSizeMb: 5,
+      source: 'CISA KEV Live',
+      supersededBy: null,
+      prerequisites: [],
+      rebootRequired: false,
+      serviceDisruption: false,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+    };
+
+    const critUnexploited: UpdateItem = {
+      ...impRansomware,
+      id: 'u-crit-no-kev',
+      externalId: 'CVE-2026-8888',
+      title: 'openssl non-exploited critical',
+      vendor: 'OpenSSL',
+      cves: ['CVE-2026-8888'],
+      severity: 'Critical',
+      cvssScore: 9.8,
+      knownExploited: false,
+      knownRansomwareCampaign: false,
+      epssScore: 0.01,
+      affectedProducts: ['openssl'],
+      targetVersion: '3.0.15',
+    };
+
+    db.updates = [critUnexploited, impRansomware];
+    const firstAssess = assessAllAssetsAgainstUpdates(db);
+    assert.equal(firstAssess, 2);
+
+    const analytics = computeDashboardAnalytics({
+      assets: db.assets,
+      installedSoftware: db.installedSoftware,
+      updates: db.updates,
+      assetUpdates: db.assetUpdates,
+      staleHours: 72,
+      nowMs,
+    });
+    assert.equal(analytics.topRiskPriorities[0].update.id, 'u-imp-kev');
+    assert.ok(analytics.topRiskPriorities[0].risk.score > analytics.topRiskPriorities[1].risk.score);
+
+    // Exclude openssl pair, upgrade curl -> re-assessment updates curl to Compliant and preserves exclusion
+    const sslPair = db.assetUpdates.find((p) => p.updateId === 'u-crit-no-kev')!;
+    sslPair.status = 'Excluded';
+    db.installedSoftware[0].version = '8.6.1';
+
+    const reassessed = assessAllAssetsAgainstUpdates(db);
+    assert.equal(reassessed, 1);
+    assert.equal(db.assetUpdates.find((p) => p.updateId === 'u-imp-kev')?.status, 'Compliant');
+    assert.equal(db.assetUpdates.find((p) => p.updateId === 'u-crit-no-kev')?.status, 'Excluded');
+  });
+
+  it('weights Internet-Facing/DMZ assets (+4) and evaluates custom risk-tier SLA countdowns/breaches', () => {
+    const nowMs = Date.parse('2026-12-20T00:00:00.000Z');
+    const exposed10DaysAgo = new Date(nowMs - 10 * 86_400_000).toISOString();
+
+    const internalHost = makeAsset({
+      id: 'srv-int',
+      hostname: 'INT-APP-01',
+      criticality: 'High',
+      environment: 'Production',
+      internetFacing: false,
+      lastCheckInAt: nowMs ? new Date(nowMs - 3600_000).toISOString() : null,
+    });
+    const dmzHost = makeAsset({
+      id: 'srv-dmz',
+      hostname: 'EDGE-DMZ-01',
+      criticality: 'High',
+      environment: 'Production',
+      internetFacing: true,
+      lastCheckInAt: new Date(nowMs - 3600_000).toISOString(),
+    });
+
+    const vuln: UpdateItem = {
+      id: 'u-dmz',
+      externalId: 'CVE-2026-9901',
+      title: 'Edge reverse proxy RCE',
+      updateType: 'Application Update',
+      vendor: 'Nginx',
+      category: 'Security',
+      bulletinId: 'CVE-2026-9901',
+      cves: ['CVE-2026-9901'],
+      severity: 'Important',
+      cvssScore: 7.5,
+      knownExploited: true,
+      knownRansomwareCampaign: false,
+      epssScore: 0.4,
+      affectedProducts: ['nginx'],
+      targetVersion: '1.26.2',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      releaseDate: exposed10DaysAgo,
+      downloadSizeMb: 4,
+      source: 'CISA KEV Live',
+      supersededBy: null,
+      prerequisites: [],
+      rebootRequired: false,
+      serviceDisruption: false,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+    };
+
+    const internalScore = computeVulnerabilityRiskScore({
+      update: vuln,
+      exposedAssets: [internalHost],
+      riskSlaDays: { Critical: 7, High: 14, Medium: 30, Low: 90 },
+      earliestExposedAtMs: Date.parse(exposed10DaysAgo),
+      nowMs,
+    });
+    const dmzScore = computeVulnerabilityRiskScore({
+      update: vuln,
+      exposedAssets: [dmzHost],
+      riskSlaDays: { Critical: 7, High: 14, Medium: 30, Low: 90 },
+      earliestExposedAtMs: Date.parse(exposed10DaysAgo),
+      nowMs,
+    });
+
+    assert.equal(internalScore.breakdown.internetExposure, 0);
+    assert.equal(dmzScore.breakdown.internetExposure, 4);
+    assert.equal(dmzScore.score - internalScore.score, 4);
+    assert.ok(dmzScore.factors.includes('Internet-Facing'));
+    // High tier -> 14d SLA -> 10d elapsed -> 4d remaining (not breached)
+    assert.equal(dmzScore.tier, 'High');
+    assert.equal(dmzScore.slaTargetDays, 14);
+    assert.equal(dmzScore.slaDaysRemaining, 4);
+    assert.equal(dmzScore.isSlaBreached, false);
+
+    // Tighter High SLA (5d) breaches at 10d elapsed
+    const tightSla = rankVulnerabilitiesByRisk({
+      assets: [dmzHost],
+      updates: [vuln],
+      assetUpdates: [
+        {
+          id: 'au-dmz',
+          assetId: dmzHost.id,
+          updateId: vuln.id,
+          status: 'Pending',
+          evidence: 'vulnerable',
+          detectedVersion: '1.24.0',
+          targetVersion: '1.26.2',
+          assessedAt: exposed10DaysAgo,
+          updatedAt: exposed10DaysAgo,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+      ],
+      riskSlaDays: { Critical: 3, High: 5, Medium: 14, Low: 30 },
+      nowMs,
+    });
+    assert.equal(tightSla.rows[0].risk.isSlaBreached, true);
+    assert.equal(tightSla.rows[0].risk.slaDaysRemaining, -5);
+    assert.equal(tightSla.summary.slaBreachedCount, 1);
+    assert.equal(tightSla.summary.internetFacingOpenCount, 1);
+  });
+
+  it('selects recent KEVs plus older fleet-matched vendor/product KEV entries while skipping existing ones', () => {
+    const fortinetAsset = makeAsset({
+      id: 'fw-1',
+      hostname: 'FW-PERIMETER-01',
+      manufacturer: 'Fortinet',
+      model: 'FortiGate 200F',
+      osOrFirmwareVersion: 'FortiOS 7.2.4',
+      assetType: 'Firewall',
+    });
+
+    const kevs: CisaKevEntry[] = [
+      {
+        cveID: 'CVE-2026-0002',
+        vendorProject: 'Apache',
+        product: 'Tomcat',
+        vulnerabilityName: 'Recent KEV',
+        dateAdded: '2026-12-18',
+        shortDescription: '',
+        requiredAction: '',
+        dueDate: '2026-12-28',
+      },
+      {
+        cveID: 'CVE-2026-0001',
+        vendorProject: 'Adobe',
+        product: 'ColdFusion',
+        vulnerabilityName: 'Already Imported',
+        dateAdded: '2026-12-19',
+        shortDescription: '',
+        requiredAction: '',
+        dueDate: '2026-12-29',
+      },
+      {
+        cveID: 'CVE-2023-27997',
+        vendorProject: 'Fortinet',
+        product: 'FortiOS',
+        vulnerabilityName: 'Older FortiOS SSL-VPN RCE',
+        dateAdded: '2023-06-13',
+        shortDescription: '',
+        requiredAction: '',
+        dueDate: '2023-07-04',
+      },
+      {
+        cveID: 'CVE-2021-99999',
+        vendorProject: 'UnrelatedVendor',
+        product: 'LegacySCADA',
+        vulnerabilityName: 'Unmatched Old KEV',
+        dateAdded: '2021-11-03',
+        shortDescription: '',
+        requiredAction: '',
+        dueDate: '2021-11-17',
+      },
+    ];
+
+    const selected = selectKevsForImport(
+      kevs,
+      [fortinetAsset],
+      [
+        {
+          id: 'sw-curl',
+          assetId: fortinetAsset.id,
+          name: 'curl',
+          vendor: 'curl',
+          version: '8.5.0',
+          installDate: '2026-12-01',
+          source: 'pkg',
+        },
+      ],
+      new Set(['CVE-2026-0001']),
+      1 // Only 1 newest KEV window, plus fleet-matched older KEV
+    );
+
+    const ids = selected.map((k) => k.cveID);
+    assert.ok(!ids.includes('CVE-2026-0001')); // skipped already existing
+    assert.ok(!ids.includes('CVE-2021-99999')); // unrelated older KEV omitted
+    assert.ok(ids.includes('CVE-2023-27997')); // older Fortinet/FortiOS fleet match included
+  });
+});
+
+describe('Testing, Validation & Safety Controls (shared/maintenance.ts & server/engine.ts)', () => {
+  it('enforces timezone-aware day, time, overnight spillover, blackout dates, and schedule mode', () => {
+    const sundayWindow: MaintenanceWindow = {
+      id: 'mw-sun',
+      name: 'Sunday NY Maintenance',
+      assetGroup: 'MG-PROD',
+      recurrence: 'Weekly',
+      dayOfWeek: 'Sunday',
+      startTime: '02:00',
+      endTime: '05:00',
+      nextRunAt: '2026-12-20T07:00:00.000Z',
+      timezone: 'America/New_York', // EST = UTC-5 in December
+      blackoutDates: ['2026-12-27'],
+      maxConcurrentJobs: 2,
+      preHealthChecks: ['Disk space check'],
+      postHealthChecks: ['Verification scan'],
+      failureThresholdPercent: 25,
+      rebootCoordination: 'Staggered',
+      sequencingStrategy: 'Rolling',
+      active: true,
+    };
+
+    // 2026-12-20T07:30:00Z = Sunday 02:30 AM EST -> inside window
+    const inside = validateMaintenanceWindowEligibility(
+      sundayWindow,
+      false,
+      '2026-12-20T07:30:00.000Z'
+    );
+    assert.equal(inside.valid, true);
+    assert.equal(inside.inActiveSlot, true);
+    assert.equal(inside.localDate, '2026-12-20');
+    assert.equal(inside.localWeekday, 'Sunday');
+
+    // 2026-12-20T06:30:00Z = Sunday 01:30 AM EST -> outside 02:00-05:00
+    const beforeStart = validateMaintenanceWindowEligibility(
+      sundayWindow,
+      false,
+      '2026-12-20T06:30:00.000Z'
+    );
+    assert.equal(beforeStart.valid, false);
+    assert.equal(beforeStart.inActiveSlot, false);
+    assert.match(beforeStart.reason || '', /outside maintenance window/i);
+
+    // Schedule mode (checkTimeWindow: false) allows advance scheduling outside slot but surfaces notice
+    const schedOutside = validateMaintenanceWindowEligibility(
+      sundayWindow,
+      false,
+      '2026-12-16T15:00:00.000Z', // Wednesday
+      { checkTimeWindow: false }
+    );
+    assert.equal(schedOutside.valid, true);
+    assert.equal(schedOutside.inActiveSlot, false);
+    assert.ok(schedOutside.slotNotice);
+
+    // Blackout date in window's timezone blocks even if checkTimeWindow is false
+    const blackout = validateMaintenanceWindowEligibility(
+      sundayWindow,
+      false,
+      '2026-12-27T07:30:00.000Z',
+      { checkTimeWindow: false }
+    );
+    assert.equal(blackout.valid, false);
+    assert.match(blackout.reason || '', /blackout date/i);
+
+    // Overnight window: Saturday 22:00 - 04:00 UTC
+    const overnightWindow: MaintenanceWindow = {
+      ...sundayWindow,
+      id: 'mw-overnight',
+      dayOfWeek: 'Saturday',
+      startTime: '22:00',
+      endTime: '04:00',
+      timezone: 'UTC',
+      blackoutDates: [],
+    };
+    assert.equal(
+      validateMaintenanceWindowEligibility(overnightWindow, false, '2026-12-19T23:15:00.000Z').valid,
+      true
+    ); // Saturday 23:15 UTC
+    assert.equal(
+      validateMaintenanceWindowEligibility(overnightWindow, false, '2026-12-20T03:30:00.000Z').valid,
+      true
+    ); // Sunday 03:30 UTC spillover from Saturday 22:00
+    assert.equal(
+      validateMaintenanceWindowEligibility(overnightWindow, false, '2026-12-20T04:05:00.000Z').valid,
+      false
+    ); // Sunday 04:05 UTC closed
+
+    // Invalid timezone falls back gracefully to UTC without throwing
+    const badTzWindow: MaintenanceWindow = {
+      ...overnightWindow,
+      timezone: 'Mars/Olympus_Mons',
+    };
+    const badTzRes = validateMaintenanceWindowEligibility(
+      badTzWindow,
+      false,
+      '2026-12-19T23:15:00.000Z'
+    );
+    assert.equal(badTzRes.valid, true);
+    assert.equal(badTzRes.resolvedTimeZone, 'UTC');
+
+    // Outside-window override bypasses paused/time checks
+    assert.equal(
+      validateMaintenanceWindowEligibility(
+        { ...sundayWindow, active: false },
+        true,
+        '2026-12-16T15:00:00.000Z'
+      ).valid,
+      true
+    );
+  });
+
+  it('enforces dual-approver segregation when 2+ approvers exist and avoids single-admin deadlock', () => {
+    const db = createLiveDatabase();
+    db.users = [
+      { id: 'u-admin1', name: 'Alice Admin', email: 'alice@corp.local', role: 'Administrator', department: 'IT Infrastructure', active: true },
+      { id: 'u-admin2', name: 'Bob Admin', email: 'bob@corp.local', role: 'Administrator', department: 'IT Security', active: true },
+      { id: 'u-op', name: 'Oscar Ops', email: 'oscar@corp.local', role: 'Operator', department: 'IT Operations', active: true },
+    ];
+    db.updates = [
+      {
+        id: 'upd-1',
+        externalId: 'CVE-2026-5000',
+        title: 'Critical Prod Firmware',
+        updateType: 'Firmware',
+        vendor: 'Cisco',
+        category: 'Firmware',
+        bulletinId: 'CSC-1',
+        cves: ['CVE-2026-5000'],
+        severity: 'Critical',
+        cvssScore: 9.8,
+        knownExploited: true,
+        affectedProducts: ['IOS XE'],
+        targetVersion: '17.12.2',
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        releaseDate: '2026-12-01T00:00:00.000Z',
+        downloadSizeMb: 200,
+        source: 'Manual Import',
+        supersededBy: null,
+        prerequisites: [],
+        rebootRequired: true,
+        serviceDisruption: true,
+        upgradePathNotes: '',
+        supportStatus: 'Supported',
+        eolDate: null,
+      },
+    ];
+    const prodSwitch = makeAsset({
+      id: 'sw-1',
+      hostname: 'CORE-SW-01',
+      assetType: 'Network Switch',
+      environment: 'Production',
+      criticality: 'Critical',
+    });
+    const reqInfo = determineApprovalRequirement(db, 'upd-1', [prodSwitch]);
+    assert.equal(reqInfo.riskLevel, 'Critical Production');
+    assert.equal(reqInfo.requiredApprovals, 2);
+
+    const makeApproval = (requestedByUserId: string): ApprovalRequest => ({
+      id: `apr-${Math.random().toString(36).slice(2, 7)}`,
+      deploymentId: 'dep-1',
+      updateId: 'upd-1',
+      targetCount: 1,
+      riskLevel: 'Critical Production',
+      requiredApprovals: 2,
+      status: 'Pending',
+      requestedByUserId,
+      requestedByName: 'Requester',
+      requestedAt: new Date().toISOString(),
+      proposedTargetsSummary: 'CORE-SW-01',
+      maintenanceWindowSummary: 'Sunday 02:00-05:00',
+      rollbackPlan: 'Revert bootvar',
+      validationResults: 'Risk: Critical Production',
+      decisions: [],
+    });
+
+    // With 2 active admins, Alice cannot self-approve her Critical Production request
+    const apr1 = makeApproval('u-admin1');
+    const selfAttempt = applyApprovalDecision(db, apr1, db.users[0], 'Approved', 'self');
+    assert.equal(selfAttempt.ok, false);
+    if (!selfAttempt.ok) assert.equal(selfAttempt.statusCode, 403);
+
+    // Operator requests -> Bob approves (1/2) -> Bob cannot vote twice -> Alice approves (2/2)
+    const apr2 = makeApproval('u-op');
+    const firstVote = applyApprovalDecision(db, apr2, db.users[1], 'Approved', 'LGTM');
+    assert.equal(firstVote.ok, true);
+    assert.equal(apr2.status, 'Pending');
+
+    const dupVote = applyApprovalDecision(db, apr2, db.users[1], 'Approved', 'Again');
+    assert.equal(dupVote.ok, false);
+    if (!dupVote.ok) assert.equal(dupVote.statusCode, 400);
+
+    const secondVote = applyApprovalDecision(db, apr2, db.users[0], 'Approved', 'Second sign-off');
+    assert.equal(secondVote.ok, true);
+    assert.equal(apr2.status, 'Approved');
+
+    // Single-admin tenant (< 2 active approvers) allows sole Administrator finalization without deadlock
+    db.users = [db.users[0], db.users[2]];
+    const apr3 = makeApproval('u-admin1');
+    const soleAdminVote = applyApprovalDecision(db, apr3, db.users[0], 'Approved', 'Emergency single-admin');
+    assert.equal(soleAdminVote.ok, true);
+    assert.equal(apr3.status, 'Approved');
+    if (soleAdminVote.ok) assert.equal(soleAdminVote.soleAdminSignoff, true);
+  });
+
+  it('blocks promotion gate on prior-ring failed/rolled-back targets and catches missing disk headroom & threshold auto-pause', async () => {
+    const db = createLiveDatabase();
+    const now = new Date().toISOString();
+    const testAsset = makeAsset({
+      id: 'a-test',
+      hostname: 'TEST-WEB-01',
+      ringId: 'ring-test',
+      connectorHealth: 'Healthy',
+      lastScanAt: now,
+    });
+    const pilotAssetDiskFull = makeAsset({
+      id: 'a-pilot-disk',
+      hostname: 'PILOT-DISK-FULL',
+      ringId: 'ring-pilot',
+      connectorHealth: 'Healthy',
+      lastScanAt: now,
+      hardware: {
+        cpuModel: 'Xeon',
+        cpuCores: 4,
+        cpuThreads: 8,
+        cpuSpeedMhz: 2600,
+        architecture: 'x86_64',
+        ramTotalMb: 8192,
+        ramTotalGb: 8,
+        disks: [
+          { mount: '/', device: '/dev/sda1', filesystem: 'ext4', totalGb: 50, usedGb: 49.9, freeGb: 0.1, usedPercent: 99 },
+        ],
+        networkInterfaces: [],
+        biosVendor: null,
+        biosVersion: null,
+        biosReleaseDate: null,
+        boardManufacturer: null,
+        boardProduct: null,
+        systemUuid: null,
+        osName: 'Ubuntu Linux',
+        osVersion: '24.04',
+        osBuild: null,
+        kernelVersion: '6.8',
+        uptimeHours: 24,
+        platform: 'linux',
+        virtualization: null,
+        collectedAt: now,
+        collectionSources: ['test'],
+      },
+    });
+    const pilotAssetUnreachable = makeAsset({
+      id: 'a-pilot-off',
+      hostname: 'PILOT-OFFLINE',
+      ringId: 'ring-pilot',
+      connectorHealth: 'Unreachable',
+      discoveryError: 'Connection timed out',
+      lastScanAt: now,
+    });
+    const broadAsset = makeAsset({
+      id: 'a-broad',
+      hostname: 'BROAD-WEB-01',
+      ringId: 'ring-broad',
+      connectorHealth: 'Healthy',
+      lastScanAt: now,
+    });
+
+    db.assets = [testAsset, pilotAssetDiskFull, pilotAssetUnreachable, broadAsset];
+    db.updates = [
+      {
+        id: 'upd-pkg',
+        externalId: 'CVE-2026-8888',
+        title: 'curl security fix',
+        updateType: 'Application Update',
+        vendor: 'curl',
+        category: 'Security',
+        bulletinId: 'DSA-1',
+        cves: ['CVE-2026-8888'],
+        severity: 'Critical',
+        cvssScore: 9.1,
+        knownExploited: false,
+        affectedProducts: ['curl'],
+        targetVersion: '8.8.0',
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        releaseDate: now,
+        downloadSizeMb: 40,
+        source: 'Manual Import',
+        supersededBy: null,
+        prerequisites: [],
+        rebootRequired: false,
+        serviceDisruption: false,
+        upgradePathNotes: '',
+        supportStatus: 'Supported',
+        eolDate: null,
+      },
+    ];
+    db.assetUpdates = [
+      {
+        id: 'au-test',
+        assetId: testAsset.id,
+        updateId: 'upd-pkg',
+        status: 'Verification pending',
+        evidence: 'Post-install verify failed',
+        detectedVersion: '8.5.0',
+        targetVersion: '8.8.0',
+        assessedAt: now,
+        updatedAt: now,
+        verifiedAt: null,
+        exclusionId: null,
+      },
+      {
+        id: 'au-broad',
+        assetId: broadAsset.id,
+        updateId: 'upd-pkg',
+        status: 'Approved',
+        evidence: 'Needs update',
+        detectedVersion: '8.5.0',
+        targetVersion: '8.8.0',
+        assessedAt: now,
+        updatedAt: now,
+        verifiedAt: null,
+        exclusionId: null,
+      },
+    ];
+
+    // 1. evaluatePromotionGate blocks Test -> Broad when Test has 'Verification pending'
+    const gate = evaluatePromotionGate(db, 'upd-pkg', 'ring-test', 'ring-broad');
+    assert.equal(gate.blocked, true);
+    assert.equal(gate.previousRingFailures.length, 1);
+    assert.equal(gate.previousRingFailures[0].hostname, 'TEST-WEB-01');
+
+    // 2. runDeploymentExecution enforces maintenance window, approval, disk pre-health, and threshold auto-pause
+    const sundayMw: MaintenanceWindow = {
+      id: 'mw-exec',
+      name: 'Sunday UTC',
+      assetGroup: 'MG-PILOT',
+      recurrence: 'Weekly',
+      dayOfWeek: 'Sunday',
+      startTime: '02:00',
+      endTime: '05:00',
+      nextRunAt: '2026-12-20T03:00:00.000Z',
+      timezone: 'UTC',
+      blackoutDates: [],
+      maxConcurrentJobs: 1, // Force sequential 1-per-wave to test wave pause
+      preHealthChecks: ['Disk space check'],
+      postHealthChecks: ['Verification scan'],
+      failureThresholdPercent: 50,
+      rebootCoordination: 'Staggered',
+      sequencingStrategy: 'Rolling',
+      active: true,
+    };
+    db.maintenanceWindows = [sundayMw];
+    db.deployments = [
+      {
+        id: 'dep-exec',
+        name: 'Pilot Wave',
+        updateId: 'upd-pkg',
+        ringId: 'ring-pilot',
+        maintenanceWindowId: sundayMw.id,
+        status: 'Queued',
+        requestedByUserId: 'u-admin',
+        requestedByName: 'Admin',
+        outsideWindowOverride: false,
+        overrideReason: null,
+        requirePreBackup: false,
+        adapterMode: 'Direct Network Probe',
+        createdAt: now,
+        startedAt: null,
+        completedAt: null,
+        failureCount: 0,
+        successCount: 0,
+        pausedReason: null,
+        rollbackPlan: 'Revert curl',
+        validationSummary: '2 targets',
+      },
+    ];
+    db.approvals = [
+      {
+        id: 'apr-exec',
+        deploymentId: 'dep-exec',
+        updateId: 'upd-pkg',
+        targetCount: 2,
+        riskLevel: 'High-Risk',
+        requiredApprovals: 1,
+        status: 'Pending',
+        requestedByUserId: 'u-op',
+        requestedByName: 'Ops',
+        requestedAt: now,
+        proposedTargetsSummary: 'PILOT-DISK-FULL, PILOT-OFFLINE',
+        maintenanceWindowSummary: 'Sunday 02:00-05:00 UTC',
+        rollbackPlan: 'Revert curl',
+        validationResults: 'Risk: High-Risk',
+        decisions: [],
+      },
+    ];
+    db.deploymentTargets = [
+      {
+        id: 'dt-1',
+        deploymentId: 'dep-exec',
+        assetId: pilotAssetDiskFull.id,
+        status: 'Queued',
+        progressPercent: 0,
+        preBackupId: null,
+        attempts: 0,
+        lastError: null,
+        verifiedByScanAt: null,
+      },
+      {
+        id: 'dt-2',
+        deploymentId: 'dep-exec',
+        assetId: pilotAssetUnreachable.id,
+        status: 'Queued',
+        progressPercent: 0,
+        preBackupId: null,
+        attempts: 0,
+        lastError: null,
+        verifiedByScanAt: null,
+      },
+    ];
+
+    const actor = { id: 'u-admin', name: 'Admin', role: 'Administrator' as const };
+
+    // Unapproved deployment must fail
+    await assert.rejects(
+      runDeploymentExecution(db, 'dep-exec', actor, {
+        referenceIsoDate: '2026-12-20T03:00:00.000Z',
+        skipPersist: true,
+      }),
+      /Approval .* is Pending/
+    );
+
+    // Approve, then attempt outside maintenance window -> must fail
+    db.approvals[0].status = 'Approved';
+    await assert.rejects(
+      runDeploymentExecution(db, 'dep-exec', actor, {
+        referenceIsoDate: '2026-12-18T14:00:00.000Z', // Friday
+        skipPersist: true,
+      }),
+      /blocked outside maintenance window/i
+    );
+
+    // Execute inside window -> disk-full host fails pre-health check (1/2 = 50% >= 50%), triggering auto-pause on wave 2!
+    const execRes = await runDeploymentExecution(db, 'dep-exec', actor, {
+      referenceIsoDate: '2026-12-20T03:00:00.000Z',
+      skipPersist: true,
+    });
+    assert.equal(execRes.pausedDueToThreshold, true);
+    assert.equal(execRes.deployment.status, 'Paused');
+    assert.equal(db.deploymentTargets.find((t) => t.id === 'dt-1')!.status, 'Failed');
+    assert.match(
+      db.deploymentTargets.find((t) => t.id === 'dt-1')!.lastError || '',
+      /Pre-health check failed.*volume "\/"/
+    );
+    assert.equal(db.deploymentTargets.find((t) => t.id === 'dt-2')!.status, 'Paused');
+  });
+});
+
 
 

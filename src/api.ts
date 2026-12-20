@@ -292,6 +292,7 @@ export const api = {
         Asset,
         | 'groupTag'
         | 'tags'
+        | 'internetFacing'
         | 'site'
         | 'department'
         | 'owner'

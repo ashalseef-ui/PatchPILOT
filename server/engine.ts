@@ -18,6 +18,7 @@ import {
   isAssetReachableAndFresh as sharedIsAssetReachableAndFresh,
   isPairVerifiedCompliant,
 } from '../shared/compliance.ts';
+import { validateMaintenanceWindowEligibility } from '../shared/maintenance.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './adapters.ts';
 import { findVerifiedStagedPatchForUpdate } from './patchRepo.ts';
 import { createLiveDatabase } from './seed.ts';
@@ -294,11 +295,34 @@ export function evaluatePromotionGate(
   let eligibleAssetCount = 0;
   let rebootRequiredCount = 0;
 
-  // Check previous ring health
+  // Check previous ring health (asset-update failures AND failed/rolled-back targets from prior deployments)
+  const priorRingDeployments = db.deployments.filter(
+    (d) => d.updateId === updateId && d.ringId === fromRingId
+  );
+  const priorRingDeploymentIds = new Set(priorRingDeployments.map((d) => d.id));
   for (const fa of fromAssets) {
     const au = db.assetUpdates.find((x) => x.assetId === fa.id && x.updateId === updateId);
-    if (au && (au.status === 'Failed' || au.status === 'Rolled back')) {
+    if (
+      au &&
+      (au.status === 'Failed' || au.status === 'Rolled back' || au.status === 'Verification pending')
+    ) {
       previousRingFailures.push({ assetId: fa.id, hostname: fa.hostname, status: au.status });
+      continue;
+    }
+    if (au?.status !== 'Compliant') {
+      const failedTarget = db.deploymentTargets.find(
+        (t) =>
+          priorRingDeploymentIds.has(t.deploymentId) &&
+          t.assetId === fa.id &&
+          (t.status === 'Failed' || t.status === 'Rolled Back')
+      );
+      if (failedTarget) {
+        previousRingFailures.push({
+          assetId: fa.id,
+          hostname: fa.hostname,
+          status: failedTarget.status === 'Rolled Back' ? 'Rolled back' : 'Failed',
+        });
+      }
     }
   }
 
@@ -421,28 +445,175 @@ export function determineApprovalRequirement(
   return { riskLevel: 'Standard', requiredApprovals: 1 };
 }
 
-export function validateMaintenanceWindowEligibility(
-  mw: MaintenanceWindow | null | undefined,
-  outsideWindowOverride: boolean,
-  referenceIsoDate?: string
-): { valid: boolean; reason?: string } {
-  if (outsideWindowOverride || !mw) {
-    return { valid: true };
+export { validateMaintenanceWindowEligibility };
+
+export function countActiveEligibleApprovers(db: PatchPilotDatabase): number {
+  return db.users.filter(
+    (u) => u.active && (u.role === 'Administrator' || u.role === 'Approver')
+  ).length;
+}
+
+export function applyApprovalDecision(
+  db: PatchPilotDatabase,
+  approval: ApprovalRequest,
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  decision: 'Approved' | 'Rejected',
+  comment?: string
+):
+  | {
+      ok: true;
+      approval: ApprovalRequest;
+      deployment: Deployment | undefined;
+      dualControlEnforced: boolean;
+      soleAdminSignoff: boolean;
+    }
+  | {
+      ok: false;
+      statusCode: 400 | 403;
+      error: string;
+    } {
+  if (approval.status !== 'Pending') {
+    return { ok: false, statusCode: 400, error: `Approval already finalized as ${approval.status}.` };
   }
-  if (!mw.active) {
+
+  const activeApprovers = db.users.filter(
+    (u) => u.active && (u.role === 'Administrator' || u.role === 'Approver')
+  );
+  const dualControlEnforced = activeApprovers.length >= 2;
+  const otherApproverExists = activeApprovers.some((u) => u.id !== approval.requestedByUserId);
+  const isAdmin = actor.role === 'Administrator';
+
+  if (
+    decision === 'Approved' &&
+    approval.requestedByUserId === actor.id &&
+    approval.riskLevel !== 'Standard' &&
+    ((dualControlEnforced && otherApproverExists) || !isAdmin)
+  ) {
     return {
-      valid: false,
-      reason: `Maintenance window "${mw.name}" is inactive/paused. Activate the window or use an Administrator outside-window override.`,
+      ok: false,
+      statusCode: 403,
+      error:
+        'Segregation of duties enforced: The requester cannot approve their own high-risk or critical production deployment.',
     };
   }
-  const checkDate = (referenceIsoDate || new Date().toISOString()).slice(0, 10);
-  if (mw.blackoutDates.includes(checkDate)) {
+
+  if ((dualControlEnforced || !isAdmin) && approval.decisions.some((d) => d.approverUserId === actor.id)) {
     return {
-      valid: false,
-      reason: `Deployment blocked: ${checkDate} is a configured blackout date on maintenance window "${mw.name}".`,
+      ok: false,
+      statusCode: 400,
+      error:
+        'You have already recorded a decision on this request. A second independent approver is required.',
     };
   }
-  return { valid: true };
+
+  const prevState = `${approval.status} (${approval.decisions.length}/${approval.requiredApprovals})`;
+  approval.decisions.push({
+    approverUserId: actor.id,
+    approverName: actor.name,
+    approverRole: actor.role,
+    decision,
+    comment: comment?.trim() || `${decision} by ${actor.role}`,
+    decidedAt: new Date().toISOString(),
+  });
+
+  const deployment = db.deployments.find((d) => d.id === approval.deploymentId);
+  let soleAdminSignoff = false;
+
+  if (decision === 'Rejected') {
+    approval.status = 'Rejected';
+    if (deployment) {
+      deployment.status = 'Cancelled';
+      deployment.pausedReason = `Rejected by ${actor.name}: ${comment || 'No reason provided'}`;
+      db.deploymentTargets
+        .filter((t) => t.deploymentId === deployment.id)
+        .forEach((t) => {
+          if (t.status === 'Queued') t.status = 'Cancelled';
+        });
+    }
+  } else {
+    const distinctApprovers = new Set(
+      approval.decisions.filter((d) => d.decision === 'Approved').map((d) => d.approverUserId)
+    );
+    const approveCount = distinctApprovers.size;
+    soleAdminSignoff =
+      !dualControlEnforced && isAdmin && approveCount < approval.requiredApprovals;
+
+    if (approveCount >= approval.requiredApprovals || (!dualControlEnforced && isAdmin)) {
+      approval.status = 'Approved';
+      if (deployment) {
+        deployment.pausedReason = null;
+        if (deployment.status === 'Paused') {
+          deployment.status = 'Queued';
+        }
+        const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
+        for (const t of targets) {
+          const au = db.assetUpdates.find(
+            (x) => x.assetId === t.assetId && x.updateId === deployment.updateId
+          );
+          if (au && (au.status === 'Pending' || au.status === 'Scheduled')) {
+            au.status = 'Approved';
+            au.updatedAt = new Date().toISOString();
+          }
+        }
+      }
+    }
+  }
+
+  const auditNote = soleAdminSignoff
+    ? `${comment?.trim() || 'Approved'} (Sole-administrator authority exercised; fewer than 2 active approvers configured)`
+    : comment?.trim() || `${decision} via approval workflow`;
+
+  appendAudit(
+    db,
+    actor,
+    decision === 'Rejected' ? 'APPROVAL_REJECTED' : 'APPROVAL_RECORDED',
+    'Approval',
+    approval.id,
+    deployment?.name || approval.id,
+    prevState,
+    `${approval.status} (${approval.decisions.length}/${approval.requiredApprovals})`,
+    auditNote
+  );
+
+  return { ok: true, approval, deployment, dualControlEnforced, soleAdminSignoff };
+}
+
+function checkAssetDiskPreHealth(
+  asset: Asset,
+  downloadSizeMb: number
+): { ok: true } | { ok: false; reason: string } {
+  const disks = asset.hardware?.disks;
+  if (!Array.isArray(disks) || disks.length === 0) {
+    return { ok: true };
+  }
+
+  const candidates = disks.filter((d) => {
+    if (!Number.isFinite(d.totalGb) || d.totalGb <= 0) return false;
+    const fsLower = (d.filesystem || '').toLowerCase();
+    if (fsLower === 'squashfs' || fsLower === 'tmpfs' || fsLower === 'devtmpfs') return false;
+    const mount = (d.mount || '').trim();
+    if (mount.startsWith('/snap') || mount.startsWith('/boot/efi')) return false;
+    return (
+      disks.length === 1 ||
+      mount === '/' ||
+      mount === '/var' ||
+      mount === '/tmp' ||
+      /^c:/i.test(mount)
+    );
+  });
+
+  const requiredFreeMb = Math.max(256, (Number(downloadSizeMb) || 0) * 2);
+  for (const disk of candidates) {
+    const freeMb = Number.isFinite(disk.freeGb) ? disk.freeGb * 1024 : Infinity;
+    const usedPct = typeof disk.usedPercent === 'number' ? disk.usedPercent : 0;
+    if ((Number.isFinite(usedPct) && usedPct >= 99) || freeMb < requiredFreeMb) {
+      return {
+        ok: false,
+        reason: `Pre-health check failed on ${asset.hostname}: volume "${disk.mount}" has ${disk.freeGb.toFixed(2)} GB free (${usedPct}% used), below ${Math.round(requiredFreeMb)} MB safe headroom.`,
+      };
+    }
+  }
+  return { ok: true };
 }
 
 function resolveConnectorForTargets(
@@ -526,7 +697,8 @@ function orderAndBatchTargets(
 export async function runDeploymentExecution(
   db: PatchPilotDatabase,
   deploymentId: string,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  options?: { referenceIsoDate?: string; skipPersist?: boolean }
 ): Promise<{ deployment: Deployment; pausedDueToThreshold: boolean }> {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -553,7 +725,11 @@ export async function runDeploymentExecution(
   if (deployment.maintenanceWindowId && !mw && !deployment.outsideWindowOverride) {
     throw new Error('Assigned maintenance window was not found.');
   }
-  const winCheck = validateMaintenanceWindowEligibility(mw, deployment.outsideWindowOverride);
+  const winCheck = validateMaintenanceWindowEligibility(
+    mw,
+    deployment.outsideWindowOverride,
+    options?.referenceIsoDate
+  );
   if (!winCheck.valid) {
     throw new Error(winCheck.reason);
   }
@@ -632,7 +808,7 @@ export async function runDeploymentExecution(
       level: 'ERROR',
       message: deployment.pausedReason,
     });
-    persistDatabase();
+    if (!options?.skipPersist) persistDatabase();
     throw new Error(deployment.pausedReason);
   }
 
@@ -658,7 +834,7 @@ export async function runDeploymentExecution(
       level: 'ERROR',
       message: deployment.pausedReason,
     });
-    persistDatabase();
+    if (!options?.skipPersist) persistDatabase();
     throw new Error(deployment.pausedReason);
   }
 
@@ -723,7 +899,7 @@ export async function runDeploymentExecution(
       `Running (Connector job ${jobId})`,
       `Dispatched to online connector ${primaryConnector.name}`
     );
-    persistDatabase();
+    if (!options?.skipPersist) persistDatabase();
     return { deployment, pausedDueToThreshold: false };
   }
 
@@ -833,6 +1009,10 @@ export async function runDeploymentExecution(
       `Starting wave ${bIdx + 1}/${batches.length} (${batch.length} target(s)) under ${sequencingStrategy} sequencing`
     );
 
+    const runDiskPreCheck = (mw?.preHealthChecks ?? ['Disk space check']).some((h) =>
+      h.toLowerCase().includes('disk')
+    );
+
     const activeBatch: Array<{ target: DeploymentTarget; asset: Asset }> = [];
     for (const target of batch) {
       const asset = db.assets.find((a) => a.id === target.assetId);
@@ -847,6 +1027,31 @@ export async function runDeploymentExecution(
           `${asset.hostname} is ${asset.connectorHealth} — remains unresolved and excluded from Compliant count.`
         );
         continue;
+      }
+      if (runDiskPreCheck) {
+        const diskCheck = checkAssetDiskPreHealth(asset, update.downloadSizeMb);
+        if (!diskCheck.ok) {
+          target.status = 'Failed';
+          target.progressPercent = 5;
+          target.lastError = diskCheck.reason;
+          failureCount++;
+          const au = db.assetUpdates.find(
+            (x) => x.assetId === asset.id && x.updateId === update.id
+          );
+          if (au) {
+            au.status = 'Failed';
+            au.evidence = diskCheck.reason;
+            au.updatedAt = new Date().toISOString();
+          }
+          logEvent(asset.id, 'ERROR', diskCheck.reason);
+          const failurePct = Math.round((failureCount / targets.length) * 100);
+          if (failurePct >= failureThresholdPct && !pausedDueToThreshold) {
+            pausedDueToThreshold = true;
+            deployment.pausedReason = `Automatic pause triggered: ${failureCount}/${targets.length} targets failed pre-health check (${failurePct}% >= ${failureThresholdPct}% threshold) on ${asset.hostname}.`;
+            logEvent(asset.id, 'ERROR', deployment.pausedReason);
+          }
+          continue;
+        }
       }
       target.attempts += 1;
       target.status = 'Installing';
@@ -960,6 +1165,13 @@ export async function runDeploymentExecution(
           au.updatedAt = new Date().toISOString();
         }
         logEvent(asset.id, 'ERROR', verifyRes?.evidence || 'Post-install verification failed');
+
+        const failurePct = Math.round((failureCount / targets.length) * 100);
+        if (failurePct >= failureThresholdPct && !pausedDueToThreshold) {
+          pausedDueToThreshold = true;
+          deployment.pausedReason = `Automatic pause triggered: ${failureCount}/${targets.length} targets failed post-install verification (${failurePct}% >= ${failureThresholdPct}% threshold) on ${asset.hostname}.`;
+          logEvent(asset.id, 'ERROR', deployment.pausedReason);
+        }
       }
     }
   }
@@ -1015,7 +1227,7 @@ export async function runDeploymentExecution(
     deployment.pausedReason || 'Live adapter execution completed.'
   );
 
-  persistDatabase();
+  if (!options?.skipPersist) persistDatabase();
   return { deployment, pausedDueToThreshold };
 }
 
@@ -1116,7 +1328,8 @@ export function applyConnectorJobResult(
 export async function verifyRebootedDeployment(
   db: PatchPilotDatabase,
   deploymentId: string,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  options?: { skipPersist?: boolean }
 ): Promise<{ deployment: Deployment; verifiedCount: number }> {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -1250,7 +1463,7 @@ export async function verifyRebootedDeployment(
     'Controlled reboot & post-installation verification scan completed.'
   );
 
-  persistDatabase();
+  if (!options?.skipPersist) persistDatabase();
   return { deployment, verifiedCount };
 }
 
@@ -1258,7 +1471,8 @@ export function rollbackDeployment(
   db: PatchPilotDatabase,
   deploymentId: string,
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  reason?: string
+  reason?: string,
+  options?: { skipPersist?: boolean }
 ): { deployment: Deployment; rolledBackCount: number } {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -1313,13 +1527,13 @@ export function rollbackDeployment(
         ? db.configurationBackups.find((b) => b.id === target.preBackupId && b.status === 'Verified')
         : null;
       const backupNote = backup
-        ? `Restored verified backup ${backup.id} (sha256:${backup.checksumSha256.slice(0, 12)})`
-        : 'Executed rollback procedure without pre-change backup ref';
+        ? `Attached verified pre-change backup ${backup.id} (sha256:${backup.checksumSha256.slice(0, 12)}) for restoration`
+        : 'No pre-change backup ref attached; manual/connector package downgrade required';
 
       if (au) {
         au.status = 'Rolled back';
         au.verifiedAt = null;
-        au.evidence = `Rolled back ${update.externalId}: ${backupNote}. ${deployment.rollbackPlan}`;
+        au.evidence = `Rolled back ${update.externalId} in control plane (verification cleared): ${backupNote}. ${deployment.rollbackPlan}`;
         au.updatedAt = now;
       }
 
@@ -1330,7 +1544,7 @@ export function rollbackDeployment(
         assetId: target.assetId,
         timestamp: now,
         level: 'WARN',
-        message: `Rolled back ${asset?.hostname ?? target.assetId} — ${backupNote}`,
+        message: `Rolled back ${asset?.hostname ?? target.assetId} (queued jobs cancelled, verification cleared) — ${backupNote}`,
       });
     } else if (target.status === 'Queued') {
       target.status = 'Cancelled';
@@ -1344,7 +1558,7 @@ export function rollbackDeployment(
   deployment.status = 'Failed';
   deployment.completedAt = now;
   deployment.successCount = 0;
-  deployment.pausedReason = `Rolled back ${rolledBackCount} target(s) by ${actor.name}. ${reason || ''}`.trim();
+  deployment.pausedReason = `Marked ${rolledBackCount} target(s) Rolled Back, cancelled queued jobs, and cleared verification timestamps (${actor.name}). Confirm live device downgrade via connector/console. ${reason || ''}`.trim();
 
   appendAudit(
     db,
@@ -1358,7 +1572,7 @@ export function rollbackDeployment(
     reason?.trim() || deployment.rollbackPlan
   );
 
-  persistDatabase();
+  if (!options?.skipPersist) persistDatabase();
   return { deployment, rolledBackCount };
 }
 

@@ -252,20 +252,39 @@ export function upsertConnectorHostAsset(
   return { asset: existing, softwareCount };
 }
 
+const REASSESSABLE_STATUSES = new Set<AssetUpdate['status']>([
+  'Pending',
+  'Not assessed',
+  'Compliant',
+]);
+
 export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
   const now = new Date().toISOString();
   const staleHours = db.settings.staleAssetHours || 72;
   let createdOrUpdated = 0;
 
+  const softwareByAsset = new Map<string, InstalledSoftware[]>();
+  for (const s of db.installedSoftware) {
+    const list = softwareByAsset.get(s.assetId);
+    if (list) list.push(s);
+    else softwareByAsset.set(s.assetId, [s]);
+  }
+
+  const pairByKey = new Map<string, AssetUpdate>();
+  for (const au of db.assetUpdates) {
+    pairByKey.set(`${au.assetId}::${au.updateId}`, au);
+  }
+
   for (const asset of db.assets) {
-    const sw = db.installedSoftware.filter((s) => s.assetId === asset.id);
+    const sw = softwareByAsset.get(asset.id) ?? [];
     const isFresh = isAssetReachableAndFresh(asset, staleHours);
 
     for (const upd of db.updates) {
-      const existingPair = db.assetUpdates.find(
-        (au) => au.assetId === asset.id && au.updateId === upd.id
-      );
-      if (existingPair) continue;
+      const pairKey = `${asset.id}::${upd.id}`;
+      const existingPair = pairByKey.get(pairKey);
+      if (existingPair && !REASSESSABLE_STATUSES.has(existingPair.status)) {
+        continue;
+      }
 
       const matchedSw = findExactInstalledPackage(sw, upd);
       const matchedProduct = matchedSw
@@ -317,6 +336,24 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
         evidence = `${matchLabel} for ${upd.externalId}; fixed version (${upd.targetVersion || 'unspecified'}) cannot be compared automatically — manual verification required.`;
       }
 
+      if (existingPair) {
+        const nextTarget = targetComparable ? upd.targetVersion : null;
+        const changed =
+          existingPair.status !== status ||
+          existingPair.detectedVersion !== detectedVersion ||
+          existingPair.targetVersion !== nextTarget;
+        if (!changed) continue;
+        existingPair.status = status;
+        existingPair.evidence = evidence;
+        existingPair.detectedVersion = detectedVersion;
+        existingPair.targetVersion = nextTarget;
+        existingPair.assessedAt = now;
+        existingPair.updatedAt = now;
+        existingPair.verifiedAt = verifiedAt;
+        createdOrUpdated++;
+        continue;
+      }
+
       const newAu: AssetUpdate = {
         id: `au-${crypto.randomUUID().slice(0, 8)}`,
         assetId: asset.id,
@@ -331,6 +368,7 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
         exclusionId: null,
       };
       db.assetUpdates.push(newAu);
+      pairByKey.set(pairKey, newAu);
       createdOrUpdated++;
     }
   }
@@ -338,19 +376,21 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
   return createdOrUpdated;
 }
 
+export interface CisaKevEntry {
+  cveID: string;
+  vendorProject: string;
+  product: string;
+  vulnerabilityName: string;
+  dateAdded: string;
+  shortDescription: string;
+  requiredAction: string;
+  dueDate: string;
+  knownRansomwareCampaignUse?: string;
+  cwes?: string[];
+}
+
 interface CisaKevResponse {
-  vulnerabilities?: Array<{
-    cveID: string;
-    vendorProject: string;
-    product: string;
-    vulnerabilityName: string;
-    dateAdded: string;
-    shortDescription: string;
-    requiredAction: string;
-    dueDate: string;
-    knownRansomwareCampaignUse?: string;
-    cwes?: string[];
-  }>;
+  vulnerabilities?: CisaKevEntry[];
 }
 
 interface EpssApiResponse {
@@ -371,6 +411,91 @@ interface MsrcUpdatesResponse {
     InitialReleaseDate: string;
     CurrentReleaseDate: string;
   }>;
+}
+
+interface MsrcCvrfDocResponse {
+  Vulnerability?: Array<{
+    CVE?: string;
+  }>;
+}
+
+const GENERIC_FLEET_VALUES = new Set([
+  'unknown',
+  'unknown os',
+  'endpoint',
+  'managed endpoint',
+  'other',
+  'n/a',
+  'none',
+  'generic',
+  'linux',
+  'windows',
+]);
+
+export function selectKevsForImport(
+  allKevs: CisaKevEntry[],
+  assets: Asset[],
+  installedSoftware: InstalledSoftware[],
+  existingExternalIds: Set<string>,
+  recentLimit = 60
+): CisaKevEntry[] {
+  const sorted = allKevs
+    .slice()
+    .filter((k) => Boolean(k.cveID))
+    .sort((a, b) => (b.dateAdded || '').localeCompare(a.dateAdded || ''));
+
+  const selected: CisaKevEntry[] = [];
+  const seen = new Set<string>();
+
+  for (const k of sorted.slice(0, Math.max(0, recentLimit))) {
+    const id = k.cveID.trim().toUpperCase();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    if (!existingExternalIds.has(id)) {
+      selected.push(k);
+    }
+  }
+
+  const fleetValues: string[] = [];
+  for (const a of assets) {
+    for (const raw of [a.manufacturer, a.model, a.osOrFirmwareVersion]) {
+      const norm = (raw || '').trim().toLowerCase();
+      if (norm.length >= 4 && !GENERIC_FLEET_VALUES.has(norm)) {
+        fleetValues.push(norm);
+      }
+    }
+  }
+  for (const s of installedSoftware) {
+    for (const raw of [s.name, s.vendor]) {
+      const norm = (raw || '').trim().toLowerCase();
+      if (norm.length >= 4 && !GENERIC_FLEET_VALUES.has(norm)) {
+        fleetValues.push(norm);
+      }
+    }
+  }
+
+  if (fleetValues.length > 0) {
+    for (const k of sorted) {
+      const id = k.cveID.trim().toUpperCase();
+      if (!id || seen.has(id) || existingExternalIds.has(id)) continue;
+      const product = (k.product || '').trim().toLowerCase();
+      const vendor = (k.vendorProject || '').trim().toLowerCase();
+      const matchesProduct =
+        product.length >= 4 &&
+        !GENERIC_FLEET_VALUES.has(product) &&
+        fleetValues.some((fv) => fv.includes(product) || product.includes(fv));
+      const matchesVendor =
+        vendor.length >= 4 &&
+        !GENERIC_FLEET_VALUES.has(vendor) &&
+        fleetValues.some((fv) => fv.includes(vendor) || vendor === fv);
+      if (matchesProduct || matchesVendor) {
+        seen.add(id);
+        selected.push(k);
+      }
+    }
+  }
+
+  return selected;
 }
 
 export async function enrichUpdatesWithEpss(
@@ -441,12 +566,129 @@ export async function enrichUpdatesWithEpss(
   return { enrichedCount, error: lastError };
 }
 
+interface NvdCveResponse {
+  vulnerabilities?: Array<{
+    cve?: {
+      id?: string;
+      metrics?: {
+        cvssMetricV31?: Array<{ cvssData?: { baseScore?: number; baseSeverity?: string } }>;
+        cvssMetricV30?: Array<{ cvssData?: { baseScore?: number; baseSeverity?: string } }>;
+      };
+    };
+  }>;
+}
+
+function mapCvssToSeverity(score: number): UpdateItem['severity'] {
+  if (score >= 9.0) return 'Critical';
+  if (score >= 7.0) return 'Important';
+  if (score >= 4.0) return 'Moderate';
+  return 'Low';
+}
+
+export async function enrichUpdatesWithNvdCvss(
+  db: PatchPilotDatabase,
+  cveIds: string[],
+  maxLookups?: number
+): Promise<{ enrichedCount: number }> {
+  const nvdApiKey = (process.env.NVD_API_KEY || '').trim();
+  const limit =
+    typeof maxLookups === 'number' && maxLookups > 0
+      ? maxLookups
+      : nvdApiKey
+        ? 35
+        : 8;
+
+  const uniqueCves = Array.from(
+    new Set(
+      cveIds
+        .map((c) => c.trim().toUpperCase())
+        .filter((c) => /^CVE-\d{4}-\d{4,}$/.test(c))
+    )
+  ).slice(0, limit);
+
+  if (uniqueCves.length === 0) return { enrichedCount: 0 };
+
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (nvdApiKey) {
+    headers.apiKey = nvdApiKey;
+  }
+
+  const scoresByCve = new Map<string, number>();
+  for (const cve of uniqueCves) {
+    try {
+      const res = await fetch(
+        `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cve)}`,
+        {
+          headers,
+          signal: AbortSignal.timeout(3500),
+        }
+      );
+      if (!res.ok) break; // Stop cleanly if NVD rate-limits or blocks
+      const json = (await res.json()) as NvdCveResponse;
+      const metrics = json.vulnerabilities?.[0]?.cve?.metrics;
+      const score =
+        metrics?.cvssMetricV31?.[0]?.cvssData?.baseScore ??
+        metrics?.cvssMetricV30?.[0]?.cvssData?.baseScore;
+      if (typeof score === 'number' && Number.isFinite(score) && score > 0) {
+        scoresByCve.set(cve, Math.min(10, Math.max(0, score)));
+      }
+    } catch {
+      break; // Network unavailable or timed out — keep CISA baseline scores
+    }
+  }
+
+  let enrichedCount = 0;
+  for (const upd of db.updates) {
+    const candidates = [...(upd.cves || []), upd.externalId || ''];
+    let bestScore: number | null = null;
+    for (const c of candidates) {
+      const s = scoresByCve.get(c.trim().toUpperCase());
+      if (typeof s === 'number' && (bestScore === null || s > bestScore)) {
+        bestScore = s;
+      }
+    }
+    if (bestScore !== null) {
+      upd.cvssScore = bestScore;
+      upd.severity = mapCvssToSeverity(bestScore);
+      enrichedCount++;
+    }
+  }
+
+  return { enrichedCount };
+}
+
+async function fetchMsrcBulletinCves(releaseId: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/${encodeURIComponent(releaseId)}`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      }
+    );
+    if (!res.ok) return [];
+    const doc = (await res.json()) as MsrcCvrfDocResponse;
+    const cves = new Set<string>();
+    for (const v of doc.Vulnerability ?? []) {
+      const id = (v.CVE || '').trim().toUpperCase();
+      if (/^CVE-\d{4}-\d{4,}$/.test(id)) {
+        cves.add(id);
+        if (cves.size >= 50) break;
+      }
+    }
+    return Array.from(cves);
+  } catch {
+    return [];
+  }
+}
+
 export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promise<{
   importedCount: number;
   kevFetched: number;
   msrcFetched: number;
   ransomwareLinkedCount: number;
   epssEnrichedCount: number;
+  nvdEnrichedCount: number;
   matchedPairs: number;
   errors: string[];
 }> {
@@ -454,9 +696,83 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
   let kevFetched = 0;
   let msrcFetched = 0;
   let ransomwareLinkedCount = 0;
+  const newlyImportedCves: string[] = [];
   const errors: string[] = [];
 
-  // 1. Fetch Live CISA Known Exploited Vulnerabilities (KEV) Catalog
+  // 1. Fetch Live Microsoft MSRC Security Update Guide Feed (ordered before KEV/EPSS enrichment)
+  try {
+    const res = await fetch('https://api.msrc.microsoft.com/cvrf/v3.0/updates', {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = (await res.json()) as MsrcUpdatesResponse;
+    const recentMsrc = (data.value ?? [])
+      .slice()
+      .sort((a, b) => (b.CurrentReleaseDate || '').localeCompare(a.CurrentReleaseDate || ''))
+      .slice(0, 10);
+
+    msrcFetched = recentMsrc.length;
+
+    let cvrfLookupsRemaining = 2;
+    for (const rel of recentMsrc) {
+      if (!rel.ID) continue;
+      const extId = `MSRC-${rel.ID}`;
+      const existing = db.updates.find((u) => u.externalId === extId);
+      if (existing) {
+        if ((!existing.cves || existing.cves.length === 0) && cvrfLookupsRemaining > 0) {
+          cvrfLookupsRemaining--;
+          const extractedCves = await fetchMsrcBulletinCves(rel.ID);
+          if (extractedCves.length > 0) {
+            existing.cves = extractedCves;
+          }
+        }
+        continue;
+      }
+
+      let extractedCves: string[] = [];
+      if (cvrfLookupsRemaining > 0) {
+        cvrfLookupsRemaining--;
+        extractedCves = await fetchMsrcBulletinCves(rel.ID);
+      }
+
+      const item: UpdateItem = {
+        id: `upd-${crypto.randomUUID().slice(0, 8)}`,
+        externalId: extId,
+        title: rel.DocumentTitle || `Microsoft Security Updates ${rel.ID}`,
+        updateType: 'OS Patch',
+        vendor: 'Microsoft',
+        category: 'Monthly Security Release',
+        bulletinId: rel.ID,
+        cves: extractedCves,
+        severity: rel.Severity === 'Critical' ? 'Critical' : 'Important',
+        cvssScore: rel.Severity === 'Critical' ? 8.8 : 7.5,
+        knownExploited: false,
+        affectedProducts: ['Windows Server', 'Windows 10', 'Windows 11', 'Microsoft Edge'],
+        targetVersion: rel.ID,
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        releaseDate: rel.CurrentReleaseDate || rel.InitialReleaseDate || new Date().toISOString(),
+        downloadSizeMb: 0,
+        source: 'Microsoft MSRC Live',
+        supersededBy: null,
+        prerequisites: [],
+        rebootRequired: true,
+        serviceDisruption: false,
+        upgradePathNotes: `Live Microsoft Security Response Center release bulletin ${rel.ID}${
+          extractedCves.length > 0 ? ` (${extractedCves.length} mapped CVEs)` : ''
+        }.`,
+        supportStatus: 'Supported',
+        eolDate: null,
+      };
+      db.updates.unshift(item);
+      importedCount++;
+    }
+  } catch (err) {
+    errors.push(`Microsoft MSRC feed error: ${err instanceof Error ? err.message : 'fetch failed'}`);
+  }
+
+  // 2. Fetch Live CISA Known Exploited Vulnerabilities (KEV) Catalog
   try {
     const res = await fetch(
       'https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json',
@@ -465,12 +781,12 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as CisaKevResponse;
     const allKevs = data.vulnerabilities ?? [];
-    const kevByCve = new Map<string, (typeof allKevs)[number]>();
+    const kevByCve = new Map<string, CisaKevEntry>();
     for (const v of allKevs) {
       if (v.cveID) kevByCve.set(v.cveID.toUpperCase(), v);
     }
 
-    // Backfill active KEV / ransomware / dueDate metadata onto already-imported updates
+    // Backfill active KEV / ransomware / dueDate metadata onto already-imported updates (including MSRC bulletins)
     const nowIso = new Date().toISOString();
     for (const existing of db.updates) {
       const hit =
@@ -489,15 +805,22 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
       }
     }
 
-    const recentKevs = allKevs
-      .slice()
-      .sort((a, b) => (b.dateAdded || '').localeCompare(a.dateAdded || ''))
-      .slice(0, 25);
+    const existingExtIds = new Set(
+      db.updates.map((u) => (u.externalId || '').trim().toUpperCase()).filter(Boolean)
+    );
+    const kevsToImport = selectKevsForImport(
+      allKevs,
+      db.assets,
+      db.installedSoftware,
+      existingExtIds,
+      60
+    );
+    kevFetched = allKevs.length;
 
-    kevFetched = recentKevs.length;
-
-    for (const vuln of recentKevs) {
-      if (!vuln.cveID || db.updates.some((u) => u.externalId === vuln.cveID)) continue;
+    for (const vuln of kevsToImport) {
+      const cveKey = vuln.cveID.trim().toUpperCase();
+      if (!cveKey || existingExtIds.has(cveKey)) continue;
+      existingExtIds.add(cveKey);
       const isRansomware = (vuln.knownRansomwareCampaignUse || '').toLowerCase() === 'known';
       if (isRansomware) ransomwareLinkedCount++;
 
@@ -552,61 +875,10 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
       };
       db.updates.unshift(item);
       importedCount++;
+      newlyImportedCves.push(vuln.cveID);
     }
   } catch (err) {
     errors.push(`CISA KEV feed error: ${err instanceof Error ? err.message : 'fetch failed'}`);
-  }
-
-  // 2. Fetch Live Microsoft MSRC Security Update Guide Feed
-  try {
-    const res = await fetch('https://api.msrc.microsoft.com/cvrf/v3.0/updates', {
-      headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(10000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = (await res.json()) as MsrcUpdatesResponse;
-    const recentMsrc = (data.value ?? [])
-      .slice()
-      .sort((a, b) => (b.CurrentReleaseDate || '').localeCompare(a.CurrentReleaseDate || ''))
-      .slice(0, 10);
-
-    msrcFetched = recentMsrc.length;
-
-    for (const rel of recentMsrc) {
-      const extId = `MSRC-${rel.ID}`;
-      if (!rel.ID || db.updates.some((u) => u.externalId === extId)) continue;
-      const item: UpdateItem = {
-        id: `upd-${crypto.randomUUID().slice(0, 8)}`,
-        externalId: extId,
-        title: rel.DocumentTitle || `Microsoft Security Updates ${rel.ID}`,
-        updateType: 'OS Patch',
-        vendor: 'Microsoft',
-        category: 'Monthly Security Release',
-        bulletinId: rel.ID,
-        cves: [],
-        severity: rel.Severity === 'Critical' ? 'Critical' : 'Important',
-        cvssScore: rel.Severity === 'Critical' ? 8.8 : 7.5,
-        knownExploited: false,
-        affectedProducts: ['Windows Server', 'Windows 10', 'Windows 11', 'Microsoft Edge'],
-        targetVersion: rel.ID,
-        minRequiredVersion: null,
-        intermediateReleases: [],
-        releaseDate: rel.CurrentReleaseDate || rel.InitialReleaseDate || new Date().toISOString(),
-        downloadSizeMb: 0,
-        source: 'Microsoft MSRC Live',
-        supersededBy: null,
-        prerequisites: [],
-        rebootRequired: true,
-        serviceDisruption: false,
-        upgradePathNotes: `Live Microsoft Security Response Center release bulletin ${rel.ID}.`,
-        supportStatus: 'Supported',
-        eolDate: null,
-      };
-      db.updates.unshift(item);
-      importedCount++;
-    }
-  } catch (err) {
-    errors.push(`Microsoft MSRC feed error: ${err instanceof Error ? err.message : 'fetch failed'}`);
   }
 
   // 3. Enrich CVE advisories with live FIRST.org EPSS exploitation probabilities
@@ -614,6 +886,9 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
   if (epssRes.error) {
     errors.push(epssRes.error);
   }
+
+  // 4. Enrich newly imported KEV advisories with real NVD CVSS v3 scores (uses NVD_API_KEY when set)
+  const nvdRes = await enrichUpdatesWithNvdCvss(db, newlyImportedCves);
 
   const matchedPairs = assessAllAssetsAgainstUpdates(db);
 
@@ -623,6 +898,7 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
     msrcFetched,
     ransomwareLinkedCount,
     epssEnrichedCount: epssRes.enrichedCount,
+    nvdEnrichedCount: nvdRes.enrichedCount,
     matchedPairs,
     errors,
   };

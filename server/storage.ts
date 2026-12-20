@@ -128,6 +128,14 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
       readOnlyMode: s.readOnlyMode ?? true,
       manualScanOnly: s.manualScanOnly ?? true,
       auditRetentionDays: s.auditRetentionDays ?? 365,
+      riskSlaDays: {
+        Critical: s.riskSlaDays?.Critical ?? 7,
+        High: s.riskSlaDays?.High ?? 14,
+        Medium: s.riskSlaDays?.Medium ?? 30,
+        Low: s.riskSlaDays?.Low ?? 90,
+      },
+      autoSyncFeedsHours: s.autoSyncFeedsHours ?? 0,
+      lastFeedSyncAt: s.lastFeedSyncAt ?? null,
     },
   };
 }

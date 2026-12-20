@@ -202,6 +202,7 @@ export function AssetMetadataEditor({
     environment?: EnvironmentType;
     criticality?: Criticality;
     tags?: string[];
+    internetFacing?: boolean;
   }) => Promise<void>;
 }) {
   const [groupTag, setGroupTag] = useState(asset.groupTag || '');
@@ -211,6 +212,7 @@ export function AssetMetadataEditor({
   const [environment, setEnvironment] = useState<EnvironmentType>(asset.environment);
   const [criticality, setCriticality] = useState<Criticality>(asset.criticality);
   const [tagsText, setTagsText] = useState((asset.tags || []).join(', '));
+  const [internetFacing, setInternetFacing] = useState(Boolean(asset.internetFacing));
   const [saving, setSaving] = useState(false);
 
   return (
@@ -293,6 +295,19 @@ export function AssetMetadataEditor({
             className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono"
           />
         </div>
+        <label className="sm:col-span-2 flex items-center gap-2 rounded border border-slate-200 px-2.5 py-2 bg-slate-50 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={internetFacing}
+            onChange={(e) => setInternetFacing(e.target.checked)}
+          />
+          <span className="text-slate-800">
+            <span className="font-medium">Internet-Facing / DMZ Exposure</span>
+            <span className="text-slate-500 ml-1">
+              — adds +4 priority risk weight when exposed to open CVEs
+            </span>
+          </span>
+        </label>
       </div>
       <div className="flex justify-end">
         <button
@@ -307,6 +322,7 @@ export function AssetMetadataEditor({
                 owner: owner.trim(),
                 environment,
                 criticality,
+                internetFacing,
                 tags: tagsText
                   .split(',')
                   .map((t) => t.trim())

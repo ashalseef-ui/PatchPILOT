@@ -112,6 +112,8 @@ const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   requireCentralRepoOnly: 'Require Central Repo Only',
   requireStagedPackageChecksum: 'Require SHA-256 Checksum',
   auditRetentionDays: 'Audit Retention (days)',
+  autoSyncFeedsHours: 'Auto Feed Sync (hrs)',
+  riskSlaDays: 'Risk SLA Targets (days)',
 };
 
 export function diffGovernanceSettings(
@@ -122,13 +124,21 @@ export function diffGovernanceSettings(
   const prevParts: string[] = [];
   const nextParts: string[] = [];
 
+  const formatVal = (v: unknown): string => {
+    if (v === undefined || v === '') return '(empty)';
+    if (typeof v === 'object' && v !== null) return JSON.stringify(v);
+    return String(v);
+  };
+
   for (const key of keys) {
     const a = prev[key];
     const b = next[key];
-    if (a === b) continue;
+    const aSer = typeof a === 'object' && a !== null ? JSON.stringify(a) : a;
+    const bSer = typeof b === 'object' && b !== null ? JSON.stringify(b) : b;
+    if (aSer === bSer) continue;
     const label = SETTING_LABELS[key] || key;
-    prevParts.push(`${label}: ${a === undefined || a === '' ? '(empty)' : String(a)}`);
-    nextParts.push(`${label}: ${b === undefined || b === '' ? '(empty)' : String(b)}`);
+    prevParts.push(`${label}: ${formatVal(a)}`);
+    nextParts.push(`${label}: ${formatVal(b)}`);
   }
 
   return {

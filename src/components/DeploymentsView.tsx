@@ -8,6 +8,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { validateMaintenanceWindowEligibility } from '../../shared/maintenance.ts';
 import type { Deployment, PromotionGateReport } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { api } from '../api.ts';
@@ -59,15 +60,73 @@ export function DeploymentsView({
   const [depStatusFilter, setDepStatusFilter] = useState('ALL');
   const [busy, setBusy] = useState(false);
 
-  const todayUtc = new Date().toISOString().slice(0, 10);
   const selectedWindow = workspace.maintenanceWindows.find((m) => m.id === schedWindowId);
+  const selectedWindowCheck = selectedWindow
+    ? validateMaintenanceWindowEligibility(selectedWindow, outsideOverride, undefined, {
+        checkTimeWindow: false,
+      })
+    : null;
   const selectedWindowBlockedReason =
-    !outsideOverride && selectedWindow
-      ? !selectedWindow.active
-        ? `Maintenance window "${selectedWindow.name}" is Paused.`
-        : selectedWindow.blackoutDates.includes(todayUtc)
-          ? `${todayUtc} is a blackout date on "${selectedWindow.name}".`
-          : null
+    !outsideOverride && selectedWindowCheck && !selectedWindowCheck.valid
+      ? selectedWindowCheck.reason || `Maintenance window "${selectedWindow?.name}" is ineligible.`
+      : null;
+  const selectedWindowSlotNotice =
+    !outsideOverride &&
+    selectedWindowCheck &&
+    selectedWindowCheck.valid &&
+    !selectedWindowCheck.inActiveSlot
+      ? selectedWindowCheck.slotNotice || null
+      : null;
+
+  const schedRing = workspace.rings.find((r) => r.id === schedRingId);
+  const schedPriorRingFailures = (() => {
+    if (!schedUpdateId || !schedRing) return [];
+    const earlierRings = workspace.rings
+      .filter((r) => r.order < schedRing.order)
+      .sort((a, b) => a.order - b.order);
+    const failures: Array<{ hostname: string; ringName: string; status: string }> = [];
+    const seen = new Set<string>();
+    for (const pr of earlierRings) {
+      const priorDeps = new Set(
+        workspace.deployments
+          .filter((d) => d.updateId === schedUpdateId && d.ringId === pr.id)
+          .map((d) => d.id)
+      );
+      for (const a of workspace.assets.filter((x) => x.ringId === pr.id)) {
+        if (seen.has(a.id)) continue;
+        const au = workspace.assetUpdates.find(
+          (x) => x.assetId === a.id && x.updateId === schedUpdateId
+        );
+        if (
+          au &&
+          (au.status === 'Failed' || au.status === 'Rolled back' || au.status === 'Verification pending')
+        ) {
+          seen.add(a.id);
+          failures.push({ hostname: a.hostname, ringName: pr.name, status: au.status });
+          continue;
+        }
+        if (au?.status !== 'Compliant') {
+          const badTarget = workspace.deploymentTargets.find(
+            (t) =>
+              priorDeps.has(t.deploymentId) &&
+              t.assetId === a.id &&
+              (t.status === 'Failed' || t.status === 'Rolled Back')
+          );
+          if (badTarget) {
+            seen.add(a.id);
+            failures.push({ hostname: a.hostname, ringName: pr.name, status: badTarget.status });
+          }
+        }
+      }
+    }
+    return failures;
+  })();
+  const priorRingBlockedReason =
+    !outsideOverride && schedPriorRingFailures.length > 0
+      ? `Prior ring failure gate: ${schedPriorRingFailures
+          .slice(0, 4)
+          .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
+          .join(', ')}${schedPriorRingFailures.length > 4 ? ` (+${schedPriorRingFailures.length - 4} more)` : ''}. Remediate prior ring or use an Administrator override.`
       : null;
 
   const filteredDeployments = workspace.deployments.filter(
@@ -592,9 +651,13 @@ export function DeploymentsView({
                   >
                     <option value="">Immediate upon approval</option>
                     {workspace.maintenanceWindows.map((mw) => {
+                      const winStatus = validateMaintenanceWindowEligibility(mw, false, undefined, {
+                        checkTimeWindow: false,
+                      });
                       const tags: string[] = [];
                       if (!mw.active) tags.push('Paused');
-                      if (mw.blackoutDates.includes(todayUtc)) tags.push('Blackout');
+                      if (mw.blackoutDates.includes(winStatus.localDate)) tags.push('Blackout');
+                      else if (mw.active && !winStatus.inActiveSlot) tags.push('Scheduled Slot');
                       return (
                         <option key={mw.id} value={mw.id}>
                           {mw.name}
@@ -608,8 +671,19 @@ export function DeploymentsView({
 
               {selectedWindowBlockedReason && (
                 <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
-                  {selectedWindowBlockedReason} Choose an active window or use an Administrator
-                  emergency override.
+                  {selectedWindowBlockedReason}
+                </div>
+              )}
+
+              {selectedWindowSlotNotice && (
+                <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
+                  {selectedWindowSlotNotice}
+                </div>
+              )}
+
+              {priorRingBlockedReason && (
+                <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
+                  {priorRingBlockedReason}
                 </div>
               )}
 
@@ -658,6 +732,7 @@ export function DeploymentsView({
                   busy ||
                   !schedUpdateId ||
                   Boolean(selectedWindowBlockedReason) ||
+                  Boolean(priorRingBlockedReason) ||
                   (outsideOverride && !overrideReason.trim())
                 }
                 onClick={async () => {

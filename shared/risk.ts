@@ -1,15 +1,45 @@
 import { isPairVerifiedCompliant } from './compliance.ts';
-import type { Asset, AssetUpdate, StagedPatchFile, UpdateItem } from './types.ts';
+import type {
+  Asset,
+  AssetUpdate,
+  RiskSlaTargets,
+  StagedPatchFile,
+  UpdateItem,
+} from './types.ts';
 
 export type RiskTier = 'Critical' | 'High' | 'Medium' | 'Low';
 
+export const DEFAULT_RISK_SLA_DAYS: RiskSlaTargets = {
+  Critical: 7,
+  High: 14,
+  Medium: 30,
+  Low: 90,
+};
+
+export function resolveRiskSlaTargets(
+  custom?: Partial<RiskSlaTargets> | null
+): RiskSlaTargets {
+  const clamp = (val: unknown, fallback: number): number => {
+    const n = typeof val === 'number' ? val : Number(val);
+    if (!Number.isFinite(n) || n < 1) return fallback;
+    return Math.min(365, Math.round(n));
+  };
+  return {
+    Critical: clamp(custom?.Critical, DEFAULT_RISK_SLA_DAYS.Critical),
+    High: clamp(custom?.High, DEFAULT_RISK_SLA_DAYS.High),
+    Medium: clamp(custom?.Medium, DEFAULT_RISK_SLA_DAYS.Medium),
+    Low: clamp(custom?.Low, DEFAULT_RISK_SLA_DAYS.Low),
+  };
+}
+
 export interface RiskScoreBreakdown {
-  cvssBase: number;       // 0–28
-  kevActive: number;      // 0 or 28
-  ransomware: number;     // 0 or 20
-  epssProbability: number;// 0–12
-  kevDueUrgency: number;  // 0–6
-  blastRadius: number;    // 0–12
+  cvssBase: number;         // 0–28
+  kevActive: number;        // 0 or 28
+  ransomware: number;       // 0 or 20
+  epssProbability: number;  // 0–12
+  kevDueUrgency: number;    // 0–6
+  blastRadius: number;      // 0–12
+  internetExposure: number; // 0 or 4
 }
 
 export interface RiskScoreResult {
@@ -17,6 +47,9 @@ export interface RiskScoreResult {
   tier: RiskTier;
   isOverdueKev: boolean;
   daysUntilDue: number | null;
+  slaTargetDays: number;
+  slaDaysRemaining: number | null;
+  isSlaBreached: boolean;
   breakdown: RiskScoreBreakdown;
   factors: string[];
 }
@@ -29,6 +62,7 @@ export interface RankedVulnerabilityRow {
   criticalAssetCount: number;
   productionAssetCount: number;
   networkAssetCount: number;
+  internetFacingAssetCount: number;
   verifiedCompliantCount: number;
   unassessedAssetCount: number;
   applicableAssetCount: number;
@@ -45,6 +79,8 @@ export interface RiskPrioritizationSummary {
   ransomwareOpenCount: number;
   kevOpenCount: number;
   overdueKevCount: number;
+  slaBreachedCount: number;
+  internetFacingOpenCount: number;
   highEpssCount: number;
   totalExposedPairs: number;
   avgOpenRiskScore: number | null;
@@ -69,9 +105,17 @@ export function getRiskTier(score: number): RiskTier {
 export function computeVulnerabilityRiskScore(params: {
   update: UpdateItem;
   exposedAssets: Asset[];
+  riskSlaDays?: Partial<RiskSlaTargets> | null;
+  earliestExposedAtMs?: number | null;
   nowMs?: number;
 }): RiskScoreResult {
-  const { update, exposedAssets, nowMs = Date.now() } = params;
+  const {
+    update,
+    exposedAssets,
+    riskSlaDays,
+    earliestExposedAtMs = null,
+    nowMs = Date.now(),
+  } = params;
   const factors: string[] = [];
 
   // 1. CVSS base (0–28 pts)
@@ -133,11 +177,13 @@ export function computeVulnerabilityRiskScore(params: {
 
   // 6. Fleet blast radius & asset criticality (0–12 pts)
   let blastRadius = 0;
+  let internetExposure = 0;
   if (exposedAssets.length > 0) {
     const criticalCount = exposedAssets.filter((a) => a.criticality === 'Critical').length;
     const highCount = exposedAssets.filter((a) => a.criticality === 'High').length;
     const prodCount = exposedAssets.filter((a) => a.environment === 'Production').length;
     const networkCount = exposedAssets.filter((a) => NETWORK_TYPES.has(a.assetType)).length;
+    const dmzCount = exposedAssets.filter((a) => Boolean(a.internetFacing)).length;
 
     const countPts = Math.min(4, Math.ceil(Math.log2(exposedAssets.length + 1)));
     const critPts = criticalCount > 0 ? 4 : highCount > 0 ? 2 : 0;
@@ -145,6 +191,10 @@ export function computeVulnerabilityRiskScore(params: {
     const netPts = networkCount > 0 ? 2 : 0;
     blastRadius = Math.min(12, countPts + critPts + envPts + netPts);
 
+    if (dmzCount > 0) {
+      internetExposure = 4;
+      factors.push(dmzCount === 1 ? 'Internet-Facing' : `${dmzCount} Internet-Facing`);
+    }
     if (criticalCount > 0) {
       factors.push(`${criticalCount} Critical Host${criticalCount === 1 ? '' : 's'}`);
     }
@@ -153,15 +203,48 @@ export function computeVulnerabilityRiskScore(params: {
     }
   }
 
-  const rawTotal = cvssBase + kevActive + ransomware + epssProbability + kevDueUrgency + blastRadius;
+  const rawTotal =
+    cvssBase +
+    kevActive +
+    ransomware +
+    epssProbability +
+    kevDueUrgency +
+    blastRadius +
+    internetExposure;
   const score = Math.min(100, Math.max(0, rawTotal));
   const tier = getRiskTier(score);
+
+  const slaTargets = resolveRiskSlaTargets(riskSlaDays);
+  const slaTargetDays = slaTargets[tier];
+  let slaDaysRemaining: number | null = null;
+  let isSlaBreached = false;
+
+  if (exposedAssets.length > 0) {
+    const releaseMs = update.releaseDate ? Date.parse(update.releaseDate) : NaN;
+    const anchorMs =
+      typeof earliestExposedAtMs === 'number' && Number.isFinite(earliestExposedAtMs)
+        ? earliestExposedAtMs
+        : Number.isFinite(releaseMs)
+          ? releaseMs
+          : null;
+    if (anchorMs !== null) {
+      const elapsedDays = Math.max(0, Math.floor((nowMs - anchorMs) / 86_400_000));
+      slaDaysRemaining = slaTargetDays - elapsedDays;
+      isSlaBreached = slaDaysRemaining < 0;
+      if (isSlaBreached) {
+        factors.push(`SLA Breached ${Math.abs(slaDaysRemaining)}d`);
+      }
+    }
+  }
 
   return {
     score,
     tier,
     isOverdueKev,
     daysUntilDue,
+    slaTargetDays,
+    slaDaysRemaining,
+    isSlaBreached,
     breakdown: {
       cvssBase,
       kevActive,
@@ -169,6 +252,7 @@ export function computeVulnerabilityRiskScore(params: {
       epssProbability,
       kevDueUrgency,
       blastRadius,
+      internetExposure,
     },
     factors,
   };
@@ -180,6 +264,7 @@ export function rankVulnerabilitiesByRisk(params: {
   assetUpdates: AssetUpdate[];
   stagedPatches?: StagedPatchFile[];
   staleHours?: number;
+  riskSlaDays?: Partial<RiskSlaTargets> | null;
   nowMs?: number;
 }): {
   rows: RankedVulnerabilityRow[];
@@ -191,6 +276,7 @@ export function rankVulnerabilitiesByRisk(params: {
     assetUpdates,
     stagedPatches = [],
     staleHours = 72,
+    riskSlaDays,
     nowMs = Date.now(),
   } = params;
 
@@ -216,6 +302,7 @@ export function rankVulnerabilitiesByRisk(params: {
   const rows: RankedVulnerabilityRow[] = updates.map((update) => {
     const pairs = pairsByUpdate.get(update.id) ?? [];
     const exposedAssets: Asset[] = [];
+    let earliestExposedAtMs: number | null = null;
     let verifiedCompliantCount = 0;
     let unassessedAssetCount = 0;
     let applicableAssetCount = 0;
@@ -235,11 +322,19 @@ export function rankVulnerabilitiesByRisk(params: {
         continue;
       }
       exposedAssets.push(asset);
+      const assessedMs = au.assessedAt ? Date.parse(au.assessedAt) : NaN;
+      if (Number.isFinite(assessedMs)) {
+        if (earliestExposedAtMs === null || assessedMs < earliestExposedAtMs) {
+          earliestExposedAtMs = assessedMs;
+        }
+      }
     }
 
     const risk = computeVulnerabilityRiskScore({
       update,
       exposedAssets,
+      riskSlaDays,
+      earliestExposedAtMs,
       nowMs,
     });
 
@@ -253,6 +348,7 @@ export function rankVulnerabilitiesByRisk(params: {
       criticalAssetCount: exposedAssets.filter((a) => a.criticality === 'Critical').length,
       productionAssetCount: exposedAssets.filter((a) => a.environment === 'Production').length,
       networkAssetCount: exposedAssets.filter((a) => NETWORK_TYPES.has(a.assetType)).length,
+      internetFacingAssetCount: exposedAssets.filter((a) => Boolean(a.internetFacing)).length,
       verifiedCompliantCount,
       unassessedAssetCount,
       applicableAssetCount,
@@ -277,6 +373,9 @@ export function rankVulnerabilitiesByRisk(params: {
     const aOverdue = a.risk.isOverdueKev ? 1 : 0;
     const bOverdue = b.risk.isOverdueKev ? 1 : 0;
     if (bOverdue !== aOverdue) return bOverdue - aOverdue;
+    const aSla = a.risk.isSlaBreached ? 1 : 0;
+    const bSla = b.risk.isSlaBreached ? 1 : 0;
+    if (bSla !== aSla) return bSla - aSla;
     if (b.exposedAssetCount !== a.exposedAssetCount) {
       return b.exposedAssetCount - a.exposedAssetCount;
     }
@@ -305,6 +404,8 @@ export function rankVulnerabilitiesByRisk(params: {
       ransomwareOpenCount: exposedRows.filter((r) => r.update.knownRansomwareCampaign).length,
       kevOpenCount: exposedRows.filter((r) => r.update.knownExploited).length,
       overdueKevCount: exposedRows.filter((r) => r.risk.isOverdueKev).length,
+      slaBreachedCount: exposedRows.filter((r) => r.risk.isSlaBreached).length,
+      internetFacingOpenCount: exposedRows.filter((r) => r.internetFacingAssetCount > 0).length,
       highEpssCount: exposedRows.filter(
         (r) => typeof r.update.epssScore === 'number' && r.update.epssScore >= 0.5
       ).length,

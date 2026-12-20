@@ -3,6 +3,10 @@ import {
   isAssetReachableAndFresh,
   isPairVerifiedCompliant,
 } from '../../shared/compliance.ts';
+import {
+  rankVulnerabilitiesByRisk,
+  type RankedVulnerabilityRow,
+} from '../../shared/risk.ts';
 import type {
   ApprovalRequest,
   Asset,
@@ -15,6 +19,7 @@ import type {
   InstalledSoftware,
   Job,
   MaintenanceWindow,
+  RiskSlaTargets,
   UpdateItem,
 } from '../../shared/types.ts';
 import { extractSubnetCidr } from './assetManagement.ts';
@@ -264,6 +269,7 @@ export function computeDashboardAnalytics(params: {
   maintenanceWindows?: MaintenanceWindow[];
   domainScanJobs?: Array<Pick<DomainScanJobRecord, 'id' | 'status' | 'startedAt' | 'completedAt'>>;
   staleHours?: number;
+  riskSlaDays?: Partial<RiskSlaTargets> | null;
   nowMs?: number;
 }) {
   const {
@@ -279,6 +285,7 @@ export function computeDashboardAnalytics(params: {
     approvals = [],
     maintenanceWindows = [],
     domainScanJobs = [],
+    riskSlaDays,
   } = params;
   const staleHours =
     typeof params.staleHours === 'number' && params.staleHours > 0 ? params.staleHours : 72;
@@ -410,6 +417,18 @@ export function computeDashboardAnalytics(params: {
 
   const compliancePct =
     applicablePairs > 0 ? computeCompliancePercent(compliantPairs, applicablePairs, 1) : null;
+
+  const { rows: rankedRiskRows } = rankVulnerabilitiesByRisk({
+    assets,
+    updates,
+    assetUpdates: scopedPairs,
+    staleHours,
+    riskSlaDays,
+    nowMs,
+  });
+  const topRiskPriorities: RankedVulnerabilityRow[] = rankedRiskRows.filter(
+    (r) => r.exposedAssetCount > 0
+  );
 
   const matrixRows: FleetMatrixRow[] = [];
   const attentionAssets: Array<Asset & { effectiveHealth: Asset['connectorHealth'] }> = [];
@@ -822,6 +841,7 @@ export function computeDashboardAnalytics(params: {
     missingCriticalCount,
     missingKevCount,
     openCriticalCves,
+    topRiskPriorities,
     severityExposure: [
       severityMap.Critical,
       severityMap.Important,

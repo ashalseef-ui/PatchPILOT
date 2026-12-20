@@ -59,6 +59,7 @@ export function RiskPriorityTab({
         assetUpdates: workspace.assetUpdates,
         stagedPatches: workspace.stagedPatches,
         staleHours,
+        riskSlaDays: workspace.settings.riskSlaDays,
       }),
     [
       workspace.assets,
@@ -66,6 +67,7 @@ export function RiskPriorityTab({
       workspace.assetUpdates,
       workspace.stagedPatches,
       staleHours,
+      workspace.settings.riskSlaDays,
     ]
   );
 
@@ -165,9 +167,11 @@ export function RiskPriorityTab({
             {summary.totalExposedPairs}
           </div>
           <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-            {summary.avgOpenRiskScore !== null
-              ? `Avg open score ${summary.avgOpenRiskScore}/100`
-              : 'No unpatched exposure'}
+            {summary.slaBreachedCount > 0
+              ? `${summary.slaBreachedCount} SLA breached`
+              : summary.avgOpenRiskScore !== null
+                ? `Avg open score ${summary.avgOpenRiskScore}/100`
+                : 'No unpatched exposure'}
           </div>
         </div>
       </div>
@@ -344,6 +348,17 @@ export function RiskPriorityTab({
                               {row.risk.isOverdueKev ? ' (Overdue)' : ''}
                             </div>
                           )}
+                          {row.risk.slaDaysRemaining !== null && (
+                            <div
+                              className={`font-mono text-[10px] tabular-nums ${
+                                row.risk.isSlaBreached ? 'text-red-700 font-semibold' : 'text-slate-500'
+                              }`}
+                            >
+                              {row.risk.isSlaBreached
+                                ? `SLA Breached ${Math.abs(row.risk.slaDaysRemaining)}d (${row.risk.slaTargetDays}d target)`
+                                : `SLA ${row.risk.slaDaysRemaining}d/${row.risk.slaTargetDays}d left`}
+                            </div>
+                          )}
                         </div>
                       </td>
 
@@ -354,6 +369,9 @@ export function RiskPriorityTab({
                           }`}
                         >
                           {row.exposedAssetCount} exposed
+                          {row.internetFacingAssetCount > 0
+                            ? ` (${row.internetFacingAssetCount} DMZ)`
+                            : ''}
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {row.criticalAssetCount > 0
@@ -361,6 +379,11 @@ export function RiskPriorityTab({
                             : ''}
                           {row.verifiedCompliantCount}/{row.applicableAssetCount} verified
                         </div>
+                        {row.unassessedAssetCount > 0 && (
+                          <div className="text-[10px] text-amber-700 mt-0.5">
+                            +{row.unassessedAssetCount} matched (manual check)
+                          </div>
+                        )}
                         {row.exposedAssetNames.length > 0 && (
                           <div className="text-[10px] text-slate-400 truncate max-w-[160px] mt-0.5">
                             {row.exposedAssetNames.join(', ')}
@@ -447,15 +470,25 @@ export function RiskPriorityTab({
                 <div className="text-[11px] font-mono text-slate-500 tabular-nums">
                   CVSS {upd.cvssScore.toFixed(1)}
                   {epssPct ? ` · EPSS ${epssPct}` : ''} · {row.exposedAssetCount} exposed
+                  {row.unassessedAssetCount > 0 ? ` (+${row.unassessedAssetCount} unassessed)` : ''}
                 </div>
-                {upd.kevDueDate && (
+                {(upd.kevDueDate || row.risk.slaDaysRemaining !== null) && (
                   <div
                     className={`font-mono text-[10px] tabular-nums ${
-                      row.risk.isOverdueKev ? 'text-red-700 font-semibold' : 'text-slate-500'
+                      row.risk.isOverdueKev || row.risk.isSlaBreached
+                        ? 'text-red-700 font-semibold'
+                        : 'text-slate-500'
                     }`}
                   >
-                    CISA Due: {upd.kevDueDate}
-                    {row.risk.isOverdueKev ? ' (Overdue)' : ''}
+                    {upd.kevDueDate
+                      ? `CISA Due: ${upd.kevDueDate}${row.risk.isOverdueKev ? ' (Overdue)' : ''}`
+                      : ''}
+                    {upd.kevDueDate && row.risk.slaDaysRemaining !== null ? ' · ' : ''}
+                    {row.risk.slaDaysRemaining !== null
+                      ? row.risk.isSlaBreached
+                        ? `SLA Breached ${Math.abs(row.risk.slaDaysRemaining)}d`
+                        : `SLA ${row.risk.slaDaysRemaining}d/${row.risk.slaTargetDays}d`
+                      : ''}
                   </div>
                 )}
                 {canOperate && onScheduleDeployment && row.exposedAssetCount > 0 && (
@@ -480,8 +513,9 @@ export function RiskPriorityTab({
       <div className="text-[11px] text-slate-500 leading-relaxed px-1">
         Risk Score (0–100) weights CVSS severity (0–28), CISA KEV active exploitation (+28),
         confirmed ransomware campaign linkage (+20), live FIRST.org EPSS probability (0–12), CISA
-        remediation due-date urgency (0–6), and fleet blast radius across Critical/Production/Network
-        assets (0–12).
+        remediation due-date urgency (0–6), fleet blast radius across Critical/Production/Network
+        assets (0–12), and Internet-Facing/DMZ exposure (+4), tracked against configurable SLA
+        targets.
       </div>
     </div>
   );

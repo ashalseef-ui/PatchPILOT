@@ -117,6 +117,7 @@ export function DashboardView({
         maintenanceWindows,
         domainScanJobs: domainScanJobSummaries,
         staleHours,
+        riskSlaDays: settings.riskSlaDays,
       }),
     [
       scopedAssets,
@@ -132,6 +133,7 @@ export function DashboardView({
       maintenanceWindows,
       domainScanJobSummaries,
       staleHours,
+      settings.riskSlaDays,
     ]
   );
 
@@ -208,8 +210,9 @@ export function DashboardView({
   const formatStorage = (gb: number) =>
     totalStorageTb ? `${(gb / 1024).toFixed(1)} TB` : `${Math.round(gb)} GB`;
 
+  const priorityVulnCount = analytics.topRiskPriorities.length;
   const priorityCount =
-    analytics.openCriticalCves.length +
+    priorityVulnCount +
     analytics.rebootRequiredHosts.length +
     (!readOnlyMode ? analytics.pendingApprovals.length : 0);
 
@@ -593,34 +596,54 @@ export function DashboardView({
                         </button>
                       );
                     })}
-                  {analytics.openCriticalCves.slice(0, 8).map((item) => (
-                    <button
-                      key={item.assetUpdateId}
-                      type="button"
-                      onClick={() => {
-                        const upd = updates.find((u) => u.id === item.updateId);
-                        if (upd) onSelectUpdate(upd);
-                      }}
-                      className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 px-1 rounded transition-colors"
-                    >
-                      <div className="min-w-0">
-                        <div className="font-medium text-slate-900 truncate">
-                          <span className="font-mono text-red-700">{item.externalId}</span>
-                          {item.knownRansomwareCampaign
-                            ? ' · Ransomware'
-                            : item.knownExploited
-                              ? ' · KEV'
+                  {analytics.topRiskPriorities.slice(0, 8).map((row) => {
+                    const upd = row.update;
+                    const epssPct =
+                      typeof upd.epssScore === 'number'
+                        ? `${Math.round(upd.epssScore * 100)}%`
+                        : null;
+                    return (
+                      <button
+                        key={upd.id}
+                        type="button"
+                        onClick={() => onSelectUpdate(upd)}
+                        className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 px-1 rounded transition-colors"
+                      >
+                        <div className="min-w-0">
+                          <div className="font-medium text-slate-900 truncate">
+                            <span
+                              className={`font-mono font-semibold ${
+                                row.risk.tier === 'Critical'
+                                  ? 'text-red-700'
+                                  : row.risk.tier === 'High'
+                                    ? 'text-amber-700'
+                                    : 'text-blue-700'
+                              }`}
+                            >
+                              {row.risk.score}/100
+                            </span>
+                            {' · '}
+                            <span className="font-mono text-slate-900">{upd.externalId}</span>
+                            {upd.knownRansomwareCampaign
+                              ? ' · Ransomware'
+                              : upd.knownExploited
+                                ? ' · KEV'
+                                : ''}
+                            {epssPct ? ` · EPSS ${epssPct}` : ''}
+                          </div>
+                          <div className="text-[11px] text-slate-500 truncate">
+                            {upd.title}
+                            {row.exposedAssetNames.length > 0
+                              ? ` · ${row.exposedAssetNames.slice(0, 2).join(', ')}${row.exposedAssetCount > 2 ? ` +${row.exposedAssetCount - 2}` : ''}`
                               : ''}
-                          {' · '}
-                          {item.hostname}
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-500 truncate">{item.title}</div>
-                      </div>
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
-                        {item.ageDays}d
-                      </span>
-                    </button>
-                  ))}
+                        <span className="font-mono text-[11px] text-red-700 font-medium tabular-nums shrink-0">
+                          {row.exposedAssetCount} host{row.exposedAssetCount === 1 ? '' : 's'}
+                        </span>
+                      </button>
+                    );
+                  })}
                   {analytics.rebootRequiredHosts.slice(0, 5).map((row) => (
                     <button
                       key={row.asset.id}
