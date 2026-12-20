@@ -41,6 +41,10 @@ import type {
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
+import type {
+  RankedVulnerabilityRow,
+  RiskPrioritizationSummary,
+} from '../shared/risk.ts';
 
 export interface RequiredPatchManifestRow {
   updateId: string;
@@ -358,9 +362,16 @@ export const api = {
       importedCount: number;
       kevFetched: number;
       msrcFetched: number;
+      ransomwareLinkedCount: number;
+      epssEnrichedCount: number;
       matchedPairs: number;
       errors: string[];
     }>('/api/updates/sync-feeds', { method: 'POST' }),
+  getRiskPrioritization: () =>
+    apiFetch<{
+      rows: RankedVulnerabilityRow[];
+      summary: RiskPrioritizationSummary;
+    }>('/api/risk/prioritization'),
   importUpdateMetadata: (payload: Partial<UpdateItem>) =>
     apiFetch<{ update: UpdateItem }>('/api/updates/import', {
       method: 'POST',

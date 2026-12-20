@@ -85,6 +85,7 @@ export interface OpenCriticalCveRow {
   externalId: string;
   title: string;
   knownExploited: boolean;
+  knownRansomwareCampaign?: boolean;
   cvssScore: number;
   releaseDate: string;
   ageDays: number;
@@ -388,6 +389,7 @@ export function computeDashboardAnalytics(params: {
           externalId: upd.externalId,
           title: upd.title,
           knownExploited: upd.knownExploited,
+          knownRansomwareCampaign: Boolean(upd.knownRansomwareCampaign),
           cvssScore: upd.cvssScore,
           releaseDate: upd.releaseDate,
           ageDays,
@@ -398,7 +400,13 @@ export function computeDashboardAnalytics(params: {
     }
   }
 
-  openCriticalCves.sort((a, b) => b.ageDays - a.ageDays || b.cvssScore - a.cvssScore);
+  openCriticalCves.sort(
+    (a, b) =>
+      Number(Boolean(b.knownRansomwareCampaign)) - Number(Boolean(a.knownRansomwareCampaign)) ||
+      Number(b.knownExploited) - Number(a.knownExploited) ||
+      b.ageDays - a.ageDays ||
+      b.cvssScore - a.cvssScore
+  );
 
   const compliancePct =
     applicablePairs > 0 ? computeCompliancePercent(compliantPairs, applicablePairs, 1) : null;

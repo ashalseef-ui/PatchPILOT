@@ -18,6 +18,7 @@ import type {
   UpdateItem,
 } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { computeVulnerabilityRiskScore } from '../../shared/risk.ts';
 import {
   AssetHardwareTab,
   AssetMetadataEditor,
@@ -407,6 +408,9 @@ export function UpdateDetailDrawer({
                 {update.externalId}
               </span>
               <StatusBadge label={update.severity} />
+              {update.knownRansomwareCampaign && (
+                <StatusBadge label="Ransomware Linked" toneOverride="danger" />
+              )}
               {update.knownExploited && <StatusBadge label="Known Exploited" toneOverride="danger" />}
               <span className="inline-flex items-center rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-mono text-slate-600">
                 {update.source}
@@ -485,20 +489,79 @@ export function UpdateDetailDrawer({
                 {update.serviceDisruption ? 'Service Disruption Possible' : 'Non-disruptive'}
               </dd>
             </div>
-            <div>
-              <dt className="text-slate-500">Prerequisites / Intermediate</dt>
-              <dd className="font-mono text-slate-900 mt-0.5">
-                {update.prerequisites.length > 0 ? update.prerequisites.join(', ') : 'None'}
-              </dd>
-            </div>
-          </dl>
+              <div>
+                <dt className="text-slate-500">Prerequisites / Intermediate</dt>
+                <dd className="font-mono text-slate-900 mt-0.5">
+                  {update.prerequisites.length > 0 ? update.prerequisites.join(', ') : 'None'}
+                </dd>
+              </div>
+              {typeof update.epssScore === 'number' && (
+                <div>
+                  <dt className="text-slate-500">EPSS Probability / Percentile</dt>
+                  <dd className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                    {(update.epssScore * 100).toFixed(2)}%
+                    {typeof update.epssPercentile === 'number'
+                      ? ` (${Math.round(update.epssPercentile * 100)}th pct)`
+                      : ''}
+                  </dd>
+                </div>
+              )}
+              {update.kevDueDate && (
+                <div>
+                  <dt className="text-slate-500">CISA Remediation Due Date</dt>
+                  <dd className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                    {update.kevDueDate}
+                  </dd>
+                </div>
+              )}
+              {update.cwes && update.cwes.length > 0 && (
+                <div className="sm:col-span-2">
+                  <dt className="text-slate-500">Weaknesses (CWEs)</dt>
+                  <dd className="font-mono text-slate-900 mt-0.5">{update.cwes.join(', ')}</dd>
+                </div>
+              )}
+            </dl>
 
-          <div className="border border-slate-200 rounded-lg p-3.5 text-xs">
-            <div className="font-semibold text-slate-800 mb-1">
-              Upgrade Path &amp; Compatibility Notes
+            {(() => {
+              const exposedAssets = pairs
+                .filter(
+                  (p) =>
+                    p.status !== 'Compliant' &&
+                    p.status !== 'Not applicable' &&
+                    p.status !== 'Excluded' &&
+                    p.status !== 'Not assessed'
+                )
+                .map((p) => workspace.assets.find((a) => a.id === p.assetId))
+                .filter((a): a is NonNullable<typeof a> => Boolean(a));
+              const risk = computeVulnerabilityRiskScore({ update, exposedAssets });
+              return (
+                <div className="border border-slate-200 rounded-lg p-3.5 text-xs space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-800">
+                      Risk Priority Score ({risk.tier})
+                    </span>
+                    <span className="font-mono font-bold text-slate-900 tabular-nums">
+                      {risk.score}/100
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-[11px] text-slate-600 tabular-nums">
+                    <div>CVSS Base: +{risk.breakdown.cvssBase}</div>
+                    <div>KEV Active: +{risk.breakdown.kevActive}</div>
+                    <div>Ransomware: +{risk.breakdown.ransomware}</div>
+                    <div>EPSS Prob: +{risk.breakdown.epssProbability}</div>
+                    <div>Due Urgency: +{risk.breakdown.kevDueUrgency}</div>
+                    <div>Blast Radius: +{risk.breakdown.blastRadius}</div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            <div className="border border-slate-200 rounded-lg p-3.5 text-xs">
+              <div className="font-semibold text-slate-800 mb-1">
+                Upgrade Path &amp; Compatibility Notes
+              </div>
+              <p className="text-slate-600 leading-relaxed">{update.upgradePathNotes}</p>
             </div>
-            <p className="text-slate-600 leading-relaxed">{update.upgradePathNotes}</p>
-          </div>
 
           <section>
             <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">

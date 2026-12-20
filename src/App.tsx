@@ -517,7 +517,7 @@ export default function App() {
                   const res = await api.syncLiveFeeds();
                   await refreshWorkspace();
                   notify(
-                    `Synced live CISA KEV (${res.kevFetched}) & MSRC (${res.msrcFetched}): +${res.importedCount} updates, ${res.matchedPairs} pairs matched.`
+                    `Synced CISA KEV (${res.kevFetched}), MSRC (${res.msrcFetched}) & EPSS (${res.epssEnrichedCount} scored): +${res.importedCount} updates, ${res.ransomwareLinkedCount} ransomware-linked, ${res.matchedPairs} pairs matched.`
                   );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Feed sync failed', true);
@@ -668,12 +668,16 @@ export default function App() {
               canOperate={canOperate}
               isAdmin={isAdmin}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+              onScheduleDeployment={(updateId) => {
+                setSchedulePreselectedUpdateId(updateId);
+                setActiveView('deployments');
+              }}
               onSyncFeeds={async () => {
                 try {
                   const res = await api.syncLiveFeeds();
                   await refreshWorkspace();
                   notify(
-                    `Synced live CISA KEV (${res.kevFetched}) & MSRC (${res.msrcFetched}): +${res.importedCount} updates, ${res.matchedPairs} pairs matched.`
+                    `Synced CISA KEV (${res.kevFetched}), MSRC (${res.msrcFetched}) & EPSS (${res.epssEnrichedCount} scored): +${res.importedCount} updates, ${res.ransomwareLinkedCount} ransomware-linked, ${res.matchedPairs} pairs matched.`
                   );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Feed sync failed', true);

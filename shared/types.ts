@@ -340,6 +340,12 @@ export interface UpdateItem {
   severity: Severity;
   cvssScore: number;
   knownExploited: boolean;
+  knownRansomwareCampaign?: boolean;
+  kevDueDate?: string | null;
+  cwes?: string[];
+  epssScore?: number | null;
+  epssPercentile?: number | null;
+  threatIntelUpdatedAt?: string | null;
   affectedProducts: string[];
   targetVersion: string;
   minRequiredVersion: string | null;

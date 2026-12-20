@@ -12,7 +12,9 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { RiskPriorityTab } from './RiskPriorityTab.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
+import { SectionTabs } from './ui/SectionTabs.tsx';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -25,6 +27,7 @@ export function UpdatesView({
   canOperate,
   isAdmin = false,
   onSelectUpdate,
+  onScheduleDeployment,
   onSyncFeeds,
   onImportUpdate,
   onSavePatchRepoConfig,
@@ -38,6 +41,7 @@ export function UpdatesView({
   canOperate: boolean;
   isAdmin?: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
+  onScheduleDeployment?: (updateId: string) => void;
   onSyncFeeds: () => Promise<void>;
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
   onSavePatchRepoConfig: (payload: {
@@ -62,7 +66,7 @@ export function UpdatesView({
   }) => Promise<void>;
   onDeleteStagedPatch: (id: string) => Promise<void>;
 }) {
-  const [activeTab, setActiveTab] = useState<'catalog' | 'repo'>('catalog');
+  const [activeTab, setActiveTab] = useState<'risk' | 'catalog' | 'repo'>('risk');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [severityFilter, setSeverityFilter] = useState('ALL');
@@ -231,36 +235,39 @@ export function UpdatesView({
   return (
     <div className="space-y-4">
       {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-white border border-slate-200 rounded-lg px-3.5 py-2.5">
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setActiveTab('catalog')}
-            className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-              activeTab === 'catalog'
-                ? 'bg-blue-50 text-blue-800 border-blue-200'
-                : 'bg-white text-slate-600 border-transparent hover:bg-slate-100'
-            }`}
-          >
-            Update Catalog ({workspace.updates.length})
-          </button>
-          <button
-            onClick={() => setActiveTab('repo')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
-              activeTab === 'repo'
-                ? 'bg-blue-50 text-blue-800 border-blue-200'
-                : 'bg-white text-slate-600 border-transparent hover:bg-slate-100'
-            }`}
-          >
-            <FolderOpen className="w-3.5 h-3.5" />
-            <span>Local Patch Storage ({workspace.stagedPatches.length})</span>
-          </button>
-        </div>
-        <div className="text-[11px] text-slate-500 font-mono truncate max-w-full">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <SectionTabs
+          ariaLabel="Updates and vulnerability views"
+          active={activeTab}
+          onChange={setActiveTab}
+          tabs={[
+            { id: 'risk', label: 'Risk Priority', count: workspace.updates.filter((u) => u.knownExploited).length },
+            { id: 'catalog', label: 'Update Catalog', count: workspace.updates.length },
+            { id: 'repo', label: 'Central Repo Storage', count: workspace.stagedPatches.length },
+          ]}
+        />
+        <div className="text-[11px] text-slate-500 font-mono truncate max-w-full pb-2">
           Repo: {workspace.resolvedPatchRepoPath}
         </div>
       </div>
 
-      {activeTab === 'catalog' ? (
+      {activeTab === 'risk' ? (
+        <RiskPriorityTab
+          workspace={workspace}
+          canOperate={canOperate}
+          syncing={syncing}
+          onSyncFeeds={async () => {
+            setSyncing(true);
+            try {
+              await onSyncFeeds();
+            } finally {
+              setSyncing(false);
+            }
+          }}
+          onSelectUpdate={onSelectUpdate}
+          onScheduleDeployment={onScheduleDeployment}
+        />
+      ) : activeTab === 'catalog' ? (
         <>
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3.5">
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 flex-1">
@@ -427,12 +434,19 @@ export function UpdatesView({
                           <td className="px-3 py-2.5 align-top">
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <StatusBadge label={upd.severity} compact />
+                              {upd.knownRansomwareCampaign && (
+                                <StatusBadge label="Ransomware" toneOverride="danger" compact />
+                              )}
                               {upd.knownExploited && (
                                 <StatusBadge label="KEV" toneOverride="danger" compact />
                               )}
                             </div>
                             <div className="font-mono text-[11px] text-slate-600 mt-0.5 tabular-nums">
-                              CVSS {upd.cvssScore.toFixed(1)} · {upd.downloadSizeMb} MB
+                              CVSS {upd.cvssScore.toFixed(1)}
+                              {typeof upd.epssScore === 'number'
+                                ? ` · EPSS ${(upd.epssScore * 100).toFixed(1)}%`
+                                : ''}
+                              {` · ${upd.downloadSizeMb} MB`}
                             </div>
                           </td>
                           <td className="px-3 py-2.5 align-top text-[11px] text-slate-600">

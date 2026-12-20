@@ -8,6 +8,10 @@ import {
   isAssetReachableAndFresh,
   isPairVerifiedCompliant,
 } from '../shared/compliance.ts';
+import {
+  computeVulnerabilityRiskScore,
+  rankVulnerabilitiesByRisk,
+} from '../shared/risk.ts';
 import type { Asset, AssetUpdate, AutoGroupRule, UpdateItem } from '../shared/types.ts';
 import {
   compareComparableVersions,
@@ -1347,4 +1351,159 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
     }
   });
 });
+
+describe('Vulnerability risk prioritization (shared/risk.ts)', () => {
+  it('ranks ransomware-linked overdue KEV above higher-CVSS non-exploited advisories and scores EPSS + blast radius', () => {
+    const nowMs = Date.parse('2026-12-20T00:00:00.000Z');
+    const freshIso = new Date(nowMs - 2 * 3600_000).toISOString();
+
+    const fw = makeAsset({
+      id: 'fw-crit',
+      hostname: 'FW-CORE-01',
+      assetType: 'Firewall',
+      criticality: 'Critical',
+      environment: 'Production',
+      lastCheckInAt: freshIso,
+      lastScanAt: freshIso,
+    });
+    const srv = makeAsset({
+      id: 'srv-low',
+      hostname: 'DEV-BOX-01',
+      assetType: 'Linux Server',
+      criticality: 'Low',
+      environment: 'Lab',
+      lastCheckInAt: freshIso,
+      lastScanAt: freshIso,
+    });
+
+    const baseUpd: UpdateItem = {
+      id: 'u-base',
+      externalId: 'CVE-2026-0001',
+      title: 'Base',
+      updateType: 'Firmware',
+      vendor: 'Vendor',
+      category: 'Security',
+      bulletinId: 'B-1',
+      cves: ['CVE-2026-0001'],
+      severity: 'Critical',
+      cvssScore: 9.8,
+      knownExploited: false,
+      affectedProducts: ['FortiOS'],
+      targetVersion: '7.4.5',
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      releaseDate: freshIso,
+      downloadSizeMb: 10,
+      source: 'Manual Import',
+      supersededBy: null,
+      prerequisites: [],
+      rebootRequired: true,
+      serviceDisruption: true,
+      upgradePathNotes: '',
+      supportStatus: 'Supported',
+      eolDate: null,
+    };
+
+    const nonExploitedHighCvss: UpdateItem = {
+      ...baseUpd,
+      id: 'u-cvss',
+      externalId: 'CVE-2026-CVSS',
+      cvssScore: 9.8,
+      knownExploited: false,
+      knownRansomwareCampaign: false,
+      epssScore: 0.02,
+    };
+
+    const ransomwareOverdueKev: UpdateItem = {
+      ...baseUpd,
+      id: 'u-ransom',
+      externalId: 'CVE-2026-RANSOM',
+      cvssScore: 7.8,
+      knownExploited: true,
+      knownRansomwareCampaign: true,
+      kevDueDate: '2026-12-10', // 10 days overdue
+      epssScore: 0.85,
+      epssPercentile: 0.99,
+    };
+
+    const unexposedRansom: UpdateItem = {
+      ...ransomwareOverdueKev,
+      id: 'u-unexposed',
+      externalId: 'CVE-2026-SAFE',
+    };
+
+    const directScore = computeVulnerabilityRiskScore({
+      update: ransomwareOverdueKev,
+      exposedAssets: [fw],
+      nowMs,
+    });
+    assert.equal(directScore.isOverdueKev, true);
+    assert.equal(directScore.breakdown.kevActive, 28);
+    assert.equal(directScore.breakdown.ransomware, 20);
+    assert.equal(directScore.breakdown.kevDueUrgency, 6);
+    assert.ok(directScore.breakdown.epssProbability >= 10);
+    assert.ok(directScore.score >= 85);
+    assert.equal(directScore.tier, 'Critical');
+
+    const ranked = rankVulnerabilitiesByRisk({
+      assets: [fw, srv],
+      updates: [nonExploitedHighCvss, unexposedRansom, ransomwareOverdueKev],
+      assetUpdates: [
+        {
+          id: 'au-r',
+          assetId: fw.id,
+          updateId: ransomwareOverdueKev.id,
+          status: 'Pending',
+          evidence: 'vulnerable',
+          detectedVersion: '7.4.1',
+          targetVersion: '7.4.5',
+          assessedAt: freshIso,
+          updatedAt: freshIso,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+        {
+          id: 'au-c',
+          assetId: srv.id,
+          updateId: nonExploitedHighCvss.id,
+          status: 'Pending',
+          evidence: 'vulnerable',
+          detectedVersion: '1.0',
+          targetVersion: '2.0',
+          assessedAt: freshIso,
+          updatedAt: freshIso,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+        // Verified compliant -> NOT counted as exposed
+        {
+          id: 'au-s',
+          assetId: fw.id,
+          updateId: unexposedRansom.id,
+          status: 'Compliant',
+          evidence: 'patched',
+          detectedVersion: '7.4.5',
+          targetVersion: '7.4.5',
+          assessedAt: freshIso,
+          updatedAt: freshIso,
+          verifiedAt: freshIso,
+          exclusionId: null,
+        },
+      ],
+      staleHours: 72,
+      nowMs,
+    });
+
+    assert.deepEqual(
+      ranked.rows.map((r) => r.update.id),
+      ['u-ransom', 'u-cvss', 'u-unexposed']
+    );
+    assert.equal(ranked.summary.exposedUpdatesCount, 2);
+    assert.equal(ranked.summary.ransomwareOpenCount, 1);
+    assert.equal(ranked.summary.kevOpenCount, 1);
+    assert.equal(ranked.summary.overdueKevCount, 1);
+    assert.equal(ranked.summary.highEpssCount, 1);
+  });
+});
+
 

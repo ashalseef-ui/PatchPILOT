@@ -18,6 +18,7 @@ import type {
   UserAccount,
   UserRole,
 } from './shared/types.ts';
+import { rankVulnerabilitiesByRisk } from './shared/risk.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './server/adapters.ts';
 import {
   dispatchAlertWebhook,
@@ -2518,10 +2519,10 @@ async function createServer(): Promise<void> {
         actor,
         'LIVE_FEEDS_SYNCED',
         'UpdateCatalog',
-        'cisa-msrc',
-        'CISA KEV & Microsoft MSRC Live Feeds',
+        'cisa-msrc-epss',
+        'CISA KEV, Microsoft MSRC & FIRST EPSS Live Feeds',
         'Prior catalog',
-        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments created)`,
+        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored)`,
         result.errors.length > 0
           ? `Synced with warnings: ${result.errors.join('; ')}`
           : 'Live HTTPS sync completed cleanly'
@@ -2534,6 +2535,18 @@ async function createServer(): Promise<void> {
       res.json(result);
     }
   );
+
+  app.get('/api/risk/prioritization', requireAuth, (_req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const ranked = rankVulnerabilitiesByRisk({
+      assets: db.assets,
+      updates: db.updates,
+      assetUpdates: db.assetUpdates,
+      stagedPatches: db.stagedPatches ?? [],
+      staleHours: db.settings.staleAssetHours || 72,
+    });
+    res.json(ranked);
+  });
 
   app.post(
     '/api/updates/import',

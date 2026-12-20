@@ -348,6 +348,17 @@ interface CisaKevResponse {
     shortDescription: string;
     requiredAction: string;
     dueDate: string;
+    knownRansomwareCampaignUse?: string;
+    cwes?: string[];
+  }>;
+}
+
+interface EpssApiResponse {
+  data?: Array<{
+    cve: string;
+    epss: string;
+    percentile: string;
+    date: string;
   }>;
 }
 
@@ -362,16 +373,85 @@ interface MsrcUpdatesResponse {
   }>;
 }
 
+export async function enrichUpdatesWithEpss(
+  db: PatchPilotDatabase
+): Promise<{ enrichedCount: number; error: string | null }> {
+  const cveSet = new Set<string>();
+  for (const upd of db.updates) {
+    for (const cve of upd.cves || []) {
+      const normalized = cve.trim().toUpperCase();
+      if (/^CVE-\d{4}-\d{4,}$/.test(normalized)) {
+        cveSet.add(normalized);
+      }
+    }
+  }
+  const cves = Array.from(cveSet);
+  if (cves.length === 0) {
+    return { enrichedCount: 0, error: null };
+  }
+
+  const epssMap = new Map<string, { epss: number; percentile: number }>();
+  const batchSize = 80;
+  let lastError: string | null = null;
+
+  for (let i = 0; i < cves.length; i += batchSize) {
+    const batch = cves.slice(i, i + batchSize);
+    try {
+      const res = await fetch(
+        `https://api.first.org/data/v1/epss?cve=${encodeURIComponent(batch.join(','))}`,
+        { signal: AbortSignal.timeout(8000) }
+      );
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as EpssApiResponse;
+      for (const row of json.data ?? []) {
+        const epss = Number.parseFloat(row.epss);
+        const percentile = Number.parseFloat(row.percentile);
+        if (row.cve && Number.isFinite(epss)) {
+          epssMap.set(row.cve.toUpperCase(), {
+            epss,
+            percentile: Number.isFinite(percentile) ? percentile : 0,
+          });
+        }
+      }
+    } catch (err) {
+      lastError = `EPSS feed error: ${err instanceof Error ? err.message : 'fetch failed'}`;
+    }
+  }
+
+  const now = new Date().toISOString();
+  let enrichedCount = 0;
+  for (const upd of db.updates) {
+    let best: { epss: number; percentile: number } | null = null;
+    for (const cve of upd.cves || []) {
+      const hit = epssMap.get(cve.trim().toUpperCase());
+      if (hit && (!best || hit.epss > best.epss)) {
+        best = hit;
+      }
+    }
+    if (best) {
+      upd.epssScore = best.epss;
+      upd.epssPercentile = best.percentile;
+      upd.threatIntelUpdatedAt = now;
+      enrichedCount++;
+    }
+  }
+
+  return { enrichedCount, error: lastError };
+}
+
 export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promise<{
   importedCount: number;
   kevFetched: number;
   msrcFetched: number;
+  ransomwareLinkedCount: number;
+  epssEnrichedCount: number;
   matchedPairs: number;
   errors: string[];
 }> {
   let importedCount = 0;
   let kevFetched = 0;
   let msrcFetched = 0;
+  let ransomwareLinkedCount = 0;
   const errors: string[] = [];
 
   // 1. Fetch Live CISA Known Exploited Vulnerabilities (KEV) Catalog
@@ -382,7 +462,32 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
     );
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as CisaKevResponse;
-    const recentKevs = (data.vulnerabilities ?? [])
+    const allKevs = data.vulnerabilities ?? [];
+    const kevByCve = new Map<string, (typeof allKevs)[number]>();
+    for (const v of allKevs) {
+      if (v.cveID) kevByCve.set(v.cveID.toUpperCase(), v);
+    }
+
+    // Backfill active KEV / ransomware / dueDate metadata onto already-imported updates
+    const nowIso = new Date().toISOString();
+    for (const existing of db.updates) {
+      const hit =
+        kevByCve.get(existing.externalId.toUpperCase()) ||
+        existing.cves.map((c) => kevByCve.get(c.toUpperCase())).find(Boolean);
+      if (hit) {
+        existing.knownExploited = true;
+        existing.knownRansomwareCampaign =
+          (hit.knownRansomwareCampaignUse || '').toLowerCase() === 'known';
+        existing.kevDueDate = hit.dueDate || existing.kevDueDate || null;
+        if (Array.isArray(hit.cwes) && hit.cwes.length > 0) {
+          existing.cwes = hit.cwes;
+        }
+        existing.threatIntelUpdatedAt = nowIso;
+        if (existing.knownRansomwareCampaign) ransomwareLinkedCount++;
+      }
+    }
+
+    const recentKevs = allKevs
       .slice()
       .sort((a, b) => (b.dateAdded || '').localeCompare(a.dateAdded || ''))
       .slice(0, 25);
@@ -391,6 +496,9 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
 
     for (const vuln of recentKevs) {
       if (!vuln.cveID || db.updates.some((u) => u.externalId === vuln.cveID)) continue;
+      const isRansomware = (vuln.knownRansomwareCampaignUse || '').toLowerCase() === 'known';
+      if (isRansomware) ransomwareLinkedCount++;
+
       const prodLower = `${vuln.vendorProject} ${vuln.product}`.toLowerCase();
       const updateType: UpdateItem['updateType'] =
         prodLower.includes('windows')
@@ -415,22 +523,28 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
         bulletinId: vuln.cveID,
         cves: [vuln.cveID],
         severity: 'Critical',
-        cvssScore: 9.0,
+        cvssScore: isRansomware ? 9.8 : 9.0,
         knownExploited: true,
+        knownRansomwareCampaign: isRansomware,
+        kevDueDate: vuln.dueDate || null,
+        cwes: Array.isArray(vuln.cwes) ? vuln.cwes : [],
+        epssScore: null,
+        epssPercentile: null,
+        threatIntelUpdatedAt: nowIso,
         affectedProducts: [vuln.product].filter(Boolean),
         targetVersion:
           extractFixedVersionFromText(`${vuln.requiredAction || ''} ${vuln.shortDescription || ''}`) ??
           UNSPECIFIED_TARGET_VERSION,
         minRequiredVersion: null,
         intermediateReleases: [],
-        releaseDate: vuln.dateAdded ? new Date(vuln.dateAdded).toISOString() : new Date().toISOString(),
+        releaseDate: vuln.dateAdded ? new Date(vuln.dateAdded).toISOString() : nowIso,
         downloadSizeMb: 0,
         source: 'CISA KEV Live',
         supersededBy: null,
         prerequisites: [],
         rebootRequired: updateType !== 'Application Update',
         serviceDisruption: updateType === 'Firmware',
-        upgradePathNotes: `${vuln.shortDescription} Required action: ${vuln.requiredAction} (Due: ${vuln.dueDate || 'Immediate'}).`,
+        upgradePathNotes: `${vuln.shortDescription} Required action: ${vuln.requiredAction} (Due: ${vuln.dueDate || 'Immediate'}).${isRansomware ? ' Known to be used in ransomware campaigns.' : ''}`,
         supportStatus: 'Supported',
         eolDate: null,
       };
@@ -493,7 +607,21 @@ export async function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase): Promis
     errors.push(`Microsoft MSRC feed error: ${err instanceof Error ? err.message : 'fetch failed'}`);
   }
 
+  // 3. Enrich CVE advisories with live FIRST.org EPSS exploitation probabilities
+  const epssRes = await enrichUpdatesWithEpss(db);
+  if (epssRes.error) {
+    errors.push(epssRes.error);
+  }
+
   const matchedPairs = assessAllAssetsAgainstUpdates(db);
 
-  return { importedCount, kevFetched, msrcFetched, matchedPairs, errors };
+  return {
+    importedCount,
+    kevFetched,
+    msrcFetched,
+    ransomwareLinkedCount,
+    epssEnrichedCount: epssRes.enrichedCount,
+    matchedPairs,
+    errors,
+  };
 }

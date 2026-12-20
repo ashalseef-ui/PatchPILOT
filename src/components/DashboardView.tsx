@@ -606,6 +606,11 @@ export function DashboardView({
                       <div className="min-w-0">
                         <div className="font-medium text-slate-900 truncate">
                           <span className="font-mono text-red-700">{item.externalId}</span>
+                          {item.knownRansomwareCampaign
+                            ? ' · Ransomware'
+                            : item.knownExploited
+                              ? ' · KEV'
+                              : ''}
                           {' · '}
                           {item.hostname}
                         </div>
