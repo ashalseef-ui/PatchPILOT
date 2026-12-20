@@ -1095,6 +1095,7 @@ export async function scanDomainAndNetwork(
           lastLogon: normalizeDateString(comp.lastLogonTimestamp || comp.whenChanged),
           openPorts,
           reachable: openPorts.length > 0,
+          portProbed: probePorts,
           source: 'AD Directory',
           alreadyInInventory: Boolean(existing),
           existingAssetId: existing?.id ?? null,
@@ -1143,6 +1144,7 @@ export async function scanDomainAndNetwork(
                 new Set([...existingEntry.openPorts, ...openPorts])
               );
               existingEntry.reachable = true;
+              existingEntry.portProbed = true;
               existingEntry.source = 'AD + LAN Probe';
               if (!existingEntry.fqdn && rdns) existingEntry.fqdn = rdns;
             }
@@ -1176,6 +1178,7 @@ export async function scanDomainAndNetwork(
             lastLogon: new Date().toISOString().slice(0, 10),
             openPorts,
             reachable: true,
+            portProbed: true,
             source: 'LAN Subnet Probe',
             alreadyInInventory: Boolean(existing),
             existingAssetId: existing?.id ?? null,
@@ -1229,6 +1232,19 @@ export async function scanDomainAndNetwork(
   const reachableCount = hosts.filter((h) => h.reachable).length;
   const existingCount = hosts.filter((h) => h.alreadyInInventory).length;
   const newCount = hosts.length - existingCount;
+  const portProbingEnabled = mode === 'ad' ? probePorts : true;
+
+  if (mode === 'ad' && hosts.length > 0) {
+    if (!probePorts) {
+      warnings.push(
+        'Port reachability probing was disabled (LDAP-only mode), so host online status was not tested. Enable "Verify reachability on TCP ports" to test live TCP reachability.'
+      );
+    } else if (reachableCount === 0 && !aborted) {
+      warnings.push(
+        `AD returned ${hosts.length} computer account(s), but none answered on TCP ports ${ports.join(', ')} from this host. This usually occurs when Windows Firewall blocks inbound SMB/RPC/WinRM (445/135/5985/3389), DNS resolution fails from this server, or endpoints are on a separate subnet.`
+      );
+    }
+  }
 
   return {
     mode,
@@ -1244,5 +1260,6 @@ export async function scanDomainAndNetwork(
     scannedAt: new Date().toISOString(),
     totalTargetsChecked,
     aborted,
+    portProbingEnabled,
   };
 }

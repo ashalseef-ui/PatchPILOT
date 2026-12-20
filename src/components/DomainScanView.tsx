@@ -976,7 +976,7 @@ export function DomainScanView({
                   onChange={(e) => setProbePorts(e.target.checked)}
                   className="rounded border-slate-300"
                 />
-                <span>Verify reachability on TCP ports</span>
+                <span>Verify reachability on TCP ports (required to detect Online vs Offline)</span>
               </label>
             </>
           )}
@@ -1336,14 +1336,27 @@ export function DomainScanView({
               <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
                 Reachable Online
               </div>
-              <div className="font-display text-2xl font-bold text-emerald-700 tabular-nums mt-1">
-                {result.reachableCount.toLocaleString()}
-              </div>
-              <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                {result.totalFound > 0
-                  ? `${Math.round((result.reachableCount / result.totalFound) * 100)}% responding`
-                  : '0% responding'}
-              </div>
+              {result.portProbingEnabled === false ? (
+                <>
+                  <div className="font-display text-2xl font-bold text-slate-500 tabular-nums mt-1">
+                    Not Probed
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    LDAP-only mode (TCP probe off)
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="font-display text-2xl font-bold text-emerald-700 tabular-nums mt-1">
+                    {result.reachableCount.toLocaleString()}
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    {result.totalFound > 0
+                      ? `${Math.round((result.reachableCount / result.totalFound) * 100)}% responding`
+                      : '0% responding'}
+                  </div>
+                </>
+              )}
             </div>
             <div className="rounded-lg border border-slate-200 bg-white p-4">
               <div className="text-[11px] uppercase tracking-wide font-semibold text-slate-400">
@@ -1537,8 +1550,20 @@ export function DomainScanView({
                               </span>
                             ) : h.reachable ? (
                               <span className="text-blue-700 font-medium">New · Online</span>
+                            ) : h.portProbed === false || result.portProbingEnabled === false ? (
+                              <span
+                                className="text-slate-500"
+                                title="LDAP-only scan: TCP port probing was disabled"
+                              >
+                                New · Not Probed
+                              </span>
                             ) : (
-                              <span className="text-slate-500">New · Offline</span>
+                              <span
+                                className="text-slate-500"
+                                title="No configured TCP ports responded from this server"
+                              >
+                                New · Offline
+                              </span>
                             )}
                           </td>
                         </tr>

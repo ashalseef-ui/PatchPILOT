@@ -828,6 +828,7 @@ export interface DomainDiscoveredHost {
   lastLogon: string | null;
   openPorts: number[];
   reachable: boolean;
+  portProbed?: boolean;
   source: 'AD Directory' | 'LAN Subnet Probe' | 'AD + LAN Probe';
   alreadyInInventory: boolean;
   existingAssetId: string | null;
@@ -862,6 +863,7 @@ export interface DomainScanResult {
   scannedAt: string;
   totalTargetsChecked?: number;
   aborted?: boolean;
+  portProbingEnabled?: boolean;
 }
 
 export interface AutoGroupRule {

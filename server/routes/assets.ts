@@ -721,7 +721,9 @@ export function createAssetsRouter(): Router {
           connectorHealth: h.reachable ? 'Healthy' : 'Stale',
           discoveryError: h.reachable
             ? 'Discovered via Domain Scan — pending full hardware/software read-only scan'
-            : 'Discovered in AD directory — host currently offline or ports filtered',
+            : h.portProbed === false
+              ? 'Discovered in AD directory — reachability not probed yet (enable TCP port probing or assign an On-Prem Connector)'
+              : 'Discovered in AD directory — host currently offline or TCP ports filtered',
           supportStatus: 'Supported',
           eolDate: null,
           credentialRefId: null,
