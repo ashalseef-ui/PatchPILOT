@@ -18,7 +18,7 @@ import { getVaultDiagnostics, hashOpaqueToken } from './vault.ts';
 
 export const DEFAULT_TENANT_ID = 'tenant-default';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
+const DATA_DIR = path.resolve(process.cwd(), process.env.PATCHPILOT_DATA_DIR?.trim() || 'data');
 const LEGACY_DB_FILE = path.join(DATA_DIR, 'patchpilot-db.json');
 const LEGACY_BAK_FILE = path.join(DATA_DIR, 'patchpilot-db.legacy.bak');
 const PLATFORM_FILE = path.join(DATA_DIR, 'platform.json');

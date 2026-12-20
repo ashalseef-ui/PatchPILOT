@@ -24,6 +24,7 @@ import { computeVulnerabilityRiskScore } from '../../shared/risk.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
   type FleetInstalledPatchGroup,
+  type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
 import {
   AssetHardwareTab,
@@ -47,6 +48,7 @@ export function AssetDetailDrawer({
   onUninstallPatches,
   onRollbackDeployment,
   onOpenSettings,
+  onEnableManagedMode,
 }: {
   asset: Asset | null;
   workspace: WorkspacePayload;
@@ -69,10 +71,19 @@ export function AssetDetailDrawer({
   ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
   onSelectUpdate: (update: UpdateItem) => void;
-  onUninstallSoftware?: (assetId: string, items: InstalledSoftware[], reason: string) => Promise<void>;
-  onUninstallPatches?: (assetId: string, patches: FleetInstalledPatchGroup[], reason: string) => Promise<void>;
+  onUninstallSoftware?: (
+    assetId: string,
+    items: InstalledSoftware[],
+    reason: string
+  ) => Promise<UninstallBatchOutcome | void>;
+  onUninstallPatches?: (
+    assetId: string,
+    patches: FleetInstalledPatchGroup[],
+    reason: string
+  ) => Promise<UninstallBatchOutcome | void>;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
   onOpenSettings?: () => void;
+  onEnableManagedMode?: () => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<
@@ -327,6 +338,7 @@ export function AssetDetailDrawer({
                 onClose();
                 onOpenSettings?.();
               }}
+              onEnableManagedMode={onEnableManagedMode}
               onUninstallSoftware={
                 onUninstallSoftware
                   ? (items, reason) => onUninstallSoftware(asset.id, items, reason)
@@ -349,6 +361,7 @@ export function AssetDetailDrawer({
                 onClose();
                 onOpenSettings?.();
               }}
+              onEnableManagedMode={onEnableManagedMode}
               onSelectUpdate={onSelectUpdate}
               onRollbackDeployment={onRollbackDeployment}
               onUninstallPatches={

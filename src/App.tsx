@@ -24,7 +24,7 @@ import type {
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
-import type { FleetInstalledPatchGroup } from '../shared/uninstall.ts';
+import type { FleetInstalledPatchGroup, UninstallBatchOutcome } from '../shared/uninstall.ts';
 import {
   api,
   setMemorySessionToken,
@@ -321,16 +321,63 @@ export default function App() {
   const visibleNavItems = PRIMARY_NAV;
   const effectiveView: PrimaryView = activeView;
 
+  const handleEnableManagedMode = async () => {
+    await api.updateSettings({ readOnlyMode: false });
+    await refreshWorkspace();
+    notify('Managed Mode enabled — patch and software uninstalls are now active.');
+  };
+
+  const describeUninstallJobOutcome = (job: {
+    packageName: string;
+    status: string;
+    targets: Array<{ error: string | null; adapterUsed: string }>;
+  }) => {
+    const firstErr = job.targets.find((t) => t.error)?.error;
+    if (job.status === 'Completed') {
+      return {
+        message: `Uninstalled "${job.packageName}" and verified removal.`,
+        isError: false,
+      };
+    }
+    if (job.status === 'Pending Approval') {
+      return {
+        message: `Uninstall request for "${job.packageName}" submitted for Administrator approval.`,
+        isError: false,
+      };
+    }
+    if (job.status === 'Running') {
+      return {
+        message: `Queued uninstall of "${job.packageName}" to On-Premises Connector — will execute on next agent check-in.`,
+        isError: false,
+      };
+    }
+    if (job.status === 'Failed' || job.status === 'Partially Completed') {
+      return {
+        message: firstErr
+          ? `Uninstall "${job.packageName}" ${job.status.toLowerCase()}: ${firstErr}`
+          : `Uninstall job for "${job.packageName}" finished as ${job.status}.`,
+        isError: job.status === 'Failed',
+      };
+    }
+    return {
+      message: `Uninstall job for "${job.packageName}" is ${job.status}.`,
+      isError: false,
+    };
+  };
+
   const handleUninstallPatches = async (
     patches: FleetInstalledPatchGroup[],
     reason: string,
     targetAssetIdsOverride?: string[]
-  ) => {
+  ): Promise<UninstallBatchOutcome> => {
     try {
       let completedCount = 0;
+      let runningCount = 0;
       let pendingApprovalCount = 0;
       let failedCount = 0;
-      let lastStatus = '';
+      let firstError: string | null = null;
+      const failedPackageNames: string[] = [];
+      let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
       for (const patch of patches) {
         const res = await api.createUninstallJob({
           packageName: patch.uninstallPackageName,
@@ -339,29 +386,35 @@ export default function App() {
           reason,
           executeNow: true,
         });
-        lastStatus = res.uninstallJob.status;
-        if (lastStatus === 'Completed') completedCount++;
-        else if (lastStatus === 'Pending Approval') pendingApprovalCount++;
-        else if (lastStatus === 'Failed') failedCount++;
+        lastJob = res.uninstallJob;
+        const jobErr = lastJob.targets.find((t) => t.error)?.error ?? null;
+        if (!firstError && jobErr) firstError = jobErr;
+        if (lastJob.status === 'Completed') completedCount++;
+        else if (lastJob.status === 'Running') runningCount++;
+        else if (lastJob.status === 'Pending Approval') pendingApprovalCount++;
+        else if (lastJob.status === 'Failed' || lastJob.status === 'Partially Completed') {
+          failedCount++;
+          failedPackageNames.push(patch.uninstallPackageName);
+        }
       }
       await refreshWorkspace();
-      if (patches.length === 1) {
-        const p = patches[0];
-        const label = p.kbId || p.uninstallPackageName;
-        notify(
-          lastStatus === 'Completed'
-            ? `Uninstalled patch "${label}" and verified removal.`
-            : lastStatus === 'Pending Approval'
-              ? `Patch uninstall request for "${label}" submitted for Administrator approval.`
-              : `Patch uninstall job for "${label}" finished as ${lastStatus}.`,
-          lastStatus === 'Failed'
-        );
+      if (patches.length === 1 && lastJob) {
+        const outcome = describeUninstallJobOutcome(lastJob);
+        notify(outcome.message, outcome.isError);
       } else {
         notify(
-          `Processed ${patches.length} patch uninstall job(s): ${completedCount} removed, ${pendingApprovalCount} pending approval, ${failedCount} failed.`,
-          failedCount > 0 && completedCount === 0 && pendingApprovalCount === 0
+          `Processed ${patches.length} patch uninstall job(s): ${completedCount} removed, ${runningCount} queued to connector, ${pendingApprovalCount} pending approval, ${failedCount} failed.${firstError ? ` (${firstError})` : ''}`,
+          failedCount > 0 && completedCount === 0 && runningCount === 0 && pendingApprovalCount === 0
         );
       }
+      return {
+        completedCount,
+        runningCount,
+        pendingApprovalCount,
+        failedCount,
+        firstError,
+        failedPackageNames,
+      };
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Patch uninstall failed', true);
       throw err;
@@ -537,18 +590,23 @@ export default function App() {
           </div>
         </header>
 
-        {/* Toast Notification */}
+        {/* Toast Notification (always floats above drawers and modals) */}
         {toast && (
-          <div className="px-4 lg:px-6 pt-3 no-print">
+          <div className="fixed top-4 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
             <div
-              className={`rounded-lg border px-4 py-2.5 text-xs flex items-center justify-between gap-2 ${
+              role="status"
+              className={`pointer-events-auto rounded-lg border px-4 py-3 text-xs shadow-lg flex items-start justify-between gap-3 ${
                 toast.isError
-                  ? 'border-red-200 bg-red-50 text-red-900'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  ? 'border-red-300 bg-red-50 text-red-950'
+                  : 'border-emerald-300 bg-emerald-50 text-emerald-950'
               }`}
             >
-              <span>{toast.message}</span>
-              <button onClick={() => setToast(null)} className="font-semibold">
+              <span className="leading-relaxed break-words">{toast.message}</span>
+              <button
+                type="button"
+                onClick={() => setToast(null)}
+                className="font-semibold shrink-0 hover:underline"
+              >
                 Dismiss
               </button>
             </div>
@@ -823,6 +881,7 @@ export default function App() {
                 }
               }}
               onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
+              onEnableManagedMode={isAdmin ? handleEnableManagedMode : undefined}
               onUninstallPatches={(patches, reason) => handleUninstallPatches(patches, reason)}
               onRollbackDeployment={handleRollbackDeployment}
             />
@@ -966,15 +1025,15 @@ export default function App() {
                   preselectedAssetIds={preselectedUninstallAssetIds}
                   onClearPreselectedAssets={() => setPreselectedUninstallAssetIds(null)}
                   onOpenSettings={() => navigateTo('settings')}
+                  onEnableManagedMode={isAdmin ? handleEnableManagedMode : undefined}
                   onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
                   onRollbackDeployment={handleRollbackDeployment}
                   onCreateUninstall={async (payload) => {
                     try {
                       const res = await api.createUninstallJob(payload);
                       await refreshWorkspace();
-                      notify(
-                        `Uninstall job for "${res.uninstallJob.packageName}" is ${res.uninstallJob.status}.`
-                      );
+                      const outcome = describeUninstallJobOutcome(res.uninstallJob);
+                      notify(outcome.message, outcome.isError);
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Uninstall request failed', true);
                       throw err;
@@ -984,9 +1043,8 @@ export default function App() {
                     try {
                       const res = await api.approveUninstallJob(id);
                       await refreshWorkspace();
-                      notify(
-                        `Uninstall job "${res.uninstallJob.packageName}" is now ${res.uninstallJob.status}.`
-                      );
+                      const outcome = describeUninstallJobOutcome(res.uninstallJob);
+                      notify(outcome.message, outcome.isError);
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Approval failed', true);
                     }
@@ -995,10 +1053,8 @@ export default function App() {
                     try {
                       const res = await api.executeUninstallJob(id);
                       await refreshWorkspace();
-                      notify(
-                        `Uninstall "${res.uninstallJob.packageName}": ${res.uninstallJob.successCount} removed, ${res.uninstallJob.failureCount} failed.`,
-                        res.uninstallJob.failureCount > 0 && res.uninstallJob.successCount === 0
-                      );
+                      const outcome = describeUninstallJobOutcome(res.uninstallJob);
+                      notify(outcome.message, outcome.isError);
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Execution failed', true);
                     }
@@ -1247,12 +1303,16 @@ export default function App() {
           setSelectedUpdateId(u.id);
         }}
         onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
+        onEnableManagedMode={isAdmin ? handleEnableManagedMode : undefined}
         onUninstallSoftware={async (assetId, items, reason) => {
           try {
             let completedCount = 0;
+            let runningCount = 0;
             let pendingApprovalCount = 0;
             let failedCount = 0;
-            let lastStatus = '';
+            let firstError: string | null = null;
+            const failedPackageNames: string[] = [];
+            let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
             for (const sw of items) {
               const res = await api.createUninstallJob({
                 packageName: sw.name,
@@ -1261,28 +1321,35 @@ export default function App() {
                 reason,
                 executeNow: true,
               });
-              lastStatus = res.uninstallJob.status;
-              if (lastStatus === 'Completed') completedCount++;
-              else if (lastStatus === 'Pending Approval') pendingApprovalCount++;
-              else if (lastStatus === 'Failed') failedCount++;
+              lastJob = res.uninstallJob;
+              const jobErr = lastJob.targets.find((t) => t.error)?.error ?? null;
+              if (!firstError && jobErr) firstError = jobErr;
+              if (lastJob.status === 'Completed') completedCount++;
+              else if (lastJob.status === 'Running') runningCount++;
+              else if (lastJob.status === 'Pending Approval') pendingApprovalCount++;
+              else if (lastJob.status === 'Failed' || lastJob.status === 'Partially Completed') {
+                failedCount++;
+                failedPackageNames.push(sw.name);
+              }
             }
             await refreshWorkspace();
-            if (items.length === 1) {
-              const sw = items[0];
-              notify(
-                lastStatus === 'Completed'
-                  ? `Uninstalled "${sw.name}" and verified removal.`
-                  : lastStatus === 'Pending Approval'
-                    ? `Uninstall request for "${sw.name}" submitted for Administrator approval.`
-                    : `Uninstall job for "${sw.name}" finished as ${lastStatus}.`,
-                lastStatus === 'Failed'
-              );
+            if (items.length === 1 && lastJob) {
+              const outcome = describeUninstallJobOutcome(lastJob);
+              notify(outcome.message, outcome.isError);
             } else {
               notify(
-                `Processed ${items.length} uninstall job(s): ${completedCount} removed, ${pendingApprovalCount} pending approval, ${failedCount} failed.`,
-                failedCount > 0 && completedCount === 0 && pendingApprovalCount === 0
+                `Processed ${items.length} uninstall job(s): ${completedCount} removed, ${runningCount} queued to connector, ${pendingApprovalCount} pending approval, ${failedCount} failed.${firstError ? ` (${firstError})` : ''}`,
+                failedCount > 0 && completedCount === 0 && runningCount === 0 && pendingApprovalCount === 0
               );
             }
+            return {
+              completedCount,
+              runningCount,
+              pendingApprovalCount,
+              failedCount,
+              firstError,
+              failedPackageNames,
+            };
           } catch (err) {
             notify(err instanceof Error ? err.message : 'Uninstall failed', true);
             throw err;

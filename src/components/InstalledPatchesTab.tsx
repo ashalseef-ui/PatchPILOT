@@ -6,6 +6,7 @@ import {
   getUninstallCommandPreview,
   type FleetInstalledPatchGroup,
   type InstalledPatchKind,
+  type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { StatusBadge } from './StatusBadge.tsx';
@@ -16,6 +17,7 @@ export function InstalledPatchesTab({
   isAdmin,
   readOnlyMode = false,
   onOpenSettings,
+  onEnableManagedMode,
   onSelectUpdate,
   onScheduleUninstall,
   onBulkUninstallPatches,
@@ -26,12 +28,13 @@ export function InstalledPatchesTab({
   isAdmin: boolean;
   readOnlyMode?: boolean;
   onOpenSettings?: () => void;
+  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate?: (update: UpdateItem) => void;
   onScheduleUninstall?: (patch: FleetInstalledPatchGroup) => void;
   onBulkUninstallPatches?: (
     patches: FleetInstalledPatchGroup[],
     reason: string
-  ) => Promise<void>;
+  ) => Promise<UninstallBatchOutcome | void>;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState('');
@@ -42,6 +45,7 @@ export function InstalledPatchesTab({
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [enablingManaged, setEnablingManaged] = useState(false);
 
   const patches = useMemo(
     () =>
@@ -113,19 +117,39 @@ export function InstalledPatchesTab({
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <span>
-              <strong>Read-Only Inventory Mode is active.</strong> You can inspect installed patches,
-              related advisories, and removal command previews; enable Managed Mode in Settings to
-              uninstall or roll back patches.
+              <strong>Read-Only Inventory Mode is active.</strong> Enable Managed Mode to uninstall
+              or roll back installed patches.
             </span>
           </div>
-          {onOpenSettings && isAdmin && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap"
-            >
-              Open Settings to Enable
-            </button>
+          {isAdmin && (onEnableManagedMode || onOpenSettings) && (
+            <div className="flex items-center gap-2 shrink-0">
+              {onEnableManagedMode && (
+                <button
+                  type="button"
+                  disabled={enablingManaged}
+                  onClick={async () => {
+                    setEnablingManaged(true);
+                    try {
+                      await onEnableManagedMode();
+                    } finally {
+                      setEnablingManaged(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-emerald-700 text-white font-medium hover:bg-emerald-800 whitespace-nowrap disabled:opacity-50"
+                >
+                  {enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}
+                </button>
+              )}
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  className="px-3 py-1.5 rounded-md border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 whitespace-nowrap"
+                >
+                  Open Settings
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -264,14 +288,15 @@ export function InstalledPatchesTab({
             {readOnlyMode && (
               <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-950 flex flex-wrap items-center justify-between gap-2">
                 <span>
-                  Read-Only Mode is active. Enable Managed Mode in Settings to execute patch
-                  removals.
+                  {onEnableManagedMode && isAdmin
+                    ? 'Read-Only Mode is active. Click below to switch to Managed Mode and remove selected patches, or open Settings.'
+                    : 'Read-Only Mode is active. An Administrator must enable Managed Mode in Settings to execute patch removals.'}
                 </span>
                 {onOpenSettings && isAdmin && (
                   <button
                     type="button"
                     onClick={onOpenSettings}
-                    className="px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800"
+                    className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100"
                   >
                     Open Settings
                   </button>
@@ -289,12 +314,30 @@ export function InstalledPatchesTab({
               {onBulkUninstallPatches && (
                 <button
                   type="button"
-                  disabled={readOnlyMode || busy || !bulkReason.trim()}
+                  disabled={
+                    (readOnlyMode && !(onEnableManagedMode && isAdmin)) ||
+                    busy ||
+                    enablingManaged ||
+                    !bulkReason.trim()
+                  }
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      await onBulkUninstallPatches(selectedPatches, bulkReason.trim());
-                      setSelectedKeys([]);
+                      if (readOnlyMode && onEnableManagedMode && isAdmin) {
+                        await onEnableManagedMode();
+                      }
+                      const outcome = await onBulkUninstallPatches(selectedPatches, bulkReason.trim());
+                      if (outcome) {
+                        const failedSet = new Set(outcome.failedPackageNames);
+                        const succeededKeys = new Set(
+                          selectedPatches
+                            .filter((p) => !failedSet.has(p.uninstallPackageName))
+                            .map((p) => p.key)
+                        );
+                        setSelectedKeys((prev) => prev.filter((k) => !succeededKeys.has(k)));
+                      } else {
+                        setSelectedKeys([]);
+                      }
                       setBulkConfirmOpen(false);
                     } finally {
                       setBusy(false);
@@ -303,7 +346,11 @@ export function InstalledPatchesTab({
                   className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
                 >
                   {readOnlyMode
-                    ? 'Locked (Read-Only Mode)'
+                    ? onEnableManagedMode && isAdmin
+                      ? busy
+                        ? 'Enabling & Removing...'
+                        : `Enable Managed Mode & Uninstall (${selectedPatches.length})`
+                      : 'Locked (Read-Only Mode)'
                     : busy
                       ? 'Submitting...'
                       : `Confirm Uninstall (${selectedPatches.length})`}

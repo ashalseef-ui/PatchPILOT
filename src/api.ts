@@ -562,12 +562,12 @@ export const api = {
       body: JSON.stringify({ reportType, filters }),
     }),
   registerConnector: (payload: { name: string; site: string; hostname?: string }) =>
-    apiFetch<{ connector: Connector; token: string; expiresAt: string }>('/api/connectors', {
+    apiFetch<{ connector: Connector; token: string; payloadSigningKey?: string; expiresAt: string }>('/api/connectors', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
   rotateConnectorToken: (connectorId: string) =>
-    apiFetch<{ connectorId: string; token: string; expiresAt: string }>(
+    apiFetch<{ connectorId: string; token: string; payloadSigningKey?: string; expiresAt: string }>(
       `/api/connectors/${connectorId}/rotate-token`,
       { method: 'POST' }
     ),

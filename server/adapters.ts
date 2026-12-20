@@ -9,12 +9,14 @@ import type {
   Asset,
   ConfigurationBackup,
   ConnectionMethod,
+  SoftwareSourceCategory,
   UpdateItem,
 } from '../shared/types.ts';
 import {
   getProtectedPackageReason,
   isSafeUninstallPackageName,
 } from '../shared/uninstall.ts';
+import { executeLocalOsUninstall } from './uninstallExecutor.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -77,7 +79,11 @@ export interface DeviceAdapter {
     stagedPatch?: StagedLocalPatchRef | null
   ): Promise<DeploymentExecutionResult>;
   verify(asset: Asset, update: UpdateItem): Promise<VerificationResult>;
-  uninstall?(asset: Asset, packageName: string): Promise<UninstallExecutionResult>;
+  uninstall?(
+    asset: Asset,
+    packageName: string,
+    sourceCategory?: SoftwareSourceCategory
+  ): Promise<UninstallExecutionResult>;
 }
 
 function getLocalInterfaceAddresses(): Set<string> {
@@ -882,176 +888,15 @@ export class LocalHostAdapter implements DeviceAdapter {
     };
   }
 
-  async uninstall(asset: Asset, packageName: string): Promise<UninstallExecutionResult> {
-    const cleanName = packageName.trim();
-    const logs: Array<{ level: 'INFO' | 'WARN' | 'ERROR'; message: string }> = [];
-
-    if (!isSafeUninstallPackageName(cleanName)) {
-      const msg = `Refused uninstallation: package name "${packageName}" failed strict safety validation.`;
-      logs.push({ level: 'ERROR', message: msg });
-      return {
-        success: false,
-        verifiedRemoved: false,
-        adapterName: this.name,
-        commandExecuted: 'Rejected before execution',
-        logs,
-        error: msg,
-      };
-    }
-
-    const protectedReason = getProtectedPackageReason(cleanName);
-    if (protectedReason) {
-      logs.push({ level: 'ERROR', message: protectedReason });
-      return {
-        success: false,
-        verifiedRemoved: false,
-        adapterName: this.name,
-        commandExecuted: 'Blocked by core OS package safeguard',
-        logs,
-        error: protectedReason,
-      };
-    }
-
-    const beforePkgs = await queryLocalInstalledPackages();
-    const matched = beforePkgs.find((p) => p.name.trim().toLowerCase() === cleanName.toLowerCase());
-    if (!matched) {
-      const msg = `Live package inventory confirmed "${cleanName}" is not present on ${asset.hostname}.`;
-      logs.push({ level: 'INFO', message: msg });
-      return {
-        success: true,
-        verifiedRemoved: true,
-        adapterName: this.name,
-        commandExecuted: 'Live package presence check (already absent)',
-        logs,
-      };
-    }
-
-    // Check Debian dpkg first, then RPM
-    let useDpkg = false;
-    let useRpm = false;
-    try {
-      await execFileAsync('dpkg-query', ['-s', matched.name], { timeout: 5000 });
-      useDpkg = true;
-    } catch {
-      try {
-        await execFileAsync('rpm', ['-q', matched.name], { timeout: 5000 });
-        useRpm = true;
-      } catch {
-        // Not managed by dpkg or rpm
-      }
-    }
-
-    if (useDpkg) {
-      if (!isValidDebianPackageName(matched.name)) {
-        const msg = `Package "${matched.name}" failed strict Debian package validation.`;
-        logs.push({ level: 'ERROR', message: msg });
-        return {
-          success: false,
-          verifiedRemoved: false,
-          adapterName: this.name,
-          commandExecuted: 'dpkg validation blocked',
-          logs,
-          error: msg,
-        };
-      }
-      const cmd = `apt-get remove -y -- ${matched.name}`;
-      try {
-        await execFileAsync('apt-get', ['remove', '-y', '--', matched.name], { timeout: 30000 });
-        const afterPkgs = await queryLocalInstalledPackages();
-        const stillPresent = afterPkgs.some(
-          (p) => p.name.trim().toLowerCase() === matched.name.toLowerCase()
-        );
-        if (stillPresent) {
-          const msg = `apt-get remove finished, but ${matched.name} still appeared in dpkg-query.`;
-          logs.push({ level: 'ERROR', message: msg });
-          return {
-            success: false,
-            verifiedRemoved: false,
-            adapterName: this.name,
-            commandExecuted: cmd,
-            logs,
-            error: msg,
-          };
-        }
-        logs.push({
-          level: 'INFO',
-          message: `Uninstalled ${matched.name} (${matched.version}) and verified absence via dpkg-query.`,
-        });
-        return {
-          success: true,
-          verifiedRemoved: true,
-          adapterName: this.name,
-          commandExecuted: cmd,
-          logs,
-        };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'apt-get remove failed';
-        logs.push({ level: 'ERROR', message: `apt-get remove failed on ${asset.hostname}: ${msg}` });
-        return {
-          success: false,
-          verifiedRemoved: false,
-          adapterName: this.name,
-          commandExecuted: cmd,
-          logs,
-          error: msg,
-        };
-      }
-    }
-
-    if (useRpm) {
-      const cmd = `rpm -e -- ${matched.name}`;
-      try {
-        await execFileAsync('rpm', ['-e', '--', matched.name], { timeout: 30000 });
-        const afterPkgs = await queryLocalInstalledPackages();
-        const stillPresent = afterPkgs.some(
-          (p) => p.name.trim().toLowerCase() === matched.name.toLowerCase()
-        );
-        if (stillPresent) {
-          const msg = `rpm -e finished, but ${matched.name} still appeared in rpm -qa.`;
-          logs.push({ level: 'ERROR', message: msg });
-          return {
-            success: false,
-            verifiedRemoved: false,
-            adapterName: this.name,
-            commandExecuted: cmd,
-            logs,
-            error: msg,
-          };
-        }
-        logs.push({
-          level: 'INFO',
-          message: `Uninstalled ${matched.name} (${matched.version}) and verified absence via rpm -qa.`,
-        });
-        return {
-          success: true,
-          verifiedRemoved: true,
-          adapterName: this.name,
-          commandExecuted: cmd,
-          logs,
-        };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : 'rpm -e failed';
-        logs.push({ level: 'ERROR', message: `rpm -e failed on ${asset.hostname}: ${msg}` });
-        return {
-          success: false,
-          verifiedRemoved: false,
-          adapterName: this.name,
-          commandExecuted: cmd,
-          logs,
-          error: msg,
-        };
-      }
-    }
-
-    const msg = `"${matched.name}" is not managed by dpkg or rpm on ${asset.hostname}; automated OS package removal is unavailable for standalone runtimes.`;
-    logs.push({ level: 'ERROR', message: msg });
+  async uninstall(
+    asset: Asset,
+    packageName: string,
+    sourceCategory?: SoftwareSourceCategory
+  ): Promise<UninstallExecutionResult> {
+    const res = await executeLocalOsUninstall(asset.hostname, packageName, sourceCategory);
     return {
-      success: false,
-      verifiedRemoved: false,
+      ...res,
       adapterName: this.name,
-      commandExecuted: 'No dpkg/rpm package owner found',
-      logs,
-      error: msg,
     };
   }
 }

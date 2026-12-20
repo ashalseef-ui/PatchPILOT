@@ -331,6 +331,16 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
             : '';
         status = 'Pending';
         evidence = `${matchLabel} is below target version ${upd.targetVersion}${prereqNote} for ${upd.externalId}.`;
+      } else if (
+        existingPair?.status === 'Pending' &&
+        existingPair.evidence.includes('was uninstalled')
+      ) {
+        status = 'Pending';
+        evidence = existingPair.evidence;
+      } else if (existingPair?.status === 'Compliant' && existingPair.verifiedAt) {
+        status = 'Compliant';
+        verifiedAt = existingPair.verifiedAt;
+        evidence = existingPair.evidence;
       } else {
         status = 'Not assessed';
         evidence = `${matchLabel} for ${upd.externalId}; fixed version (${upd.targetVersion || 'unspecified'}) cannot be compared automatically — manual verification required.`;

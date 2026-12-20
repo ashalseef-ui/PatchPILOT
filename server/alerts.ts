@@ -1,5 +1,5 @@
 import type { AlertNotification, PatchPilotDatabase } from '../shared/types.ts';
-import { validateSafeHttpsUrl } from './sso.ts';
+import { pinnedHttpsFetch, validateSafeHttpsUrl } from './sso.ts';
 
 export interface WebhookDispatchResult {
   ok: boolean;
@@ -70,19 +70,25 @@ export async function dispatchAlertWebhook(
   };
 
   try {
-    const res = await fetch(safeUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'PatchPilot-Alert-Dispatcher/1.0',
+    const body = JSON.stringify(payload);
+    const res = await pinnedHttpsFetch(
+      safeUrl,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': String(Buffer.byteLength(body, 'utf8')),
+          'User-Agent': 'PatchPilot-Alert-Dispatcher/1.0',
+        },
+        body,
+        timeoutMs: 8000,
+        maxBytes: 256 * 1024,
       },
-      body: JSON.stringify(payload),
-      redirect: 'error',
-      signal: AbortSignal.timeout(8000),
-    });
+      'Alert Webhook URL'
+    );
 
     db.settings.alertLastDispatchAt = now;
-    if (res.ok) {
+    if (res.status >= 200 && res.status < 300) {
       db.settings.alertLastDispatchStatus = `Delivered (HTTP ${res.status})`;
       return {
         ok: true,

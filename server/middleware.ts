@@ -102,6 +102,77 @@ export function isAuthBypassed(): boolean {
   return process.env.PATCHPILOT_REQUIRE_AUTH !== 'true';
 }
 
+export type ConsoleAuthResult =
+  | {
+      ok: true;
+      tenantId: string;
+      user: UserAccount;
+      jti: string;
+      exp: number;
+    }
+  | {
+      ok: false;
+      status: 401 | 403;
+      error: string;
+    };
+
+export function authenticateConsoleToken(token: string): ConsoleAuthResult {
+  const claims = verifySessionToken(token);
+  if (!claims) {
+    return { ok: false, status: 401, error: 'Session token invalid or expired. Please sign in again.' };
+  }
+  if (isSessionJtiRevoked(claims.jti)) {
+    return { ok: false, status: 401, error: 'Session has been signed out or revoked.' };
+  }
+  const tenant = getTenantById(claims.tenantId);
+  if (!tenant) {
+    return { ok: false, status: 401, error: 'Workspace no longer exists.' };
+  }
+  if (tenant.subscriptionStatus === 'Suspended') {
+    return { ok: false, status: 403, error: 'Workspace is suspended. Contact your administrator.' };
+  }
+
+  const db = getTenantDatabase(claims.tenantId);
+  const user = db.users.find((u) => u.id === claims.userId && u.active);
+  if (!user) {
+    return { ok: false, status: 401, error: 'Account inactive or not found.' };
+  }
+
+  const cred = getUserCredential(claims.tenantId, user.id);
+  if (cred) {
+    if (claims.tokenVersion !== cred.tokenVersion) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Session invalidated after password or role change.',
+      };
+    }
+  } else {
+    const envAdminPasscode = process.env.PATCHPILOT_ADMIN_PASSCODE?.trim() || '';
+    const primaryTenantId = getPlatformState().tenants[0]?.id;
+    const allowedEnvAdmin =
+      Boolean(envAdminPasscode) &&
+      user.role === 'Administrator' &&
+      claims.tenantId === primaryTenantId &&
+      claims.tokenVersion === 1;
+    if (!allowedEnvAdmin) {
+      return {
+        ok: false,
+        status: 401,
+        error: 'Session invalid: account credential record missing.',
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    tenantId: claims.tenantId,
+    user,
+    jti: claims.jti,
+    exp: claims.exp,
+  };
+}
+
 function attachBypassedAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
   const p = getPlatformState();
   const tenant = p.tenants[0];
@@ -140,41 +211,17 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
     return;
   }
   const token = authHeader.slice(7).trim();
-  const claims = verifySessionToken(token);
-  if (!claims) {
-    res.status(401).json({ error: 'Session token invalid or expired. Please sign in again.' });
-    return;
-  }
-  if (isSessionJtiRevoked(claims.jti)) {
-    res.status(401).json({ error: 'Session has been signed out or revoked.' });
-    return;
-  }
-  const tenant = getTenantById(claims.tenantId);
-  if (!tenant) {
-    res.status(401).json({ error: 'Workspace no longer exists.' });
-    return;
-  }
-  if (tenant.subscriptionStatus === 'Suspended') {
-    res.status(403).json({ error: 'Workspace is suspended. Contact your administrator.' });
+  const auth = authenticateConsoleToken(token);
+  if (!auth.ok) {
+    res.status(auth.status).json({ error: auth.error });
     return;
   }
 
-  runInTenantContext(claims.tenantId, () => {
-    const db = getTenantDatabase(claims.tenantId);
-    const user = db.users.find((u) => u.id === claims.userId && u.active);
-    if (!user) {
-      res.status(401).json({ error: 'Account inactive or not found.' });
-      return;
-    }
-    const cred = getUserCredential(claims.tenantId, user.id);
-    if (cred && claims.tokenVersion !== cred.tokenVersion) {
-      res.status(401).json({ error: 'Session invalidated after password or role change.' });
-      return;
-    }
-    req.user = user;
-    req.tenantId = claims.tenantId;
-    req.sessionJti = claims.jti;
-    req.sessionExp = claims.exp;
+  runInTenantContext(auth.tenantId, () => {
+    req.user = auth.user;
+    req.tenantId = auth.tenantId;
+    req.sessionJti = auth.jti;
+    req.sessionExp = auth.exp;
     next();
   });
 }

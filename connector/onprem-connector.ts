@@ -1,23 +1,60 @@
 /**
- * PatchPilot Manual Read-Only Connector Scanner
+ * PatchPilot On-Premises Connector Runner
  *
- * Performs a single, strictly READ-ONLY hardware + OS + software scan
- * (reading BOTH OS/registry package records AND on-device runtimes/binaries),
- * uploads the snapshot over outbound HTTPS, and exits.
- * No background scheduling or automatic polling runs unless you invoke it.
+ * Performs a hardware + OS + software inventory scan (registry + on-device),
+ * uploads the snapshot over outbound HTTPS, and executes any authorized queued
+ * Uninstall or Discovery jobs assigned to this connector.
+ *
+ * Runs a single pass by default (or continuous polling with --watch).
  *
  * Usage:
  *   PATCHPILOT_URL="http://localhost:3000" \
  *   PATCHPILOT_CONNECTOR_ID="<connector-id>" \
  *   PATCHPILOT_CONNECTOR_TOKEN="<short-lived-token>" \
+ *   PATCHPILOT_CONNECTOR_SIGNING_KEY="<payload-signing-key>" \
  *   npx tsx connector/onprem-connector.ts
  */
 
+import crypto from 'node:crypto';
+import type { SoftwareSourceCategory } from '../shared/types.ts';
 import { collectLocalHostInventory } from '../server/inventory/index.ts';
+import { executeLocalOsUninstall } from '../server/uninstallExecutor.ts';
 
-const CONTROL_PLANE_URL = (process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\/$/, '');
-const CONNECTOR_ID = process.env.PATCHPILOT_CONNECTOR_ID || 'conn-local';
-const CONNECTOR_TOKEN = process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
+const cliArgs = Object.fromEntries(
+  process.argv.slice(2).map((a) => {
+    const idx = a.indexOf('=');
+    return idx > 0
+      ? [a.slice(0, idx).replace(/^--/, ''), a.slice(idx + 1)]
+      : [a.replace(/^--/, ''), 'true'];
+  })
+);
+
+const CONTROL_PLANE_URL = (
+  cliArgs.url ||
+  process.env.PATCHPILOT_URL ||
+  'http://localhost:3000'
+).replace(/\/$/, '');
+const CONNECTOR_ID = cliArgs.id || process.env.PATCHPILOT_CONNECTOR_ID || 'conn-local';
+const CONNECTOR_TOKEN = cliArgs.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
+const CONNECTOR_SIGNING_KEY =
+  cliArgs['signing-key'] || process.env.PATCHPILOT_CONNECTOR_SIGNING_KEY || '';
+const WATCH_MODE = cliArgs.watch === 'true';
+const WATCH_INTERVAL_MS = Math.max(
+  5000,
+  (Number(cliArgs.interval) || 30) * 1000
+);
+
+interface QueuedConnectorJob {
+  id: string;
+  jobType: 'Discovery' | 'Deployment' | 'Verification' | 'Backup' | 'Rollback' | 'Uninstall';
+  state: string;
+  targetAssetIds?: string[];
+  uninstallPayload?: {
+    uninstallJobId: string;
+    packageName: string;
+    sourceCategory: SoftwareSourceCategory;
+  };
+}
 
 async function apiRequest<T>(reqPath: string, method = 'GET', body?: unknown): Promise<T> {
   if (!CONNECTOR_TOKEN) {
@@ -39,36 +76,132 @@ async function apiRequest<T>(reqPath: string, method = 'GET', body?: unknown): P
   return (await res.json()) as T;
 }
 
-async function runManualReadOnlyScan(): Promise<void> {
-  const inv = await collectLocalHostInventory();
+function signJobResult(
+  jobId: string,
+  status: 'Completed' | 'Failed',
+  completedAt: string,
+  summary: string
+): string {
+  const canonical = JSON.stringify({
+    jobId,
+    connectorId: CONNECTOR_ID,
+    status,
+    completedAt,
+    summary,
+  });
+  return crypto
+    .createHmac('sha256', CONNECTOR_SIGNING_KEY)
+    .update(canonical)
+    .digest('hex');
+}
 
-  const hostTelemetry = {
-    hostname: inv.hostname,
-    ipAddresses: inv.primaryIps,
-    macAddress: inv.primaryMac,
-    serialNumber: inv.serialNumber,
-    assetType: inv.suggestedAssetType,
-    manufacturer: inv.manufacturer,
-    model: inv.model,
-    osOrFirmwareVersion: inv.osOrFirmwareVersion,
-    hardware: inv.hardware,
-    packages: inv.software,
-  };
+async function uploadHeartbeat(): Promise<Awaited<ReturnType<typeof collectLocalHostInventory>>> {
+  const inv = await collectLocalHostInventory();
+  const capabilities = [
+    'Manual Read-Only Scan',
+    'Full Hardware Inventory',
+    'Registry + On-Device Software',
+  ];
+  if (CONNECTOR_SIGNING_KEY) {
+    capabilities.push('Uninstall');
+  }
 
   await apiRequest('/api/connector/heartbeat', 'POST', {
     connectorId: CONNECTOR_ID,
-    version: '4.0.0-readonly',
-    capabilities: ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software'],
+    version: '4.2.0',
+    capabilities,
     timestamp: new Date().toISOString(),
-    hostTelemetry,
+    hostTelemetry: {
+      hostname: inv.hostname,
+      ipAddresses: inv.primaryIps,
+      macAddress: inv.primaryMac,
+      serialNumber: inv.serialNumber,
+      assetType: inv.suggestedAssetType,
+      manufacturer: inv.manufacturer,
+      model: inv.model,
+      osOrFirmwareVersion: inv.osOrFirmwareVersion,
+      hardware: inv.hardware,
+      packages: inv.software,
+    },
   });
 
   console.log(
-    `Manual read-only scan uploaded for ${inv.hostname}: ${inv.software.length} software entries (${inv.hardware.ramTotalGb} GB RAM, ${inv.hardware.cpuCores} CPU threads).`
+    `Inventory scan uploaded for ${inv.hostname}: ${inv.software.length} software entries (${inv.hardware.ramTotalGb} GB RAM, ${inv.hardware.cpuCores} CPU threads).`
   );
+  return inv;
 }
 
-runManualReadOnlyScan().catch((err) => {
-  console.error('Manual read-only scan failed:', err instanceof Error ? err.message : err);
+async function processQueuedJobs(hostname: string): Promise<void> {
+  const { jobs } = await apiRequest<{ jobs: QueuedConnectorJob[] }>('/api/connector/jobs', 'GET');
+  if (!Array.isArray(jobs) || jobs.length === 0) return;
+
+  if (!CONNECTOR_SIGNING_KEY) {
+    console.warn(
+      `${jobs.length} queued job(s) waiting for connector ${CONNECTOR_ID}, but PATCHPILOT_CONNECTOR_SIGNING_KEY is not set; skipping execution.`
+    );
+    return;
+  }
+
+  let anyUninstalled = false;
+  for (const job of jobs) {
+    const completedAt = new Date().toISOString();
+    if (job.jobType === 'Uninstall' && job.uninstallPayload?.packageName) {
+      const pkg = job.uninstallPayload.packageName;
+      const cat = job.uninstallPayload.sourceCategory;
+      console.log(`Executing queued Uninstall job ${job.id} for "${pkg}" on ${hostname}...`);
+      const res = await executeLocalOsUninstall(hostname, pkg, cat);
+      const status: 'Completed' | 'Failed' =
+        res.success && res.verifiedRemoved ? 'Completed' : 'Failed';
+      const summary =
+        status === 'Completed'
+          ? `${res.commandExecuted}: removed "${pkg}" and verified absence on ${hostname}.`
+          : res.error || `Failed to uninstall "${pkg}" on ${hostname}.`;
+      const signature = signJobResult(job.id, status, completedAt, summary);
+      await apiRequest(`/api/connector/jobs/${encodeURIComponent(job.id)}/result`, 'POST', {
+        status,
+        completedAt,
+        summary,
+        signature,
+      });
+      console.log(`Job ${job.id} -> ${status}: ${summary}`);
+      if (status === 'Completed') anyUninstalled = true;
+    } else if (job.jobType === 'Discovery') {
+      await uploadHeartbeat();
+      const summary = `Refreshed live OS & software inventory from ${hostname}.`;
+      const signature = signJobResult(job.id, 'Completed', completedAt, summary);
+      await apiRequest(`/api/connector/jobs/${encodeURIComponent(job.id)}/result`, 'POST', {
+        status: 'Completed',
+        completedAt,
+        summary,
+        signature,
+      });
+      console.log(`Job ${job.id} -> Completed: ${summary}`);
+    }
+  }
+
+  if (anyUninstalled) {
+    await uploadHeartbeat();
+  }
+}
+
+async function runPass(): Promise<void> {
+  const inv = await uploadHeartbeat();
+  await processQueuedJobs(inv.hostname);
+}
+
+async function main(): Promise<void> {
+  await runPass();
+  if (WATCH_MODE) {
+    console.log(`Watching for queued connector jobs every ${Math.round(WATCH_INTERVAL_MS / 1000)}s...`);
+    setInterval(() => {
+      runPass().catch((err) => {
+        console.error('Connector watch pass failed:', err instanceof Error ? err.message : err);
+      });
+    }, WATCH_INTERVAL_MS);
+  }
+}
+
+main().catch((err) => {
+  console.error('Connector runner failed:', err instanceof Error ? err.message : err);
   process.exit(1);
 });

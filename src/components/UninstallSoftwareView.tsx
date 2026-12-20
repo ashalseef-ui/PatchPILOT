@@ -34,6 +34,7 @@ export function UninstallSoftwareView({
   preselectedAssetIds,
   onClearPreselectedAssets,
   onOpenSettings,
+  onEnableManagedMode,
   onSelectUpdate,
   onRollbackDeployment,
   onCreateUninstall,
@@ -48,6 +49,7 @@ export function UninstallSoftwareView({
   preselectedAssetIds?: string[] | null;
   onClearPreselectedAssets?: () => void;
   onOpenSettings?: () => void;
+  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate?: (update: UpdateItem) => void;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
   onCreateUninstall: (payload: {
@@ -72,6 +74,7 @@ export function UninstallSoftwareView({
   const [bulkSwConfirmOpen, setBulkSwConfirmOpen] = useState(false);
   const [bulkSwReason, setBulkSwReason] = useState('');
   const [busy, setBusy] = useState(false);
+  const [enablingManaged, setEnablingManaged] = useState(false);
 
   // Modal / Drawer builder state
   const [showBuilder, setShowBuilder] = useState(false);
@@ -312,6 +315,7 @@ export function UninstallSoftwareView({
           isAdmin={isAdmin}
           readOnlyMode={readOnlyMode}
           onOpenSettings={onOpenSettings}
+          onEnableManagedMode={onEnableManagedMode}
           onSelectUpdate={onSelectUpdate}
           onScheduleUninstall={openBuilderForPatch}
           onBulkUninstallPatches={async (patches, bulkReasonText) => {
@@ -334,19 +338,39 @@ export function UninstallSoftwareView({
               <div className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Read-Only Inventory Mode is active.</strong> You can browse discovered
-                  fleet software, select target hosts, and preview removal commands, while executing
-                  uninstalls is disabled until Managed Mode is enabled.
+                  <strong>Read-Only Inventory Mode is active.</strong> Enable Managed Mode to
+                  execute software uninstalls across target hosts.
                 </span>
               </div>
-              {onOpenSettings && isAdmin && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap"
-                >
-                  Open Settings to Enable
-                </button>
+              {isAdmin && (onEnableManagedMode || onOpenSettings) && (
+                <div className="flex items-center gap-2 shrink-0">
+                  {onEnableManagedMode && (
+                    <button
+                      type="button"
+                      disabled={enablingManaged}
+                      onClick={async () => {
+                        setEnablingManaged(true);
+                        try {
+                          await onEnableManagedMode();
+                        } finally {
+                          setEnablingManaged(false);
+                        }
+                      }}
+                      className="px-3 py-1.5 rounded-md bg-emerald-700 text-white font-medium hover:bg-emerald-800 whitespace-nowrap disabled:opacity-50"
+                    >
+                      {enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}
+                    </button>
+                  )}
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="px-3 py-1.5 rounded-md border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 whitespace-nowrap"
+                    >
+                      Open Settings
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
@@ -464,6 +488,24 @@ export function UninstallSoftwareView({
                   placeholder="Change reason / justification..."
                   className="w-full rounded border border-red-200 bg-white px-2.5 py-1.5"
                 />
+                {readOnlyMode && (
+                  <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-950 flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      {onEnableManagedMode && isAdmin
+                        ? 'Read-Only Mode is active. Click below to switch to Managed Mode and remove selected packages.'
+                        : 'Read-Only Mode is active. An Administrator must enable Managed Mode in Settings.'}
+                    </span>
+                    {onOpenSettings && isAdmin && (
+                      <button
+                        type="button"
+                        onClick={onOpenSettings}
+                        className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100"
+                      >
+                        Open Settings
+                      </button>
+                    )}
+                  </div>
+                )}
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
@@ -474,10 +516,18 @@ export function UninstallSoftwareView({
                   </button>
                   <button
                     type="button"
-                    disabled={readOnlyMode || busy || !bulkSwReason.trim()}
+                    disabled={
+                      (readOnlyMode && !(onEnableManagedMode && isAdmin)) ||
+                      busy ||
+                      enablingManaged ||
+                      !bulkSwReason.trim()
+                    }
                     onClick={async () => {
                       setBusy(true);
                       try {
+                        if (readOnlyMode && onEnableManagedMode && isAdmin) {
+                          await onEnableManagedMode();
+                        }
                         for (const pkg of selectedSoftwareItems) {
                           await onCreateUninstall({
                             packageName: pkg.name,
@@ -496,7 +546,11 @@ export function UninstallSoftwareView({
                     className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
                   >
                     {readOnlyMode
-                      ? 'Locked (Read-Only Mode)'
+                      ? onEnableManagedMode && isAdmin
+                        ? busy
+                          ? 'Enabling & Removing...'
+                          : `Enable Managed Mode & Uninstall (${selectedSoftwareItems.length})`
+                        : 'Locked (Read-Only Mode)'
                       : busy
                         ? 'Submitting...'
                         : `Confirm Uninstall (${selectedSoftwareItems.length})`}
@@ -675,6 +729,30 @@ export function UninstallSoftwareView({
                       </span>
                       <StatusBadge label={job.status} compact />
 
+                      {(job.status === 'Pending Approval' ||
+                        job.status === 'Queued' ||
+                        job.status === 'Failed' ||
+                        job.status === 'Partially Completed') &&
+                        isAdmin &&
+                        readOnlyMode &&
+                        onEnableManagedMode && (
+                          <button
+                            type="button"
+                            disabled={enablingManaged}
+                            onClick={async () => {
+                              setEnablingManaged(true);
+                              try {
+                                await onEnableManagedMode();
+                              } finally {
+                                setEnablingManaged(false);
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50"
+                          >
+                            <span>{enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}</span>
+                          </button>
+                        )}
+
                       {job.status === 'Pending Approval' && isAdmin && !readOnlyMode && (
                         <button
                           type="button"
@@ -750,6 +828,21 @@ export function UninstallSoftwareView({
                     {job.approvedByNames.length > 0 &&
                       ` · Approved by ${job.approvedByNames.join(', ')}`}
                   </div>
+
+                  {job.status === 'Running' && (
+                    <div className="ml-6 rounded border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] text-blue-900">
+                      Dispatched to On-Premises Connector — waiting for connector heartbeat/job
+                      polling (<span className="font-mono">--execute-jobs</span>) to complete and
+                      report signed verification.
+                    </div>
+                  )}
+
+                  {(job.status === 'Failed' || job.status === 'Partially Completed') &&
+                    job.targets.some((t) => t.error) && (
+                      <div className="ml-6 rounded border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] text-red-800">
+                        {job.targets.find((t) => t.error)?.error}
+                      </div>
+                    )}
 
                   {isExpanded && (
                     <div className="mt-2 ml-6 border border-slate-200 rounded-lg overflow-hidden">
@@ -1037,20 +1130,42 @@ export function UninstallSoftwareView({
               {readOnlyMode && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    Read-Only Inventory Mode is enabled. Turn off Read-Only Mode in Settings to
-                    submit or execute this uninstall job.
+                    {onEnableManagedMode && isAdmin
+                      ? 'Read-Only Inventory Mode is enabled. Click below to enable Managed Mode and execute this uninstall, or open Settings.'
+                      : 'Read-Only Inventory Mode is enabled. Turn off Read-Only Mode in Settings to submit or execute this uninstall job.'}
                   </span>
-                  {onOpenSettings && isAdmin && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowBuilder(false);
-                        onOpenSettings();
-                      }}
-                      className="px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800"
-                    >
-                      Open Settings
-                    </button>
+                  {isAdmin && (onEnableManagedMode || onOpenSettings) && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      {onEnableManagedMode && (
+                        <button
+                          type="button"
+                          disabled={enablingManaged}
+                          onClick={async () => {
+                            setEnablingManaged(true);
+                            try {
+                              await onEnableManagedMode();
+                            } finally {
+                              setEnablingManaged(false);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded bg-emerald-700 text-white font-medium hover:bg-emerald-800 disabled:opacity-50"
+                        >
+                          {enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}
+                        </button>
+                      )}
+                      {onOpenSettings && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowBuilder(false);
+                            onOpenSettings();
+                          }}
+                          className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100"
+                        >
+                          Open Settings
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               )}
@@ -1068,7 +1183,8 @@ export function UninstallSoftwareView({
                 type="button"
                 disabled={
                   busy ||
-                  readOnlyMode ||
+                  enablingManaged ||
+                  (readOnlyMode && !(onEnableManagedMode && isAdmin)) ||
                   !trimmedPkg ||
                   !safeNameOk ||
                   Boolean(protectedWarning) ||
@@ -1079,6 +1195,9 @@ export function UninstallSoftwareView({
                 onClick={async () => {
                   setBusy(true);
                   try {
+                    if (readOnlyMode && onEnableManagedMode && isAdmin) {
+                      await onEnableManagedMode();
+                    }
                     await onCreateUninstall({
                       packageName: trimmedPkg,
                       targetAssetIds: selectedAssetIds,
@@ -1097,7 +1216,15 @@ export function UninstallSoftwareView({
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-red-700 text-white hover:bg-red-800 disabled:opacity-45"
               >
                 {readOnlyMode
-                  ? 'Locked in Read-Only Mode'
+                  ? onEnableManagedMode && isAdmin
+                    ? busy
+                      ? 'Enabling & Submitting...'
+                      : selectedTargetsRequireApproval
+                        ? 'Enable Managed Mode & Submit'
+                        : executeNow
+                          ? 'Enable Managed Mode & Uninstall'
+                          : 'Enable Managed Mode & Queue'
+                    : 'Locked in Read-Only Mode'
                   : busy
                     ? 'Submitting...'
                     : selectedTargetsRequireApproval

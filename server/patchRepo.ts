@@ -1,8 +1,6 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type {
@@ -12,6 +10,9 @@ import type {
   UpdateItem,
 } from '../shared/types.ts';
 import { findExactInstalledPackage, isValidDebianPackageName } from './adapters.ts';
+import { pinnedHttpsFetch, validateSafeHttpsUrl } from './sso.ts';
+
+export { validateSafeHttpsUrl };
 
 const execFileAsync = promisify(execFile);
 
@@ -30,12 +31,70 @@ const FORBIDDEN_PREFIX_ROOTS = [
   '/usr',
 ];
 
-export function resolvePatchRepoDir(configuredPath?: string): string {
+const DEFAULT_TENANT_ID = 'tenant-default';
+const sha256Cache = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
+
+function getBlockedWorkspaceDirs(): string[] {
+  const cwd = process.cwd();
+  const dataDir = path.resolve(cwd, process.env.PATCHPILOT_DATA_DIR?.trim() || 'data');
+  const blocked = [
+    dataDir,
+    path.resolve(cwd, '.git'),
+    path.resolve(cwd, 'node_modules'),
+  ];
+  const keysFile = process.env.PATCHPILOT_KEYS_FILE?.trim();
+  if (keysFile) {
+    blocked.push(path.dirname(path.resolve(cwd, keysFile)));
+  }
+  return blocked;
+}
+
+function sanitizeTenantRepoSegment(tenantId: string): string {
+  const safe = tenantId.replace(/[^a-zA-Z0-9_-]/g, '');
+  if (!safe) {
+    throw new Error('Invalid tenant identifier for patch repository.');
+  }
+  return safe;
+}
+
+export function resolvePatchRepoDir(configuredPath?: string, tenantId?: string): string {
   const raw = (configuredPath || './patch-repository').trim() || './patch-repository';
   if (raw.includes('\0')) {
     throw new Error('Patch repository path cannot contain null bytes.');
   }
-  const resolved = path.resolve(process.cwd(), raw);
+
+  const cwd = process.cwd();
+  const baseRepoRoot = path.resolve(cwd, 'patch-repository');
+  let resolved: string;
+
+  if (tenantId) {
+    const safeTenant = sanitizeTenantRepoSegment(tenantId);
+    if (safeTenant !== DEFAULT_TENANT_ID && process.env.PATCHPILOT_ALLOW_SHARED_REPO_PATHS !== 'true') {
+      const tenantRoot = path.resolve(baseRepoRoot, safeTenant);
+      if (raw === './patch-repository' || raw === 'patch-repository') {
+        resolved = tenantRoot;
+      } else {
+        resolved = path.resolve(tenantRoot, raw);
+        if (resolved !== tenantRoot && !resolved.startsWith(`${tenantRoot}${path.sep}`)) {
+          throw new Error(
+            'Cross-tenant or external patch repository paths are blocked for workspace isolation.'
+          );
+        }
+      }
+    } else {
+      resolved = path.resolve(cwd, raw);
+      if (resolved.startsWith(`${baseRepoRoot}${path.sep}`)) {
+        const rel = path.relative(baseRepoRoot, resolved);
+        const firstSeg = rel.split(path.sep)[0];
+        if (firstSeg && firstSeg !== DEFAULT_TENANT_ID && firstSeg.startsWith('t-')) {
+          throw new Error('Access to another tenant patch repository directory is blocked.');
+        }
+      }
+    }
+  } else {
+    resolved = path.resolve(cwd, raw);
+  }
+
   if (FORBIDDEN_EXACT_ROOTS.has(resolved)) {
     throw new Error(`Unsafe patch repository path "${resolved}" is not permitted.`);
   }
@@ -46,26 +105,36 @@ export function resolvePatchRepoDir(configuredPath?: string): string {
       );
     }
   }
+  for (const internalDir of getBlockedWorkspaceDirs()) {
+    if (resolved === internalDir || resolved.startsWith(`${internalDir}${path.sep}`)) {
+      throw new Error(
+        `Unsafe patch repository path "${resolved}" inside protected internal directory is not permitted.`
+      );
+    }
+  }
+  if (fs.existsSync(resolved) && fs.lstatSync(resolved).isSymbolicLink()) {
+    throw new Error('Symbolic links are not permitted as patch repository directories.');
+  }
   return resolved;
 }
 
-export function ensurePatchRepoDir(configuredPath?: string): string {
-  const dir = resolvePatchRepoDir(configuredPath);
+export function ensurePatchRepoDir(configuredPath?: string, tenantId?: string): string {
+  const dir = resolvePatchRepoDir(configuredPath, tenantId);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  const stat = fs.statSync(dir);
-  if (!stat.isDirectory()) {
-    throw new Error(`Configured patch repository path "${dir}" is not a directory.`);
+  const lstat = fs.lstatSync(dir);
+  if (lstat.isSymbolicLink() || !lstat.isDirectory()) {
+    throw new Error(`Configured patch repository path "${dir}" is not a regular directory.`);
   }
   return dir;
 }
 
-export function getPatchRepoHealth(configuredPath?: string): PatchRepoHealth {
+export function getPatchRepoHealth(configuredPath?: string, tenantId?: string): PatchRepoHealth {
   const raw = (configuredPath || './patch-repository').trim() || './patch-repository';
   let resolvedPath = raw;
   try {
-    resolvedPath = resolvePatchRepoDir(raw);
+    resolvedPath = resolvePatchRepoDir(raw, tenantId);
   } catch (err) {
     return {
       configuredPath: raw,
@@ -89,8 +158,8 @@ export function getPatchRepoHealth(configuredPath?: string): PatchRepoHealth {
   try {
     exists = fs.existsSync(resolvedPath);
     if (exists) {
-      const stat = fs.statSync(resolvedPath);
-      if (!stat.isDirectory()) {
+      const stat = fs.lstatSync(resolvedPath);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
         return {
           configuredPath: raw,
           resolvedPath,
@@ -99,7 +168,7 @@ export function getPatchRepoHealth(configuredPath?: string): PatchRepoHealth {
           fileCount: 0,
           totalBytes: 0,
           freeBytes: null,
-          error: 'Path exists but is not a directory.',
+          error: 'Path exists but is not a regular directory.',
         };
       }
       try {
@@ -130,7 +199,6 @@ export function getPatchRepoHealth(configuredPath?: string): PatchRepoHealth {
         }
       }
     } else {
-      // Check whether the nearest existing ancestor is writable so we can create it cleanly.
       let probe = path.dirname(resolvedPath);
       while (!fs.existsSync(probe) && probe !== path.dirname(probe)) {
         probe = path.dirname(probe);
@@ -161,7 +229,8 @@ export function getPatchRepoHealth(configuredPath?: string): PatchRepoHealth {
 
 export function validateAndConfigurePatchRepoPath(
   db: PatchPilotDatabase,
-  nextPath: string
+  nextPath: string,
+  tenantId?: string
 ): {
   repoPath: string;
   health: PatchRepoHealth;
@@ -171,11 +240,11 @@ export function validateAndConfigurePatchRepoPath(
   if (!cleaned) {
     throw new Error('Central repository folder path cannot be empty.');
   }
-  const repoPath = ensurePatchRepoDir(cleaned);
+  const repoPath = ensurePatchRepoDir(cleaned, tenantId);
   fs.accessSync(repoPath, fs.constants.R_OK | fs.constants.W_OK);
   db.settings.localPatchRepoPath = cleaned;
-  const scan = scanLocalPatchRepository(db);
-  const health = getPatchRepoHealth(db.settings.localPatchRepoPath);
+  const scan = scanLocalPatchRepository(db, tenantId);
+  const health = getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId);
   return { repoPath, health, scan };
 }
 
@@ -202,53 +271,52 @@ export function resolveSafeRepoFile(repoDir: string, filename: string): string {
   return resolved;
 }
 
-function isPrivateOrLoopbackIp(ip: string): boolean {
-  const norm = ip.toLowerCase();
-  if (norm === '::1' || norm === '::' || norm.startsWith('fe80:') || norm.startsWith('fc') || norm.startsWith('fd')) {
-    return true;
+function recordSha256Cache(filePath: string, size: number, mtimeMs: number, sha256: string): void {
+  if (sha256Cache.size > 2000) {
+    sha256Cache.clear();
   }
-  if (norm.startsWith('::ffff:')) {
-    return isPrivateOrLoopbackIp(norm.slice(7));
-  }
-  if (!net.isIPv4(norm)) return true;
-  const parts = norm.split('.').map(Number);
-  if (parts[0] === 127 || parts[0] === 10 || parts[0] === 0) return true;
-  if (parts[0] === 169 && parts[1] === 254) return true;
-  if (parts[0] === 172 && parts[1] >= 16 && parts[1] <= 31) return true;
-  if (parts[0] === 192 && parts[1] === 168) return true;
-  if (parts[0] === 100 && parts[1] >= 64 && parts[1] <= 127) return true;
-  if (parts[0] >= 224) return true;
-  return false;
-}
-
-export async function validateSafeHttpsUrl(rawUrl: string): Promise<URL> {
-  const parsed = new URL(rawUrl.trim());
-  if (parsed.protocol !== 'https:') {
-    throw new Error('Only HTTPS vendor URLs are permitted for remote patch downloads.');
-  }
-  const rawHost = parsed.hostname.toLowerCase();
-  const host = rawHost.startsWith('[') && rawHost.endsWith(']') ? rawHost.slice(1, -1) : rawHost;
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
-    throw new Error('Loopback and internal hostnames are blocked for remote patch downloads.');
-  }
-  if (net.isIP(host)) {
-    if (isPrivateOrLoopbackIp(host)) {
-      throw new Error('Private, loopback, and link-local IP targets are blocked.');
-    }
-  } else {
-    const records = await dns.lookup(host, { all: true });
-    if (records.length === 0 || records.some((r) => isPrivateOrLoopbackIp(r.address))) {
-      throw new Error('Resolved URL target points to a private or loopback network address.');
-    }
-  }
-  return parsed;
+  sha256Cache.set(filePath, { size, mtimeMs, sha256 });
 }
 
 export function computeFileSha256(filePath: string): string {
+  const stat = fs.statSync(filePath);
+  const cached = sha256Cache.get(filePath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    return cached.sha256;
+  }
+
   const hash = crypto.createHash('sha256');
-  const data = fs.readFileSync(filePath);
-  hash.update(data);
-  return hash.digest('hex');
+  const fd = fs.openSync(filePath, 'r');
+  try {
+    const chunk = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  const digest = hash.digest('hex');
+  recordSha256Cache(filePath, stat.size, stat.mtimeMs, digest);
+  return digest;
+}
+
+export async function computeFileSha256Async(filePath: string): Promise<string> {
+  const stat = await fs.promises.stat(filePath);
+  const cached = sha256Cache.get(filePath);
+  if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) {
+    return cached.sha256;
+  }
+
+  const digest = await new Promise<string>((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath, { highWaterMark: 64 * 1024 });
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+    stream.on('error', reject);
+  });
+  recordSha256Cache(filePath, stat.size, stat.mtimeMs, digest);
+  return digest;
 }
 
 function matchUpdateForFilename(
@@ -277,13 +345,16 @@ function matchUpdateForFilename(
   return null;
 }
 
-export function scanLocalPatchRepository(db: PatchPilotDatabase): {
+export function scanLocalPatchRepository(
+  db: PatchPilotDatabase,
+  tenantId?: string
+): {
   repoPath: string;
   scannedCount: number;
   matchedCount: number;
   stagedPatches: StagedPatchFile[];
 } {
-  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
+  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
   const existingList = db.stagedPatches ?? [];
   const priorLinks = new Map<string, string | null>();
   const priorMeta = new Map<string, StagedPatchFile>();
@@ -396,9 +467,10 @@ export function stagePatchBuffer(
   updateId: string | null,
   sourceType: StagedPatchFile['sourceType'],
   sourceUrl?: string | null,
-  expectedSha256?: string
+  expectedSha256?: string,
+  tenantId?: string
 ): StagedPatchFile {
-  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
+  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
   const safeName = sanitizePatchFilename(rawFilename);
   const targetPath = resolveSafeRepoFile(repoDir, safeName);
 
@@ -413,6 +485,9 @@ export function stagePatchBuffer(
   }
 
   fs.writeFileSync(targetPath, buffer);
+  const stat = fs.statSync(targetPath);
+  recordSha256Cache(targetPath, stat.size, stat.mtimeMs, actualSha);
+
   const linkedUpdate = updateId ? db.updates.find((u) => u.id === updateId) ?? null : null;
 
   const list = db.stagedPatches ?? [];
@@ -439,42 +514,47 @@ export async function downloadPatchFromVerifiedUrl(
   rawUrl: string,
   updateId: string | null,
   customFilename?: string,
-  expectedSha256?: string
+  expectedSha256?: string,
+  tenantId?: string
 ): Promise<StagedPatchFile> {
-  const url = await validateSafeHttpsUrl(rawUrl);
-  const res = await fetch(url.toString(), {
-    redirect: 'error',
-    signal: AbortSignal.timeout(30000),
-  });
-  if (!res.ok) {
+  const maxBytes = 25 * 1024 * 1024;
+  const parsedUrl = await validateSafeHttpsUrl(rawUrl, 'Patch Vendor URL');
+  const res = await pinnedHttpsFetch(
+    parsedUrl.toString(),
+    {
+      method: 'GET',
+      timeoutMs: 30000,
+      maxBytes,
+    },
+    'Patch Vendor URL'
+  );
+  if (res.status < 200 || res.status >= 300) {
     throw new Error(`Remote vendor download failed: HTTP ${res.status}`);
   }
-  const contentLength = Number(res.headers.get('content-length') || '0');
-  const maxBytes = 25 * 1024 * 1024;
-  if (contentLength > maxBytes) {
-    throw new Error('Remote file exceeds 25 MB browser/API staging limit; place larger binaries directly into the manual storage folder and click Scan.');
-  }
-  const arrayBuf = await res.arrayBuffer();
-  if (arrayBuf.byteLength > maxBytes) {
-    throw new Error('Downloaded file exceeds 25 MB limit; place large installers directly in the manual storage folder.');
+  if (res.body.byteLength > maxBytes) {
+    throw new Error(
+      'Downloaded file exceeds 25 MB limit; place large installers directly in the manual storage folder.'
+    );
   }
 
-  const urlBase = path.basename(url.pathname) || `patch-${Date.now()}.bin`;
+  const urlBase = path.basename(parsedUrl.pathname) || `patch-${Date.now()}.bin`;
   const filename = customFilename?.trim() || urlBase;
   return stagePatchBuffer(
     db,
     filename,
-    Buffer.from(arrayBuf),
+    res.body,
     updateId,
     'HTTPS Fetch',
-    url.toString(),
-    expectedSha256
+    parsedUrl.toString(),
+    expectedSha256,
+    tenantId
   );
 }
 
 export async function collectRequiredPatchesToRepo(
   db: PatchPilotDatabase,
-  updateIds?: string[]
+  updateIds?: string[],
+  tenantId?: string
 ): Promise<{
   repoPath: string;
   requiredCount: number;
@@ -483,8 +563,8 @@ export async function collectRequiredPatchesToRepo(
   awaitingManualIds: string[];
   notes: string[];
 }> {
-  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
-  scanLocalPatchRepository(db);
+  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
+  scanLocalPatchRepository(db, tenantId);
 
   const manifest = getRequiredPatchManifest(db).filter(
     (m) => !updateIds || updateIds.length === 0 || updateIds.includes(m.updateId)
@@ -519,8 +599,8 @@ export async function collectRequiredPatchesToRepo(
         if (files.length > 0) {
           const newest = files[files.length - 1];
           const safePath = resolveSafeRepoFile(repoDir, newest);
-          const stat = fs.statSync(safePath);
-          const sha256 = computeFileSha256(safePath);
+          const stat = await fs.promises.stat(safePath);
+          const sha256 = await computeFileSha256Async(safePath);
           db.stagedPatches = (db.stagedPatches ?? []).filter((s) => s.filename !== newest);
           db.stagedPatches.unshift({
             id: `pkg-${crypto.randomUUID().slice(0, 8)}`,
@@ -560,14 +640,19 @@ export async function collectRequiredPatchesToRepo(
   };
 }
 
-export function deleteStagedPatchFile(db: PatchPilotDatabase, patchId: string): StagedPatchFile | null {
+export function deleteStagedPatchFile(
+  db: PatchPilotDatabase,
+  patchId: string,
+  tenantId?: string
+): StagedPatchFile | null {
   const list = db.stagedPatches ?? [];
   const target = list.find((s) => s.id === patchId);
   if (!target) return null;
 
-  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
+  const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
   try {
     const safePath = resolveSafeRepoFile(repoDir, target.filename);
+    sha256Cache.delete(safePath);
     if (fs.existsSync(safePath)) {
       fs.unlinkSync(safePath);
     }
@@ -581,14 +666,15 @@ export function deleteStagedPatchFile(db: PatchPilotDatabase, patchId: string): 
 
 export function findVerifiedStagedPatchForUpdate(
   db: PatchPilotDatabase,
-  updateId: string
+  updateId: string,
+  tenantId?: string
 ): { record: StagedPatchFile; absolutePath: string } | null {
   const staged = (db.stagedPatches ?? []).find(
     (s) => s.updateId === updateId && s.verified
   );
   if (!staged) return null;
   try {
-    const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
+    const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
     const absolutePath = resolveSafeRepoFile(repoDir, staged.filename);
     if (!fs.existsSync(absolutePath)) return null;
     const actualSha = computeFileSha256(absolutePath);

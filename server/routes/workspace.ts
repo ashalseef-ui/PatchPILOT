@@ -20,7 +20,43 @@ import {
   getStorageHealth,
   sanitizeUserForClient,
 } from '../storage.ts';
+import type { AuditEvent } from '../../shared/types.ts';
 import { hasVaultSecret } from '../vault.ts';
+
+export function filterAuditEvents(
+  auditLog: AuditEvent[],
+  query: {
+    search?: string;
+    action?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }
+): AuditEvent[] {
+  const q = String(query.search || '').trim().toLowerCase();
+  const action = String(query.action || 'ALL');
+  const dateFrom = String(query.dateFrom || '').trim();
+  const dateTo = String(query.dateTo || '').trim();
+  const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
+  const toTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
+
+  return auditLog.filter((e) => {
+    if (action !== 'ALL' && e.action !== action) return false;
+    const ts = new Date(e.timestamp).getTime();
+    if (fromTs && Number.isFinite(fromTs) && ts < fromTs) return false;
+    if (toTs && Number.isFinite(toTs) && ts > toTs) return false;
+    if (
+      q &&
+      !e.actorName.toLowerCase().includes(q) &&
+      !e.targetLabel.toLowerCase().includes(q) &&
+      !e.action.toLowerCase().includes(q) &&
+      !e.reason.toLowerCase().includes(q) &&
+      !e.correlationId.toLowerCase().includes(q)
+    ) {
+      return false;
+    }
+    return true;
+  });
+}
 
 export function createWorkspaceRouter(): Router {
   const router = Router();
@@ -50,12 +86,12 @@ export function createWorkspaceRouter(): Router {
       requiredPatchManifest: getRequiredPatchManifest(db),
       resolvedPatchRepoPath: (() => {
         try {
-          return resolvePatchRepoDir(db.settings.localPatchRepoPath);
+          return resolvePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
         } catch {
           return db.settings.localPatchRepoPath;
         }
       })(),
-      patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath),
+      patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId),
       assetUpdates: db.assetUpdates,
       rings: db.rings,
       ringMembers: db.ringMembers,
@@ -108,29 +144,11 @@ export function createWorkspaceRouter(): Router {
 
   router.get('/audit', (req: AuthedRequest, res) => {
     const db = getDatabase();
-    const q = String(req.query.search || '').trim().toLowerCase();
-    const action = String(req.query.action || 'ALL');
-    const dateFrom = String(req.query.dateFrom || '').trim();
-    const dateTo = String(req.query.dateTo || '').trim();
-    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
-    const toTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
-
-    const filtered = db.auditLog.filter((e) => {
-      if (action !== 'ALL' && e.action !== action) return false;
-      const ts = new Date(e.timestamp).getTime();
-      if (fromTs && Number.isFinite(fromTs) && ts < fromTs) return false;
-      if (toTs && Number.isFinite(toTs) && ts > toTs) return false;
-      if (
-        q &&
-        !e.actorName.toLowerCase().includes(q) &&
-        !e.targetLabel.toLowerCase().includes(q) &&
-        !e.action.toLowerCase().includes(q) &&
-        !e.reason.toLowerCase().includes(q) &&
-        !e.correlationId.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
+    const filtered = filterAuditEvents(db.auditLog, {
+      search: String(req.query.search || ''),
+      action: String(req.query.action || 'ALL'),
+      dateFrom: String(req.query.dateFrom || ''),
+      dateTo: String(req.query.dateTo || ''),
     });
     const pageSize = Math.min(200, Math.max(1, Number(req.query.pageSize) || 25));
     const total = filtered.length;
@@ -145,29 +163,14 @@ export function createWorkspaceRouter(): Router {
   router.get('/audit/export-csv', (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const q = String(req.query.search || '').trim().toLowerCase();
     const action = String(req.query.action || 'ALL');
     const dateFrom = String(req.query.dateFrom || '').trim();
     const dateTo = String(req.query.dateTo || '').trim();
-    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
-    const toTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
-
-    const filtered = db.auditLog.filter((e) => {
-      if (action !== 'ALL' && e.action !== action) return false;
-      const ts = new Date(e.timestamp).getTime();
-      if (fromTs && Number.isFinite(fromTs) && ts < fromTs) return false;
-      if (toTs && Number.isFinite(toTs) && ts > toTs) return false;
-      if (
-        q &&
-        !e.actorName.toLowerCase().includes(q) &&
-        !e.targetLabel.toLowerCase().includes(q) &&
-        !e.action.toLowerCase().includes(q) &&
-        !e.reason.toLowerCase().includes(q) &&
-        !e.correlationId.toLowerCase().includes(q)
-      ) {
-        return false;
-      }
-      return true;
+    const filtered = filterAuditEvents(db.auditLog, {
+      search: String(req.query.search || ''),
+      action,
+      dateFrom,
+      dateTo,
     });
 
     const header = [

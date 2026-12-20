@@ -270,7 +270,7 @@ export function createAdminRouter(): Router {
     const patch = (req.body || {}) as Partial<typeof db.settings>;
     if (typeof patch.localPatchRepoPath === 'string') {
       try {
-        validateAndConfigurePatchRepoPath(db, patch.localPatchRepoPath);
+        validateAndConfigurePatchRepoPath(db, patch.localPatchRepoPath, req.tenantId);
       } catch (err) {
         res.status(400).json({
           error: err instanceof Error ? err.message : 'Invalid local patch storage path.',
@@ -454,7 +454,7 @@ export function createAdminRouter(): Router {
     const existingDb = getDatabase();
     let cleanedPatchFiles = 0;
     try {
-      const repoDir = resolvePatchRepoDir(existingDb.settings.localPatchRepoPath);
+      const repoDir = resolvePatchRepoDir(existingDb.settings.localPatchRepoPath, tenantId);
       for (const patchFile of existingDb.stagedPatches ?? []) {
         try {
           const safePath = resolveSafeRepoFile(repoDir, patchFile.filename);

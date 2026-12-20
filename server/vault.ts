@@ -3,8 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { UserRole } from '../shared/types.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), 'data');
-const KEYS_FILE = path.join(DATA_DIR, '.patchpilot-keys.json');
+const DATA_DIR = path.resolve(process.cwd(), process.env.PATCHPILOT_DATA_DIR?.trim() || 'data');
+const KEYS_FILE = process.env.PATCHPILOT_KEYS_FILE?.trim()
+  ? path.resolve(process.cwd(), process.env.PATCHPILOT_KEYS_FILE.trim())
+  : path.join(DATA_DIR, '.patchpilot-keys.json');
 const VAULT_FILE = path.join(DATA_DIR, 'vault-store.json');
 
 interface PersistedKeyBundle {
@@ -31,6 +33,10 @@ function ensureDataDir(): void {
 
 function atomicWriteJsonRestricted(filePath: string, payload: unknown): void {
   ensureDataDir();
+  const dir = path.dirname(filePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
   const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
   fs.renameSync(tmpFile, filePath);
@@ -328,6 +334,17 @@ export interface ConnectorTokenClaims {
   site: string;
   tokenVersion: number;
   exp: number;
+}
+
+export function deriveConnectorHmacKey(
+  connectorId: string,
+  tenantId = 'tenant-default',
+  tokenVersion = 1
+): string {
+  return crypto
+    .createHmac('sha256', CONNECTOR_SIGNING_SECRET)
+    .update(`connector-payload:${tenantId}:${connectorId}:v${tokenVersion}`)
+    .digest('hex');
 }
 
 export function issueConnectorToken(

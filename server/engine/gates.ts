@@ -9,6 +9,7 @@ import type {
 } from '../../shared/types.ts';
 import { validateMaintenanceWindowEligibility } from '../../shared/maintenance.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
+import { getCurrentTenantId } from '../storage.ts';
 import { appendAudit } from './context.ts';
 
 export { validateMaintenanceWindowEligibility };
@@ -42,13 +43,29 @@ export function evaluatePromotionGate(
   let eligibleAssetCount = 0;
   let rebootRequiredCount = 0;
 
+  const updateByExternalId = new Map(db.updates.map((u) => [u.externalId, u]));
+  const assetUpdateByKey = new Map(
+    db.assetUpdates.map((au) => [`${au.assetId}|${au.updateId}`, au])
+  );
+
   // Check previous ring health (asset-update failures AND failed/rolled-back targets from prior deployments)
   const priorRingDeployments = db.deployments.filter(
     (d) => d.updateId === updateId && d.ringId === fromRingId
   );
   const priorRingDeploymentIds = new Set(priorRingDeployments.map((d) => d.id));
+  const failedPriorTargetByAsset = new Map<string, PatchPilotDatabase['deploymentTargets'][number]>();
+  for (const t of db.deploymentTargets) {
+    if (
+      priorRingDeploymentIds.has(t.deploymentId) &&
+      (t.status === 'Failed' || t.status === 'Rolled Back') &&
+      !failedPriorTargetByAsset.has(t.assetId)
+    ) {
+      failedPriorTargetByAsset.set(t.assetId, t);
+    }
+  }
+
   for (const fa of fromAssets) {
-    const au = db.assetUpdates.find((x) => x.assetId === fa.id && x.updateId === updateId);
+    const au = assetUpdateByKey.get(`${fa.id}|${updateId}`);
     if (
       au &&
       (au.status === 'Failed' || au.status === 'Rolled back' || au.status === 'Verification pending')
@@ -57,12 +74,7 @@ export function evaluatePromotionGate(
       continue;
     }
     if (au?.status !== 'Compliant') {
-      const failedTarget = db.deploymentTargets.find(
-        (t) =>
-          priorRingDeploymentIds.has(t.deploymentId) &&
-          t.assetId === fa.id &&
-          (t.status === 'Failed' || t.status === 'Rolled Back')
-      );
+      const failedTarget = failedPriorTargetByAsset.get(fa.id);
       if (failedTarget) {
         previousRingFailures.push({
           assetId: fa.id,
@@ -74,7 +86,7 @@ export function evaluatePromotionGate(
   }
 
   for (const asset of toAssets) {
-    const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === updateId);
+    const au = assetUpdateByKey.get(`${asset.id}|${updateId}`);
     if (!au || au.status === 'Not applicable' || au.status === 'Excluded') {
       continue;
     }
@@ -110,11 +122,9 @@ export function evaluatePromotionGate(
     // Check firmware prerequisite / upgrade path
     if (update && update.prerequisites.length > 0) {
       for (const preExtId of update.prerequisites) {
-        const preUpdate = db.updates.find((u) => u.externalId === preExtId);
+        const preUpdate = updateByExternalId.get(preExtId);
         if (preUpdate) {
-          const prePair = db.assetUpdates.find(
-            (x) => x.assetId === asset.id && x.updateId === preUpdate.id
-          );
+          const prePair = assetUpdateByKey.get(`${asset.id}|${preUpdate.id}`);
           if (prePair && prePair.status !== 'Compliant') {
             pendingPrerequisites.push(`${asset.hostname} missing prerequisite ${preExtId}`);
             unsupportedUpgradePaths.push(
@@ -137,7 +147,9 @@ export function evaluatePromotionGate(
   }
 
   const missingStagedRepoArtifact =
-    db.settings.requireCentralRepoOnly && update && !findVerifiedStagedPatchForUpdate(db, update.id)
+    db.settings.requireCentralRepoOnly &&
+    update &&
+    !findVerifiedStagedPatchForUpdate(db, update.id, getCurrentTenantId())
       ? `Central repo enforcement is enabled, but no SHA-256 verified artifact for ${update.externalId} was found in "${db.settings.localPatchRepoPath}".`
       : null;
 

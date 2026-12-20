@@ -33,8 +33,8 @@ export function ConnectorsView({
     name: string;
     site: string;
     hostname?: string;
-  }) => Promise<{ connector: Connector; token: string; expiresAt: string }>;
-  onRotateToken: (connectorId: string) => Promise<{ token: string; expiresAt: string }>;
+  }) => Promise<{ connector: Connector; token: string; payloadSigningKey?: string; expiresAt: string }>;
+  onRotateToken: (connectorId: string) => Promise<{ token: string; payloadSigningKey?: string; expiresAt: string }>;
   onDeleteConnector: (connectorId: string) => Promise<void>;
   onCaptureBackups: (assetIds: string[]) => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
@@ -43,9 +43,11 @@ export function ConnectorsView({
   const [issuedToken, setIssuedToken] = useState<{
     connectorId: string;
     token: string;
+    payloadSigningKey?: string;
     expiresAt: string;
   } | null>(null);
   const [cmdTab, setCmdTab] = useState<'powershell' | 'bash' | 'node'>('powershell');
+  const [includeExecuteJobs, setIncludeExecuteJobs] = useState(true);
   const [agentBaseUrl, setAgentBaseUrl] = useState(window.location.origin);
   const [copiedCmd, setCopiedCmd] = useState(false);
   const [editingConnId, setEditingConnId] = useState<string | null>(null);
@@ -149,12 +151,16 @@ export function ConnectorsView({
 
         {issuedToken && (() => {
           const base = agentBaseUrl.trim().replace(/\/+$/, '') || window.location.origin;
+          const jobFlags =
+            includeExecuteJobs && issuedToken.payloadSigningKey
+              ? ` --execute-jobs --signing-key="${issuedToken.payloadSigningKey}"`
+              : '';
           const cmd =
             cmdTab === 'powershell'
-              ? `Invoke-WebRequest -Uri "${base}/api/connector/agent.mjs" -OutFile "patchpilot-agent.mjs"; node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"`
+              ? `Invoke-WebRequest -Uri "${base}/api/connector/agent.mjs" -OutFile "patchpilot-agent.mjs"; node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`
               : cmdTab === 'bash'
-                ? `curl -sSL "${base}/api/connector/agent.mjs" -o patchpilot-agent.mjs && node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"`
-                : `node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"`;
+                ? `curl -sSL "${base}/api/connector/agent.mjs" -o patchpilot-agent.mjs && node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`
+                : `node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`;
           return (
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-3.5 text-xs space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -222,10 +228,23 @@ export function ConnectorsView({
                   <span>{copiedCmd ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
+              {issuedToken.payloadSigningKey && (
+                <label className="flex items-center gap-2 text-[11px] text-blue-950 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeExecuteJobs}
+                    onChange={(e) => setIncludeExecuteJobs(e.target.checked)}
+                  />
+                  <span>
+                    Include <span className="font-mono">--execute-jobs --signing-key</span> so this
+                    agent executes queued remote uninstall jobs (requires Admin/root on target host)
+                  </span>
+                </label>
+              )}
               <p className="text-[11px] text-blue-900">
                 Expires {formatShortDate(issuedToken.expiresAt)} (hidden after refresh — click
-                Rotate Token anytime to issue a fresh command). Runs one manual, read-only scan with
-                zero background polling.
+                Rotate Token anytime to issue a fresh command). Add <span className="font-mono">--watch</span> for
+                continuous job polling.
               </p>
             </div>
           );

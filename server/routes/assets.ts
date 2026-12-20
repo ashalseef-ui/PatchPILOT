@@ -575,18 +575,46 @@ export function createAssetsRouter(): Router {
         return;
       }
 
-      const netNewCount = hosts.filter((h) => {
-        const cleanHost = String(h.hostname || '').trim();
-        if (!cleanHost) return false;
-        const cleanIp = h.ip ? String(h.ip).trim() : null;
-        const shortHost = cleanHost.toLowerCase().split('.')[0];
-        return !db.assets.some(
-          (a) =>
-            a.hostname.toLowerCase() === cleanHost.toLowerCase() ||
-            a.hostname.toLowerCase().split('.')[0] === shortHost ||
-            (cleanIp && a.ipAddresses.includes(cleanIp))
+      const byFqdn = new Map<string, Asset>();
+      const byShortHost = new Map<string, Asset>();
+      const byIp = new Map<string, Asset>();
+      const indexAsset = (asset: Asset) => {
+        const fqdn = asset.hostname.toLowerCase();
+        const short = fqdn.split('.')[0];
+        if (!byFqdn.has(fqdn)) byFqdn.set(fqdn, asset);
+        if (short && !byShortHost.has(short)) byShortHost.set(short, asset);
+        for (const ip of asset.ipAddresses) {
+          if (ip && !byIp.has(ip)) byIp.set(ip, asset);
+        }
+      };
+      for (const a of db.assets) {
+        indexAsset(a);
+      }
+
+      const findExistingHost = (cleanHost: string, cleanIp: string | null): Asset | undefined => {
+        const lower = cleanHost.toLowerCase();
+        const shortHost = lower.split('.')[0];
+        return (
+          byFqdn.get(lower) ??
+          byShortHost.get(shortHost) ??
+          (cleanIp ? byIp.get(cleanIp) : undefined)
         );
-      }).length;
+      };
+
+      const seenNewKeys = new Set<string>();
+      let netNewCount = 0;
+      for (const h of hosts) {
+        const cleanHost = String(h.hostname || '').trim();
+        if (!cleanHost) continue;
+        const cleanIp = h.ip ? String(h.ip).trim() : null;
+        if (!findExistingHost(cleanHost, cleanIp)) {
+          const shortKey = cleanHost.toLowerCase().split('.')[0];
+          if (!seenNewKeys.has(shortKey)) {
+            seenNewKeys.add(shortKey);
+            netNewCount++;
+          }
+        }
+      }
       if (netNewCount > 0) {
         const quota = checkAssetQuota(req.tenantId!, netNewCount);
         if (!quota.allowed) {
@@ -603,14 +631,7 @@ export function createAssetsRouter(): Router {
         const cleanHost = String(h.hostname || '').trim();
         if (!cleanHost) continue;
         const cleanIp = h.ip ? String(h.ip).trim() : null;
-        const shortHost = cleanHost.toLowerCase().split('.')[0];
-
-        const existing = db.assets.find(
-          (a) =>
-            a.hostname.toLowerCase() === cleanHost.toLowerCase() ||
-            a.hostname.toLowerCase().split('.')[0] === shortHost ||
-            (cleanIp && a.ipAddresses.includes(cleanIp))
-        );
+        const existing = findExistingHost(cleanHost, cleanIp);
 
         const sourceTag = h.source.toLowerCase().includes('ad') ? 'domain-scan' : 'lan-scan';
         const openPorts = Array.isArray(h.openPorts) ? h.openPorts : [];
@@ -706,6 +727,7 @@ export function createAssetsRouter(): Router {
           credentialRefId: null,
         };
         db.assets.unshift(newAsset);
+        indexAsset(newAsset);
         applySavedAutoGroupRules(db.autoGroupRules ?? [], [newAsset], true);
         db.ringMembers.push({
           id: `rm-${crypto.randomUUID().slice(0, 8)}`,

@@ -210,7 +210,8 @@ export function runPowerShellPlain(
   script: string,
   timeoutMs = 20000,
   maxBuffer = 12 * 1024 * 1024,
-  extraEnv?: Record<string, string>
+  extraEnv?: Record<string, string>,
+  stdinPayload?: string
 ): Promise<{ stdout: string; stderr: string; ok: boolean; errorMessage?: string }> {
   const env = extraEnv ? { ...process.env, ...extraEnv } : process.env;
   const fallbackShell =
@@ -228,7 +229,7 @@ export function runPowerShellPlain(
     bin: string
   ): Promise<{ stdout: string; stderr: string; ok: boolean; code?: string; errorMessage?: string }> =>
     new Promise((resolve) => {
-      const useDirectCommand = script.length < 20_000;
+      const useDirectCommand = Boolean(stdinPayload) || script.length < 20_000;
       const args = useDirectCommand
         ? ['-NoProfile', '-NonInteractive', '-Command', script]
         : ['-NoProfile', '-NonInteractive', '-Command', '-'];
@@ -258,7 +259,11 @@ export function runPowerShellPlain(
         child.stdin.end(`${cleaned}\r\n\r\n`, 'utf8');
       } else if (child.stdin) {
         child.stdin.on('error', () => {});
-        child.stdin.end();
+        if (stdinPayload !== undefined) {
+          child.stdin.end(`${stdinPayload}\n`, 'utf8');
+        } else {
+          child.stdin.end();
+        }
       }
     });
 

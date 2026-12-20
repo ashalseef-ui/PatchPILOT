@@ -52,8 +52,19 @@ export function createUninstallsRouter(): Router {
         },
         actor
       );
-      if (body.executeNow && job.status === 'Queued') {
-        job = await executeUninstallJob(db, job.id, actor);
+      if (body.executeNow) {
+        const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator');
+        if (
+          job.status === 'Pending Approval' &&
+          job.requiredApprovals === 1 &&
+          activeAdmins.length === 1 &&
+          actor.role === 'Administrator'
+        ) {
+          job = approveUninstallJob(db, job.id, actor);
+        }
+        if (job.status === 'Queued') {
+          job = await executeUninstallJob(db, job.id, actor);
+        }
       }
       persistDatabase();
       res.status(201).json({ uninstallJob: job });

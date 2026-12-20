@@ -75,13 +75,16 @@ import {
   computeDashboardSummary,
   createUninstallJob,
   determineApprovalRequirement,
+  doesSoftwareMatchPackage,
   evaluatePromotionGate,
   executeUninstallJob,
+  markUninstalledUpdatesPending,
   recordDailyTrendSnapshot,
   rollbackDeployment,
   runDeploymentExecution,
   validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
+import { executeLocalOsUninstall } from '../server/uninstallExecutor.ts';
 import {
   aggregateFleetSoftware,
   aggregateInstalledPatchesAndUpdates,
@@ -3164,8 +3167,169 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
     assert.ok(baseGroup.protectedReason);
     assert.equal(groups.some((g) => g.uninstallPackageName === 'htop'), false);
   });
+
+  it('matches KB hotfix inventory records on uninstall, reverts AssetUpdate status to Pending, and rejects protected/unsafe OS commands', async () => {
+    const db = createLiveDatabase();
+    const now = new Date().toISOString();
+    const admin1 = {
+      id: 'adm-kb-1',
+      name: 'Alice Admin',
+      email: 'alice-kb@corp.local',
+      role: 'Administrator' as const,
+      department: 'IT',
+      active: true,
+    };
+    db.users = [admin1];
+    db.connectors = [
+      {
+        id: 'conn-kb',
+        name: 'KB Connector',
+        site: 'HQ',
+        hostname: 'conn-kb-01',
+        version: '4.1.0',
+        status: 'Online',
+        authMode: 'Token',
+        tokenExpiresAt: now,
+        lastHeartbeatAt: now,
+        managedAssetCount: 1,
+        capabilities: ['Uninstall'],
+      },
+    ];
+    const winHost = makeAsset({
+      id: 'win-kb-1',
+      hostname: 'WIN-KB-01',
+      assetType: 'Windows Server',
+      osOrFirmwareVersion: 'Windows Server 2022',
+      environment: 'Lab',
+      criticality: 'Low',
+      connectorId: 'conn-kb',
+      connectionMethod: 'AD / WinRM',
+    });
+    db.assets = [winHost];
+    db.installedSoftware = [
+      {
+        id: 'sw-kb-5046617',
+        assetId: 'win-kb-1',
+        name: 'Security Update for Microsoft Windows (KB5046617)',
+        vendor: 'Microsoft Corporation',
+        version: 'KB5046617',
+        installDate: now,
+        source: 'Win32_QuickFixEngineering',
+        sourceCategory: 'On-Device',
+      },
+    ];
+    db.updates = [
+      {
+        id: 'upd-kb-5046617',
+        externalId: 'KB5046617',
+        title: '2026-11 Cumulative Update for Windows Server 2022',
+        vendor: 'Microsoft',
+        updateType: 'OS Patch',
+        category: 'Security Update',
+        bulletinId: 'KB5046617',
+        severity: 'Critical',
+        cvssScore: 9.8,
+        cves: ['CVE-2026-1100'],
+        releaseDate: '2026-11-12',
+        affectedProducts: ['Windows Server 2022'],
+        targetVersion: '10.0.20348.2849',
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        downloadSizeMb: 420,
+        rebootRequired: true,
+        serviceDisruption: true,
+        upgradePathNotes: '',
+        supportStatus: 'Supported',
+        eolDate: null,
+        supersededBy: null,
+        prerequisites: [],
+        knownExploited: false,
+        knownRansomwareCampaign: false,
+        source: 'Microsoft MSRC Live',
+      },
+    ];
+    db.assetUpdates = [
+      {
+        id: 'au-kb-5046617',
+        assetId: 'win-kb-1',
+        updateId: 'upd-kb-5046617',
+        status: 'Compliant',
+        evidence: 'KB5046617 installed',
+        detectedVersion: 'KB5046617',
+        targetVersion: '10.0.20348.2849',
+        assessedAt: now,
+        updatedAt: now,
+        verifiedAt: now,
+        exclusionId: null,
+      },
+    ];
+
+    assert.equal(doesSoftwareMatchPackage(db.installedSoftware[0], 'KB5046617'), true);
+    assert.equal(doesSoftwareMatchPackage(db.installedSoftware[0], 'KB9999999'), false);
+
+    const job = createUninstallJob(
+      db,
+      {
+        packageName: 'KB5046617',
+        targetAssetIds: ['win-kb-1'],
+        sourceCategory: 'On-Device',
+        reason: 'Remove faulty hotfix',
+      },
+      admin1
+    );
+    assert.equal(job.status, 'Queued');
+    const executed = await executeUninstallJob(db, job.id, admin1);
+    assert.equal(executed.status, 'Running');
+
+    const connJob = db.jobs.find((j) => j.jobType === 'Uninstall' && j.connectorId === 'conn-kb');
+    assert.ok(connJob);
+    applyConnectorJobResult(db, connJob, 'Completed', 'Uninstalled KB5046617 via wusa.exe');
+
+    assert.equal(db.installedSoftware.length, 0);
+    assert.equal(db.assetUpdates[0].status, 'Pending');
+    assert.equal(db.assetUpdates[0].verifiedAt, null);
+    assert.match(db.assetUpdates[0].evidence, /was uninstalled/i);
+
+    // Also verify local OS executor guards reject unsafe/protected targets cleanly before spawning OS commands
+    const unsafeRes = await executeLocalOsUninstall('HOST-1', 'curl; rm -rf /', 'Package Manager');
+    assert.equal(unsafeRes.success, false);
+    assert.match(unsafeRes.error || '', /safety validation/i);
+
+    const protectedRes = await executeLocalOsUninstall('HOST-1', 'systemd', 'Package Manager');
+    assert.equal(protectedRes.success, false);
+    assert.match(protectedRes.error || '', /protected|core os/i);
+
+    const runtimeProtectedRes = await executeLocalOsUninstall('HOST-1', 'Node.js Runtime (Host Process)', 'Runtime');
+    assert.equal(runtimeProtectedRes.success, false);
+    assert.match(runtimeProtectedRes.error || '', /protected|core os/i);
+
+    const onDeviceRes = await executeLocalOsUninstall('HOST-1', 'yarn-v1.22.22', 'On-Device');
+    assert.equal(onDeviceRes.success, false);
+    assert.match(onDeviceRes.error || '', /On-Device\/Runtime/i);
+
+    // Direct markUninstalledUpdatesPending helper check for product match
+    db.updates.push({
+      ...db.updates[0],
+      id: 'upd-curl',
+      externalId: 'DSA-5999',
+      bulletinId: 'DSA-5999',
+      affectedProducts: ['curl'],
+    });
+    db.assetUpdates.push({
+      id: 'au-curl-revert',
+      assetId: 'win-kb-1',
+      updateId: 'upd-curl',
+      status: 'Reboot required',
+      evidence: 'curl upgraded',
+      detectedVersion: '8.0.0',
+      targetVersion: '8.0.0',
+      assessedAt: now,
+      updatedAt: now,
+      verifiedAt: now,
+      exclusionId: null,
+    });
+    const reverted = markUninstalledUpdatesPending(db, 'win-kb-1', 'curl', now);
+    assert.equal(reverted, 1);
+    assert.equal(db.assetUpdates[1].status, 'Pending');
+  });
 });
-
-
-
-

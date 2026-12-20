@@ -23,7 +23,7 @@ import {
   registerConnectorInPlatform,
   removeConnectorFromPlatform,
 } from '../storage.ts';
-import { issueConnectorToken } from '../vault.ts';
+import { deriveConnectorHmacKey, issueConnectorToken } from '../vault.ts';
 
 export function createConnectorRouter(): Router {
   const router = Router();
@@ -54,6 +54,7 @@ export function createConnectorRouter(): Router {
       tenantId,
       tokenVersion
     );
+    const payloadSigningKey = deriveConnectorHmacKey(connId, tenantId, tokenVersion);
     const connector = {
       id: connId,
       name: name.trim(),
@@ -81,7 +82,7 @@ export function createConnectorRouter(): Router {
       'Administrator registered new On-Premises Connector'
     );
     persistDatabase();
-    res.status(201).json({ connector, token, expiresAt });
+    res.status(201).json({ connector, token, payloadSigningKey, expiresAt });
   });
 
   adminRouter.post('/:id/rotate-token', (req: AuthedRequest, res) => {
@@ -101,6 +102,7 @@ export function createConnectorRouter(): Router {
       tenantId,
       nextVersion
     );
+    const payloadSigningKey = deriveConnectorHmacKey(conn.id, tenantId, nextVersion);
     conn.tokenExpiresAt = expiresAt;
     appendAudit(
       db,
@@ -114,7 +116,7 @@ export function createConnectorRouter(): Router {
       'Administrator rotated short-lived connector token (prior token revoked)'
     );
     persistDatabase();
-    res.json({ connectorId: conn.id, token, expiresAt });
+    res.json({ connectorId: conn.id, token, payloadSigningKey, expiresAt });
   });
 
   adminRouter.patch('/:id', (req: AuthedRequest, res) => {
@@ -295,7 +297,21 @@ export function createConnectorRouter(): Router {
       return;
     }
 
-    const connectorToken = String(req.headers['x-connector-token'] || '');
+    const completedMs = Date.parse(completedAt);
+    if (
+      !Number.isFinite(completedMs) ||
+      completedMs > Date.now() + 5 * 60_000 ||
+      Date.now() - completedMs > 24 * 60 * 60_000
+    ) {
+      res.status(400).json({ error: 'completedAt timestamp is invalid or outside the accepted replay window.' });
+      return;
+    }
+
+    const payloadSigningKey = deriveConnectorHmacKey(
+      claims.connectorId,
+      claims.tenantId,
+      claims.tokenVersion
+    );
     const canonical = JSON.stringify({
       jobId: job.id,
       connectorId: claims.connectorId,
@@ -304,7 +320,7 @@ export function createConnectorRouter(): Router {
       summary,
     });
     const expectedSig = crypto
-      .createHmac('sha256', connectorToken)
+      .createHmac('sha256', payloadSigningKey)
       .update(canonical)
       .digest('hex');
     const sigBuf = Buffer.from(signature.toLowerCase(), 'utf8');

@@ -485,13 +485,13 @@ async function queryActiveDirectoryComputers(
     ? '(&(objectCategory=computer)(objectClass=computer))'
     : '(&(objectCategory=computer)(objectClass=computer)(!(userAccountControl:1.2.840.113556.1.4.803:=2)))';
 
-  const extraEnv: Record<string, string> | undefined =
+  const stdinCredsPayload =
     ephemeralAuth?.username && ephemeralAuth?.password
-      ? {
-          PATCHPILOT_AD_BIND_USER: ephemeralAuth.username,
-          PATCHPILOT_AD_BIND_PASS: ephemeralAuth.password,
-        }
-      : undefined;
+      ? JSON.stringify({
+          username: ephemeralAuth.username,
+          password: ephemeralAuth.password,
+        })
+      : JSON.stringify({});
 
   const psScript = `
 $ErrorActionPreference = 'Stop'
@@ -501,9 +501,17 @@ $domainInput = '${escapePsSingleQuoted(safeDomain)}'
 $ouInput = '${escapePsSingleQuoted(safeOu)}'
 $limit = ${sizeLimit}
 $ldapFilter = '${escapePsSingleQuoted(ldapFilter)}'
-$bindUser = $env:PATCHPILOT_AD_BIND_USER
-$bindPass = $env:PATCHPILOT_AD_BIND_PASS
-$hasCreds = (-not [string]::IsNullOrWhiteSpace($bindUser)) -and ($null -ne $bindPass)
+$bindUser = $null
+$bindPass = $null
+try {
+  $stdinLine = [Console]::In.ReadLine()
+  if (-not [string]::IsNullOrWhiteSpace($stdinLine)) {
+    $credJson = $stdinLine | ConvertFrom-Json
+    $bindUser = [string]$credJson.username
+    $bindPass = [string]$credJson.password
+  }
+} catch {}
+$hasCreds = (-not [string]::IsNullOrWhiteSpace($bindUser)) -and (-not [string]::IsNullOrEmpty($bindPass))
 
 function New-AdEntry([string]$path) {
   if ($hasCreds) {
@@ -659,7 +667,7 @@ try {
 `.trim();
 
   // Allow up to 120s and 64MB stdout buffer so full enterprise AD domains return completely.
-  let res = await runPowerShellPlain('powershell.exe', psScript, 120_000, 64 * 1024 * 1024, extraEnv);
+  let res = await runPowerShellPlain('powershell.exe', psScript, 120_000, 64 * 1024 * 1024, undefined, stdinCredsPayload);
   let parsed = parseJsonSafe<{
     domain?: string;
     computers?: RawAdComputer[] | RawAdComputer;
@@ -667,7 +675,7 @@ try {
   }>(res.stdout);
 
   if (!parsed) {
-    const pwshRes = await runPowerShellPlain('pwsh.exe', psScript, 120_000, 64 * 1024 * 1024, extraEnv);
+    const pwshRes = await runPowerShellPlain('pwsh.exe', psScript, 120_000, 64 * 1024 * 1024, undefined, stdinCredsPayload);
     const pwshParsed = parseJsonSafe<{
       domain?: string;
       computers?: RawAdComputer[] | RawAdComputer;

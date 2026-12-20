@@ -393,7 +393,10 @@ export function createDeploymentsRouter(): Router {
       }
     }
 
-    if (db.settings.requireCentralRepoOnly && !findVerifiedStagedPatchForUpdate(db, update.id)) {
+    if (
+      db.settings.requireCentralRepoOnly &&
+      !findVerifiedStagedPatchForUpdate(db, update.id, req.tenantId!)
+    ) {
       res.status(400).json({
         error: `Central repository enforcement is enabled, but no SHA-256 verified artifact for ${update.externalId} was found in "${db.settings.localPatchRepoPath}". Stage or collect the package before scheduling.`,
       });

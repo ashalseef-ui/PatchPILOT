@@ -25,7 +25,9 @@ export {
   approveUninstallJob,
   cancelUninstallJob,
   createUninstallJob,
+  doesSoftwareMatchPackage,
   executeUninstallJob,
+  markUninstalledUpdatesPending,
   recomputeUninstallJobSummary,
 } from './engine/uninstalls.ts';
 

@@ -15,6 +15,7 @@ import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
   type FleetInstalledPatchGroup,
+  type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { InstalledPatchesTab } from './InstalledPatchesTab.tsx';
@@ -43,6 +44,7 @@ export function UpdatesView({
   onCollectPatchFromUrl,
   onDeleteStagedPatch,
   onOpenSettings,
+  onEnableManagedMode,
   onUninstallPatches,
   onRollbackDeployment,
 }: {
@@ -75,7 +77,11 @@ export function UpdatesView({
   }) => Promise<void>;
   onDeleteStagedPatch: (id: string) => Promise<void>;
   onOpenSettings?: () => void;
-  onUninstallPatches?: (patches: FleetInstalledPatchGroup[], reason: string) => Promise<void>;
+  onEnableManagedMode?: () => Promise<void>;
+  onUninstallPatches?: (
+    patches: FleetInstalledPatchGroup[],
+    reason: string
+  ) => Promise<UninstallBatchOutcome | void>;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
 }) {
   const [activeTab, setActiveTab] = useState<'risk' | 'catalog' | 'installed' | 'repo'>('risk');
@@ -606,6 +612,7 @@ export function UpdatesView({
           isAdmin={isAdmin}
           readOnlyMode={isReadOnly}
           onOpenSettings={onOpenSettings}
+          onEnableManagedMode={onEnableManagedMode}
           onSelectUpdate={onSelectUpdate}
           onBulkUninstallPatches={onUninstallPatches}
           onRollbackDeployment={onRollbackDeployment}

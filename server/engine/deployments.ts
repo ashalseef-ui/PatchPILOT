@@ -10,9 +10,14 @@ import type {
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
+import { getCurrentTenantId } from '../storage.ts';
 import { appendAudit, persistDatabase } from './context.ts';
 import { hasRecentVerifiedBackup, validateMaintenanceWindowEligibility } from './gates.ts';
-import { recomputeUninstallJobSummary } from './uninstalls.ts';
+import {
+  doesSoftwareMatchPackage,
+  markUninstalledUpdatesPending,
+  recomputeUninstallJobSummary,
+} from './uninstalls.ts';
 
 function checkAssetDiskPreHealth(
   asset: Asset,
@@ -54,11 +59,12 @@ function checkAssetDiskPreHealth(
 
 function resolveConnectorForTargets(
   db: PatchPilotDatabase,
-  targets: DeploymentTarget[]
+  targets: DeploymentTarget[],
+  assetById: Map<string, Asset>
 ): string {
   const counts = new Map<string, number>();
   for (const t of targets) {
-    const asset = db.assets.find((a) => a.id === t.assetId);
+    const asset = assetById.get(t.assetId);
     if (asset?.connectorId) {
       counts.set(asset.connectorId, (counts.get(asset.connectorId) ?? 0) + 1);
     }
@@ -177,8 +183,14 @@ export async function runDeploymentExecution(
   const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
   if (targets.length === 0) throw new Error('No deployment targets configured');
 
+  const assetById = new Map(db.assets.map((a) => [a.id, a]));
+  const updateByExternalId = new Map(db.updates.map((u) => [u.externalId, u]));
+  const assetUpdateByKey = new Map(
+    db.assetUpdates.map((au) => [`${au.assetId}|${au.updateId}`, au])
+  );
+
   for (const target of targets) {
-    const asset = db.assets.find((a) => a.id === target.assetId);
+    const asset = assetById.get(target.assetId);
     if (!asset) continue;
 
     if (
@@ -195,10 +207,8 @@ export async function runDeploymentExecution(
 
     if (update.prerequisites.length > 0) {
       for (const preExtId of update.prerequisites) {
-        const preUpd = db.updates.find((u) => u.externalId === preExtId);
-        const preAu = preUpd
-          ? db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === preUpd.id)
-          : null;
+        const preUpd = updateByExternalId.get(preExtId);
+        const preAu = preUpd ? assetUpdateByKey.get(`${asset.id}|${preUpd.id}`) : null;
         if (preAu && preAu.status !== 'Compliant') {
           throw new Error(
             `Deployment blocked: ${asset.hostname} has unmet prerequisite ${preExtId}.`
@@ -208,7 +218,7 @@ export async function runDeploymentExecution(
     }
   }
 
-  const primaryConnectorId = resolveConnectorForTargets(db, targets);
+  const primaryConnectorId = resolveConnectorForTargets(db, targets, assetById);
   const primaryConnector = db.connectors.find((c) => c.id === primaryConnectorId);
   const priorJobCount = db.jobs.filter((j) => j.deploymentId === deployment.id).length;
 
@@ -246,13 +256,13 @@ export async function runDeploymentExecution(
   }
 
   const hasRemoteTargets = targets.some((t) => {
-    const asset = db.assets.find((a) => a.id === t.assetId);
+    const asset = assetById.get(t.assetId);
     return asset ? !isLocalHostAsset(asset) : false;
   });
 
   const stagedMatch =
     db.settings.preferLocalPatchRepo || db.settings.requireCentralRepoOnly
-      ? findVerifiedStagedPatchForUpdate(db, update.id)
+      ? findVerifiedStagedPatchForUpdate(db, update.id, getCurrentTenantId())
       : null;
 
   if (db.settings.requireCentralRepoOnly && !stagedMatch) {
@@ -424,7 +434,7 @@ export async function runDeploymentExecution(
 
     if (pausedDueToThreshold) {
       for (const target of batch) {
-        const asset = db.assets.find((a) => a.id === target.assetId);
+        const asset = assetById.get(target.assetId);
         target.status = 'Paused';
         logEvent(
           target.assetId,
@@ -447,7 +457,7 @@ export async function runDeploymentExecution(
 
     const activeBatch: Array<{ target: DeploymentTarget; asset: Asset }> = [];
     for (const target of batch) {
-      const asset = db.assets.find((a) => a.id === target.assetId);
+      const asset = assetById.get(target.assetId);
       if (!asset) continue;
       if (asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale') {
         target.status = 'Skipped';
@@ -467,9 +477,7 @@ export async function runDeploymentExecution(
           target.progressPercent = 5;
           target.lastError = diskCheck.reason;
           failureCount++;
-          const au = db.assetUpdates.find(
-            (x) => x.assetId === asset.id && x.updateId === update.id
-          );
+          const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
           if (au) {
             au.status = 'Failed';
             au.evidence = diskCheck.reason;
@@ -518,7 +526,7 @@ export async function runDeploymentExecution(
         logEvent(asset.id, l.level, l.message);
       }
 
-      const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === update.id);
+      const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
 
       if (!deployRes.success) {
         target.status = 'Failed';
@@ -730,9 +738,10 @@ export function applyConnectorJobResult(
               (sw) =>
                 !(
                   sw.assetId === t.assetId &&
-                  sw.name.trim().toLowerCase() === uJob.normalizedPackageName
+                  doesSoftwareMatchPackage(sw, uJob.packageName)
                 )
             );
+            markUninstalledUpdatesPending(db, t.assetId, uJob.packageName, now);
             const asset = db.assets.find((a) => a.id === t.assetId);
             if (asset) {
               asset.lastScanAt = now;
@@ -867,7 +876,11 @@ export async function verifyRebootedDeployment(
     throw new Error('No targets are awaiting post-reboot verification.');
   }
 
-  const primaryConnectorId = resolveConnectorForTargets(db, rebootTargets);
+  const assetById = new Map(db.assets.map((a) => [a.id, a]));
+  const assetUpdateByKey = new Map(
+    db.assetUpdates.map((au) => [`${au.assetId}|${au.updateId}`, au])
+  );
+  const primaryConnectorId = resolveConnectorForTargets(db, rebootTargets, assetById);
   const priorVerifyJobs = db.jobs.filter(
     (j) => j.deploymentId === deployment.id && j.jobType === 'Verification'
   ).length;
@@ -891,11 +904,11 @@ export async function verifyRebootedDeployment(
   let verifiedCount = 0;
 
   for (const target of rebootTargets) {
-    const asset = db.assets.find((a) => a.id === target.assetId);
+    const asset = assetById.get(target.assetId);
     if (!asset) continue;
     const adapter = resolveAdapterForAsset(asset);
     const verify = await adapter.verify(asset, update);
-    const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === update.id);
+    const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
 
     if (verify.verified) {
       target.status = 'Succeeded';
@@ -1004,8 +1017,9 @@ export function rollbackDeployment(
   const update = db.updates.find((u) => u.id === deployment.updateId);
   if (!update) throw new Error('Update not found');
 
+  const assetById = new Map(db.assets.map((a) => [a.id, a]));
   const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
-  const primaryConnectorId = resolveConnectorForTargets(db, targets);
+  const primaryConnectorId = resolveConnectorForTargets(db, targets, assetById);
   const jobId = `job-${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
   const prevStatus = deployment.status;

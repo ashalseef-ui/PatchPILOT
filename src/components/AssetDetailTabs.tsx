@@ -10,6 +10,7 @@ import type {
 import {
   getProtectedPackageReason,
   getUninstallCommandPreview,
+  type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
 
 export { AssetHardwareTab } from './AssetHardwareTab.tsx';
@@ -20,6 +21,7 @@ export function AssetSoftwareTab({
   canOperate = false,
   readOnlyMode = false,
   onOpenSettings,
+  onEnableManagedMode,
   onUninstallSoftware,
 }: {
   asset: Asset;
@@ -27,7 +29,11 @@ export function AssetSoftwareTab({
   canOperate?: boolean;
   readOnlyMode?: boolean;
   onOpenSettings?: () => void;
-  onUninstallSoftware?: (items: InstalledSoftware[], reason: string) => Promise<void>;
+  onEnableManagedMode?: () => Promise<void>;
+  onUninstallSoftware?: (
+    items: InstalledSoftware[],
+    reason: string
+  ) => Promise<UninstallBatchOutcome | void>;
 }) {
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | SoftwareSourceCategory>('ALL');
@@ -35,10 +41,17 @@ export function AssetSoftwareTab({
   const [confirmTargets, setConfirmTargets] = useState<InstalledSoftware[]>([]);
   const [uninstallReason, setUninstallReason] = useState('');
   const [uninstalling, setUninstalling] = useState(false);
+  const [enablingManaged, setEnablingManaged] = useState(false);
+  const [actionOutcome, setActionOutcome] = useState<{
+    kind: 'success' | 'error' | 'info';
+    title: string;
+    detail?: string | null;
+  } | null>(null);
 
   useEffect(() => {
     setSelectedIds([]);
     setConfirmTargets([]);
+    setActionOutcome(null);
   }, [asset.id]);
 
   useEffect(() => {
@@ -155,19 +168,66 @@ export function AssetSoftwareTab({
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
             <span>
-              <strong>Read-Only Inventory Mode is active.</strong> You can select packages to preview
-              removal commands; switch to Managed Mode in Settings to execute uninstalls.
+              <strong>Read-Only Inventory Mode is active.</strong> Switch to Managed Mode to
+              execute software uninstalls on this host.
             </span>
           </div>
-          {onOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap"
-            >
-              Open Settings
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {onEnableManagedMode && (
+              <button
+                type="button"
+                disabled={enablingManaged}
+                onClick={async () => {
+                  setEnablingManaged(true);
+                  try {
+                    await onEnableManagedMode();
+                  } finally {
+                    setEnablingManaged(false);
+                  }
+                }}
+                className="px-2.5 py-1 rounded bg-emerald-700 text-white font-medium hover:bg-emerald-800 whitespace-nowrap disabled:opacity-50"
+              >
+                {enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}
+              </button>
+            )}
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 whitespace-nowrap"
+              >
+                Open Settings
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {actionOutcome && (
+        <div
+          className={`rounded-lg border px-3 py-2.5 flex items-start justify-between gap-2 ${
+            actionOutcome.kind === 'error'
+              ? 'border-red-300 bg-red-50 text-red-950'
+              : actionOutcome.kind === 'info'
+                ? 'border-blue-200 bg-blue-50 text-blue-950'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+          }`}
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="font-semibold">{actionOutcome.title}</div>
+            {actionOutcome.detail && (
+              <div className="font-mono text-[11px] break-words whitespace-pre-wrap opacity-90">
+                {actionOutcome.detail}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionOutcome(null)}
+            className="text-[11px] font-semibold shrink-0 hover:underline"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -397,13 +457,15 @@ export function AssetSoftwareTab({
           {readOnlyMode && (
             <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-950 flex flex-wrap items-center justify-between gap-2">
               <span>
-                Read-Only Mode is active. Enable Managed Mode in Settings to execute removal.
+                {onEnableManagedMode
+                  ? 'Read-Only Mode is active. Click below to switch to Managed Mode and remove this software, or open Settings.'
+                  : 'Read-Only Mode is active. An Administrator must enable Managed Mode in Settings to execute removal.'}
               </span>
               {onOpenSettings && (
                 <button
                   type="button"
                   onClick={onOpenSettings}
-                  className="px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800"
+                  className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100"
                 >
                   Open Settings
                 </button>
@@ -420,14 +482,57 @@ export function AssetSoftwareTab({
             </button>
             <button
               type="button"
-              disabled={readOnlyMode || uninstalling || !uninstallReason.trim()}
+              disabled={
+                (readOnlyMode && !onEnableManagedMode) ||
+                uninstalling ||
+                enablingManaged ||
+                !uninstallReason.trim()
+              }
               onClick={async () => {
                 setUninstalling(true);
+                setActionOutcome(null);
                 try {
-                  await onUninstallSoftware(confirmTargets, uninstallReason.trim());
-                  const removedIds = new Set(confirmTargets.map((t) => t.id));
-                  setSelectedIds((prev) => prev.filter((id) => !removedIds.has(id)));
+                  if (readOnlyMode && onEnableManagedMode) {
+                    await onEnableManagedMode();
+                  }
+                  const outcome = await onUninstallSoftware(confirmTargets, uninstallReason.trim());
+                  if (outcome) {
+                    const failedSet = new Set(outcome.failedPackageNames);
+                    const succeededIds = new Set(
+                      confirmTargets.filter((t) => !failedSet.has(t.name)).map((t) => t.id)
+                    );
+                    setSelectedIds((prev) => prev.filter((id) => !succeededIds.has(id)));
+                    const parts = [
+                      outcome.completedCount > 0 ? `${outcome.completedCount} removed` : null,
+                      outcome.runningCount > 0 ? `${outcome.runningCount} queued to connector` : null,
+                      outcome.pendingApprovalCount > 0
+                        ? `${outcome.pendingApprovalCount} pending approval`
+                        : null,
+                      outcome.failedCount > 0 ? `${outcome.failedCount} failed` : null,
+                    ].filter(Boolean);
+                    setActionOutcome({
+                      kind:
+                        outcome.failedCount > 0 &&
+                        outcome.completedCount === 0 &&
+                        outcome.runningCount === 0
+                          ? 'error'
+                          : outcome.runningCount > 0 || outcome.pendingApprovalCount > 0
+                            ? 'info'
+                            : 'success',
+                      title: `Uninstall result: ${parts.join(' · ') || 'Completed'}`,
+                      detail: outcome.firstError,
+                    });
+                  } else {
+                    const removedIds = new Set(confirmTargets.map((t) => t.id));
+                    setSelectedIds((prev) => prev.filter((id) => !removedIds.has(id)));
+                  }
                   setConfirmTargets([]);
+                } catch (err) {
+                  setActionOutcome({
+                    kind: 'error',
+                    title: 'Uninstall request failed',
+                    detail: err instanceof Error ? err.message : 'Unable to execute uninstall.',
+                  });
                 } finally {
                   setUninstalling(false);
                 }
@@ -435,7 +540,13 @@ export function AssetSoftwareTab({
               className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
             >
               {readOnlyMode
-                ? 'Locked (Read-Only Mode)'
+                ? onEnableManagedMode
+                  ? uninstalling
+                    ? 'Enabling & Removing...'
+                    : confirmTargets.length === 1
+                      ? 'Enable Managed Mode & Uninstall'
+                      : `Enable Managed Mode & Uninstall (${confirmTargets.length})`
+                  : 'Locked (Read-Only Mode)'
                 : uninstalling
                   ? 'Removing...'
                   : confirmTargets.length === 1

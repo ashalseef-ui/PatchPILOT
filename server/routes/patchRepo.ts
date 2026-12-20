@@ -5,13 +5,15 @@ import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts'
 import { diffGovernanceSettings } from '../groupRules.ts';
 import {
   type AuthedRequest,
+  authenticateConsoleToken,
+  isAuthBypassed,
   requireAuth,
   requireRole,
   requireWritableMode,
 } from '../middleware.ts';
 import {
   collectRequiredPatchesToRepo,
-  computeFileSha256,
+  computeFileSha256Async,
   deleteStagedPatchFile,
   downloadPatchFromVerifiedUrl,
   ensurePatchRepoDir,
@@ -23,14 +25,15 @@ import {
   validateAndConfigurePatchRepoPath,
 } from '../patchRepo.ts';
 import {
+  getPlatformState,
   getTenantById,
-  getTenantDatabase,
-  getUserCredential,
-  isSessionJtiRevoked,
   runInTenantContext,
   verifyConnectorRegistration,
 } from '../storage.ts';
-import { verifyConnectorToken, verifySessionToken } from '../vault.ts';
+import { verifyConnectorToken } from '../vault.ts';
+
+const MAX_STAGE_BYTES = 25 * 1024 * 1024;
+const MAX_STAGE_BASE64_CHARS = Math.ceil((MAX_STAGE_BYTES * 4) / 3) + 64;
 
 export function createPatchRepoRouter(): Router {
   const router = Router();
@@ -53,20 +56,15 @@ export function createPatchRepoRouter(): Router {
         }
       }
     } else if (authHeader && authHeader.startsWith('Bearer ')) {
-      const claims = verifySessionToken(authHeader.slice(7).trim());
-      if (claims && !isSessionJtiRevoked(claims.jti)) {
-        const tenant = getTenantById(claims.tenantId);
-        if (tenant && tenant.subscriptionStatus !== 'Suspended') {
-          const tenantDb = getTenantDatabase(claims.tenantId);
-          const user = tenantDb.users.find((u) => u.id === claims.userId && u.active);
-          if (user) {
-            const cred = getUserCredential(claims.tenantId, user.id);
-            if (!cred || claims.tokenVersion === cred.tokenVersion) {
-              resolvedTenantId = claims.tenantId;
-            }
-          }
-        }
+      const auth = authenticateConsoleToken(authHeader.slice(7).trim());
+      if (auth.ok) {
+        resolvedTenantId = auth.tenantId;
+      } else {
+        res.status(auth.status).json({ error: auth.error });
+        return;
       }
+    } else if (isAuthBypassed()) {
+      resolvedTenantId = getPlatformState().tenants[0]?.id || null;
     }
 
     if (!resolvedTenantId) {
@@ -74,44 +72,55 @@ export function createPatchRepoRouter(): Router {
       return;
     }
 
-    runInTenantContext(resolvedTenantId, () => {
-      try {
-        const db = getDatabase();
-        const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
-        const safePath = resolveSafeRepoFile(repoDir, String(req.params.filename || ''));
-        if (!fs.existsSync(safePath)) {
-          res.status(404).json({ error: 'Staged patch file not found in local repository.' });
-          return;
-        }
-        const sha256 = computeFileSha256(safePath);
-        if (db.settings.requireStagedPackageChecksum) {
-          const indexed = (db.stagedPatches ?? []).find(
-            (s) => s.filename === path.basename(safePath)
-          );
-          if (indexed && indexed.sha256 !== sha256) {
-            res.status(409).json({
-              error: `SHA-256 mismatch for staged artifact ${indexed.filename}; re-stage or re-scan the central repository before serving.`,
-            });
+    const activeTenantId = resolvedTenantId;
+    runInTenantContext(activeTenantId, () => {
+      void (async () => {
+        try {
+          const db = getDatabase();
+          const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, activeTenantId);
+          const safePath = resolveSafeRepoFile(repoDir, String(req.params.filename || ''));
+          if (!fs.existsSync(safePath)) {
+            res.status(404).json({ error: 'Staged patch file not found in local repository.' });
             return;
           }
+          const sha256 = await computeFileSha256Async(safePath);
+          if (db.settings.requireStagedPackageChecksum) {
+            const indexed = (db.stagedPatches ?? []).find(
+              (s) => s.filename === path.basename(safePath)
+            );
+            if (indexed && indexed.sha256 !== sha256) {
+              res.status(409).json({
+                error: `SHA-256 mismatch for staged artifact ${indexed.filename}; re-stage or re-scan the central repository before serving.`,
+              });
+              return;
+            }
+          }
+          const downloadName = path.basename(safePath).replace(/["\\\r\n]/g, '_');
+          res.setHeader('X-Patch-Sha256', sha256);
+          res.setHeader('X-Content-Type-Options', 'nosniff');
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Content-Disposition', `attachment; filename="${downloadName}"`);
+          res.type('application/octet-stream');
+          res.sendFile(safePath);
+        } catch (err) {
+          if (!res.headersSent) {
+            res.status(400).json({
+              error: err instanceof Error ? err.message : 'Invalid staged patch request.',
+            });
+          }
         }
-        res.setHeader('X-Patch-Sha256', sha256);
-        res.sendFile(safePath);
-      } catch (err) {
-        res.status(400).json({
-          error: err instanceof Error ? err.message : 'Invalid staged patch request.',
-        });
-      }
+      })();
     });
   });
 
   // All remaining central patch-repo endpoints enforce console auth centrally
   router.use(requireAuth);
 
-  router.get('/status', (_req: AuthedRequest, res) => {
+  router.get('/status', (req: AuthedRequest, res) => {
     const db = getDatabase();
+    const tenantId = req.tenantId!;
     res.json({
-      patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath),
+      patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId),
       localPatchRepoPath: db.settings.localPatchRepoPath,
       preferLocalPatchRepo: db.settings.preferLocalPatchRepo,
       requireCentralRepoOnly: Boolean(db.settings.requireCentralRepoOnly),
@@ -121,37 +130,40 @@ export function createPatchRepoRouter(): Router {
     });
   });
 
-  router.get('/checksums', (req: AuthedRequest, res) => {
+  router.get('/checksums', async (req: AuthedRequest, res) => {
     const db = getDatabase();
-    const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath);
-    const entries = (db.stagedPatches ?? []).map((s) => {
-      let exists = false;
-      let integrityOk = false;
-      let actualSha256: string | null = null;
-      try {
-        const safePath = resolveSafeRepoFile(repoDir, s.filename);
-        exists = fs.existsSync(safePath);
-        if (exists) {
-          actualSha256 = computeFileSha256(safePath);
-          integrityOk = actualSha256 === s.sha256;
+    const tenantId = req.tenantId!;
+    const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
+    const entries = await Promise.all(
+      (db.stagedPatches ?? []).map(async (s) => {
+        let exists = false;
+        let integrityOk = false;
+        let actualSha256: string | null = null;
+        try {
+          const safePath = resolveSafeRepoFile(repoDir, s.filename);
+          exists = fs.existsSync(safePath);
+          if (exists) {
+            actualSha256 = await computeFileSha256Async(safePath);
+            integrityOk = actualSha256 === s.sha256;
+          }
+        } catch {
+          exists = false;
+          integrityOk = false;
         }
-      } catch {
-        exists = false;
-        integrityOk = false;
-      }
-      return {
-        filename: s.filename,
-        updateId: s.updateId,
-        externalId: s.externalId,
-        sha256: s.sha256,
-        actualSha256,
-        exists,
-        integrityOk,
-        sizeBytes: s.sizeBytes,
-        stagedAt: s.stagedAt,
-        downloadPath: `/api/patch-repo/files/${encodeURIComponent(s.filename)}`,
-      };
-    });
+        return {
+          filename: s.filename,
+          updateId: s.updateId,
+          externalId: s.externalId,
+          sha256: s.sha256,
+          actualSha256,
+          exists,
+          integrityOk,
+          sizeBytes: s.sizeBytes,
+          stagedAt: s.stagedAt,
+          downloadPath: `/api/patch-repo/files/${encodeURIComponent(s.filename)}`,
+        };
+      })
+    );
 
     if (String(req.query.format || '').toLowerCase() === 'text') {
       const lines = entries.map((e) => `${e.sha256}  ${e.filename}`);
@@ -170,6 +182,7 @@ export function createPatchRepoRouter(): Router {
   router.put('/config', requireRole(['Administrator']), (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const tenantId = req.tenantId!;
     const body = (req.body || {}) as {
       localPatchRepoPath?: string;
       preferLocalPatchRepo?: boolean;
@@ -177,13 +190,13 @@ export function createPatchRepoRouter(): Router {
       requireStagedPackageChecksum?: boolean;
     };
     const prevSettings = { ...db.settings };
-    let health = getPatchRepoHealth(db.settings.localPatchRepoPath);
+    let health = getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId);
     let scannedCount = (db.stagedPatches ?? []).length;
     let matchedCount = (db.stagedPatches ?? []).filter((s) => Boolean(s.updateId)).length;
 
     try {
       if (typeof body.localPatchRepoPath === 'string') {
-        const result = validateAndConfigurePatchRepoPath(db, body.localPatchRepoPath);
+        const result = validateAndConfigurePatchRepoPath(db, body.localPatchRepoPath, tenantId);
         health = result.health;
         scannedCount = result.scan.scannedCount;
         matchedCount = result.scan.matchedCount;
@@ -237,8 +250,9 @@ export function createPatchRepoRouter(): Router {
   router.post('/scan', requireRole(['Administrator', 'Operator']), (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const tenantId = req.tenantId!;
     try {
-      const result = scanLocalPatchRepository(db);
+      const result = scanLocalPatchRepository(db, tenantId);
       appendAudit(
         db,
         actor,
@@ -268,9 +282,10 @@ export function createPatchRepoRouter(): Router {
   router.post('/collect', async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const tenantId = req.tenantId!;
     const { updateIds } = (req.body || {}) as { updateIds?: string[] };
     try {
-      const result = await collectRequiredPatchesToRepo(db, updateIds);
+      const result = await collectRequiredPatchesToRepo(db, updateIds, tenantId);
       appendAudit(
         db,
         actor,
@@ -298,19 +313,24 @@ export function createPatchRepoRouter(): Router {
   router.post('/stage-file', (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const tenantId = req.tenantId!;
     const { filename, contentBase64, updateId, expectedSha256 } = (req.body || {}) as {
       filename?: string;
       contentBase64?: string;
       updateId?: string | null;
       expectedSha256?: string;
     };
-    if (!filename || !contentBase64) {
+    if (!filename || typeof contentBase64 !== 'string' || !contentBase64) {
       res.status(400).json({ error: 'filename and contentBase64 are required.' });
+      return;
+    }
+    if (contentBase64.length > MAX_STAGE_BASE64_CHARS) {
+      res.status(400).json({ error: 'Encoded payload exceeds 25 MB staging limit.' });
       return;
     }
     try {
       const buffer = Buffer.from(contentBase64, 'base64');
-      if (buffer.byteLength === 0 || buffer.byteLength > 25 * 1024 * 1024) {
+      if (buffer.byteLength === 0 || buffer.byteLength > MAX_STAGE_BYTES) {
         res.status(400).json({ error: 'File must be between 1 byte and 25 MB.' });
         return;
       }
@@ -321,7 +341,8 @@ export function createPatchRepoRouter(): Router {
         updateId || null,
         'Uploaded',
         null,
-        expectedSha256
+        expectedSha256,
+        tenantId
       );
       appendAudit(
         db,
@@ -346,6 +367,7 @@ export function createPatchRepoRouter(): Router {
   router.post('/collect-url', async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const tenantId = req.tenantId!;
     const { url, updateId, filename, expectedSha256 } = (req.body || {}) as {
       url?: string;
       updateId?: string | null;
@@ -362,7 +384,8 @@ export function createPatchRepoRouter(): Router {
         url,
         updateId || null,
         filename,
-        expectedSha256
+        expectedSha256,
+        tenantId
       );
       appendAudit(
         db,
@@ -387,7 +410,8 @@ export function createPatchRepoRouter(): Router {
   router.delete('/:id', (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const removed = deleteStagedPatchFile(db, req.params.id);
+    const tenantId = req.tenantId!;
+    const removed = deleteStagedPatchFile(db, req.params.id, tenantId);
     if (!removed) {
       res.status(404).json({ error: 'Staged patch artifact not found.' });
       return;

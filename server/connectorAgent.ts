@@ -8,6 +8,7 @@ export function buildStandaloneReadOnlyAgentScript(): string {
 // PatchPilot Standalone READ-ONLY Manual Inventory Scanner (v4.0.0-readonly)
 // Runs a SINGLE manual hardware + software (registry & on-device) scan and exits.
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,6 +25,151 @@ const args = Object.fromEntries(
 const CONTROL_PLANE_URL = (args.url || process.env.PATCHPILOT_URL || 'http://localhost:3000').replace(/\\/$/, '');
 const CONNECTOR_ID = args.id || process.env.PATCHPILOT_CONNECTOR_ID || '';
 const CONNECTOR_TOKEN = args.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
+const CONNECTOR_SIGNING_KEY = args['signing-key'] || process.env.PATCHPILOT_CONNECTOR_SIGNING_KEY || '';
+const EXECUTE_JOBS = args['execute-jobs'] === 'true' || args.watch === 'true';
+const WATCH_MODE = args.watch === 'true';
+const WATCH_INTERVAL_MS = Math.max(5000, (Number(args.interval) || 30) * 1000);
+
+const PROTECTED_PKGS = new Set([
+  'apt', 'apt-get', 'base-files', 'bash', 'ca-certificates', 'coreutils', 'csrss', 'dash', 'dnf',
+  'dpkg', 'explorer.exe', 'glibc', 'init', 'kernel', 'libc-bin', 'libc6', 'linux-base', 'lsass',
+  'nodejs', 'npm', 'ntoskrnl', 'openssh-client', 'openssh-server', 'openssl', 'passwd', 'rpm',
+  'services.exe', 'sh', 'sudo', 'systemd', 'systemd-sysv', 'util-linux', 'wininit', 'yum',
+]);
+
+function isSafePkgName(pkg) {
+  const t = String(pkg || '').trim();
+  if (!t || t.length > 128 || t.startsWith('-') || t.includes('..')) return false;
+  if (/[\\\`$;|&><\\\\'"\\n\\r\\t]/.test(t)) return false;
+  return /^[a-zA-Z0-9][a-zA-Z0-9._+:@() /,-]{0,127}$/.test(t);
+}
+
+function isProtectedPkg(pkg) {
+  const n = String(pkg || '').trim().toLowerCase();
+  if (!n || PROTECTED_PKGS.has(n)) return true;
+  return ['linux-image', 'linux-modules', 'kernel-', 'glibc-', 'libc6-', 'systemd-', 'microsoft-windows-', 'windows-defender', 'microsoft-defender'].some((p) => n.startsWith(p));
+}
+
+async function execPriv(cmd, cmdArgs, timeout = 90000, extraEnv = {}) {
+  const env = { ...process.env, ...extraEnv };
+  const isRoot = typeof process.getuid === 'function' ? process.getuid() === 0 : false;
+  if (isRoot || os.platform() === 'win32') {
+    return execFileAsync(cmd, cmdArgs, { timeout, env, maxBuffer: 4 * 1024 * 1024 });
+  }
+  try {
+    return await execFileAsync('sudo', ['-n', cmd, ...cmdArgs], { timeout, env, maxBuffer: 4 * 1024 * 1024 });
+  } catch (err) {
+    if (err && err.code === 'ENOENT') {
+      return execFileAsync(cmd, cmdArgs, { timeout, env, maxBuffer: 4 * 1024 * 1024 });
+    }
+    throw err;
+  }
+}
+
+async function executeAgentUninstall(pkgName, hostname) {
+  const clean = String(pkgName || '').trim();
+  if (!isSafePkgName(clean) || isProtectedPkg(clean)) {
+    return { ok: false, summary: \`Blocked protected or unsafe package "\${clean}".\` };
+  }
+  const platform = os.platform();
+  if (platform === 'win32') {
+    const kbMatch = clean.match(/\\b(KB\\d{5,8})\\b/i);
+    if (kbMatch) {
+      const kbId = kbMatch[1].toUpperCase();
+      try {
+        await execFileAsync('wusa.exe', ['/uninstall', \`/kb:\${kbId.slice(2)}\`, '/quiet', '/norestart'], { timeout: 180000, windowsHide: true });
+        return { ok: true, summary: \`wusa.exe /uninstall /kb:\${kbId.slice(2)} completed on \${hostname}.\` };
+      } catch (err) {
+        if (err && (err.code === 3010 || err.code === '3010' || err.code === 2359303 || err.code === '2359303')) {
+          return { ok: true, summary: \`wusa.exe /uninstall /kb:\${kbId.slice(2)} completed (reboot may be required) on \${hostname}.\` };
+        }
+        return { ok: false, summary: String(err && (err.stderr || err.message) || 'wusa.exe uninstall failed') };
+      }
+    }
+    const psFind = \`
+$t=$env:PATCHPILOT_PKG_NAME
+$m=$null
+foreach($rp in @('HKLM:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*','HKLM:\\\\Software\\\\WOW6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*','HKCU:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*')){
+  $i=Get-ItemProperty $rp -ErrorAction SilentlyContinue|Where-Object{$_.DisplayName -and $_.DisplayName.Trim() -ieq $t}|Select -First 1
+  if($i){$m=[PSCustomObject]@{kind='reg';name=[string]$i.DisplayName;psChildName=[string]$i.PSChildName;uninstallString=[string]$i.UninstallString;quietUninstallString=[string]$i.QuietUninstallString;windowsInstaller=[int]($i.WindowsInstaller -as [int])};break}
+}
+if(-not $m){$a=Get-AppxPackage -ErrorAction SilentlyContinue|Where-Object{$_.Name -ieq $t}|Select -First 1;if($a){$m=[PSCustomObject]@{kind='appx';name=[string]$a.Name;full=[string]$a.PackageFullName}}}
+if($m){$m|ConvertTo-Json -Compress}
+\`;
+    let match = null;
+    try {
+      const res = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psFind], { timeout: 25000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: clean } });
+      if (res.stdout && res.stdout.trim()) match = JSON.parse(res.stdout.trim());
+    } catch {}
+    if (match && match.kind === 'appx' && match.full) {
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Remove-AppxPackage -Package $env:PP_APPX -ErrorAction Stop'], { timeout: 60000, windowsHide: true, env: { ...process.env, PP_APPX: match.full } });
+      return { ok: true, summary: \`Removed Appx package "\${clean}" on \${hostname}.\` };
+    }
+    const guid = match && ((match.psChildName || '').match(/^\\{[0-9a-fA-F-]{36}\\}$/)?.[0] || (match.quietUninstallString || '').match(/\\{[0-9a-fA-F-]{36}\\}/)?.[0] || (match.uninstallString || '').match(/\\{[0-9a-fA-F-]{36}\\}/)?.[0]);
+    if (guid) {
+      try {
+        await execFileAsync('msiexec.exe', ['/x', guid, '/qn', '/norestart'], { timeout: 180000, windowsHide: true });
+        return { ok: true, summary: \`msiexec.exe /x \${guid} removed "\${clean}" on \${hostname}.\` };
+      } catch (err) {
+        if (err && (err.code === 3010 || err.code === 1641)) {
+          return { ok: true, summary: \`msiexec.exe /x \${guid} removed "\${clean}" (reboot pending) on \${hostname}.\` };
+        }
+      }
+    }
+    try {
+      await execFileAsync('winget', ['uninstall', '--exact', '--name', (match && match.name) || clean, '--silent', '--accept-source-agreements', '--disable-interactivity'], { timeout: 180000, windowsHide: true });
+      return { ok: true, summary: \`winget uninstalled "\${clean}" on \${hostname}.\` };
+    } catch {}
+    try {
+      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Package -Name $env:PATCHPILOT_PKG_NAME -ErrorAction Stop | Uninstall-Package -Force -ErrorAction Stop'], { timeout: 180000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: (match && match.name) || clean } });
+      return { ok: true, summary: \`Uninstall-Package removed "\${clean}" on \${hostname}.\` };
+    } catch (err) {
+      return { ok: false, summary: String(err && (err.stderr || err.message) || \`Failed to uninstall "\${clean}" on Windows.\`) };
+    }
+  }
+  if (platform === 'linux') {
+    if (/^[a-z0-9][a-z0-9+.-]{0,127}$/i.test(clean)) {
+      let dpkgPresent = false;
+      try {
+        await execFileAsync('dpkg-query', ['-s', clean], { timeout: 5000 });
+        dpkgPresent = true;
+      } catch {}
+      if (dpkgPresent) {
+        try {
+          await execPriv('apt-get', ['remove', '-y', '--', clean], 90000, { DEBIAN_FRONTEND: 'noninteractive' });
+          return { ok: true, summary: \`apt-get remove -y -- \${clean} completed on \${hostname}.\` };
+        } catch (err) {
+          const msg = String(err && (err.stderr || err.message) || \`apt-get remove failed for "\${clean}"\`);
+          return { ok: false, summary: msg };
+        }
+      }
+      let rpmPresent = false;
+      try {
+        await execFileAsync('rpm', ['-q', clean], { timeout: 5000 });
+        rpmPresent = true;
+      } catch {}
+      if (rpmPresent) {
+        try {
+          await execPriv('rpm', ['-e', '--', clean], 90000);
+          return { ok: true, summary: \`rpm -e -- \${clean} completed on \${hostname}.\` };
+        } catch (err) {
+          const msg = String(err && (err.stderr || err.message) || \`rpm -e failed for "\${clean}"\`);
+          return { ok: false, summary: msg };
+        }
+      }
+    }
+    return { ok: false, summary: \`"\${clean}" was not removed (not installed via dpkg/rpm or insufficient privileges) on \${hostname}.\` };
+  }
+  if (platform === 'darwin') {
+    try {
+      await execFileAsync('brew', ['uninstall', clean], { timeout: 120000 });
+      return { ok: true, summary: \`brew uninstall \${clean} completed on \${hostname}.\` };
+    } catch (err) {
+      return { ok: false, summary: String(err && (err.stderr || err.message) || \`Failed to uninstall "\${clean}" on macOS.\`) };
+    }
+  }
+  return { ok: false, summary: \`Unsupported platform \${platform} for uninstall.\` };
+}
 
 async function apiRequest(reqPath, method = 'GET', body) {
   const res = await fetch(\`\${CONTROL_PLANE_URL}\${reqPath}\`, {
@@ -317,16 +463,67 @@ async function postHeartbeatWithRetry(payload) {
   throw lastErr;
 }
 
-async function run() {
+function signJobPayload(jobId, status, completedAt, summary) {
+  const canonical = JSON.stringify({ jobId, connectorId: CONNECTOR_ID, status, completedAt, summary });
+  return crypto.createHmac('sha256', CONNECTOR_SIGNING_KEY).update(canonical).digest('hex');
+}
+
+async function runSinglePass() {
   const hostTelemetry = await collectTelemetry();
+  const caps = ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software', 'RPM + DEB Support'];
+  if (EXECUTE_JOBS && CONNECTOR_SIGNING_KEY) caps.push('Uninstall');
+
   await postHeartbeatWithRetry({
     connectorId: CONNECTOR_ID,
-    version: '4.1.0-readonly',
-    capabilities: ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software', 'RPM + DEB Support'],
+    version: EXECUTE_JOBS ? '4.2.0-agent' : '4.1.0-readonly',
+    capabilities: caps,
     timestamp: new Date().toISOString(),
     hostTelemetry,
   });
   console.log(\`Scan uploaded for \${hostTelemetry.hostname}: \${hostTelemetry.packages.length} software items, \${hostTelemetry.hardware.ramTotalGb} GB RAM.\`);
+
+  if (!EXECUTE_JOBS) return;
+  const { jobs } = await apiRequest('/api/connector/jobs', 'GET');
+  if (!Array.isArray(jobs) || jobs.length === 0) return;
+  if (!CONNECTOR_SIGNING_KEY) {
+    console.warn(\`\${jobs.length} queued job(s) found, but --signing-key / PATCHPILOT_CONNECTOR_SIGNING_KEY is required to submit signed results.\`);
+    return;
+  }
+
+  let refreshed = false;
+  for (const job of jobs) {
+    const completedAt = new Date().toISOString();
+    if (job.jobType === 'Uninstall' && job.uninstallPayload && job.uninstallPayload.packageName) {
+      const pkg = job.uninstallPayload.packageName;
+      console.log(\`Executing queued Uninstall job \${job.id} for "\${pkg}"...\`);
+      const res = await executeAgentUninstall(pkg, hostTelemetry.hostname);
+      const status = res.ok ? 'Completed' : 'Failed';
+      const signature = signJobPayload(job.id, status, completedAt, res.summary);
+      await apiRequest(\`/api/connector/jobs/\${encodeURIComponent(job.id)}/result\`, 'POST', { status, completedAt, summary: res.summary, signature });
+      console.log(\`Job \${job.id} -> \${status}: \${res.summary}\`);
+      if (res.ok) refreshed = true;
+    } else if (job.jobType === 'Discovery') {
+      const updated = await collectTelemetry();
+      await postHeartbeatWithRetry({ connectorId: CONNECTOR_ID, version: '4.2.0-agent', capabilities: caps, timestamp: new Date().toISOString(), hostTelemetry: updated });
+      const summary = \`Refreshed inventory on \${updated.hostname}.\`;
+      const signature = signJobPayload(job.id, 'Completed', completedAt, summary);
+      await apiRequest(\`/api/connector/jobs/\${encodeURIComponent(job.id)}/result\`, 'POST', { status: 'Completed', completedAt, summary, signature });
+    }
+  }
+  if (refreshed) {
+    const updated = await collectTelemetry();
+    await postHeartbeatWithRetry({ connectorId: CONNECTOR_ID, version: '4.2.0-agent', capabilities: caps, timestamp: new Date().toISOString(), hostTelemetry: updated });
+  }
+}
+
+async function run() {
+  await runSinglePass();
+  if (WATCH_MODE) {
+    console.log(\`Polling for queued jobs every \${Math.round(WATCH_INTERVAL_MS / 1000)}s...\`);
+    setInterval(() => {
+      runSinglePass().catch((e) => console.error('Agent pass error:', e.message));
+    }, WATCH_INTERVAL_MS);
+  }
 }
 
 if (!CONNECTOR_ID || !CONNECTOR_TOKEN) {

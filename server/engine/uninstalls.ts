@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type {
   Asset,
+  InstalledSoftware,
   PatchPilotDatabase,
   SoftwareSourceCategory,
   UninstallJob,
@@ -8,6 +9,7 @@ import type {
   UserAccount,
 } from '../../shared/types.ts';
 import {
+  extractKbId,
   getProtectedPackageReason,
   getUninstallCommandPreview,
   isSafeUninstallPackageName,
@@ -17,6 +19,65 @@ import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
 import { appendAudit } from './context.ts';
 import { validateMaintenanceWindowEligibility } from './gates.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';
+
+export function doesSoftwareMatchPackage(
+  sw: Pick<InstalledSoftware, 'name' | 'version'>,
+  packageName: string
+): boolean {
+  const norm = packageName.trim().toLowerCase();
+  if (!norm) return false;
+  if (sw.name.trim().toLowerCase() === norm) return true;
+  const targetKb = extractKbId(packageName);
+  if (
+    targetKb &&
+    (extractKbId(sw.name) === targetKb || extractKbId(sw.version) === targetKb)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function markUninstalledUpdatesPending(
+  db: PatchPilotDatabase,
+  assetId: string,
+  packageName: string,
+  nowIso: string
+): number {
+  const norm = packageName.trim().toLowerCase();
+  const targetKb = extractKbId(packageName);
+  const updateById = new Map(db.updates.map((u) => [u.id, u]));
+  let revertedCount = 0;
+
+  for (const au of db.assetUpdates) {
+    if (au.assetId !== assetId) continue;
+    if (
+      au.status !== 'Compliant' &&
+      au.status !== 'Reboot required' &&
+      au.status !== 'Verification pending' &&
+      au.status !== 'Installing' &&
+      au.status !== 'Not assessed'
+    ) {
+      continue;
+    }
+    const upd = updateById.get(au.updateId);
+    if (!upd) continue;
+    const updKb =
+      extractKbId(upd.externalId) || extractKbId(upd.bulletinId) || extractKbId(upd.title);
+    const kbMatches = Boolean(targetKb && updKb && updKb === targetKb);
+    const productMatches = upd.affectedProducts.some(
+      (p) => p.trim().toLowerCase() === norm
+    );
+    if (kbMatches || productMatches) {
+      au.status = 'Pending';
+      au.detectedVersion = null;
+      au.verifiedAt = null;
+      au.updatedAt = nowIso;
+      au.evidence = `Previously installed patch/package "${packageName}" was uninstalled.`;
+      revertedCount++;
+    }
+  }
+  return revertedCount;
+}
 
 export function recomputeUninstallJobSummary(job: UninstallJob, nowIso: string): void {
   job.successCount = job.targets.filter((t) => t.status === 'Succeeded').length;
@@ -99,7 +160,7 @@ export function createUninstallJob(
   const normalized = cleanName.toLowerCase();
   const matchedSoftwareRows = db.installedSoftware.filter(
     (s) =>
-      uniqueAssetIds.includes(s.assetId) && s.name.trim().toLowerCase() === normalized
+      uniqueAssetIds.includes(s.assetId) && doesSoftwareMatchPackage(s, cleanName)
   );
   const vendor = matchedSoftwareRows[0]?.vendor || 'Unknown';
   const sourceCategory: SoftwareSourceCategory =
@@ -279,7 +340,7 @@ export async function executeUninstallJob(
     if (isLocalHostAsset(asset)) {
       const adapter = resolveAdapterForAsset(asset);
       const res = adapter.uninstall
-        ? await adapter.uninstall(asset, job.packageName)
+        ? await adapter.uninstall(asset, job.packageName, target.sourceCategory)
         : {
             success: false,
             verifiedRemoved: false,
@@ -299,9 +360,10 @@ export async function executeUninstallJob(
           (sw) =>
             !(
               sw.assetId === asset.id &&
-              sw.name.trim().toLowerCase() === job.normalizedPackageName
+              doesSoftwareMatchPackage(sw, job.packageName)
             )
         );
+        markUninstalledUpdatesPending(db, asset.id, job.packageName, target.completedAt);
         asset.lastScanAt = target.completedAt;
       } else {
         target.status = 'Failed';
@@ -311,12 +373,13 @@ export async function executeUninstallJob(
       continue;
     }
 
-    const onlineConn =
+    const assignedConn =
       asset.connectorId &&
       asset.connectorId !== 'local-host' &&
       asset.connectorId !== 'direct-probe'
-        ? db.connectors.find((c) => c.id === asset.connectorId && c.status === 'Online')
+        ? db.connectors.find((c) => c.id === asset.connectorId)
         : undefined;
+    const onlineConn = assignedConn?.status === 'Online' ? assignedConn : undefined;
 
     if (onlineConn) {
       const existingConnJob = db.jobs.find(
@@ -355,9 +418,18 @@ export async function executeUninstallJob(
       continue;
     }
 
+    if (assignedConn) {
+      target.status = 'Failed';
+      target.verifiedRemoved = false;
+      target.adapterUsed = `On-Premises Connector (${assignedConn.name})`;
+      target.error = `Assigned On-Premises Connector "${assignedConn.name}" is ${assignedConn.status}. Start the connector with --watch --execute-jobs so it is Online.`;
+      target.completedAt = new Date().toISOString();
+      continue;
+    }
+
     const adapter = resolveAdapterForAsset(asset);
     const res = adapter.uninstall
-      ? await adapter.uninstall(asset, job.packageName)
+      ? await adapter.uninstall(asset, job.packageName, target.sourceCategory)
       : {
           success: false,
           verifiedRemoved: false,

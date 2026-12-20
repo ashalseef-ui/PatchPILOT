@@ -27,7 +27,20 @@ const PORT = Number(process.env.PORT || 3000);
 export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '35mb' }));
+  const standardJson = express.json({ limit: '2mb' });
+  const stageFileJson = express.json({ limit: '35mb' });
+  const heartbeatJson = express.json({ limit: '10mb' });
+  app.use((req, res, next) => {
+    if (req.path === '/api/patch-repo/stage-file') {
+      stageFileJson(req, res, next);
+      return;
+    }
+    if (req.path === '/api/connector/heartbeat') {
+      heartbeatJson(req, res, next);
+      return;
+    }
+    standardJson(req, res, next);
+  });
 
   // Public auth, dual-auth patch repository, uninstalls, and connector protocol routes
   // must mount before shared /api session-gated routers so agent & auth calls never hit requireAuth prematurely.
