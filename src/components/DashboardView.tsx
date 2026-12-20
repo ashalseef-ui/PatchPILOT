@@ -214,7 +214,9 @@ export function DashboardView({
   const priorityCount =
     priorityVulnCount +
     analytics.rebootRequiredHosts.length +
-    (!readOnlyMode ? analytics.pendingApprovals.length : 0);
+    (!readOnlyMode
+      ? analytics.pendingApprovals.length + analytics.jobQueue.failedRollouts.length
+      : 0);
 
   const hasSecondaryContext =
     analytics.connectorHealth.rows.length > 0 ||
@@ -551,7 +553,7 @@ export function DashboardView({
 
           {queueTab === 'priority' && (
             <div className="divide-y divide-slate-100 text-xs max-h-[300px] overflow-y-auto">
-              {priorityCount === 0 && analytics.jobQueue.failedRollouts.length === 0 ? (
+              {priorityCount === 0 ? (
                 <div className="py-10 text-center text-slate-500">
                   No urgent CVEs, pending approvals, or reboots waiting.
                 </div>

@@ -64,6 +64,7 @@ function resolveTone(status: string): {
     s === 'end of support soon' ||
     s === 'extended support' ||
     s === 'pending' ||
+    s === 'pending approval' ||
     s === 'verification pending'
   ) {
     return { tone: 'warning', Icon: AlertTriangle };

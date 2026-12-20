@@ -11,6 +11,9 @@ import type {
   MaintenanceWindow,
   PatchPilotDatabase,
   PromotionGateReport,
+  SoftwareSourceCategory,
+  UninstallJob,
+  UninstallTargetResult,
   UserAccount,
 } from '../shared/types.ts';
 import {
@@ -19,10 +22,17 @@ import {
   isPairVerifiedCompliant,
 } from '../shared/compliance.ts';
 import { validateMaintenanceWindowEligibility } from '../shared/maintenance.ts';
+import {
+  getProtectedPackageReason,
+  getUninstallCommandPreview,
+  isSafeUninstallPackageName,
+} from '../shared/uninstall.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from './adapters.ts';
+import { assessAllAssetsAgainstUpdates } from './feeds.ts';
 import { findVerifiedStagedPatchForUpdate } from './patchRepo.ts';
 import { createLiveDatabase } from './seed.ts';
 import {
+  cleanupTenantPlatformEntries,
   getCurrentTenantId,
   getTenantDatabase,
   persistTenantDatabase,
@@ -1251,6 +1261,85 @@ export function applyConnectorJobResult(
   });
 
   if (!job.deploymentId) {
+    if (job.jobType === 'Discovery') {
+      const connName =
+        db.connectors.find((c) => c.id === job.connectorId)?.name || job.connectorId;
+      for (const assetId of job.targetAssetIds || []) {
+        const asset = db.assets.find((a) => a.id === assetId);
+        if (!asset) continue;
+        asset.lastDiscoveryAt = now;
+        asset.lastScanAt = now;
+        if (status === 'Completed') {
+          asset.lastCheckInAt = now;
+          asset.connectorHealth = 'Healthy';
+          asset.discoveryError = null;
+        } else {
+          asset.connectorHealth = 'Unreachable';
+          asset.discoveryError = summary;
+        }
+      }
+      assessAllAssetsAgainstUpdates(db);
+      appendAudit(
+        db,
+        { id: job.connectorId, name: connName, role: 'Operator' },
+        status === 'Completed' ? 'CONNECTOR_DISCOVERY_COMPLETED' : 'CONNECTOR_DISCOVERY_FAILED',
+        'Discovery',
+        job.id,
+        `${(job.targetAssetIds || []).length} asset(s)`,
+        'Discovery queued',
+        status,
+        summary
+      );
+    } else if (job.jobType === 'Uninstall' && job.uninstallPayload) {
+      const connName =
+        db.connectors.find((c) => c.id === job.connectorId)?.name || job.connectorId;
+      const uJob = (db.uninstallJobs ?? []).find(
+        (u) => u.id === job.uninstallPayload!.uninstallJobId
+      );
+      if (uJob) {
+        const targetSet = new Set(job.targetAssetIds || []);
+        for (const t of uJob.targets) {
+          if (!targetSet.has(t.assetId)) continue;
+          t.completedAt = now;
+          if (status === 'Completed') {
+            t.status = 'Succeeded';
+            t.verifiedRemoved = true;
+            t.error = null;
+            db.installedSoftware = db.installedSoftware.filter(
+              (sw) =>
+                !(
+                  sw.assetId === t.assetId &&
+                  sw.name.trim().toLowerCase() === uJob.normalizedPackageName
+                )
+            );
+            const asset = db.assets.find((a) => a.id === t.assetId);
+            if (asset) {
+              asset.lastScanAt = now;
+              asset.lastCheckInAt = now;
+              asset.connectorHealth = 'Healthy';
+              asset.discoveryError = null;
+            }
+          } else {
+            t.status = 'Failed';
+            t.verifiedRemoved = false;
+            t.error = summary;
+          }
+        }
+        recomputeUninstallJobSummary(uJob, now);
+        assessAllAssetsAgainstUpdates(db);
+        appendAudit(
+          db,
+          { id: job.connectorId, name: connName, role: 'Operator' },
+          status === 'Completed' ? 'CONNECTOR_UNINSTALL_COMPLETED' : 'CONNECTOR_UNINSTALL_FAILED',
+          'SoftwareUninstall',
+          uJob.id,
+          `${uJob.packageName} (${targetSet.size} host)`,
+          'Running',
+          uJob.status,
+          summary
+        );
+      }
+    }
     return;
   }
 
@@ -1300,21 +1389,36 @@ export function applyConnectorJobResult(
   const allTargets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
   deployment.successCount = allTargets.filter((t) => t.status === 'Succeeded').length;
   deployment.failureCount = allTargets.filter((t) => t.status === 'Failed').length;
+  const hasPaused = allTargets.some((t) => t.status === 'Paused');
+  const rebootRequiredCount = allTargets.filter((t) => t.status === 'Reboot Required').length;
+  const skippedCount = allTargets.filter((t) => t.status === 'Skipped').length;
+
   if (deployment.failureCount > 0 && deployment.successCount > 0) {
     deployment.status = 'Partially Completed';
     deployment.pausedReason = summary;
   } else if (deployment.failureCount > 0) {
     deployment.status = 'Failed';
     deployment.pausedReason = summary;
+  } else if (hasPaused) {
+    deployment.status = 'Paused';
+    deployment.pausedReason = summary;
+  } else if (rebootRequiredCount > 0 || skippedCount > 0) {
+    deployment.status = 'Partially Completed';
+    const notes: string[] = [];
+    if (rebootRequiredCount > 0) notes.push(`${rebootRequiredCount} target(s) awaiting reboot`);
+    if (skippedCount > 0) notes.push(`${skippedCount} skipped target(s)`);
+    deployment.pausedReason = `${summary} (${notes.join(', ')})`;
   } else {
     deployment.status = 'Completed';
     deployment.pausedReason = null;
   }
-  deployment.completedAt = now;
+  deployment.completedAt = deployment.status === 'Paused' ? null : now;
 
+  const connectorName =
+    db.connectors.find((c) => c.id === job.connectorId)?.name || job.connectorId;
   appendAudit(
     db,
-    { id: job.connectorId, name: job.connectorId, role: 'Operator' },
+    { id: job.connectorId, name: connectorName, role: 'Operator' },
     status === 'Completed' ? 'CONNECTOR_JOB_COMPLETED' : 'CONNECTOR_JOB_FAILED',
     'Deployment',
     deployment.id,
@@ -1756,5 +1860,430 @@ export function resetDatabase(
   );
 
   replaceTenantDatabase(tenantId, fresh);
+  cleanupTenantPlatformEntries(
+    tenantId,
+    new Set(fresh.users.map((u) => u.id)),
+    new Set(fresh.connectors.map((c) => c.id))
+  );
   return fresh;
+}
+
+function recomputeUninstallJobSummary(job: UninstallJob, nowIso: string): void {
+  job.successCount = job.targets.filter((t) => t.status === 'Succeeded').length;
+  job.failureCount = job.targets.filter((t) => t.status === 'Failed').length;
+  job.skippedCount = job.targets.filter((t) => t.status === 'Skipped').length;
+  const stillRunning = job.targets.some((t) => t.status === 'Running' || t.status === 'Pending');
+
+  if (stillRunning) {
+    job.status = 'Running';
+    job.completedAt = null;
+  } else if (job.failureCount > 0 && job.successCount > 0) {
+    job.status = 'Partially Completed';
+    job.completedAt = nowIso;
+  } else if (job.failureCount > 0 && job.successCount === 0) {
+    job.status = 'Failed';
+    job.completedAt = nowIso;
+  } else {
+    job.status = 'Completed';
+    job.completedAt = nowIso;
+  }
+}
+
+export function createUninstallJob(
+  db: PatchPilotDatabase,
+  input: {
+    packageName: string;
+    targetAssetIds: string[];
+    sourceCategory?: SoftwareSourceCategory;
+    maintenanceWindowId?: string | null;
+    outsideWindowOverride?: boolean;
+    overrideReason?: string;
+    reason?: string;
+  },
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+): UninstallJob {
+  const cleanName = (input.packageName || '').trim();
+  if (!isSafeUninstallPackageName(cleanName)) {
+    throw new Error(
+      'Invalid package name. Only alphanumeric characters, dots, plus, colons, spaces, parentheses, slashes, underscores, and hyphens are allowed.'
+    );
+  }
+  const protectedReason = getProtectedPackageReason(cleanName);
+  if (protectedReason) {
+    throw new Error(protectedReason);
+  }
+
+  const uniqueAssetIds = Array.from(new Set((input.targetAssetIds || []).filter(Boolean)));
+  if (uniqueAssetIds.length === 0) {
+    throw new Error('Select at least one target asset for uninstallation.');
+  }
+
+  const targetAssets = uniqueAssetIds
+    .map((id) => db.assets.find((a) => a.id === id))
+    .filter((a): a is Asset => Boolean(a));
+  if (targetAssets.length === 0) {
+    throw new Error('No matching target assets found.');
+  }
+
+  const reason = (input.reason || '').trim();
+  if (!reason) {
+    throw new Error('Provide a justification/change reason before scheduling uninstallation.');
+  }
+
+  if (input.maintenanceWindowId) {
+    const mw = db.maintenanceWindows.find((m) => m.id === input.maintenanceWindowId);
+    if (!mw) {
+      throw new Error('Selected maintenance window was not found.');
+    }
+    const mwCheck = validateMaintenanceWindowEligibility(
+      mw,
+      Boolean(input.outsideWindowOverride),
+      input.overrideReason,
+      { checkTimeWindow: true }
+    );
+    if (!mwCheck.valid) {
+      throw new Error(mwCheck.reason || 'Maintenance window eligibility check failed.');
+    }
+  }
+
+  const normalized = cleanName.toLowerCase();
+  const matchedSoftwareRows = db.installedSoftware.filter(
+    (s) =>
+      uniqueAssetIds.includes(s.assetId) && s.name.trim().toLowerCase() === normalized
+  );
+  const vendor = matchedSoftwareRows[0]?.vendor || 'Unknown';
+  const sourceCategory: SoftwareSourceCategory =
+    input.sourceCategory || matchedSoftwareRows[0]?.sourceCategory || 'Package Manager';
+
+  const targetsHighImpact =
+    targetAssets.some(
+      (a) =>
+        a.criticality === 'Critical' ||
+        (a.environment === 'Production' &&
+          ['Windows Server', 'Linux Server', 'Hypervisor', 'Firewall', 'Router', 'Network Switch', 'Storage Array'].includes(
+            a.assetType
+          ))
+    ) || targetAssets.length > 5;
+
+  const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator');
+  const requiresApproval = targetsHighImpact && db.settings.requireSecondApproverForCritical;
+  const requiredApprovals: 1 | 2 =
+    requiresApproval && activeAdmins.length >= 2 ? 2 : 1;
+
+  const now = new Date().toISOString();
+  const targets: UninstallTargetResult[] = targetAssets.map((asset) => {
+    const installedEntry = matchedSoftwareRows.find((s) => s.assetId === asset.id);
+    const adapter = resolveAdapterForAsset(asset);
+    return {
+      assetId: asset.id,
+      hostname: asset.hostname,
+      installedVersion: installedEntry?.version || 'Unspecified',
+      sourceCategory: installedEntry?.sourceCategory || sourceCategory,
+      status: 'Pending',
+      adapterUsed: adapter.name,
+      commandPreview: getUninstallCommandPreview(
+        asset,
+        cleanName,
+        installedEntry?.sourceCategory || sourceCategory
+      ),
+      verifiedRemoved: false,
+      error: null,
+      completedAt: null,
+    };
+  });
+
+  const job: UninstallJob = {
+    id: `uninst-${crypto.randomUUID().slice(0, 8)}`,
+    packageName: cleanName,
+    normalizedPackageName: normalized,
+    vendor,
+    sourceCategory,
+    targetAssetIds: targetAssets.map((a) => a.id),
+    maintenanceWindowId: input.maintenanceWindowId || null,
+    outsideWindowOverride: Boolean(input.outsideWindowOverride),
+    overrideReason: input.outsideWindowOverride ? (input.overrideReason || '').trim() || null : null,
+    reason,
+    status: requiresApproval ? 'Pending Approval' : 'Queued',
+    requiresApproval,
+    requiredApprovals,
+    requestedByUserId: actor.id,
+    requestedByName: actor.name,
+    approvedByUserIds: [],
+    approvedByNames: [],
+    createdAt: now,
+    startedAt: null,
+    completedAt: null,
+    successCount: 0,
+    failureCount: 0,
+    skippedCount: 0,
+    targets,
+  };
+
+  if (!db.uninstallJobs) db.uninstallJobs = [];
+  db.uninstallJobs.unshift(job);
+  appendAudit(
+    db,
+    actor,
+    'UNINSTALL_JOB_CREATED',
+    'SoftwareUninstall',
+    job.id,
+    `${job.packageName} (${targets.length} host${targets.length === 1 ? '' : 's'})`,
+    'Installed',
+    job.status,
+    reason
+  );
+  return job;
+}
+
+export function approveUninstallJob(
+  db: PatchPilotDatabase,
+  uninstallJobId: string,
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+): UninstallJob {
+  const job = (db.uninstallJobs ?? []).find((j) => j.id === uninstallJobId);
+  if (!job) throw new Error('Uninstall job not found.');
+  if (job.status !== 'Pending Approval') {
+    throw new Error(`Uninstall job is already ${job.status}.`);
+  }
+  if (job.approvedByUserIds.includes(actor.id)) {
+    throw new Error('You have already signed off on this uninstall request.');
+  }
+  const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator');
+  const otherAdmins = activeAdmins.filter((u) => u.id !== job.requestedByUserId);
+  const hasOtherAdminApproval = job.approvedByUserIds.some((id) => id !== job.requestedByUserId);
+  if (
+    job.requiredApprovals >= 2 &&
+    otherAdmins.length >= 1 &&
+    job.requestedByUserId === actor.id &&
+    (!hasOtherAdminApproval || otherAdmins.length >= 2)
+  ) {
+    throw new Error(
+      'Segregation of duties: another Administrator must provide approval for high-impact Production/Critical uninstallations.'
+    );
+  }
+
+  job.approvedByUserIds.push(actor.id);
+  job.approvedByNames.push(actor.name);
+  if (job.approvedByUserIds.length >= job.requiredApprovals) {
+    job.status = 'Queued';
+  }
+  appendAudit(
+    db,
+    actor,
+    'UNINSTALL_JOB_APPROVED',
+    'SoftwareUninstall',
+    job.id,
+    job.packageName,
+    'Pending Approval',
+    `${job.status} (${job.approvedByNames.length}/${job.requiredApprovals} approvals)`,
+    job.reason
+  );
+  return job;
+}
+
+export async function executeUninstallJob(
+  db: PatchPilotDatabase,
+  uninstallJobId: string,
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+): Promise<UninstallJob> {
+  const job = (db.uninstallJobs ?? []).find((j) => j.id === uninstallJobId);
+  if (!job) throw new Error('Uninstall job not found.');
+  if (job.status === 'Pending Approval') {
+    throw new Error(
+      `Approval required (${job.approvedByUserIds.length}/${job.requiredApprovals} Administrator sign-off(s)) before execution.`
+    );
+  }
+  if (job.status === 'Cancelled' || job.status === 'Completed') {
+    throw new Error(`Uninstall job cannot run while ${job.status}.`);
+  }
+
+  if (job.maintenanceWindowId) {
+    const mw = db.maintenanceWindows.find((m) => m.id === job.maintenanceWindowId);
+    if (mw) {
+      const mwCheck = validateMaintenanceWindowEligibility(
+        mw,
+        job.outsideWindowOverride,
+        job.overrideReason || undefined,
+        { checkTimeWindow: true }
+      );
+      if (!mwCheck.valid) {
+        throw new Error(mwCheck.reason || 'Outside active maintenance window.');
+      }
+    }
+  }
+
+  const now = new Date().toISOString();
+  job.startedAt = job.startedAt || now;
+  job.status = 'Running';
+
+  for (const target of job.targets) {
+    if (target.status === 'Succeeded' || target.status === 'Skipped') continue;
+    const asset = db.assets.find((a) => a.id === target.assetId);
+    if (!asset) {
+      target.status = 'Skipped';
+      target.error = 'Asset no longer exists in inventory.';
+      target.completedAt = now;
+      continue;
+    }
+
+    if (isLocalHostAsset(asset)) {
+      const adapter = resolveAdapterForAsset(asset);
+      const res = adapter.uninstall
+        ? await adapter.uninstall(asset, job.packageName)
+        : {
+            success: false,
+            verifiedRemoved: false,
+            adapterName: adapter.name,
+            commandExecuted: 'Unsupported',
+            logs: [],
+            error: 'Adapter does not support uninstall.',
+          };
+      target.adapterUsed = res.adapterName;
+      target.commandPreview = res.commandExecuted;
+      target.completedAt = new Date().toISOString();
+      if (res.success && res.verifiedRemoved) {
+        target.status = 'Succeeded';
+        target.verifiedRemoved = true;
+        target.error = null;
+        db.installedSoftware = db.installedSoftware.filter(
+          (sw) =>
+            !(
+              sw.assetId === asset.id &&
+              sw.name.trim().toLowerCase() === job.normalizedPackageName
+            )
+        );
+        asset.lastScanAt = target.completedAt;
+      } else {
+        target.status = 'Failed';
+        target.verifiedRemoved = false;
+        target.error = res.error || 'Uninstallation failed.';
+      }
+      continue;
+    }
+
+    const onlineConn =
+      asset.connectorId &&
+      asset.connectorId !== 'local-host' &&
+      asset.connectorId !== 'direct-probe'
+        ? db.connectors.find((c) => c.id === asset.connectorId && c.status === 'Online')
+        : undefined;
+
+    if (onlineConn) {
+      const existingConnJob = db.jobs.find(
+        (j) =>
+          j.jobType === 'Uninstall' &&
+          j.connectorId === onlineConn.id &&
+          j.uninstallPayload?.uninstallJobId === job.id &&
+          j.targetAssetIds?.includes(asset.id) &&
+          (j.state === 'Queued' || j.state === 'Running')
+      );
+      const connJobId = existingConnJob?.id || `job-${crypto.randomUUID().slice(0, 8)}`;
+      if (!existingConnJob) {
+        db.jobs.unshift({
+          id: connJobId,
+          deploymentId: null,
+          connectorId: onlineConn.id,
+          jobType: 'Uninstall',
+          state: 'Queued',
+          targetAssetIds: [asset.id],
+          idempotencyKey: `idem-uninst-${job.id}-${asset.id}`,
+          attempts: 0,
+          maxRetries: 2,
+          timeoutSeconds: 300,
+          uninstallPayload: {
+            uninstallJobId: job.id,
+            packageName: job.packageName,
+            sourceCategory: target.sourceCategory,
+          },
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      target.status = 'Running';
+      target.adapterUsed = `On-Premises Connector (${onlineConn.name})`;
+      target.error = null;
+      continue;
+    }
+
+    const adapter = resolveAdapterForAsset(asset);
+    const res = adapter.uninstall
+      ? await adapter.uninstall(asset, job.packageName)
+      : {
+          success: false,
+          verifiedRemoved: false,
+          adapterName: adapter.name,
+          commandExecuted: 'Unsupported',
+          logs: [],
+          error: 'Remote uninstall requires an Online On-Premises Connector.',
+        };
+    target.adapterUsed = res.adapterName;
+    target.commandPreview = res.commandExecuted;
+    target.status = 'Failed';
+    target.verifiedRemoved = false;
+    target.error = res.error || 'Remote uninstall requires an Online On-Premises Connector.';
+    target.completedAt = new Date().toISOString();
+  }
+
+  recomputeUninstallJobSummary(job, new Date().toISOString());
+  assessAllAssetsAgainstUpdates(db);
+  recordDailyTrendSnapshot(db);
+  appendAudit(
+    db,
+    actor,
+    'UNINSTALL_JOB_EXECUTED',
+    'SoftwareUninstall',
+    job.id,
+    `${job.packageName} (${job.targets.length} host${job.targets.length === 1 ? '' : 's'})`,
+    'Queued',
+    `${job.status} (${job.successCount} removed, ${job.failureCount} failed)`,
+    job.reason
+  );
+  return job;
+}
+
+export function cancelUninstallJob(
+  db: PatchPilotDatabase,
+  uninstallJobId: string,
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+): UninstallJob {
+  const job = (db.uninstallJobs ?? []).find((j) => j.id === uninstallJobId);
+  if (!job) throw new Error('Uninstall job not found.');
+  if (job.status === 'Completed' || job.status === 'Cancelled') {
+    throw new Error(`Uninstall job is already ${job.status}.`);
+  }
+  const now = new Date().toISOString();
+  const prev = job.status;
+  job.status = 'Cancelled';
+  job.completedAt = now;
+  for (const t of job.targets) {
+    if (t.status === 'Pending' || t.status === 'Running') {
+      t.status = 'Skipped';
+      t.error = `Cancelled by ${actor.name}`;
+      t.completedAt = now;
+    }
+  }
+  for (const cj of db.jobs) {
+    if (
+      cj.jobType === 'Uninstall' &&
+      cj.uninstallPayload?.uninstallJobId === job.id &&
+      (cj.state === 'Queued' || cj.state === 'Running')
+    ) {
+      cj.state = 'Cancelled';
+      cj.updatedAt = now;
+    }
+  }
+  recomputeUninstallJobSummary(job, now);
+  job.status = 'Cancelled';
+  appendAudit(
+    db,
+    actor,
+    'UNINSTALL_JOB_CANCELLED',
+    'SoftwareUninstall',
+    job.id,
+    job.packageName,
+    prev,
+    'Cancelled',
+    `Cancelled by ${actor.name}`
+  );
+  return job;
 }

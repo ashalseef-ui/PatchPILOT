@@ -1,4 +1,4 @@
-import { Download, Search } from 'lucide-react';
+import { Download, Search, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type {
   Asset,
@@ -7,18 +7,29 @@ import type {
   InstalledSoftware,
   SoftwareSourceCategory,
 } from '../../shared/types.ts';
+import {
+  getProtectedPackageReason,
+  getUninstallCommandPreview,
+} from '../../shared/uninstall.ts';
 
 export { AssetHardwareTab } from './AssetHardwareTab.tsx';
 
 export function AssetSoftwareTab({
   asset,
   software,
+  canUninstall = false,
+  onUninstallSoftware,
 }: {
   asset: Asset;
   software: InstalledSoftware[];
+  canUninstall?: boolean;
+  onUninstallSoftware?: (sw: InstalledSoftware, reason: string) => Promise<void>;
 }) {
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | SoftwareSourceCategory>('ALL');
+  const [confirmTarget, setConfirmTarget] = useState<InstalledSoftware | null>(null);
+  const [uninstallReason, setUninstallReason] = useState('');
+  const [uninstalling, setUninstalling] = useState(false);
 
   const counts = useMemo(() => {
     const map: Record<string, number> = {
@@ -141,48 +152,138 @@ export function AssetSoftwareTab({
                 <th className="px-3 py-2 font-medium">Exact Version</th>
                 <th className="px-3 py-2 font-medium">Source</th>
                 <th className="px-3 py-2 font-medium">Publisher</th>
+                {onUninstallSoftware && (
+                  <th className="px-3 py-2 font-medium text-right">Action</th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={4} className="px-4 py-8 text-center text-slate-500">
+                  <td
+                    colSpan={onUninstallSoftware ? 5 : 4}
+                    className="px-4 py-8 text-center text-slate-500"
+                  >
                     No matching software entries collected for this filter.
                   </td>
                 </tr>
               ) : (
-                filtered.map((sw) => (
-                  <tr key={sw.id} className="hover:bg-slate-50">
-                    <td className="px-3 py-2 align-top">
-                      <div className="font-medium text-slate-900">{sw.name}</div>
-                      {sw.installPath && (
-                        <div className="font-mono text-[10px] text-slate-500 truncate max-w-[220px]">
-                          {sw.installPath}
+                filtered.map((sw) => {
+                  const protectedReason = getProtectedPackageReason(sw.name);
+                  return (
+                    <tr key={sw.id} className="hover:bg-slate-50">
+                      <td className="px-3 py-2 align-top">
+                        <div className="font-medium text-slate-900">{sw.name}</div>
+                        {sw.installPath && (
+                          <div className="font-mono text-[10px] text-slate-500 truncate max-w-[220px]">
+                            {sw.installPath}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 align-top font-mono text-[11px] text-slate-900 tabular-nums whitespace-nowrap">
+                        <div>{sw.version}</div>
+                        <div className="text-[10px] text-slate-500">
+                          {sw.architecture || ''}
+                          {sw.architecture && sw.sizeMb ? ' · ' : ''}
+                          {sw.sizeMb ? `${sw.sizeMb} MB` : ''}
                         </div>
+                      </td>
+                      <td className="px-3 py-2 align-top">
+                        <span className="inline-flex rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 whitespace-nowrap">
+                          {sw.sourceCategory || 'On-Device'}
+                        </span>
+                        <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                          {sw.source}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 align-top text-[11px] text-slate-600">
+                        {sw.vendor}
+                      </td>
+                      {onUninstallSoftware && (
+                        <td className="px-3 py-2 align-top text-right whitespace-nowrap">
+                          {protectedReason ? (
+                            <span
+                              title={protectedReason}
+                              className="text-[10px] text-slate-400"
+                            >
+                              Protected
+                            </span>
+                          ) : !canUninstall ? (
+                            <span
+                              title="Switch off Read-Only Inventory Mode in Settings to uninstall software"
+                              className="text-[10px] text-slate-400"
+                            >
+                              Read-Only
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmTarget(sw);
+                                setUninstallReason(`Uninstall ${sw.name} (${sw.version}) from ${asset.hostname}`);
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 bg-white text-red-700 hover:bg-red-50 text-[11px] font-medium"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Uninstall</span>
+                            </button>
+                          )}
+                        </td>
                       )}
-                    </td>
-                    <td className="px-3 py-2 align-top font-mono text-[11px] text-slate-900 tabular-nums whitespace-nowrap">
-                      <div>{sw.version}</div>
-                      <div className="text-[10px] text-slate-500">
-                        {sw.architecture || ''}
-                        {sw.architecture && sw.sizeMb ? ' · ' : ''}
-                        {sw.sizeMb ? `${sw.sizeMb} MB` : ''}
-                      </div>
-                    </td>
-                    <td className="px-3 py-2 align-top">
-                      <span className="inline-flex rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 whitespace-nowrap">
-                        {sw.sourceCategory || 'On-Device'}
-                      </span>
-                      <div className="font-mono text-[10px] text-slate-500 mt-0.5">{sw.source}</div>
-                    </td>
-                    <td className="px-3 py-2 align-top text-[11px] text-slate-600">{sw.vendor}</td>
-                  </tr>
-                ))
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>
         </div>
       </div>
+
+      {confirmTarget && onUninstallSoftware && (
+        <div className="rounded-lg border border-red-200 bg-red-50/70 p-3.5 space-y-2.5 text-xs">
+          <div className="font-semibold text-red-950">
+            Confirm Uninstall: {confirmTarget.name} ({confirmTarget.version}) on {asset.hostname}
+          </div>
+          <div className="font-mono text-[11px] text-slate-800 bg-white border border-red-200 rounded px-2.5 py-1.5">
+            {getUninstallCommandPreview(
+              asset,
+              confirmTarget.name,
+              confirmTarget.sourceCategory
+            )}
+          </div>
+          <input
+            value={uninstallReason}
+            onChange={(e) => setUninstallReason(e.target.value)}
+            placeholder="Reason for removal..."
+            className="w-full rounded border border-red-200 bg-white px-2.5 py-1.5"
+          />
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmTarget(null)}
+              className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={uninstalling || !uninstallReason.trim()}
+              onClick={async () => {
+                setUninstalling(true);
+                try {
+                  await onUninstallSoftware(confirmTarget, uninstallReason.trim());
+                  setConfirmTarget(null);
+                } finally {
+                  setUninstalling(false);
+                }
+              }}
+              className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
+            >
+              {uninstalling ? 'Removing...' : 'Confirm Uninstall'}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

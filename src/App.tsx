@@ -48,6 +48,7 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import { ReportsView } from './components/ReportsView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
+import { UninstallSoftwareView } from './components/UninstallSoftwareView.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
 
@@ -85,9 +86,9 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
   const [assetsTab, setAssetsTab] = useState<'inventory' | 'domain' | 'cidr'>('inventory');
-  const [deploymentsTab, setDeploymentsTab] = useState<'rollouts' | 'approvals' | 'maintenance'>(
-    'rollouts'
-  );
+  const [deploymentsTab, setDeploymentsTab] = useState<
+    'rollouts' | 'approvals' | 'maintenance' | 'uninstalls'
+  >('rollouts');
   const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
   const [viewFilterHint, setViewFilterHint] = useState<Record<string, string> | undefined>(
     undefined
@@ -562,11 +563,22 @@ export default function App() {
                     try {
                       const res = await api.discoverAssets(ids);
                       await refreshWorkspace();
+                      const queuedPart =
+                        res.queuedConnectorCount && res.queuedConnectorCount > 0
+                          ? `, ${res.queuedConnectorCount} queued via Online connector`
+                          : '';
+                      const isOnlyUnreachable =
+                        res.discoveredCount === 0 &&
+                        res.unreachableCount > 0 &&
+                        !(res.queuedConnectorCount && res.queuedConnectorCount > 0);
                       notify(
-                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable.`
+                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${queuedPart}.`,
+                        isOnlyUnreachable
                       );
+                      return true;
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Scan failed', true);
+                      return false;
                     }
                   }}
                   onCreateAsset={async (payload) => {
@@ -786,6 +798,11 @@ export default function App() {
                     label: 'Maintenance',
                     count: workspace.maintenanceWindows.length,
                   },
+                  {
+                    id: 'uninstalls',
+                    label: 'Uninstall Software',
+                    count: (workspace.uninstallJobs ?? []).length,
+                  },
                 ]}
               />
               {deploymentsTab === 'rollouts' && (
@@ -850,6 +867,57 @@ export default function App() {
                       notify('Maintenance window updated.');
                     } catch (err) {
                       notify(err instanceof Error ? err.message : 'Update window failed', true);
+                    }
+                  }}
+                />
+              )}
+              {deploymentsTab === 'uninstalls' && (
+                <UninstallSoftwareView
+                  workspace={workspace}
+                  canOperate={canOperate}
+                  isAdmin={isAdmin}
+                  onCreateUninstall={async (payload) => {
+                    try {
+                      const res = await api.createUninstallJob(payload);
+                      await refreshWorkspace();
+                      notify(
+                        `Uninstall job for "${res.uninstallJob.packageName}" is ${res.uninstallJob.status}.`
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Uninstall request failed', true);
+                      throw err;
+                    }
+                  }}
+                  onApproveUninstall={async (id) => {
+                    try {
+                      const res = await api.approveUninstallJob(id);
+                      await refreshWorkspace();
+                      notify(
+                        `Uninstall job "${res.uninstallJob.packageName}" is now ${res.uninstallJob.status}.`
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Approval failed', true);
+                    }
+                  }}
+                  onExecuteUninstall={async (id) => {
+                    try {
+                      const res = await api.executeUninstallJob(id);
+                      await refreshWorkspace();
+                      notify(
+                        `Uninstall "${res.uninstallJob.packageName}": ${res.uninstallJob.successCount} removed, ${res.uninstallJob.failureCount} failed.`,
+                        res.uninstallJob.failureCount > 0 && res.uninstallJob.successCount === 0
+                      );
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Execution failed', true);
+                    }
+                  }}
+                  onCancelUninstall={async (id) => {
+                    try {
+                      await api.cancelUninstallJob(id);
+                      await refreshWorkspace();
+                      notify('Uninstall job cancelled.');
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Cancel failed', true);
                     }
                   }}
                 />
@@ -1039,24 +1107,38 @@ export default function App() {
         canOperate={canOperate}
         onClose={() => setSelectedAssetId(null)}
         onDiscoverOne={async (assetId) => {
-          const res = await api.discoverAssets([assetId]);
-          await refreshWorkspace();
-          notify(
-            res.discoveredCount > 0
-              ? 'Manual read-only scan succeeded.'
-              : 'Manual scan confirmed asset unreachable.',
-            res.unreachableCount > 0
-          );
+          try {
+            const res = await api.discoverAssets([assetId]);
+            await refreshWorkspace();
+            if (res.queuedConnectorCount && res.queuedConnectorCount > 0) {
+              notify(
+                'Direct probe unreachable; queued Discovery job for the asset’s Online connector.'
+              );
+            } else {
+              notify(
+                res.discoveredCount > 0
+                  ? 'Manual read-only scan succeeded.'
+                  : 'Manual scan confirmed asset unreachable.',
+                res.unreachableCount > 0
+              );
+            }
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Manual scan failed', true);
+          }
         }}
         onCaptureBackup={async (assetId) => {
-          const res = await api.captureBackups([assetId]);
-          await refreshWorkspace();
-          notify(
-            res.created.length > 0
-              ? 'Configuration backup captured and SHA-256 verified.'
-              : res.errors[0] || 'Backup failed',
-            res.created.length === 0
-          );
+          try {
+            const res = await api.captureBackups([assetId]);
+            await refreshWorkspace();
+            notify(
+              res.created.length > 0
+                ? 'Configuration backup captured and SHA-256 verified.'
+                : res.errors[0] || 'Backup failed',
+              res.created.length === 0
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Backup capture failed', true);
+          }
         }}
         onUpdateAsset={async (assetId, patch) => {
           try {
@@ -1071,6 +1153,30 @@ export default function App() {
         onSelectUpdate={(u) => {
           setSelectedAssetId(null);
           setSelectedUpdateId(u.id);
+        }}
+        onUninstallSoftware={async (assetId, sw, reason) => {
+          try {
+            const res = await api.createUninstallJob({
+              packageName: sw.name,
+              targetAssetIds: [assetId],
+              sourceCategory: sw.sourceCategory,
+              reason,
+              executeNow: true,
+            });
+            await refreshWorkspace();
+            const job = res.uninstallJob;
+            notify(
+              job.status === 'Completed'
+                ? `Uninstalled "${sw.name}" and verified removal.`
+                : job.status === 'Pending Approval'
+                  ? `Uninstall request for "${sw.name}" submitted for Administrator approval.`
+                  : `Uninstall job for "${sw.name}" finished as ${job.status}.`,
+              job.status === 'Failed'
+            );
+          } catch (err) {
+            notify(err instanceof Error ? err.message : 'Uninstall failed', true);
+            throw err;
+          }
         }}
       />
 

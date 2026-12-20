@@ -15,6 +15,7 @@ import type {
   Criticality,
   Deployment,
   EnvironmentType,
+  InstalledSoftware,
   UpdateItem,
 } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
@@ -37,6 +38,7 @@ export function AssetDetailDrawer({
   onUpdateAsset,
   onOpenExclude,
   onSelectUpdate,
+  onUninstallSoftware,
 }: {
   asset: Asset | null;
   workspace: WorkspacePayload;
@@ -59,6 +61,7 @@ export function AssetDetailDrawer({
   ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
   onSelectUpdate: (update: UpdateItem) => void;
+  onUninstallSoftware?: (assetId: string, sw: InstalledSoftware, reason: string) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'hardware' | 'software' | 'updates'>(
@@ -189,8 +192,8 @@ export function AssetDetailDrawer({
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Manual Read-Only Scan</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <span>{busy ? 'Scanning...' : 'Manual Read-Only Scan'}</span>
               </button>
               {supportsBackup && !isReadOnly && (
                 <button
@@ -294,7 +297,18 @@ export function AssetDetailDrawer({
 
           {activeTab === 'hardware' && <AssetHardwareTab asset={asset} />}
 
-          {activeTab === 'software' && <AssetSoftwareTab asset={asset} software={software} />}
+          {activeTab === 'software' && (
+            <AssetSoftwareTab
+              asset={asset}
+              software={software}
+              canUninstall={canOperate && !isReadOnly}
+              onUninstallSoftware={
+                onUninstallSoftware
+                  ? (sw, reason) => onUninstallSoftware(asset.id, sw, reason)
+                  : undefined
+              }
+            />
+          )}
 
           {activeTab === 'updates' && (
             <>

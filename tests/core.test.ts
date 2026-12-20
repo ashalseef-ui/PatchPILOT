@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
@@ -17,16 +19,19 @@ import type {
   Asset,
   AssetUpdate,
   AutoGroupRule,
+  DomainDiscoveredHost,
   MaintenanceWindow,
   UpdateItem,
 } from '../shared/types.ts';
 import {
+  NetworkProbeAdapter,
   compareComparableVersions,
   compareLooseVersions,
   doesAssetMatchAffectedProduct,
   extractFixedVersionFromText,
   findExactInstalledPackage,
   isComparableVersion,
+  isLocalHostAsset,
   isValidDebianPackageName,
   UNSPECIFIED_TARGET_VERSION,
 } from '../server/adapters.ts';
@@ -40,6 +45,9 @@ import {
   buildAssetLookupIndex,
   countSpanTargets,
   expandIpv4Cidr,
+  findMatchingAdEntries,
+  indexAdDiscoveredEntry,
+  inferAssetType,
   parseIpv4TargetSpans,
 } from '../server/domainScan.ts';
 import {
@@ -53,6 +61,7 @@ import {
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
 } from '../server/patchRepo.ts';
+import { validateSafeHttpsUrl } from '../server/sso.ts';
 import {
   extractHostnameSeries,
   extractOsFamily,
@@ -60,14 +69,25 @@ import {
 } from '../src/utils/assetManagement.ts';
 import {
   applyApprovalDecision,
+  applyConnectorJobResult,
+  approveUninstallJob,
+  cancelUninstallJob,
   computeDashboardSummary,
+  createUninstallJob,
   determineApprovalRequirement,
   evaluatePromotionGate,
+  executeUninstallJob,
   recordDailyTrendSnapshot,
   rollbackDeployment,
   runDeploymentExecution,
   validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
+import {
+  aggregateFleetSoftware,
+  getProtectedPackageReason,
+  getUninstallCommandPreview,
+  isSafeUninstallPackageName,
+} from '../shared/uninstall.ts';
 import { createLiveDatabase } from '../server/seed.ts';
 import {
   computeDashboardAnalytics,
@@ -2397,6 +2417,508 @@ describe('Testing, Validation & Safety Controls (shared/maintenance.ts & server/
     assert.equal(db.deploymentTargets.find((t) => t.id === 'dt-2')!.status, 'Paused');
   });
 });
+
+describe('Network Designer & SaaS Control Plane Hardening', () => {
+  it('probes SNMPv3 over UDP and respects explicit :port across NetworkProbeAdapter methods', async () => {
+    const adapter = new NetworkProbeAdapter();
+    const udpServer = dgram.createSocket('udp4');
+    const tcpServer = net.createServer((sock) => sock.end());
+
+    const udpPort = await new Promise<number>((resolve, reject) => {
+      udpServer.once('error', reject);
+      udpServer.on('message', (_msg, rinfo) => {
+        // Minimal valid ASN.1 SEQUENCE SNMPv3 Report frame (starts with 0x30)
+        const snmpReport = Buffer.from([0x30, 0x06, 0x02, 0x01, 0x03, 0x04, 0x01, 0x00]);
+        udpServer.send(snmpReport, rinfo.port, rinfo.address);
+      });
+      udpServer.bind(0, '127.0.0.1', () => {
+        resolve((udpServer.address() as net.AddressInfo).port);
+      });
+    });
+
+    const tcpPort = await new Promise<number>((resolve, reject) => {
+      tcpServer.once('error', reject);
+      tcpServer.listen(0, '127.0.0.1', () => {
+        resolve((tcpServer.address() as net.AddressInfo).port);
+      });
+    });
+
+    try {
+      const snmpAsset = makeAsset({
+        id: 'sw-snmp',
+        hostname: 'CORE-SW-SNMP',
+        assetType: 'Network Switch',
+        connectionMethod: 'SNMPv3',
+        ipAddresses: [`127.0.0.1:${udpPort}`],
+      });
+      const dummyUpd: UpdateItem = {
+        id: 'u-ios',
+        externalId: 'IOS-17.12',
+        title: 'IOS XE Upgrade',
+        updateType: 'Firmware',
+        vendor: 'Cisco',
+        category: 'Firmware',
+        bulletinId: 'CSC-99',
+        cves: [],
+        severity: 'Critical',
+        cvssScore: 9.0,
+        knownExploited: false,
+        affectedProducts: ['IOS XE'],
+        targetVersion: '17.12.2',
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        releaseDate: '2026-12-01T00:00:00.000Z',
+        downloadSizeMb: 50,
+        source: 'Manual Import',
+        supersededBy: null,
+        prerequisites: [],
+        rebootRequired: true,
+        serviceDisruption: true,
+        upgradePathNotes: '',
+        supportStatus: 'Supported',
+        eolDate: null,
+      };
+
+      const disc = await adapter.discover(snmpAsset);
+      assert.equal(disc.reachable, true);
+
+      const backup = await adapter.captureBackup(snmpAsset, 'Admin');
+      assert.equal(backup.success, false);
+      assert.match(backup.error || '', new RegExp(`UDP/${udpPort} reachable`));
+
+      const verify = await adapter.verify(snmpAsset, dummyUpd);
+      assert.match(verify.evidence, new RegExp(`UDP/${udpPort} responded`));
+
+      const sshAsset = makeAsset({
+        id: 'srv-ssh',
+        hostname: 'APP-SSH',
+        assetType: 'Linux Server',
+        connectionMethod: 'SSH',
+        ipAddresses: [`127.0.0.1:${tcpPort}`],
+      });
+      const tcpVerify = await adapter.verify(sshAsset, dummyUpd);
+      assert.match(tcpVerify.evidence, new RegExp(`TCP/${tcpPort} responded`));
+    } finally {
+      await new Promise<void>((resolve) => udpServer.close(() => resolve()));
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    }
+  });
+
+  it('classifies routers/firewalls/switches accurately and deduplicates AD+LAN hosts by FQDN/rDNS', () => {
+    assert.equal(inferAssetType('Cisco ISR 4331 Router', [22, 161]), 'Router');
+    assert.equal(inferAssetType('Cisco ASA 5516 Firewall', [443]), 'Firewall');
+    assert.equal(inferAssetType('Cisco Catalyst 9300', [22, 161]), 'Network Switch');
+    assert.equal(inferAssetType('UniFi U6 Pro Access Point', [22]), 'Wireless AP');
+    assert.equal(inferAssetType('Synology DiskStation NAS', [445]), 'Storage Array');
+    assert.equal(inferAssetType('APC Smart-UPS 3000', [161]), 'UPS');
+    assert.notEqual(inferAssetType('Network / SNMP / Printer Device', [9100]), 'Network Switch');
+
+    const adEntriesByIp = new Map<string, DomainDiscoveredHost[]>();
+    const adEntriesByName = new Map<string, DomainDiscoveredHost[]>();
+    const adHost: DomainDiscoveredHost = {
+      id: 'disc-ad-1',
+      hostname: 'APP-01.corp.local',
+      fqdn: 'APP-01.corp.local',
+      ip: null, // DNS lookup failed during AD pass
+      osHint: 'Windows Server 2022',
+      osVersion: '10.0',
+      suggestedAssetType: 'Windows Server',
+      ouGroup: 'Servers',
+      distinguishedName: 'CN=APP-01,OU=Servers,DC=corp,DC=local',
+      domain: 'corp.local',
+      lastLogon: '2026-12-19',
+      openPorts: [],
+      reachable: false,
+      source: 'AD Directory',
+      alreadyInInventory: false,
+      existingAssetId: null,
+    };
+    indexAdDiscoveredEntry(adEntriesByIp, adEntriesByName, adHost);
+
+    const matchedByRdns = findMatchingAdEntries(
+      adEntriesByIp,
+      adEntriesByName,
+      '10.20.0.15',
+      'app-01.corp.local'
+    );
+    assert.equal(matchedByRdns.length, 1);
+    assert.equal(matchedByRdns[0].id, 'disc-ad-1');
+
+    const matchedByShortName = findMatchingAdEntries(adEntriesByIp, adEntriesByName, '10.20.0.15', 'APP-01');
+    assert.equal(matchedByShortName.length, 1);
+  });
+
+  it('aggregates partially completed, paused, and connector-named audits in applyConnectorJobResult', () => {
+    const db = createLiveDatabase();
+    const now = new Date().toISOString();
+    db.connectors = [
+      {
+        id: 'conn-branch',
+        name: 'Branch Office Connector',
+        site: 'Branch',
+        hostname: 'conn-br-01',
+        version: '1.2.0',
+        status: 'Online',
+        authMode: 'Token',
+        tokenExpiresAt: now,
+        lastHeartbeatAt: now,
+        capabilities: ['SSH'],
+        managedAssetCount: 2,
+      },
+    ];
+    const a1 = makeAsset({ id: 'a-1', hostname: 'HOST-1' });
+    const a2 = makeAsset({ id: 'a-2', hostname: 'HOST-2' });
+    db.assets = [a1, a2];
+    db.deployments = [
+      {
+        id: 'dep-conn',
+        name: 'Branch Wave',
+        updateId: 'u-1',
+        ringId: 'ring-pilot',
+        maintenanceWindowId: null,
+        status: 'Running',
+        requestedByUserId: 'u-1',
+        requestedByName: 'Admin',
+        outsideWindowOverride: false,
+        overrideReason: null,
+        requirePreBackup: false,
+        adapterMode: 'On-Premises Connector',
+        createdAt: now,
+        startedAt: now,
+        completedAt: null,
+        failureCount: 0,
+        successCount: 0,
+        pausedReason: null,
+        rollbackPlan: 'Revert',
+        validationSummary: '2 targets',
+      },
+    ];
+    db.deploymentTargets = [
+      {
+        id: 'dt-c1',
+        deploymentId: 'dep-conn',
+        assetId: 'a-1',
+        status: 'Queued',
+        progressPercent: 0,
+        preBackupId: null,
+        attempts: 1,
+        lastError: null,
+        verifiedByScanAt: null,
+      },
+      {
+        id: 'dt-c2',
+        deploymentId: 'dep-conn',
+        assetId: 'a-2',
+        status: 'Skipped',
+        progressPercent: 0,
+        preBackupId: null,
+        attempts: 0,
+        lastError: 'Excluded',
+        verifiedByScanAt: null,
+      },
+    ];
+    const job = {
+      id: 'job-1',
+      deploymentId: 'dep-conn',
+      connectorId: 'conn-branch',
+      jobType: 'Deployment' as const,
+      state: 'Running' as const,
+      targetAssetIds: ['a-1'],
+      idempotencyKey: 'idem-1',
+      attempts: 1,
+      maxRetries: 3,
+      timeoutSeconds: 300,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.jobs = [job];
+
+    applyConnectorJobResult(db, job, 'Completed', 'Patched HOST-1');
+    assert.equal(db.deployments[0].status, 'Partially Completed');
+    assert.match(db.deployments[0].pausedReason || '', /1 skipped target/);
+    assert.equal(db.auditLog[0].actorName, 'Branch Office Connector');
+
+    db.deploymentTargets[1].status = 'Paused';
+    applyConnectorJobResult(db, job, 'Completed', 'Wave held on HOST-2');
+    assert.equal(db.deployments[0].status, 'Paused');
+    assert.equal(db.deployments[0].completedAt, null);
+  });
+
+  it('rejects private, loopback, metadata, and non-HTTPS OIDC issuer URLs', async () => {
+    for (const unsafe of [
+      'http://login.example.com',
+      'https://localhost/auth',
+      'https://127.0.0.1/auth',
+      'https://169.254.169.254/latest',
+      'https://10.0.0.5/oidc',
+      'https://idp.internal/realms/main',
+    ]) {
+      await assert.rejects(validateSafeHttpsUrl(unsafe, 'OIDC Issuer URL'));
+    }
+  });
+
+  it('prevents remote/direct-probe assets from being hijacked by LocalHostAdapter and supports multi-IP fallback', async () => {
+    const remoteConnHost = makeAsset({
+      id: 'rem-conn',
+      hostname: 'BRANCH-DC-01',
+      ipAddresses: ['127.0.0.1'],
+      connectionMethod: 'AD / WinRM',
+      connectorId: 'conn-branch',
+    });
+    assert.equal(isLocalHostAsset(remoteConnHost), false);
+
+    const directProbeLoopback = makeAsset({
+      id: 'direct-ssh',
+      hostname: 'LOOPBACK-SSH',
+      ipAddresses: ['127.0.0.1'],
+      connectionMethod: 'SSH',
+      connectorId: 'direct-probe',
+    });
+    assert.equal(isLocalHostAsset(directProbeLoopback), false);
+
+    const realLocal = makeAsset({
+      id: 'real-local',
+      hostname: os.hostname(),
+      ipAddresses: ['127.0.0.1'],
+      connectionMethod: 'Local Host Agent',
+      connectorId: 'local-host',
+    });
+    assert.equal(isLocalHostAsset(realLocal), true);
+
+    const tcpServer = net.createServer((s) => s.end());
+    await new Promise<void>((resolve) => tcpServer.listen(0, '127.0.0.1', () => resolve()));
+    const tcpPort = (tcpServer.address() as net.AddressInfo).port;
+    try {
+      const adapter = new NetworkProbeAdapter();
+      const multiIpAsset = makeAsset({
+        id: 'multi-ip',
+        hostname: 'MULTI-IP-HOST',
+        ipAddresses: ['127.0.0.1:1', `127.0.0.1:${tcpPort}`],
+        connectionMethod: 'SSH',
+        connectorId: 'direct-probe',
+      });
+      const res = await adapter.discover(multiIpAsset);
+      assert.equal(res.reachable, true);
+    } finally {
+      await new Promise<void>((resolve) => tcpServer.close(() => resolve()));
+    }
+  });
+
+  it('updates asset health and clears discoveryError when a connector Discovery job completes', () => {
+    const now = new Date().toISOString();
+    const asset = makeAsset({
+      id: 'a-disc-1',
+      hostname: 'BRANCH-SW-01',
+      connectorId: 'conn-branch',
+      connectorHealth: 'Stale',
+      discoveryError: 'Pending connector Discovery job',
+      lastScanAt: null,
+    });
+    const db = createLiveDatabase();
+    db.assets = [asset];
+    db.connectors = [
+      {
+        id: 'conn-branch',
+        name: 'Branch Office Connector',
+        site: 'Branch',
+        hostname: 'conn-br-01',
+        version: '4.1.0',
+        status: 'Online',
+        authMode: 'Token',
+        tokenExpiresAt: now,
+        lastHeartbeatAt: now,
+        managedAssetCount: 1,
+        capabilities: ['Discovery'],
+      },
+    ];
+    const discJob = {
+      id: 'job-disc-1',
+      deploymentId: null,
+      connectorId: 'conn-branch',
+      jobType: 'Discovery' as const,
+      state: 'Queued' as const,
+      targetAssetIds: ['a-disc-1'],
+      idempotencyKey: 'idem-disc-1',
+      attempts: 1,
+      maxRetries: 2,
+      timeoutSeconds: 300,
+      createdAt: now,
+      updatedAt: now,
+    };
+    db.jobs = [discJob];
+
+    applyConnectorJobResult(db, discJob, 'Completed', 'SNMPv3 UDP/161 reachable inside Branch LAN');
+    assert.equal(asset.connectorHealth, 'Healthy');
+    assert.equal(asset.discoveryError, null);
+    assert.ok(asset.lastScanAt);
+    assert.equal(db.auditLog[0].action, 'CONNECTOR_DISCOVERY_COMPLETED');
+    assert.equal(db.auditLog[0].actorName, 'Branch Office Connector');
+  });
+});
+
+describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)', () => {
+  it('blocks protected OS packages, shell injection characters, and aggregates fleet software cleanly', () => {
+    assert.equal(isSafeUninstallPackageName('telnet'), true);
+    assert.equal(isSafeUninstallPackageName('7-Zip (x64)'), true);
+    assert.equal(isSafeUninstallPackageName('telnet; rm -rf /'), false);
+    assert.equal(isSafeUninstallPackageName('-rf'), false);
+    assert.ok(getProtectedPackageReason('systemd'));
+    assert.ok(getProtectedPackageReason('linux-image-6.8.0-generic'));
+    assert.ok(getProtectedPackageReason('openssh-server'));
+    assert.equal(getProtectedPackageReason('telnet'), null);
+
+    const a1 = makeAsset({ id: 'a-u1', hostname: 'WKS-01', assetType: 'Windows Desktop', osOrFirmwareVersion: 'Windows 11' });
+    const a2 = makeAsset({ id: 'a-u2', hostname: 'LNX-01', assetType: 'Linux Server', osOrFirmwareVersion: 'Rocky Linux 9' });
+    assert.match(getUninstallCommandPreview(a1, '7-Zip', 'Registry'), /Uninstall-Package/);
+    assert.match(getUninstallCommandPreview(a2, 'telnet', 'Package Manager'), /^rpm -e -- telnet$/);
+
+    const fleet = aggregateFleetSoftware(
+      [a1, a2],
+      [
+        {
+          id: 'sw-1',
+          assetId: 'a-u1',
+          name: 'telnet',
+          vendor: 'Distro',
+          version: '0.17',
+          installDate: '2026-12-01',
+          source: 'dpkg',
+          sourceCategory: 'Package Manager',
+        },
+        {
+          id: 'sw-2',
+          assetId: 'a-u2',
+          name: 'telnet',
+          vendor: 'Distro',
+          version: '0.17-85',
+          installDate: '2026-12-01',
+          source: 'rpm',
+          sourceCategory: 'Package Manager',
+        },
+        {
+          id: 'sw-3',
+          assetId: 'a-u2',
+          name: 'systemd',
+          vendor: 'Red Hat',
+          version: '252',
+          installDate: '2026-12-01',
+          source: 'rpm',
+          sourceCategory: 'Package Manager',
+        },
+      ]
+    );
+    assert.equal(fleet.length, 2);
+    assert.equal(fleet[0].name, 'telnet');
+    assert.equal(fleet[0].hostCount, 2);
+    assert.equal(fleet[0].protectedReason, null);
+    assert.ok(fleet[1].protectedReason);
+  });
+
+  it('enforces protected package rejection, dual-approver segregation, connector Uninstall completion, and cancellation', async () => {
+    const db = createLiveDatabase();
+    const now = new Date().toISOString();
+    const admin1 = { id: 'adm-1', name: 'Alice Admin', email: 'a@corp.local', role: 'Administrator' as const, department: 'IT', active: true };
+    const admin2 = { id: 'adm-2', name: 'Bob Admin', email: 'b@corp.local', role: 'Administrator' as const, department: 'SecOps', active: true };
+    db.users = [admin1, admin2];
+    db.connectors = [
+      {
+        id: 'conn-hq',
+        name: 'HQ Connector',
+        site: 'HQ',
+        hostname: 'conn-hq-01',
+        version: '4.1.0',
+        status: 'Online',
+        authMode: 'Token',
+        tokenExpiresAt: now,
+        lastHeartbeatAt: now,
+        managedAssetCount: 1,
+        capabilities: ['Uninstall'],
+      },
+    ];
+    const prodSrv = makeAsset({
+      id: 'srv-prod-1',
+      hostname: 'PROD-WEB-01',
+      assetType: 'Linux Server',
+      environment: 'Production',
+      criticality: 'Critical',
+      connectorId: 'conn-hq',
+      connectionMethod: 'SSH',
+    });
+    db.assets = [prodSrv];
+    db.installedSoftware = [
+      {
+        id: 'sw-rem-1',
+        assetId: 'srv-prod-1',
+        name: 'telnet',
+        vendor: 'Debian',
+        version: '0.17-44',
+        installDate: now,
+        source: 'dpkg-query',
+        sourceCategory: 'Package Manager',
+      },
+    ];
+
+    assert.throws(
+      () =>
+        createUninstallJob(
+          db,
+          { packageName: 'systemd', targetAssetIds: ['srv-prod-1'], reason: 'test' },
+          admin1
+        ),
+      /protected/i
+    );
+
+    const job = createUninstallJob(
+      db,
+      { packageName: 'telnet', targetAssetIds: ['srv-prod-1'], reason: 'Disable insecure telnet' },
+      admin1
+    );
+    assert.equal(job.status, 'Pending Approval');
+    assert.equal(job.requiredApprovals, 2);
+
+    // Dual-approver segregation prevents requester from self-approving when 2+ admins exist
+    assert.throws(() => approveUninstallJob(db, job.id, admin1), /Segregation of duties/);
+    approveUninstallJob(db, job.id, admin2);
+    assert.equal(job.status, 'Pending Approval');
+    assert.equal(job.approvedByUserIds.length, 1);
+
+    // Requester can provide the second distinct sign-off after admin2 approved
+    approveUninstallJob(db, job.id, admin1);
+    assert.equal(job.status, 'Queued');
+
+    const executed = await executeUninstallJob(db, job.id, admin1);
+    assert.equal(executed.status, 'Running');
+    const connJob = db.jobs.find((j) => j.jobType === 'Uninstall');
+    assert.ok(connJob);
+    assert.equal(connJob.uninstallPayload?.packageName, 'telnet');
+
+    applyConnectorJobResult(db, connJob, 'Completed', 'Removed telnet and verified absent');
+    assert.equal(executed.status, 'Completed');
+    assert.equal(executed.successCount, 1);
+    assert.equal(executed.targets[0].verifiedRemoved, true);
+    assert.equal(db.installedSoftware.length, 0);
+
+    // Cancellation flow on a non-production asset
+    const labBox = makeAsset({
+      id: 'lab-1',
+      hostname: 'LAB-01',
+      environment: 'Lab',
+      criticality: 'Low',
+      connectorId: 'conn-hq',
+    });
+    db.assets.push(labBox);
+    const job2 = createUninstallJob(
+      db,
+      { packageName: 'netcat', targetAssetIds: ['lab-1'], reason: 'Cleanup lab' },
+      admin1
+    );
+    assert.equal(job2.status, 'Queued');
+    const cancelled = cancelUninstallJob(db, job2.id, admin2);
+    assert.equal(cancelled.status, 'Cancelled');
+    assert.equal(cancelled.targets[0].status, 'Skipped');
+  });
+});
+
 
 
 

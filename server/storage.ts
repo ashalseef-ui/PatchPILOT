@@ -111,6 +111,7 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
     lastAutoGroupUndo: parsed.lastAutoGroupUndo ?? null,
     discoveryProfiles: parsed.discoveryProfiles ?? [],
     domainScanJobs: parsed.domainScanJobs ?? [],
+    uninstallJobs: parsed.uninstallJobs ?? [],
     settings: {
       ...s,
       alertEmailRecipients: s.alertEmailRecipients ?? '',
@@ -522,6 +523,45 @@ export function verifyConnectorRegistration(
   const entry = p.connectorRegistry[connectorId];
   if (!entry) return false;
   return entry.tenantId === tenantId && entry.tokenVersion === tokenVersion;
+}
+
+export function cleanupTenantPlatformEntries(
+  tenantId: string,
+  retainedUserIds: Set<string>,
+  retainedConnectorIds: Set<string>
+): void {
+  const p = getPlatformState();
+  let changed = false;
+
+  for (const [key, cred] of Object.entries(p.userCredentials)) {
+    if (cred.tenantId === tenantId && !retainedUserIds.has(cred.userId)) {
+      delete p.userCredentials[key];
+      const normalizedEmail = cred.email.trim().toLowerCase();
+      const idx = p.emailIndex[normalizedEmail];
+      if (idx && idx.tenantId === tenantId && idx.userId === cred.userId) {
+        delete p.emailIndex[normalizedEmail];
+      }
+      changed = true;
+    }
+  }
+
+  for (const [email, idx] of Object.entries(p.emailIndex)) {
+    if (idx.tenantId === tenantId && !retainedUserIds.has(idx.userId)) {
+      delete p.emailIndex[email];
+      changed = true;
+    }
+  }
+
+  for (const [connId, entry] of Object.entries(p.connectorRegistry)) {
+    if (entry.tenantId === tenantId && !retainedConnectorIds.has(connId)) {
+      delete p.connectorRegistry[connId];
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    persistPlatformState();
+  }
 }
 
 export function getTenantStorageBytes(tenantId: string): number {

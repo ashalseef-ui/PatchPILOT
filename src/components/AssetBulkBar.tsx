@@ -68,8 +68,8 @@ export function AssetBulkBar({
             onClick={onScanSelected}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-50"
           >
-            <RefreshCw className="w-3 h-3" />
-            <span>Manual Scan Selected</span>
+            <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
+            <span>{busy ? 'Scanning...' : 'Manual Scan Selected'}</span>
           </button>
           <button
             type="button"

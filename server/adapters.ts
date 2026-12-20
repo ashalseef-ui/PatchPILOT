@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
+import dgram from 'node:dgram';
 import fs from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
@@ -10,6 +11,10 @@ import type {
   ConnectionMethod,
   UpdateItem,
 } from '../shared/types.ts';
+import {
+  getProtectedPackageReason,
+  isSafeUninstallPackageName,
+} from '../shared/uninstall.ts';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,6 +57,15 @@ export interface StagedLocalPatchRef {
   absolutePath: string;
 }
 
+export interface UninstallExecutionResult {
+  success: boolean;
+  verifiedRemoved: boolean;
+  adapterName: string;
+  commandExecuted: string;
+  logs: Array<{ level: 'INFO' | 'WARN' | 'ERROR'; message: string }>;
+  error?: string;
+}
+
 export interface DeviceAdapter {
   readonly name: string;
   supports(asset: Asset): boolean;
@@ -63,6 +77,7 @@ export interface DeviceAdapter {
     stagedPatch?: StagedLocalPatchRef | null
   ): Promise<DeploymentExecutionResult>;
   verify(asset: Asset, update: UpdateItem): Promise<VerificationResult>;
+  uninstall?(asset: Asset, packageName: string): Promise<UninstallExecutionResult>;
 }
 
 function getLocalInterfaceAddresses(): Set<string> {
@@ -105,9 +120,29 @@ export function isLocalHostAsset(asset: Asset): boolean {
     return false;
   }
 
+  // Never hijack an asset managed by a remote On-Premises Connector into LocalHostAdapter
+  if (
+    asset.connectorId &&
+    asset.connectorId !== 'local-host' &&
+    asset.connectorId !== 'direct-probe' &&
+    asset.connectionMethod !== 'Local Host Agent'
+  ) {
+    return false;
+  }
+
+  if (asset.connectionMethod === 'Local Host Agent' || asset.connectorId === 'local-host') {
+    return true;
+  }
+
+  // If a user explicitly registered a network protocol with direct-probe on loopback, let NetworkProbeAdapter probe that port
+  if (
+    asset.connectorId === 'direct-probe' &&
+    asset.connectionMethod !== 'Manual / CSV'
+  ) {
+    return normalizedHostname === localHost;
+  }
+
   return (
-    asset.connectionMethod === 'Local Host Agent' ||
-    asset.connectorId === 'local-host' ||
     normalizedHostname === localHost ||
     normalizedHostname === 'localhost' ||
     normalizedHostname === '127.0.0.1' ||
@@ -144,15 +179,37 @@ async function queryLocalInstalledPackages(): Promise<
       .filter(Boolean)
       .map((line) => {
         const [name, version, maintainer] = line.split('\t');
-        const vendor = (maintainer || 'OS Distribution').replace(/<[^>]+>/g, '').trim() || 'OS Distribution';
+        const vendor =
+          (maintainer || 'OS Distribution').replace(/<[^>]+>/g, '').trim() || 'OS Distribution';
         return { name, vendor, version };
       });
-    return rows;
+    if (rows.length > 0) return rows;
   } catch {
-    return [
-      { name: 'nodejs', vendor: 'Node.js Foundation', version: process.version.replace(/^v/, '') },
-    ];
+    // Fallback to RPM on RHEL / Rocky / Alma / Fedora / SUSE hosts
   }
+
+  try {
+    const { stdout } = await execFileAsync(
+      'rpm',
+      ['-qa', '--queryformat', '%{NAME}\t%{VERSION}-%{RELEASE}\t%{VENDOR}\n'],
+      { timeout: 5000, maxBuffer: 4 * 1024 * 1024 }
+    );
+    const rows = stdout
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean)
+      .map((line) => {
+        const [name, version, vendor] = line.split('\t');
+        return { name, vendor: (vendor || 'OS Distribution').trim(), version };
+      });
+    if (rows.length > 0) return rows;
+  } catch {
+    // Fallback to Node runtime entry
+  }
+
+  return [
+    { name: 'nodejs', vendor: 'Node.js Foundation', version: process.version.replace(/^v/, '') },
+  ];
 }
 
 function portForMethod(method: ConnectionMethod): number {
@@ -171,21 +228,122 @@ function portForMethod(method: ConnectionMethod): number {
   }
 }
 
+function discoveryPortsForAsset(asset: Asset): number[] {
+  switch (asset.connectionMethod) {
+    case 'AD / WinRM':
+      return [5985, 5986];
+    case 'WMI / CIM':
+      return [5985, 135, 445];
+    case 'Vendor REST API':
+      return [443, 8443, 80];
+    case 'SSH':
+      return [22];
+    case 'SNMPv3':
+      return [161];
+    case 'Manual / CSV': {
+      if (asset.assetType === 'Windows Desktop' || asset.assetType === 'Windows Server') {
+        return [5985, 5986, 445, 3389];
+      }
+      if (
+        asset.assetType === 'Network Switch' ||
+        asset.assetType === 'Router' ||
+        asset.assetType === 'Firewall' ||
+        asset.assetType === 'Wireless AP' ||
+        asset.assetType === 'Storage Array' ||
+        asset.assetType === 'Hypervisor' ||
+        asset.assetType === 'UPS' ||
+        asset.assetType === 'Backup Appliance'
+      ) {
+        return [443, 22, 161];
+      }
+      return [22, 443];
+    }
+    default:
+      return [22];
+  }
+}
+
+// Minimal RFC 3414 SNMPv3 discovery GetRequest PDU (msgFlags=0x04 reportable, empty authoritativeEngineID)
+const SNMPV3_DISCOVERY_PDU = Buffer.from([
+  0x30, 0x3a, 0x02, 0x01, 0x03, 0x30, 0x0f, 0x02, 0x02, 0x4a, 0x69, 0x02, 0x03, 0x00, 0xff, 0xe3,
+  0x04, 0x01, 0x04, 0x02, 0x01, 0x03, 0x04, 0x10, 0x30, 0x0e, 0x04, 0x00, 0x02, 0x01, 0x00, 0x02,
+  0x01, 0x00, 0x04, 0x00, 0x04, 0x00, 0x04, 0x00, 0x30, 0x12, 0x04, 0x00, 0x04, 0x00, 0xa0, 0x0c,
+  0x02, 0x02, 0x4a, 0x69, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00, 0x30, 0x00,
+]);
+
+export async function probeSnmpV3Udp(
+  host: string,
+  port = 161,
+  timeoutMs = 2500
+): Promise<{ reachable: boolean; latencyMs: number; transport: 'UDP'; error?: string }> {
+  const start = Date.now();
+  const cleanHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const family: 'udp4' | 'udp6' = net.isIPv6(cleanHost) ? 'udp6' : 'udp4';
+
+  return new Promise((resolve) => {
+    const socket = dgram.createSocket(family);
+    let settled = false;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
+    const finish = (reachable: boolean, error?: string) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      try {
+        socket.close();
+      } catch {
+        // ignore close error
+      }
+      resolve({ reachable, latencyMs: Date.now() - start, transport: 'UDP', error });
+    };
+
+    timer = setTimeout(() => {
+      finish(false, `UDP/${port} SNMPv3 discovery timed out after ${timeoutMs}ms`);
+    }, timeoutMs);
+
+    socket.once('message', (msg) => {
+      if (msg.length > 0 && msg[0] === 0x30) {
+        finish(true);
+      } else {
+        finish(false, `UDP/${port} unexpected non-SNMP response`);
+      }
+    });
+
+    socket.once('error', (err: NodeJS.ErrnoException) => {
+      finish(false, `UDP/${port} ${err.code || 'ERROR'}: ${err.message}`);
+    });
+
+    try {
+      socket.connect(port, cleanHost, () => {
+        socket.send(SNMPV3_DISCOVERY_PDU, (sendErr) => {
+          if (sendErr) {
+            const err = sendErr as NodeJS.ErrnoException;
+            finish(false, `UDP/${port} ${err.code || 'SEND_ERROR'}: ${err.message}`);
+          }
+        });
+      });
+    } catch (err) {
+      finish(false, `UDP/${port} ${err instanceof Error ? err.message : 'socket error'}`);
+    }
+  });
+}
+
 async function probeTcpPort(
   host: string,
   port: number,
   timeoutMs = 2500
-): Promise<{ reachable: boolean; latencyMs: number; error?: string }> {
+): Promise<{ reachable: boolean; latencyMs: number; transport: 'TCP'; error?: string }> {
   const start = Date.now();
+  const cleanHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   return new Promise((resolve) => {
-    const socket = net.createConnection({ host, port });
+    const socket = net.createConnection({ host: cleanHost, port });
     let settled = false;
 
     const finish = (reachable: boolean, error?: string) => {
       if (settled) return;
       settled = true;
       socket.destroy();
-      resolve({ reachable, latencyMs: Date.now() - start, error });
+      resolve({ reachable, latencyMs: Date.now() - start, transport: 'TCP', error });
     };
 
     socket.setTimeout(timeoutMs);
@@ -195,6 +353,34 @@ async function probeTcpPort(
       finish(false, `TCP/${port} ${err.code || 'ERROR'}: ${err.message}`)
     );
   });
+}
+
+function formatHttpsTarget(host: string, port: number): string {
+  const clean = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
+  const formattedHost = net.isIPv6(clean) ? `[${clean}]` : clean;
+  return port === 443 ? formattedHost : `${formattedHost}:${port}`;
+}
+
+async function probeProtocolPort(
+  rawTarget: string,
+  method: ConnectionMethod,
+  timeoutMs = 2500
+): Promise<{
+  host: string;
+  port: number;
+  reachable: boolean;
+  latencyMs: number;
+  transport: 'TCP' | 'UDP';
+  error?: string;
+}> {
+  const parsed = stripOptionalPort(rawTarget);
+  const port = parsed.explicitPort ?? portForMethod(method);
+  if (method === 'SNMPv3') {
+    const udp = await probeSnmpV3Udp(parsed.host, port, timeoutMs);
+    return { host: parsed.host, port, ...udp };
+  }
+  const tcp = await probeTcpPort(parsed.host, port, timeoutMs);
+  return { host: parsed.host, port, ...tcp };
 }
 
 export const UNSPECIFIED_TARGET_VERSION = 'Unspecified (verify advisory)';
@@ -695,13 +881,186 @@ export class LocalHostAdapter implements DeviceAdapter {
       error: `Advisory ${update.externalId} not confirmed installed on host`,
     };
   }
+
+  async uninstall(asset: Asset, packageName: string): Promise<UninstallExecutionResult> {
+    const cleanName = packageName.trim();
+    const logs: Array<{ level: 'INFO' | 'WARN' | 'ERROR'; message: string }> = [];
+
+    if (!isSafeUninstallPackageName(cleanName)) {
+      const msg = `Refused uninstallation: package name "${packageName}" failed strict safety validation.`;
+      logs.push({ level: 'ERROR', message: msg });
+      return {
+        success: false,
+        verifiedRemoved: false,
+        adapterName: this.name,
+        commandExecuted: 'Rejected before execution',
+        logs,
+        error: msg,
+      };
+    }
+
+    const protectedReason = getProtectedPackageReason(cleanName);
+    if (protectedReason) {
+      logs.push({ level: 'ERROR', message: protectedReason });
+      return {
+        success: false,
+        verifiedRemoved: false,
+        adapterName: this.name,
+        commandExecuted: 'Blocked by core OS package safeguard',
+        logs,
+        error: protectedReason,
+      };
+    }
+
+    const beforePkgs = await queryLocalInstalledPackages();
+    const matched = beforePkgs.find((p) => p.name.trim().toLowerCase() === cleanName.toLowerCase());
+    if (!matched) {
+      const msg = `Live package inventory confirmed "${cleanName}" is not present on ${asset.hostname}.`;
+      logs.push({ level: 'INFO', message: msg });
+      return {
+        success: true,
+        verifiedRemoved: true,
+        adapterName: this.name,
+        commandExecuted: 'Live package presence check (already absent)',
+        logs,
+      };
+    }
+
+    // Check Debian dpkg first, then RPM
+    let useDpkg = false;
+    let useRpm = false;
+    try {
+      await execFileAsync('dpkg-query', ['-s', matched.name], { timeout: 5000 });
+      useDpkg = true;
+    } catch {
+      try {
+        await execFileAsync('rpm', ['-q', matched.name], { timeout: 5000 });
+        useRpm = true;
+      } catch {
+        // Not managed by dpkg or rpm
+      }
+    }
+
+    if (useDpkg) {
+      if (!isValidDebianPackageName(matched.name)) {
+        const msg = `Package "${matched.name}" failed strict Debian package validation.`;
+        logs.push({ level: 'ERROR', message: msg });
+        return {
+          success: false,
+          verifiedRemoved: false,
+          adapterName: this.name,
+          commandExecuted: 'dpkg validation blocked',
+          logs,
+          error: msg,
+        };
+      }
+      const cmd = `apt-get remove -y -- ${matched.name}`;
+      try {
+        await execFileAsync('apt-get', ['remove', '-y', '--', matched.name], { timeout: 30000 });
+        const afterPkgs = await queryLocalInstalledPackages();
+        const stillPresent = afterPkgs.some(
+          (p) => p.name.trim().toLowerCase() === matched.name.toLowerCase()
+        );
+        if (stillPresent) {
+          const msg = `apt-get remove finished, but ${matched.name} still appeared in dpkg-query.`;
+          logs.push({ level: 'ERROR', message: msg });
+          return {
+            success: false,
+            verifiedRemoved: false,
+            adapterName: this.name,
+            commandExecuted: cmd,
+            logs,
+            error: msg,
+          };
+        }
+        logs.push({
+          level: 'INFO',
+          message: `Uninstalled ${matched.name} (${matched.version}) and verified absence via dpkg-query.`,
+        });
+        return {
+          success: true,
+          verifiedRemoved: true,
+          adapterName: this.name,
+          commandExecuted: cmd,
+          logs,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'apt-get remove failed';
+        logs.push({ level: 'ERROR', message: `apt-get remove failed on ${asset.hostname}: ${msg}` });
+        return {
+          success: false,
+          verifiedRemoved: false,
+          adapterName: this.name,
+          commandExecuted: cmd,
+          logs,
+          error: msg,
+        };
+      }
+    }
+
+    if (useRpm) {
+      const cmd = `rpm -e -- ${matched.name}`;
+      try {
+        await execFileAsync('rpm', ['-e', '--', matched.name], { timeout: 30000 });
+        const afterPkgs = await queryLocalInstalledPackages();
+        const stillPresent = afterPkgs.some(
+          (p) => p.name.trim().toLowerCase() === matched.name.toLowerCase()
+        );
+        if (stillPresent) {
+          const msg = `rpm -e finished, but ${matched.name} still appeared in rpm -qa.`;
+          logs.push({ level: 'ERROR', message: msg });
+          return {
+            success: false,
+            verifiedRemoved: false,
+            adapterName: this.name,
+            commandExecuted: cmd,
+            logs,
+            error: msg,
+          };
+        }
+        logs.push({
+          level: 'INFO',
+          message: `Uninstalled ${matched.name} (${matched.version}) and verified absence via rpm -qa.`,
+        });
+        return {
+          success: true,
+          verifiedRemoved: true,
+          adapterName: this.name,
+          commandExecuted: cmd,
+          logs,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'rpm -e failed';
+        logs.push({ level: 'ERROR', message: `rpm -e failed on ${asset.hostname}: ${msg}` });
+        return {
+          success: false,
+          verifiedRemoved: false,
+          adapterName: this.name,
+          commandExecuted: cmd,
+          logs,
+          error: msg,
+        };
+      }
+    }
+
+    const msg = `"${matched.name}" is not managed by dpkg or rpm on ${asset.hostname}; automated OS package removal is unavailable for standalone runtimes.`;
+    logs.push({ level: 'ERROR', message: msg });
+    return {
+      success: false,
+      verifiedRemoved: false,
+      adapterName: this.name,
+      commandExecuted: 'No dpkg/rpm package owner found',
+      logs,
+      error: msg,
+    };
+  }
 }
 
 /**
- * Live Direct Network Probe Adapter: conducts real TCP socket checks against target management ports.
+ * Live Direct Network Probe Adapter: conducts real TCP socket & UDP SNMPv3 checks against target management ports.
  */
 export class NetworkProbeAdapter implements DeviceAdapter {
-  readonly name = 'Live Network Probe (TCP/TLS)';
+  readonly name = 'Live Network Probe (TCP/UDP/TLS)';
 
   supports(asset: Asset): boolean {
     return !isLocalHostAsset(asset);
@@ -709,57 +1068,95 @@ export class NetworkProbeAdapter implements DeviceAdapter {
 
   async discover(asset: Asset): Promise<DiscoveryResult> {
     const now = new Date().toISOString();
-    const rawTarget = asset.ipAddresses[0] || asset.hostname;
-    const parsed = stripOptionalPort(rawTarget);
-    const port = parsed.explicitPort ?? portForMethod(asset.connectionMethod);
-    const probe = await probeTcpPort(parsed.host, port, 2500);
-
-    if (!probe.reachable) {
+    const candidates = Array.from(
+      new Set(
+        [...(asset.ipAddresses || []), asset.hostname]
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean)
+      )
+    );
+    if (candidates.length === 0) {
       return {
         reachable: false,
         adapterName: this.name,
-        error: probe.error || `Target ${parsed.host}:${port} unreachable`,
+        error: 'No IP address or hostname configured for probe.',
         timestamp: now,
       };
     }
 
+    const defaultPorts = discoveryPortsForAsset(asset);
+    const errors: string[] = [];
+
+    for (const rawTarget of candidates) {
+      const parsed = stripOptionalPort(rawTarget);
+      const ports = parsed.explicitPort ? [parsed.explicitPort] : defaultPorts;
+      const results = await Promise.all(
+        ports.map(async (port) => {
+          if (asset.connectionMethod === 'SNMPv3' || port === 161) {
+            const udp = await probeSnmpV3Udp(parsed.host, port, 2500);
+            if (udp.reachable) return { host: parsed.host, port, ...udp };
+            if (asset.connectionMethod === 'SNMPv3') {
+              return { host: parsed.host, port, ...udp };
+            }
+          }
+          const tcp = await probeTcpPort(parsed.host, port, 2500);
+          return { host: parsed.host, port, ...tcp };
+        })
+      );
+
+      const hit = results.find((r) => r.reachable);
+      if (hit) {
+        return {
+          reachable: true,
+          adapterName: this.name,
+          osOrFirmwareVersion: asset.osOrFirmwareVersion,
+          timestamp: now,
+        };
+      }
+      for (const fail of results) {
+        if (fail.error) errors.push(`${fail.host}:${fail.port} (${fail.error})`);
+      }
+    }
+
     return {
-      reachable: true,
+      reachable: false,
       adapterName: this.name,
-      osOrFirmwareVersion: asset.osOrFirmwareVersion,
+      error:
+        errors.slice(0, 3).join('; ') ||
+        `Target ${candidates[0]} unreachable on ${defaultPorts.join('/')}`,
       timestamp: now,
     };
   }
 
   async captureBackup(asset: Asset, _triggeredBy: string): Promise<BackupResult> {
-    const targetHost = asset.ipAddresses[0] || asset.hostname;
-    const port = portForMethod(asset.connectionMethod);
-    const probe = await probeTcpPort(targetHost, port, 2500);
+    const rawTarget = asset.ipAddresses[0] || asset.hostname;
+    const probe = await probeProtocolPort(rawTarget, asset.connectionMethod, 2500);
 
     if (!probe.reachable) {
       return {
         success: false,
         adapterName: this.name,
-        error: `Cannot pull configuration from ${asset.hostname} (${targetHost}:${port}): ${probe.error}`,
+        error: `Cannot pull configuration from ${asset.hostname} (${probe.host}:${probe.port} ${probe.transport}): ${probe.error}`,
       };
     }
 
     if (asset.connectionMethod === 'Vendor REST API') {
+      const httpsAuthority = formatHttpsTarget(probe.host, probe.port);
       try {
-        const res = await fetch(`https://${targetHost}`, {
+        const res = await fetch(`https://${httpsAuthority}`, {
           method: 'HEAD',
           signal: AbortSignal.timeout(3000),
         });
         return {
           success: false,
           adapterName: this.name,
-          error: `HTTPS endpoint ${targetHost} responded (HTTP ${res.status}), but HTTP HEAD metadata is not a running-configuration backup. Authenticated vendor backup export via an active On-Premises Connector with vaulted credentials is required before firmware gates can pass.`,
+          error: `HTTPS endpoint ${httpsAuthority} responded (HTTP ${res.status}), but HTTP HEAD metadata is not a running-configuration backup. Authenticated vendor backup export via an active On-Premises Connector with vaulted credentials is required before firmware gates can pass.`,
         };
       } catch (err) {
         return {
           success: false,
           adapterName: this.name,
-          error: `HTTPS endpoint check failed for ${targetHost}: ${err instanceof Error ? err.message : 'TLS error'}. Full configuration backup requires an active On-Premises Connector with vaulted credentials.`,
+          error: `HTTPS endpoint check failed for ${httpsAuthority}: ${err instanceof Error ? err.message : 'TLS error'}. Full configuration backup requires an active On-Premises Connector with vaulted credentials.`,
         };
       }
     }
@@ -767,16 +1164,15 @@ export class NetworkProbeAdapter implements DeviceAdapter {
     return {
       success: false,
       adapterName: this.name,
-      error: `Port ${port} reachable on ${asset.hostname}, but full ${asset.connectionMethod} running-config retrieval requires an active On-Premises Connector with vaulted credentials.`,
+      error: `${probe.transport}/${probe.port} reachable on ${asset.hostname}, but full ${asset.connectionMethod} running-config retrieval requires an active On-Premises Connector with vaulted credentials.`,
     };
   }
 
   async deploy(asset: Asset, update: UpdateItem): Promise<DeploymentExecutionResult> {
-    const targetHost = asset.ipAddresses[0] || asset.hostname;
-    const port = portForMethod(asset.connectionMethod);
-    const probe = await probeTcpPort(targetHost, port, 2500);
+    const rawTarget = asset.ipAddresses[0] || asset.hostname;
+    const probe = await probeProtocolPort(rawTarget, asset.connectionMethod, 2500);
     if (!probe.reachable) {
-      const err = `Target ${asset.hostname} (${targetHost}:${port}) is unreachable: ${probe.error}`;
+      const err = `Target ${asset.hostname} (${probe.host}:${probe.port} ${probe.transport}) is unreachable: ${probe.error}`;
       return {
         success: false,
         rebootTriggered: false,
@@ -799,14 +1195,13 @@ export class NetworkProbeAdapter implements DeviceAdapter {
   }
 
   async verify(asset: Asset, update: UpdateItem): Promise<VerificationResult> {
-    const targetHost = asset.ipAddresses[0] || asset.hostname;
-    const port = portForMethod(asset.connectionMethod);
-    const probe = await probeTcpPort(targetHost, port, 2500);
+    const rawTarget = asset.ipAddresses[0] || asset.hostname;
+    const probe = await probeProtocolPort(rawTarget, asset.connectionMethod, 2500);
     if (!probe.reachable) {
       return {
         verified: false,
         adapterName: this.name,
-        evidence: `Host ${asset.hostname} unreachable on TCP/${port}: ${probe.error}`,
+        evidence: `Host ${asset.hostname} unreachable on ${probe.transport}/${probe.port}: ${probe.error}`,
         detectedVersion: asset.osOrFirmwareVersion,
         error: probe.error,
       };
@@ -814,9 +1209,59 @@ export class NetworkProbeAdapter implements DeviceAdapter {
     return {
       verified: false,
       adapterName: this.name,
-      evidence: `Management port TCP/${port} responded (${probe.latencyMs}ms), awaiting signed On-Premises Connector verification for ${update.externalId}.`,
+      evidence: `Management port ${probe.transport}/${probe.port} responded (${probe.latencyMs}ms), awaiting signed On-Premises Connector verification for ${update.externalId}.`,
       detectedVersion: asset.osOrFirmwareVersion,
       error: 'Awaiting connector-signed version verification',
+    };
+  }
+
+  async uninstall(asset: Asset, packageName: string): Promise<UninstallExecutionResult> {
+    const cleanName = packageName.trim();
+    if (!isSafeUninstallPackageName(cleanName)) {
+      const msg = `Package name "${packageName}" failed strict safety validation.`;
+      return {
+        success: false,
+        verifiedRemoved: false,
+        adapterName: this.name,
+        commandExecuted: 'Rejected before probe',
+        logs: [{ level: 'ERROR', message: msg }],
+        error: msg,
+      };
+    }
+    const protectedReason = getProtectedPackageReason(cleanName);
+    if (protectedReason) {
+      return {
+        success: false,
+        verifiedRemoved: false,
+        adapterName: this.name,
+        commandExecuted: 'Blocked by core OS package safeguard',
+        logs: [{ level: 'ERROR', message: protectedReason }],
+        error: protectedReason,
+      };
+    }
+
+    const rawTarget = asset.ipAddresses[0] || asset.hostname;
+    const probe = await probeProtocolPort(rawTarget, asset.connectionMethod, 2500);
+    if (!probe.reachable) {
+      const err = `Target ${asset.hostname} (${probe.host}:${probe.port} ${probe.transport}) is unreachable: ${probe.error}`;
+      return {
+        success: false,
+        verifiedRemoved: false,
+        adapterName: this.name,
+        commandExecuted: `Probe ${probe.transport}/${probe.port}`,
+        logs: [{ level: 'ERROR', message: err }],
+        error: err,
+      };
+    }
+
+    const err = `Direct control-plane uninstallation for "${cleanName}" requires an Online On-Premises Connector (${asset.connectorId}) to execute ${asset.connectionMethod} inside the target subnet.`;
+    return {
+      success: false,
+      verifiedRemoved: false,
+      adapterName: this.name,
+      commandExecuted: `${asset.connectionMethod} via ${asset.connectorId}`,
+      logs: [{ level: 'ERROR', message: err }],
+      error: err,
     };
   }
 }

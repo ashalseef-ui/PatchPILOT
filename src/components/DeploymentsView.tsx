@@ -167,7 +167,16 @@ export function DeploymentsView({
     return () => {
       active = false;
     };
-  }, [promoUpdateId, fromRingId, toRingId, workspace.assets, workspace.configurationBackups]);
+  }, [
+    promoUpdateId,
+    fromRingId,
+    toRingId,
+    workspace.assets,
+    workspace.configurationBackups,
+    workspace.assetUpdates,
+    workspace.deployments,
+    workspace.stagedPatches,
+  ]);
 
   const missingBackupNetworkAssets = workspace.assets.filter(
     (a) =>
@@ -434,6 +443,7 @@ export function DeploymentsView({
           >
             <option value="ALL">All Statuses ({workspace.deployments.length})</option>
             <option value="Queued">Queued</option>
+            <option value="Running">Running</option>
             <option value="Paused">Paused</option>
             <option value="Completed">Completed</option>
             <option value="Partially Completed">Partially Completed</option>

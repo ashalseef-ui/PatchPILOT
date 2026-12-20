@@ -10,9 +10,11 @@ import type {
   AssetType,
   AssetUpdate,
   AssetUpdateStatus,
+  Criticality,
   DeploymentTarget,
   DomainDiscoveredHost,
   DomainScanRequest,
+  EnvironmentType,
   TenantRecord,
   UpdateItem,
   UserAccount,
@@ -34,11 +36,15 @@ import {
   appendAudit,
   applyApprovalDecision,
   applyConnectorJobResult,
+  approveUninstallJob,
+  cancelUninstallJob,
   computeAlerts,
   computeDashboardSummary,
   countActiveEligibleApprovers,
+  createUninstallJob,
   determineApprovalRequirement,
   evaluatePromotionGate,
+  executeUninstallJob,
   getDatabase,
   hasRecentVerifiedBackup,
   persistDatabase,
@@ -51,7 +57,11 @@ import {
   verifyRebootedDeployment,
 } from './server/engine.ts';
 import { buildStandaloneReadOnlyAgentScript } from './server/connectorAgent.ts';
-import { detectLocalDomainContext, scanDomainAndNetwork } from './server/domainScan.ts';
+import {
+  detectLocalDomainContext,
+  parseIpv4TargetSpans,
+  scanDomainAndNetwork,
+} from './server/domainScan.ts';
 import { buildFullDatabaseExcelBuffer } from './server/exportExcel.ts';
 import {
   assessAllAssetsAgainstUpdates,
@@ -75,7 +85,7 @@ import {
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
 } from './server/patchRepo.ts';
-import { testOidcDiscovery } from './server/sso.ts';
+import { testOidcDiscovery, validateSafeHttpsUrl } from './server/sso.ts';
 import {
   PLAN_CATALOG,
   buildPaginatedAssetsResult,
@@ -201,6 +211,8 @@ const VALID_ASSET_TYPES: AssetType[] = [
   'UPS',
   'Backup Appliance',
 ];
+const VALID_ENVIRONMENTS: EnvironmentType[] = ['Production', 'Staging', 'Lab', 'Corporate'];
+const VALID_CRITICALITIES: Criticality[] = ['Critical', 'High', 'Medium', 'Low'];
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function upsertRingMember(db: ReturnType<typeof getDatabase>, assetId: string, ringId: string): void {
@@ -901,6 +913,7 @@ async function createServer(): Promise<void> {
       lastAutoGroupUndo: db.lastAutoGroupUndo ?? null,
       discoveryProfiles: db.discoveryProfiles ?? [],
       domainScanJobSummaries: (db.domainScanJobs ?? []).slice(0, 20).map(({ result: _r, ...meta }) => meta),
+      uninstallJobs: db.uninstallJobs ?? [],
       currentUser: sanitizeUserForClient(req.user!, tenantId),
     });
   });
@@ -1143,6 +1156,18 @@ async function createServer(): Promise<void> {
         billingEmail?: string;
         orgName?: string;
       };
+      if (planTier !== undefined && !PLAN_CATALOG[planTier]) {
+        res.status(400).json({ error: 'Invalid subscription plan tier.' });
+        return;
+      }
+      if (typeof billingEmail === 'string' && billingEmail.trim() && !EMAIL_PATTERN.test(billingEmail.trim())) {
+        res.status(400).json({ error: 'Provide a valid billing email address.' });
+        return;
+      }
+      if (typeof orgName === 'string' && !orgName.trim()) {
+        res.status(400).json({ error: 'Organization name cannot be blank.' });
+        return;
+      }
       const prev = `${tenant.name} | ${tenant.planTier} (${tenant.assetQuota} assets, ${tenant.seatQuota} seats)`;
       if (planTier && PLAN_CATALOG[planTier]) {
         const nextPlan = PLAN_CATALOG[planTier];
@@ -1157,9 +1182,9 @@ async function createServer(): Promise<void> {
         tenant.billingEmail = billingEmail.trim().toLowerCase();
       }
       if (typeof orgName === 'string' && orgName.trim()) {
-        tenant.name = orgName.trim();
+        tenant.name = orgName.trim().slice(0, 120);
         const db = getDatabase();
-        db.settings.orgName = orgName.trim();
+        db.settings.orgName = tenant.name;
       }
       tenant.updatedAt = new Date().toISOString();
       persistPlatformState();
@@ -1199,7 +1224,7 @@ async function createServer(): Promise<void> {
     '/api/tenant/sso',
     requireAuth,
     requireRole(['Administrator']),
-    (req: AuthedRequest, res) => {
+    async (req: AuthedRequest, res) => {
       const actor = req.user!;
       const tenant = getCurrentTenant();
       const body = (req.body || {}) as {
@@ -1223,15 +1248,12 @@ async function createServer(): Promise<void> {
       if (typeof body.issuerUrl === 'string') {
         const trimmedIssuer = body.issuerUrl.trim();
         if (trimmedIssuer) {
-          let parsedIssuer: URL;
           try {
-            parsedIssuer = new URL(trimmedIssuer);
-          } catch {
-            res.status(400).json({ error: 'OIDC Issuer URL must be a valid absolute URL.' });
-            return;
-          }
-          if (parsedIssuer.protocol !== 'https:') {
-            res.status(400).json({ error: 'OIDC Issuer URL must use HTTPS.' });
+            await validateSafeHttpsUrl(trimmedIssuer, 'OIDC Issuer URL');
+          } catch (err) {
+            res.status(400).json({
+              error: err instanceof Error ? err.message : 'Invalid OIDC Issuer URL.',
+            });
             return;
           }
         }
@@ -1358,33 +1380,92 @@ async function createServer(): Promise<void> {
         assetIds?: string[];
       };
 
-      const targets =
-        assetIds && assetIds.length > 0
-          ? db.assets.filter((a) => assetIds.includes(a.id))
-          : db.assets;
+      const requestedSelection = Array.isArray(assetIds) && assetIds.length > 0;
+      const targets = requestedSelection
+        ? db.assets.filter((a) => assetIds.includes(a.id))
+        : db.assets;
+
+      if (requestedSelection && targets.length === 0) {
+        res.status(404).json({ error: 'No matching assets found to scan.' });
+        return;
+      }
 
       let discoveredCount = 0;
       let unreachableCount = 0;
+      let queuedConnectorCount = 0;
 
-      for (const asset of targets) {
-        if (isLocalHostAsset(asset)) {
-          await discoverLiveLocalHost(db, asset);
-          discoveredCount++;
-          continue;
-        }
-        const adapter = resolveAdapterForAsset(asset);
-        const result = await adapter.discover(asset);
-        asset.lastDiscoveryAt = result.timestamp;
-        asset.lastScanAt = result.timestamp;
-        if (result.reachable) {
-          asset.lastCheckInAt = result.timestamp;
-          asset.connectorHealth = 'Healthy';
-          asset.discoveryError = null;
-          discoveredCount++;
-        } else {
-          asset.connectorHealth = 'Unreachable';
-          asset.discoveryError = result.error ?? 'Device unreachable during live TCP network probe';
-          unreachableCount++;
+      const localTargets = targets.filter((a) => isLocalHostAsset(a));
+      const remoteTargets = targets.filter((a) => !isLocalHostAsset(a));
+
+      for (const asset of localTargets) {
+        await discoverLiveLocalHost(db, asset);
+        discoveredCount++;
+      }
+
+      const PROBE_CONCURRENCY = 8;
+      for (let i = 0; i < remoteTargets.length; i += PROBE_CONCURRENCY) {
+        const batch = remoteTargets.slice(i, i + PROBE_CONCURRENCY);
+        const batchResults = await Promise.all(
+          batch.map(async (asset) => {
+            const adapter = resolveAdapterForAsset(asset);
+            const result = await adapter.discover(asset);
+            return { asset, result };
+          })
+        );
+
+        for (const { asset, result } of batchResults) {
+          if (result.reachable) {
+            asset.lastDiscoveryAt = result.timestamp;
+            asset.lastScanAt = result.timestamp;
+            asset.lastCheckInAt = result.timestamp;
+            asset.connectorHealth = 'Healthy';
+            asset.discoveryError = null;
+            discoveredCount++;
+            continue;
+          }
+
+          const onlineConn =
+            asset.connectorId &&
+            asset.connectorId !== 'local-host' &&
+            asset.connectorId !== 'direct-probe'
+              ? db.connectors.find((c) => c.id === asset.connectorId && c.status === 'Online')
+              : undefined;
+
+          if (onlineConn) {
+            const existingQueued = db.jobs.find(
+              (j) =>
+                j.jobType === 'Discovery' &&
+                j.connectorId === onlineConn.id &&
+                (j.state === 'Queued' || j.state === 'Running') &&
+                j.targetAssetIds?.includes(asset.id)
+            );
+            const jobId = existingQueued?.id || `job-${crypto.randomUUID().slice(0, 8)}`;
+            if (!existingQueued) {
+              db.jobs.unshift({
+                id: jobId,
+                deploymentId: null,
+                connectorId: onlineConn.id,
+                jobType: 'Discovery',
+                state: 'Queued',
+                targetAssetIds: [asset.id],
+                idempotencyKey: `idem-disc-${asset.id}-${Date.now()}`,
+                attempts: 0,
+                maxRetries: 2,
+                timeoutSeconds: 300,
+                createdAt: result.timestamp,
+                updatedAt: result.timestamp,
+              });
+            }
+            asset.discoveryError = `Direct control-plane probe unreachable (${result.error || 'private network'}); queued Discovery job ${jobId} for Online connector ${onlineConn.name}.`;
+            queuedConnectorCount++;
+          } else {
+            asset.lastDiscoveryAt = result.timestamp;
+            asset.lastScanAt = result.timestamp;
+            asset.connectorHealth = 'Unreachable';
+            asset.discoveryError =
+              result.error ?? 'Device unreachable during live network probe';
+            unreachableCount++;
+          }
         }
       }
 
@@ -1398,8 +1479,8 @@ async function createServer(): Promise<void> {
         'scan-batch',
         `${targets.length} infrastructure asset(s)`,
         'Prior scan state',
-        `${discoveredCount} reachable, ${unreachableCount} unreachable`,
-        'On-demand live host & TCP network probe scan'
+        `${discoveredCount} reachable, ${unreachableCount} unreachable${queuedConnectorCount ? `, ${queuedConnectorCount} queued via connector` : ''}`,
+        'On-demand live host & network protocol probe scan'
       );
       recordDailyTrendSnapshot(db);
       persistDatabase();
@@ -1407,6 +1488,7 @@ async function createServer(): Promise<void> {
       res.json({
         discoveredCount,
         unreachableCount,
+        queuedConnectorCount,
         matchedPairs,
         timestamp: new Date().toISOString(),
       });
@@ -1533,6 +1615,16 @@ async function createServer(): Promise<void> {
       if (mode === 'subnet' && !cidrTrimmed) {
         res.status(400).json({ error: 'Provide a CIDR range (for example 192.168.1.0/24) for subnet discovery.' });
         return;
+      }
+      if ((mode === 'subnet' || mode === 'both') && cidrTrimmed) {
+        try {
+          parseIpv4TargetSpans(cidrTrimmed);
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid CIDR or IPv4 range target.',
+          });
+          return;
+        }
       }
       const reqPayload: DomainScanRequest = {
         mode,
@@ -1781,13 +1873,30 @@ async function createServer(): Promise<void> {
 
         const sourceTag = h.source.toLowerCase().includes('ad') ? 'domain-scan' : 'lan-scan';
         const openPorts = Array.isArray(h.openPorts) ? h.openPorts : [];
-        const connMethod: Asset['connectionMethod'] = openPorts.includes(5985)
-          ? 'AD / WinRM'
-          : openPorts.includes(22)
-            ? 'SSH'
-            : h.source.includes('AD')
-              ? 'WMI / CIM'
-              : 'Manual / CSV';
+        const isInfraAsset = [
+          'Network Switch',
+          'Firewall',
+          'Router',
+          'Wireless AP',
+          'Storage Array',
+          'Hypervisor',
+          'UPS',
+          'Backup Appliance',
+        ].includes(h.suggestedAssetType || '');
+        const connMethod: Asset['connectionMethod'] =
+          openPorts.includes(5985) || openPorts.includes(5986)
+            ? 'AD / WinRM'
+            : openPorts.includes(22)
+              ? 'SSH'
+              : openPorts.includes(161)
+                ? 'SNMPv3'
+                : openPorts.includes(443) && isInfraAsset
+                  ? 'Vendor REST API'
+                  : h.source.includes('AD')
+                    ? 'WMI / CIM'
+                    : 'Manual / CSV';
+        const inferredEnv: Asset['environment'] =
+          h.suggestedAssetType === 'Windows Desktop' ? 'Corporate' : 'Production';
 
         if (existing) {
           if (cleanIp && !existing.ipAddresses.includes(cleanIp)) {
@@ -1821,8 +1930,13 @@ async function createServer(): Promise<void> {
           site: defaultSite?.trim() || h.domain || 'Primary Site',
           department: defaultDepartment?.trim() || 'IT Operations',
           owner: actor.name,
-          environment: 'Corporate',
-          criticality: h.suggestedAssetType === 'Windows Server' || h.suggestedAssetType === 'Linux Server' ? 'High' : 'Medium',
+          environment: inferredEnv,
+          criticality:
+            h.suggestedAssetType === 'Windows Server' ||
+            h.suggestedAssetType === 'Linux Server' ||
+            isInfraAsset
+              ? 'High'
+              : 'Medium',
           ringId: db.rings[0]?.id || 'ring-test',
           maintenanceGroup: 'MG-DEFAULT',
           groupTag: h.ouGroup || 'Domain Discovered',
@@ -1832,7 +1946,11 @@ async function createServer(): Promise<void> {
           lastScanAt: null,
           lastSuccessfulUpdateAt: null,
           connectionMethod: connMethod,
-          connectorId: db.connectors[0]?.id || 'local-host',
+          connectorId:
+            db.connectors[0]?.id ||
+            (['localhost', '127.0.0.1', '::1'].includes((h.ip || h.hostname).toLowerCase())
+              ? 'local-host'
+              : 'direct-probe'),
           connectorHealth: h.reachable ? 'Healthy' : 'Stale',
           discoveryError: h.reachable
             ? 'Discovered via Domain Scan — pending full hardware/software read-only scan'
@@ -1919,7 +2037,10 @@ async function createServer(): Promise<void> {
         lastSuccessfulUpdateAt: null,
         connectionMethod: body.connectionMethod || (isLoopbackTarget ? 'Local Host Agent' : 'SSH'),
         connectorId:
-          body.connectorId || (isLoopbackTarget ? 'local-host' : db.connectors[0]?.id || 'direct-probe'),
+          body.connectorId ||
+          (body.connectionMethod === 'Local Host Agent' || (!body.connectionMethod && isLoopbackTarget)
+            ? 'local-host'
+            : db.connectors[0]?.id || 'direct-probe'),
         connectorHealth: 'Stale',
         discoveryError: 'Pending initial live connectivity probe',
         supportStatus: body.supportStatus || 'Supported',
@@ -1978,18 +2099,28 @@ async function createServer(): Promise<void> {
         res.status(400).json({ error: 'Provide at least one asset row to import.' });
         return;
       }
-      const quota = checkAssetQuota(req.tenantId!, rows.length);
+      const validRows = rows.filter(
+        (r) =>
+          r &&
+          typeof r.hostname === 'string' &&
+          r.hostname.trim().length > 0 &&
+          typeof r.ip === 'string' &&
+          r.ip.trim().length > 0
+      );
+      if (validRows.length === 0) {
+        res.status(400).json({ error: 'No valid asset rows found (both hostname and ip are required).' });
+        return;
+      }
+      const quota = checkAssetQuota(req.tenantId!, validRows.length);
       if (!quota.allowed) {
         res.status(402).json({ error: quota.message });
         return;
       }
 
       const imported: Asset[] = [];
-      for (const r of rows) {
-        if (typeof r.hostname !== 'string' || typeof r.ip !== 'string') continue;
+      for (const r of validRows) {
         const cleanHostname = r.hostname.trim();
         const cleanIp = r.ip.trim();
-        if (!cleanHostname || !cleanIp) continue;
         const safeAssetType: AssetType =
           r.assetType && VALID_ASSET_TYPES.includes(r.assetType) ? r.assetType : 'Linux Server';
         const asset: Asset = {
@@ -2013,8 +2144,25 @@ async function createServer(): Promise<void> {
           lastCheckInAt: null,
           lastScanAt: null,
           lastSuccessfulUpdateAt: null,
-          connectionMethod: 'Manual / CSV',
-          connectorId: db.connectors[0]?.id || 'local-host',
+          connectionMethod:
+            safeAssetType === 'Windows Desktop' || safeAssetType === 'Windows Server'
+              ? 'AD / WinRM'
+              : safeAssetType === 'Network Switch' ||
+                  safeAssetType === 'Router' ||
+                  safeAssetType === 'Wireless AP' ||
+                  safeAssetType === 'UPS'
+                ? 'SNMPv3'
+                : safeAssetType === 'Firewall' ||
+                    safeAssetType === 'Storage Array' ||
+                    safeAssetType === 'Backup Appliance' ||
+                    safeAssetType === 'Hypervisor'
+                  ? 'Vendor REST API'
+                  : 'SSH',
+          connectorId:
+            db.connectors[0]?.id ||
+            (['localhost', '127.0.0.1', '::1'].includes(cleanIp.toLowerCase())
+              ? 'local-host'
+              : 'direct-probe'),
           connectorHealth: 'Stale',
           discoveryError: 'Imported via CSV — pending connectivity probe',
           supportStatus: 'Supported',
@@ -2073,6 +2221,22 @@ async function createServer(): Promise<void> {
           | 'assetType'
         >
       >;
+      if (patch.environment !== undefined && !VALID_ENVIRONMENTS.includes(patch.environment)) {
+        res.status(400).json({ error: 'Invalid environment value.' });
+        return;
+      }
+      if (patch.criticality !== undefined && !VALID_CRITICALITIES.includes(patch.criticality)) {
+        res.status(400).json({ error: 'Invalid criticality value.' });
+        return;
+      }
+      if (patch.assetType !== undefined && !VALID_ASSET_TYPES.includes(patch.assetType)) {
+        res.status(400).json({ error: 'Invalid assetType value.' });
+        return;
+      }
+      if (patch.ringId !== undefined && !db.rings.some((r) => r.id === patch.ringId)) {
+        res.status(400).json({ error: 'Invalid deployment ringId.' });
+        return;
+      }
       const prev = `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`;
       if (typeof patch.groupTag === 'string') asset.groupTag = patch.groupTag.trim() || undefined;
       if (Array.isArray(patch.tags)) {
@@ -2099,7 +2263,7 @@ async function createServer(): Promise<void> {
         asset.maintenanceGroup = patch.maintenanceGroup.trim();
       }
       if (patch.assetType) asset.assetType = patch.assetType;
-      if (patch.ringId && db.rings.some((r) => r.id === patch.ringId)) {
+      if (patch.ringId) {
         asset.ringId = patch.ringId;
         upsertRingMember(db, asset.id, patch.ringId);
       }
@@ -3842,6 +4006,123 @@ async function createServer(): Promise<void> {
     }
   );
 
+  // =========================================================================
+  // Software Uninstallation Module
+  // =========================================================================
+  app.get('/api/uninstalls', requireAuth, (_req: AuthedRequest, res) => {
+    const db = getDatabase();
+    res.json({ uninstallJobs: db.uninstallJobs ?? [] });
+  });
+
+  app.post(
+    '/api/uninstalls',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const body = (req.body || {}) as {
+        packageName?: string;
+        targetAssetIds?: string[];
+        sourceCategory?: 'Registry' | 'Package Manager' | 'On-Device' | 'Runtime';
+        maintenanceWindowId?: string | null;
+        outsideWindowOverride?: boolean;
+        overrideReason?: string;
+        reason?: string;
+        executeNow?: boolean;
+      };
+      try {
+        let job = createUninstallJob(
+          db,
+          {
+            packageName: body.packageName || '',
+            targetAssetIds: Array.isArray(body.targetAssetIds) ? body.targetAssetIds : [],
+            sourceCategory: body.sourceCategory,
+            maintenanceWindowId: body.maintenanceWindowId,
+            outsideWindowOverride: body.outsideWindowOverride,
+            overrideReason: body.overrideReason,
+            reason: body.reason,
+          },
+          actor
+        );
+        if (body.executeNow && job.status === 'Queued') {
+          job = await executeUninstallJob(db, job.id, actor);
+        }
+        persistDatabase();
+        res.status(201).json({ uninstallJob: job });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to create uninstall job.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/uninstalls/:id/approve',
+    requireAuth,
+    requireRole(['Administrator']),
+    requireWritableMode,
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { executeIfReady = true } = (req.body || {}) as { executeIfReady?: boolean };
+      try {
+        let job = approveUninstallJob(db, req.params.id, actor);
+        if (executeIfReady && job.status === 'Queued') {
+          job = await executeUninstallJob(db, job.id, actor);
+        }
+        persistDatabase();
+        res.json({ uninstallJob: job });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to approve uninstall job.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/uninstalls/:id/execute',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      try {
+        const job = await executeUninstallJob(db, req.params.id, actor);
+        persistDatabase();
+        res.json({ uninstallJob: job });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to execute uninstall job.',
+        });
+      }
+    }
+  );
+
+  app.post(
+    '/api/uninstalls/:id/cancel',
+    requireAuth,
+    requireRole(['Administrator', 'Operator']),
+    requireWritableMode,
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      try {
+        const job = cancelUninstallJob(db, req.params.id, actor);
+        persistDatabase();
+        res.json({ uninstallJob: job });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to cancel uninstall job.',
+        });
+      }
+    }
+  );
+
   app.post(
     '/api/alerts/:id/acknowledge',
     requireAuth,
@@ -4312,7 +4593,7 @@ async function createServer(): Promise<void> {
 
   app.post('/api/connector/jobs/:jobId/result', requireConnectorAuth, (req, res) => {
     const db = getDatabase();
-    const claims = (req as Request & { connectorClaims: { connectorId: string } }).connectorClaims;
+    const claims = (req as Request & { connectorClaims: { connectorId: string; tenantId: string } }).connectorClaims;
     const job = db.jobs.find((j) => j.id === req.params.jobId && j.connectorId === claims.connectorId);
     if (!job) {
       res.status(404).json({ error: 'Job not found for connector.' });
@@ -4358,7 +4639,19 @@ async function createServer(): Promise<void> {
     }
 
     applyConnectorJobResult(db, job, status, summary);
+    recordDailyTrendSnapshot(db);
     persistDatabase();
+    if (job.deploymentId) {
+      const dep = db.deployments.find((d) => d.id === job.deploymentId);
+      if (dep && (dep.status === 'Failed' || dep.status === 'Partially Completed' || dep.status === 'Paused')) {
+        const connName = db.connectors.find((c) => c.id === claims.connectorId)?.name || claims.connectorId;
+        triggerAlertWebhookAsync(claims.tenantId, 'Deployment Execution Alert', 'Deployment', {
+          id: claims.connectorId,
+          name: connName,
+          role: 'Operator',
+        });
+      }
+    }
     res.json({ ok: true });
   });
 
@@ -4403,6 +4696,10 @@ async function createServer(): Promise<void> {
         return;
       }
       const prevSettings = { ...db.settings };
+      if (typeof patch.orgName === 'string' && !patch.orgName.trim()) {
+        res.status(400).json({ error: 'Organization name cannot be blank.' });
+        return;
+      }
       // Do not allow client payloads to spoof last dispatch or last feed sync telemetry
       const {
         alertLastDispatchAt: _a,
@@ -4410,6 +4707,9 @@ async function createServer(): Promise<void> {
         lastFeedSyncAt: _c,
         ...safePatch
       } = patch;
+      if (typeof safePatch.orgName === 'string') {
+        safePatch.orgName = safePatch.orgName.trim().slice(0, 120);
+      }
       if (typeof safePatch.localPatchRepoPath === 'string') {
         safePatch.localPatchRepoPath = safePatch.localPatchRepoPath.trim();
       }
@@ -4427,6 +4727,14 @@ async function createServer(): Promise<void> {
       db.settings = { ...db.settings, ...safePatch };
       if (db.settings.requireCentralRepoOnly) {
         db.settings.preferLocalPatchRepo = true;
+      }
+      if (db.settings.orgName !== prevSettings.orgName && db.settings.orgName.trim()) {
+        const tenant = getCurrentTenant();
+        if (tenant.name !== db.settings.orgName) {
+          tenant.name = db.settings.orgName;
+          tenant.updatedAt = new Date().toISOString();
+          persistPlatformState();
+        }
       }
       const diff = diffGovernanceSettings(prevSettings, db.settings);
       appendAudit(
@@ -4555,6 +4863,14 @@ async function createServer(): Promise<void> {
       }
       // Consume receipt atomically before wiping
       exportReceipts.delete(receiptToken);
+
+      // Abort any in-flight discovery jobs for this tenant so they cannot mutate the freshly reset DB
+      for (const [scanKey, ctrl] of activeDomainScanControllers.entries()) {
+        if (scanKey.startsWith(`${tenantId}:`)) {
+          ctrl.abort();
+          activeDomainScanControllers.delete(scanKey);
+        }
+      }
 
       // Remove tracked staged patch files safely so cleared workspaces leave no orphaned installers
       const existingDb = getDatabase();

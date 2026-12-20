@@ -101,5 +101,6 @@ export function createLiveDatabase(): PatchPilotDatabase {
     lastAutoGroupUndo: null,
     discoveryProfiles: [],
     domainScanJobs: [],
+    uninstallJobs: [],
   };
 }

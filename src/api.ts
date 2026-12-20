@@ -32,12 +32,14 @@ import type {
   PromotionGateReport,
   RingMember,
   SavedFilter,
+  SoftwareSourceCategory,
   SsoConfig,
   StagedPatchFile,
   StorageHealthInfo,
   TenantPlanTier,
   TenantRecord,
   TenantUsageSummary,
+  UninstallJob,
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
@@ -95,6 +97,7 @@ export interface WorkspacePayload {
   lastAutoGroupUndo?: AutoGroupUndoSnapshot | null;
   discoveryProfiles?: DiscoveryProfile[];
   domainScanJobSummaries?: Array<Omit<DomainScanJobRecord, 'result'>>;
+  uninstallJobs?: UninstallJob[];
   currentUser: UserAccount;
 }
 
@@ -245,6 +248,7 @@ export const api = {
     apiFetch<{
       discoveredCount: number;
       unreachableCount: number;
+      queuedConnectorCount?: number;
       matchedPairs: number;
       timestamp: string;
     }>('/api/assets/discover', { method: 'POST', body: JSON.stringify({ assetIds }) }),
@@ -522,6 +526,33 @@ export const api = {
       `/api/deployments/${id}/rollback`,
       { method: 'POST', body: JSON.stringify({ reason }) }
     ),
+  createUninstallJob: (payload: {
+    packageName: string;
+    targetAssetIds: string[];
+    sourceCategory?: SoftwareSourceCategory;
+    maintenanceWindowId?: string | null;
+    outsideWindowOverride?: boolean;
+    overrideReason?: string;
+    reason: string;
+    executeNow?: boolean;
+  }) =>
+    apiFetch<{ uninstallJob: UninstallJob }>('/api/uninstalls', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  approveUninstallJob: (id: string, executeIfReady = true) =>
+    apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ executeIfReady }),
+    }),
+  executeUninstallJob: (id: string) =>
+    apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${id}/execute`, {
+      method: 'POST',
+    }),
+  cancelUninstallJob: (id: string) =>
+    apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${id}/cancel`, {
+      method: 'POST',
+    }),
   acknowledgeAlert: (id: string) =>
     apiFetch<{ ok: boolean; alerts: AlertNotification[] }>(`/api/alerts/${id}/acknowledge`, {
       method: 'POST',

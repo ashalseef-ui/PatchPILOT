@@ -20,6 +20,7 @@ import {
   runPowerShellPlain,
   safeExecFile,
 } from './inventory/helpers.ts';
+import { probeSnmpV3Udp } from './adapters.ts';
 
 const DOMAIN_REGEX =
   /^[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
@@ -187,7 +188,7 @@ function extractOuGroup(distinguishedName: string | null): string {
   return 'Domain Computers';
 }
 
-function inferAssetType(osHint: string, openPorts: number[]): AssetType {
+export function inferAssetType(osHint: string, openPorts: number[]): AssetType {
   const lower = osHint.toLowerCase();
   if (lower.includes('windows server')) return 'Windows Server';
   if (lower.includes('windows')) return 'Windows Desktop';
@@ -204,14 +205,64 @@ function inferAssetType(osHint: string, openPorts: number[]): AssetType {
   ) {
     return 'Linux Server';
   }
-  if (lower.includes('vmware') || lower.includes('esxi') || lower.includes('proxmox')) {
+  if (
+    lower.includes('vmware') ||
+    lower.includes('esxi') ||
+    lower.includes('proxmox') ||
+    lower.includes('hypervisor')
+  ) {
     return 'Hypervisor';
   }
-  if (lower.includes('cisco') || lower.includes('switch')) return 'Network Switch';
-  if (lower.includes('forti') || lower.includes('palo alto') || lower.includes('firewall')) {
+  if (
+    lower.includes('firewall') ||
+    lower.includes('forti') ||
+    lower.includes('palo alto') ||
+    lower.includes('pfsense') ||
+    lower.includes('opnsense') ||
+    lower.includes('checkpoint') ||
+    lower.includes('sonicwall') ||
+    /\basa\b/.test(lower)
+  ) {
     return 'Firewall';
   }
-  if (openPorts.includes(9100)) return 'Network Switch';
+  if (
+    lower.includes('router') ||
+    lower.includes('mikrotik') ||
+    lower.includes('juniper') ||
+    /\bisr\b/.test(lower) ||
+    /\basr\b/.test(lower)
+  ) {
+    return 'Router';
+  }
+  if (
+    lower.includes('wireless') ||
+    lower.includes('access point') ||
+    lower.includes('unifi') ||
+    lower.includes('ubiquiti') ||
+    lower.includes('aruba ap')
+  ) {
+    return 'Wireless AP';
+  }
+  if (
+    lower.includes('storage') ||
+    lower.includes('synology') ||
+    lower.includes('qnap') ||
+    lower.includes('truenas') ||
+    lower.includes('netapp') ||
+    /\bnas\b/.test(lower) ||
+    /\bsan\b/.test(lower)
+  ) {
+    return 'Storage Array';
+  }
+  if (/\bups\b/.test(lower) || lower.includes('apc ') || lower.includes('eaton')) {
+    return 'UPS';
+  }
+  if (lower.includes('backup') || lower.includes('veeam') || lower.includes('datadomain')) {
+    return 'Backup Appliance';
+  }
+  if (lower.includes('cisco') || lower.includes('switch') || lower.includes('catalyst')) {
+    return 'Network Switch';
+  }
   if (openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)) {
     return 'Windows Server';
   }
@@ -688,8 +739,25 @@ function probeTcpPort(
   });
 }
 
+async function probeDiscoveryPort(
+  host: string,
+  port: number,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  if (port === 161) {
+    const [udpRes, tcpOk] = await Promise.all([
+      probeSnmpV3Udp(host, 161, timeoutMs),
+      probeTcpPort(host, 161, timeoutMs, signal),
+    ]);
+    return !signal?.aborted && (udpRes.reachable || tcpOk);
+  }
+  return probeTcpPort(host, port, timeoutMs, signal);
+}
+
 /**
- * Checks selected TCP ports either in parallel (all ports at once per host —
+ * Checks selected ports either in parallel (all ports at once per host —
  * up to Nx faster on offline/filtered IPs) or sequentially (lowest burst).
  */
 async function probeHostPorts(
@@ -702,14 +770,14 @@ async function probeHostPorts(
   if (signal?.aborted || ports.length === 0) return [];
   if (portProbeMode === 'parallel') {
     const results = await Promise.all(
-      ports.map((port) => probeTcpPort(host, port, timeoutMs, signal))
+      ports.map((port) => probeDiscoveryPort(host, port, timeoutMs, signal))
     );
     return ports.filter((_, idx) => results[idx]);
   }
   const open: number[] = [];
   for (const port of ports) {
     if (signal?.aborted) break;
-    const isOpen = await probeTcpPort(host, port, timeoutMs, signal);
+    const isOpen = await probeDiscoveryPort(host, port, timeoutMs, signal);
     if (isOpen) open.push(port);
   }
   return open;
@@ -855,6 +923,59 @@ function findExistingAssetIndexed(
   );
 }
 
+export function indexAdDiscoveredEntry(
+  adEntriesByIp: Map<string, DomainDiscoveredHost[]>,
+  adEntriesByName: Map<string, DomainDiscoveredHost[]>,
+  entry: DomainDiscoveredHost
+): void {
+  if (entry.ip) {
+    const list = adEntriesByIp.get(entry.ip) ?? [];
+    list.push(entry);
+    adEntriesByIp.set(entry.ip, list);
+  }
+  const names = new Set<string>();
+  const h = entry.hostname?.trim().toLowerCase();
+  const f = entry.fqdn?.trim().toLowerCase();
+  if (h) {
+    names.add(h);
+    const short = h.split('.')[0];
+    if (short) names.add(short);
+  }
+  if (f) {
+    names.add(f);
+    const short = f.split('.')[0];
+    if (short) names.add(short);
+  }
+  for (const name of names) {
+    const list = adEntriesByName.get(name) ?? [];
+    list.push(entry);
+    adEntriesByName.set(name, list);
+  }
+}
+
+export function findMatchingAdEntries(
+  adEntriesByIp: Map<string, DomainDiscoveredHost[]>,
+  adEntriesByName: Map<string, DomainDiscoveredHost[]>,
+  ip: string,
+  rdns: string | null
+): DomainDiscoveredHost[] {
+  const matched = new Map<string, DomainDiscoveredHost>();
+  for (const e of adEntriesByIp.get(ip) ?? []) {
+    matched.set(e.id, e);
+  }
+  if (rdns) {
+    const lowerRdns = rdns.trim().toLowerCase();
+    const shortRdns = lowerRdns.split('.')[0];
+    for (const key of [lowerRdns, shortRdns]) {
+      if (!key) continue;
+      for (const e of adEntriesByName.get(key) ?? []) {
+        matched.set(e.id, e);
+      }
+    }
+  }
+  return Array.from(matched.values());
+}
+
 export async function scanDomainAndNetwork(
   request: DomainScanRequest,
   existingAssets: Asset[],
@@ -906,6 +1027,7 @@ export async function scanDomainAndNetwork(
   const warnings: string[] = [];
   const hostMap = new Map<string, DomainDiscoveredHost>();
   const adEntriesByIp = new Map<string, DomainDiscoveredHost[]>();
+  const adEntriesByName = new Map<string, DomainDiscoveredHost[]>();
 
   let domainQueried: string | null = null;
   let cidrScanned: string | null = null;
@@ -970,11 +1092,7 @@ export async function scanDomainAndNetwork(
           existingAssetId: existing?.id ?? null,
         };
         hostMap.set(`ad:${entry.hostname.toLowerCase()}`, entry);
-        if (entry.ip) {
-          const list = adEntriesByIp.get(entry.ip) ?? [];
-          list.push(entry);
-          adEntriesByIp.set(entry.ip, list);
-        }
+        indexAdDiscoveredEntry(adEntriesByIp, adEntriesByName, entry);
         adProcessed++;
         emitProgress({ checked: adProcessed, total: adTargets.length, found: hostMap.size, phase: 'ad' });
       },
@@ -1009,9 +1127,10 @@ export async function scanDomainAndNetwork(
           if (openPorts.length === 0) return;
 
           const rdns = await reverseDnsSafe(ip);
-          const matchingAdEntries = adEntriesByIp.get(ip) ?? [];
+          const matchingAdEntries = findMatchingAdEntries(adEntriesByIp, adEntriesByName, ip, rdns);
           if (matchingAdEntries.length > 0) {
             for (const existingEntry of matchingAdEntries) {
+              if (!existingEntry.ip) existingEntry.ip = ip;
               existingEntry.openPorts = Array.from(
                 new Set([...existingEntry.openPorts, ...openPorts])
               );

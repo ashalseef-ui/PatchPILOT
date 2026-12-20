@@ -66,7 +66,7 @@ export function AssetsView({
   initialFilters?: Record<string, string>;
   onSelectAsset: (asset: Asset) => void;
   onDiscoverLocal: () => Promise<void>;
-  onDiscover: (assetIds?: string[]) => Promise<void>;
+  onDiscover: (assetIds?: string[]) => Promise<boolean>;
   onCreateAsset: (payload: Partial<Asset>) => Promise<void>;
   onImportCsv: (
     rows: Array<{
@@ -145,6 +145,14 @@ export function AssetsView({
   const [newMethod, setNewMethod] = useState<ConnectionMethod>('WMI / CIM');
   const [newOs, setNewOs] = useState('');
   const [csvText, setCsvText] = useState('');
+
+  useEffect(() => {
+    const validIds = new Set(workspace.assets.map((a) => a.id));
+    setSelectedIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [workspace.assets]);
 
   useEffect(() => {
     if (!initialFilters) return;
@@ -623,8 +631,8 @@ export function AssetsView({
                 }}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
               >
-                <RefreshCw className="w-3.5 h-3.5" />
-                <span>Manual Scan All</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <span>{busy ? 'Scanning...' : 'Manual Scan All'}</span>
               </button>
               <button
                 onClick={() => setShowAddModal(true)}
@@ -900,8 +908,8 @@ export function AssetsView({
           onScanSelected={async () => {
             setBusy(true);
             try {
-              await onDiscover(selectedIds);
-              setSelectedIds([]);
+              const ok = await onDiscover(selectedIds);
+              if (ok) setSelectedIds([]);
             } finally {
               setBusy(false);
             }

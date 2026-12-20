@@ -523,7 +523,7 @@ export interface Job {
   id: string;
   deploymentId: string | null;
   connectorId: string;
-  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification';
+  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification' | 'Uninstall';
   state: DeploymentStatus;
   idempotencyKey: string;
   attempts: number;
@@ -534,6 +534,11 @@ export interface Job {
     filename: string;
     sha256: string;
     downloadPath: string;
+  } | null;
+  uninstallPayload?: {
+    uninstallJobId: string;
+    packageName: string;
+    sourceCategory?: SoftwareSourceCategory;
   } | null;
   createdAt: string;
   updatedAt: string;
@@ -745,6 +750,56 @@ export interface PatchPilotDatabase {
   lastAutoGroupUndo?: AutoGroupUndoSnapshot | null;
   discoveryProfiles?: DiscoveryProfile[];
   domainScanJobs?: DomainScanJobRecord[];
+  uninstallJobs?: UninstallJob[];
+}
+
+export type UninstallStatus =
+  | 'Pending Approval'
+  | 'Queued'
+  | 'Running'
+  | 'Completed'
+  | 'Partially Completed'
+  | 'Failed'
+  | 'Cancelled';
+
+export interface UninstallTargetResult {
+  assetId: string;
+  hostname: string;
+  installedVersion: string;
+  sourceCategory: SoftwareSourceCategory;
+  status: 'Pending' | 'Running' | 'Succeeded' | 'Failed' | 'Skipped';
+  adapterUsed: string;
+  commandPreview: string;
+  verifiedRemoved: boolean;
+  error: string | null;
+  completedAt: string | null;
+}
+
+export interface UninstallJob {
+  id: string;
+  packageName: string;
+  normalizedPackageName: string;
+  vendor: string;
+  sourceCategory: SoftwareSourceCategory;
+  targetAssetIds: string[];
+  maintenanceWindowId: string | null;
+  outsideWindowOverride: boolean;
+  overrideReason: string | null;
+  reason: string;
+  status: UninstallStatus;
+  requiresApproval: boolean;
+  requiredApprovals: 1 | 2;
+  requestedByUserId: string;
+  requestedByName: string;
+  approvedByUserIds: string[];
+  approvedByNames: string[];
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  successCount: number;
+  failureCount: number;
+  skippedCount: number;
+  targets: UninstallTargetResult[];
 }
 
 export type DomainScanMode = 'ad' | 'subnet' | 'both';
