@@ -32,10 +32,9 @@ import {
 } from '../middleware.ts';
 import {
   applyCredentialVerificationStatus,
+  buildEphemeralDomainCredentialContext,
   discoverRemoteAssetWithCredential,
-  isSafeRemoteUsername,
   resolveVaultedCredentialContext,
-  type VaultedCredentialContext,
 } from '../remoteScan.ts';
 import {
   buildPaginatedAssetsResult,
@@ -258,39 +257,11 @@ export function createAssetsRouter(): Router {
         return;
       }
 
-      const rawDomainUser = typeof domainUsername === 'string' ? domainUsername.trim() : '';
-      const rawDomainPass = typeof domainPassword === 'string' ? domainPassword : '';
-      let ephemeralDomainCtx: VaultedCredentialContext | null = null;
-      if (rawDomainUser || rawDomainPass) {
-        if (!rawDomainUser || !rawDomainPass) {
-          res.status(400).json({
-            error: 'Provide both a domain username and password (or leave both blank).',
-          });
-          return;
-        }
-        if (!isSafeRemoteUsername(rawDomainUser, true)) {
-          res.status(400).json({
-            error: 'Invalid domain username format. Use DOMAIN\\user or user@domain.local.',
-          });
-          return;
-        }
-        const nowIso = new Date().toISOString();
-        ephemeralDomainCtx = {
-          cred: {
-            id: 'ephemeral-domain',
-            name: 'Inline Domain Login',
-            protocol: 'Domain User / Password',
-            category: 'Windows / AD',
-            authType: 'Password',
-            username: rawDomainUser,
-            port: 5985,
-            scope: 'Ephemeral session scan',
-            rotatedAt: nowIso,
-            vaultKeyId: 'ephemeral-memory',
-          },
-          secrets: { password: rawDomainPass },
-          hasSecret: true,
-        };
+      const { ctx: ephemeralDomainCtx, error: domainCredError } =
+        buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
+      if (domainCredError) {
+        res.status(400).json({ error: domainCredError });
+        return;
       }
 
       const requestedSelection = Array.isArray(assetIds) && assetIds.length > 0;

@@ -530,6 +530,8 @@ export const api = {
     overrideReason?: string;
     reason: string;
     executeNow?: boolean;
+    domainUsername?: string;
+    domainPassword?: string;
   }) =>
     apiFetch<{ uninstallJob: UninstallJob }>('/api/uninstalls', {
       method: 'POST',
@@ -540,9 +542,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ executeIfReady }),
     }),
-  executeUninstallJob: (id: string) =>
+  executeUninstallJob: (id: string, domainCreds?: { username: string; password: string } | null) =>
     apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${id}/execute`, {
       method: 'POST',
+      ...(domainCreds?.username.trim() || domainCreds?.password
+        ? {
+            body: JSON.stringify({
+              domainUsername: domainCreds.username.trim(),
+              domainPassword: domainCreds.password,
+            }),
+          }
+        : {}),
     }),
   cancelUninstallJob: (id: string) =>
     apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${id}/cancel`, {

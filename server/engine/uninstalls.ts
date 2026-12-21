@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import type {
   Asset,
   InstalledSoftware,
@@ -16,6 +17,12 @@ import {
 } from '../../shared/uninstall.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
+import {
+  isWindowsAssetForAgentlessScan,
+  resolveVaultedCredentialContext,
+  runRemoteWindowsUninstall,
+  type VaultedCredentialContext,
+} from '../remoteScan.ts';
 import { appendAudit } from './context.ts';
 import { validateMaintenanceWindowEligibility } from './gates.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';
@@ -295,7 +302,11 @@ export function approveUninstallJob(
 export async function executeUninstallJob(
   db: PatchPilotDatabase,
   uninstallJobId: string,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  options?: {
+    tenantId?: string;
+    ephemeralDomainCtx?: VaultedCredentialContext | null;
+  }
 ): Promise<UninstallJob> {
   const job = (db.uninstallJobs ?? []).find((j) => j.id === uninstallJobId);
   if (!job) throw new Error('Uninstall job not found.');
@@ -424,6 +435,41 @@ export async function executeUninstallJob(
       target.adapterUsed = `On-Premises Connector (${assignedConn.name})`;
       target.error = `Assigned On-Premises Connector "${assignedConn.name}" is ${assignedConn.status}. Start the connector with --watch --execute-jobs so it is Online.`;
       target.completedAt = new Date().toISOString();
+      continue;
+    }
+
+    if (
+      os.platform() === 'win32' &&
+      (isWindowsAssetForAgentlessScan(asset) || Boolean(options?.ephemeralDomainCtx))
+    ) {
+      const ctx =
+        options?.ephemeralDomainCtx ??
+        (options?.tenantId
+          ? resolveVaultedCredentialContext(db, options.tenantId, asset.credentialRefId)
+          : null);
+      const res = await runRemoteWindowsUninstall(
+        asset,
+        job.packageName,
+        ctx,
+        target.sourceCategory
+      );
+      target.adapterUsed = res.adapterName;
+      target.commandPreview = res.commandExecuted;
+      target.completedAt = new Date().toISOString();
+      if (res.success && res.verifiedRemoved) {
+        target.status = 'Succeeded';
+        target.verifiedRemoved = true;
+        target.error = null;
+        db.installedSoftware = db.installedSoftware.filter(
+          (sw) => !(sw.assetId === asset.id && doesSoftwareMatchPackage(sw, job.packageName))
+        );
+        markUninstalledUpdatesPending(db, asset.id, job.packageName, target.completedAt);
+        asset.lastScanAt = target.completedAt;
+      } else {
+        target.status = 'Failed';
+        target.verifiedRemoved = false;
+        target.error = res.error || 'Remote Windows uninstall failed.';
+      }
       continue;
     }
 

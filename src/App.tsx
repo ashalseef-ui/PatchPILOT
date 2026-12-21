@@ -379,6 +379,13 @@ export default function App() {
       let firstError: string | null = null;
       const failedPackageNames: string[] = [];
       let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
+      const credsPayload =
+        domainScanCreds.username.trim() || domainScanCreds.password
+          ? {
+              domainUsername: domainScanCreds.username.trim(),
+              domainPassword: domainScanCreds.password,
+            }
+          : {};
       for (const patch of patches) {
         const res = await api.createUninstallJob({
           packageName: patch.uninstallPackageName,
@@ -386,6 +393,7 @@ export default function App() {
           sourceCategory: patch.sourceCategory,
           reason,
           executeNow: true,
+          ...credsPayload,
         });
         lastJob = res.uninstallJob;
         const jobErr = lastJob.targets.find((t) => t.error)?.error ?? null;
@@ -1224,6 +1232,13 @@ export default function App() {
             let firstError: string | null = null;
             const failedPackageNames: string[] = [];
             let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
+            const credsPayload =
+              domainScanCreds.username.trim() || domainScanCreds.password
+                ? {
+                    domainUsername: domainScanCreds.username.trim(),
+                    domainPassword: domainScanCreds.password,
+                  }
+                : {};
             for (const sw of items) {
               const res = await api.createUninstallJob({
                 packageName: sw.name,
@@ -1231,6 +1246,7 @@ export default function App() {
                 sourceCategory: sw.sourceCategory,
                 reason,
                 executeNow: true,
+                ...credsPayload,
               });
               lastJob = res.uninstallJob;
               const jobErr = lastJob.targets.find((t) => t.error)?.error ?? null;

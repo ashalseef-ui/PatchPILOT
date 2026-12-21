@@ -1401,5 +1401,83 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.ok(!wsText.includes(sentinelSecret), 'Plaintext domain password leaked into workspace');
     assert.ok(!wsText.includes('ephemeral-domain'), 'Ephemeral credential ID persisted into workspace');
   });
+
+  it('POST /api/uninstalls validates inline domain credentials and never leaks secrets', async () => {
+    const assetsRes = await fetch(`${baseUrl}/api/assets?search=FIN-PC-101`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    const assetsJson = (await assetsRes.json()) as { items: Array<{ id: string }> };
+    const targetAsset = assetsJson.items[0];
+    assert.ok(targetAsset);
+
+    // Ensure writable mode for tenant A
+    await fetch(`${baseUrl}/api/settings`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ readOnlyMode: false }),
+    });
+
+    const partialRes = await fetch(`${baseUrl}/api/uninstalls`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        packageName: 'Action1 Agent',
+        targetAssetIds: [targetAsset.id],
+        reason: 'Remove duplicate agent',
+        executeNow: true,
+        domainUsername: 'CORP\\svc-uninst',
+      }),
+    });
+    assert.equal(partialRes.status, 400);
+
+    const badUserRes = await fetch(`${baseUrl}/api/uninstalls`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        packageName: 'Action1 Agent',
+        targetAssetIds: [targetAsset.id],
+        reason: 'Remove duplicate agent',
+        executeNow: true,
+        domainUsername: 'CORP\\admin;whoami',
+        domainPassword: 'SecretValue!99',
+      }),
+    });
+    assert.equal(badUserRes.status, 400);
+
+    const sentinelSecret = 'UninstallEphemeralSecret!88';
+    const runRes = await fetch(`${baseUrl}/api/uninstalls`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        packageName: 'Action1 Agent',
+        targetAssetIds: [targetAsset.id],
+        reason: 'Remove duplicate agent',
+        executeNow: true,
+        domainUsername: 'CORP\\svc-uninst',
+        domainPassword: sentinelSecret,
+      }),
+    });
+    assert.equal(runRes.status, 201);
+
+    const wsRes = await fetch(`${baseUrl}/api/workspace`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    const wsText = await wsRes.text();
+    assert.ok(!wsText.includes(sentinelSecret), 'Plaintext domain password leaked into workspace');
+    assert.ok(!wsText.includes('ephemeral-domain'), 'Ephemeral credential ID persisted into workspace');
+  });
 });
+
 

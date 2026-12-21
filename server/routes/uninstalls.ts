@@ -12,6 +12,7 @@ import {
   requireRole,
   requireWritableMode,
 } from '../middleware.ts';
+import { buildEphemeralDomainCredentialContext } from '../remoteScan.ts';
 
 export function createUninstallsRouter(): Router {
   const router = Router();
@@ -37,7 +38,15 @@ export function createUninstallsRouter(): Router {
       overrideReason?: string;
       reason?: string;
       executeNow?: boolean;
+      domainUsername?: unknown;
+      domainPassword?: unknown;
     };
+    const { ctx: ephemeralDomainCtx, error: domainCredError } =
+      buildEphemeralDomainCredentialContext(body.domainUsername, body.domainPassword);
+    if (domainCredError) {
+      res.status(400).json({ error: domainCredError });
+      return;
+    }
     try {
       let job = createUninstallJob(
         db,
@@ -63,7 +72,10 @@ export function createUninstallsRouter(): Router {
           job = approveUninstallJob(db, job.id, actor);
         }
         if (job.status === 'Queued') {
-          job = await executeUninstallJob(db, job.id, actor);
+          job = await executeUninstallJob(db, job.id, actor, {
+            tenantId: req.tenantId,
+            ephemeralDomainCtx,
+          });
         }
       }
       persistDatabase();
@@ -78,11 +90,28 @@ export function createUninstallsRouter(): Router {
   router.post('/:id/approve', requireRole(['Administrator']), async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const { executeIfReady = true } = (req.body || {}) as { executeIfReady?: boolean };
+    const {
+      executeIfReady = true,
+      domainUsername,
+      domainPassword,
+    } = (req.body || {}) as {
+      executeIfReady?: boolean;
+      domainUsername?: unknown;
+      domainPassword?: unknown;
+    };
+    const { ctx: ephemeralDomainCtx, error: domainCredError } =
+      buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
+    if (domainCredError) {
+      res.status(400).json({ error: domainCredError });
+      return;
+    }
     try {
       let job = approveUninstallJob(db, req.params.id, actor);
       if (executeIfReady && job.status === 'Queued') {
-        job = await executeUninstallJob(db, job.id, actor);
+        job = await executeUninstallJob(db, job.id, actor, {
+          tenantId: req.tenantId,
+          ephemeralDomainCtx,
+        });
       }
       persistDatabase();
       res.json({ uninstallJob: job });
@@ -99,8 +128,21 @@ export function createUninstallsRouter(): Router {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      const { domainUsername, domainPassword } = (req.body || {}) as {
+        domainUsername?: unknown;
+        domainPassword?: unknown;
+      };
+      const { ctx: ephemeralDomainCtx, error: domainCredError } =
+        buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
+      if (domainCredError) {
+        res.status(400).json({ error: domainCredError });
+        return;
+      }
       try {
-        const job = await executeUninstallJob(db, req.params.id, actor);
+        const job = await executeUninstallJob(db, req.params.id, actor, {
+          tenantId: req.tenantId,
+          ephemeralDomainCtx,
+        });
         persistDatabase();
         res.json({ uninstallJob: job });
       } catch (err) {
