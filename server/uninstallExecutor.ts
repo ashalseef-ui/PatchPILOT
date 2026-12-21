@@ -368,7 +368,7 @@ if ($match) { $match | ConvertTo-Json -Compress }
       }
     }
 
-    if (!removedOk) {
+    if (!removedOk && winCmd?.kind !== 'msp-patch') {
       // Try winget uninstall
       try {
         commandExecuted = `winget uninstall --exact --name "${cleanName}" --silent`;
@@ -391,7 +391,7 @@ if ($match) { $match | ConvertTo-Json -Compress }
       }
     }
 
-    if (!removedOk && matched.quietUninstallString) {
+    if (!removedOk && winCmd?.kind !== 'msp-patch' && matched.quietUninstallString) {
       const parsed = parseWindowsExeAndArgs(matched.quietUninstallString);
       if (parsed) {
         commandExecuted = `${parsed.exe} ${parsed.args.join(' ')}`.trim();
@@ -404,7 +404,7 @@ if ($match) { $match | ConvertTo-Json -Compress }
       }
     }
 
-    if (!removedOk) {
+    if (!removedOk && winCmd?.kind !== 'msp-patch') {
       commandExecuted = `PowerShell: Get-Package "${cleanName}" | Uninstall-Package -Force`;
       const psPkg = await runPowerShellWithEnv(
         `Get-Package -Name $env:PATCHPILOT_PKG_NAME -ErrorAction Stop | Uninstall-Package -Force -ErrorAction Stop`,

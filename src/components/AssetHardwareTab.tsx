@@ -9,6 +9,10 @@ import {
   Network,
 } from 'lucide-react';
 import type { Asset, AssetUpdate, UpdateItem } from '../../shared/types.ts';
+import {
+  MissingUpdatesBanner,
+  collectMissingUpdatesForCategory,
+} from './MissingUpdatesBanner.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 function Field({ label, value, breakAll = false }: { label: string; value: string; breakAll?: boolean }) {
@@ -26,10 +30,12 @@ export function AssetHardwareTab({
   asset,
   assetUpdates = [],
   updates = [],
+  onSelectUpdate,
 }: {
   asset: Asset;
   assetUpdates?: AssetUpdate[];
   updates?: UpdateItem[];
+  onSelectUpdate?: (update: UpdateItem) => void;
 }) {
   const hw = asset.hardware;
   if (!hw) {
@@ -59,8 +65,23 @@ export function AssetHardwareTab({
       Boolean(entry.upd && entry.upd.updateType === 'Firmware')
     );
 
+  const missingFirmware = collectMissingUpdatesForCategory(
+    asset,
+    'Firmware',
+    assetUpdates,
+    updates
+  );
+
   return (
     <div className="space-y-4 text-xs">
+      <MissingUpdatesBanner
+        title="Missing BIOS / Firmware Updates"
+        emptyLabel="BIOS or firmware updates"
+        items={missingFirmware}
+        scannedAt={asset.pendingUpdatesScannedAt}
+        note={missingFirmware.length > 0 ? asset.pendingUpdatesNote : null}
+        onSelectUpdate={onSelectUpdate}
+      />
       {warnings.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-900 space-y-1">
           <div className="font-semibold flex items-center gap-1.5">

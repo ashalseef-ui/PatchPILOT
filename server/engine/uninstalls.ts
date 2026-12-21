@@ -438,10 +438,7 @@ export async function executeUninstallJob(
       continue;
     }
 
-    if (
-      os.platform() === 'win32' &&
-      (isWindowsAssetForAgentlessScan(asset) || Boolean(options?.ephemeralDomainCtx))
-    ) {
+    if (os.platform() === 'win32' && isWindowsAssetForAgentlessScan(asset)) {
       const ctx =
         options?.ephemeralDomainCtx ??
         (options?.tenantId

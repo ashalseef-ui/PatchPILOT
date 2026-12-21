@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import { Router } from 'express';
 import type {
   Asset,
@@ -34,7 +35,9 @@ import {
   applyCredentialVerificationStatus,
   buildEphemeralDomainCredentialContext,
   discoverRemoteAssetWithCredential,
+  isWindowsAssetForAgentlessScan,
   resolveVaultedCredentialContext,
+  runWindowsPendingUpdatesScan,
 } from '../remoteScan.ts';
 import {
   buildPaginatedAssetsResult,
@@ -209,6 +212,18 @@ export function createAssetsRouter(): Router {
       const db = getDatabase();
       const actor = req.user!;
       const { asset, softwareCount, created } = await discoverLiveLocalHost(db);
+      if (os.platform() === 'win32') {
+        try {
+          const livePending = await runWindowsPendingUpdatesScan(asset, null, true);
+          asset.pendingUpdates = livePending.items;
+          asset.pendingUpdatesScannedAt = livePending.scannedAt;
+          asset.pendingUpdatesNote = livePending.note;
+        } catch (err) {
+          asset.pendingUpdatesScannedAt = new Date().toISOString();
+          asset.pendingUpdatesNote =
+            err instanceof Error ? err.message : 'Live pending-updates check failed.';
+        }
+      }
       const matchedPairs = assessAllAssetsAgainstUpdates(db);
 
       appendAudit(
@@ -287,6 +302,18 @@ export function createAssetsRouter(): Router {
 
       for (const asset of localTargets) {
         await discoverLiveLocalHost(db, asset);
+        if (os.platform() === 'win32') {
+          try {
+            const livePending = await runWindowsPendingUpdatesScan(asset, null, true);
+            asset.pendingUpdates = livePending.items;
+            asset.pendingUpdatesScannedAt = livePending.scannedAt;
+            asset.pendingUpdatesNote = livePending.note;
+          } catch (err) {
+            asset.pendingUpdatesScannedAt = new Date().toISOString();
+            asset.pendingUpdatesNote =
+              err instanceof Error ? err.message : 'Live pending-updates check failed.';
+          }
+        }
         discoveredCount++;
       }
 
@@ -397,6 +424,23 @@ export function createAssetsRouter(): Router {
                 sizeMb: p.sizeMb,
               }));
               db.installedSoftware.push(...swRows);
+            }
+            if (
+              os.platform() === 'win32' &&
+              remoteTargets.length <= 15 &&
+              isWindowsAssetForAgentlessScan(asset) &&
+              outcome.credentialVerified !== false
+            ) {
+              try {
+                const livePending = await runWindowsPendingUpdatesScan(asset, ctx, false);
+                asset.pendingUpdates = livePending.items;
+                asset.pendingUpdatesScannedAt = livePending.scannedAt;
+                asset.pendingUpdatesNote = livePending.note;
+              } catch (err) {
+                asset.pendingUpdatesScannedAt = new Date().toISOString();
+                asset.pendingUpdatesNote =
+                  err instanceof Error ? err.message : 'Live pending-updates check failed.';
+              }
             }
             discoveredCount++;
             continue;

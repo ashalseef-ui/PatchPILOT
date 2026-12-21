@@ -299,6 +299,20 @@ export interface AssetAdMetadata {
   lastLogon?: string | null;
 }
 
+export type PendingUpdateCategory = 'OS Patch' | 'Driver' | 'Software' | 'Firmware';
+
+export interface AssetPendingUpdate {
+  id: string;
+  category: PendingUpdateCategory;
+  title: string;
+  currentVersion?: string | null;
+  availableVersion?: string | null;
+  kbId?: string | null;
+  severity?: string | null;
+  source: 'Windows Update' | 'WinGet' | 'Catalog';
+  rebootRequired?: boolean;
+}
+
 export interface Asset {
   id: string;
   hostname: string;
@@ -322,6 +336,9 @@ export interface Asset {
   tags?: string[];
   internetFacing?: boolean;
   hardware?: AssetHardwareDetails | null;
+  pendingUpdates?: AssetPendingUpdate[];
+  pendingUpdatesScannedAt?: string | null;
+  pendingUpdatesNote?: string | null;
   lastDiscoveryAt: string | null;
   lastCheckInAt: string | null;
   lastScanAt: string | null;

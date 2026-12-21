@@ -68,14 +68,18 @@ import {
   parseSnapListOutput,
 } from '../server/inventory/posix.ts';
 import {
+  buildPendingUpdatesPowerShellScript,
   buildRemoteUninstallPowerShellScript,
   buildSnmpV2cSysDescrPacket,
   discoverRemoteAssetWithCredential,
+  formatFriendlyWindowsScanError,
   isSafeRemoteHost,
   isSafeRemoteUsername,
+  normalizeRawWindowsPendingUpdates,
   normalizeRemoteWindowsCollectorPayload,
   parseSnmpV2cSysDescrResponse,
   parseSshInventoryOutput,
+  parseWinGetUpgradeOutput,
 } from '../server/remoteScan.ts';
 import {
   applyAutoGroupAssignments,
@@ -4291,6 +4295,123 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     assert.ok(ps.includes('^KB(\\d{5,8})$'), 'Expected verbatim KB regex escape in PowerShell script');
     assert.ok(ps.includes('\\{[0-9a-fA-F-]{36}\\}'), 'Expected verbatim GUID regex escape in PowerShell script');
     assert.ok(ps.includes('oarpmany\\.exe'), 'Expected Office Oarpmany MSP handler in PowerShell script');
+  });
+
+  it('parses winget upgrade output, classifies Windows Update items, and builds compact pending-updates PS script', () => {
+    const sampleWinget = [
+      '   -\r   \\\r   |\r',
+      'Name                        Id                         Version        Available      Source',
+      '-------------------------------------------------------------------------------------------',
+      'Google Chrome               Google.Chrome              129.0.6668.90  131.0.6778.86  winget',
+      'Mozilla Firefox (x64 en-US) Mozilla.Firefox            130.0          133.0.3        winget',
+      'Some Unknown App            Vendor.UnknownApp          1.0.0          Unknown        winget',
+      '2 upgrades available.',
+      '1 package(s) have version numbers that cannot be determined.',
+    ].join('\r\n');
+
+    const wgItems = parseWinGetUpgradeOutput(sampleWinget);
+    assert.equal(wgItems.length, 2);
+    assert.equal(wgItems[0].category, 'Software');
+    assert.equal(wgItems[0].source, 'WinGet');
+    assert.equal(wgItems[0].title, 'Google Chrome');
+    assert.equal(wgItems[0].currentVersion, '129.0.6668.90');
+    assert.equal(wgItems[0].availableVersion, '131.0.6778.86');
+    assert.equal(wgItems[1].title, 'Mozilla Firefox (x64 en-US)');
+    assert.equal(wgItems[1].availableVersion, '133.0.3');
+
+    assert.deepEqual(
+      parseWinGetUpgradeOutput('No installed package found matching input criteria.'),
+      []
+    );
+    assert.deepEqual(parseWinGetUpgradeOutput(''), []);
+
+    const wuaItems = normalizeRawWindowsPendingUpdates([
+      {
+        title: '2025-11 Cumulative Update for Windows 11 (KB5046617)',
+        updateId: '11111111-aaaa-bbbb-cccc-222222222222',
+        type: 1,
+        kbIds: ['5046617'],
+        severity: 'Critical',
+        categories: ['Security Updates', 'Windows 11'],
+        rebootRequired: true,
+      },
+      {
+        title: 'Intel - Display - 32.0.101.6078',
+        updateId: '33333333-aaaa-bbbb-cccc-444444444444',
+        type: 2,
+        categories: ['Drivers'],
+        driverVerDate: '2025-10-12',
+        driverClass: 'Display',
+      },
+      {
+        title: 'Dell Inc. - Firmware - 1.24.0',
+        updateId: '55555555-aaaa-bbbb-cccc-666666666666',
+        type: 2,
+        categories: ['Firmware'],
+        driverVerDate: '2025-09-01',
+        rebootRequired: true,
+      },
+    ]);
+
+    assert.equal(wuaItems.length, 3);
+    assert.equal(wuaItems[0].category, 'OS Patch');
+    assert.equal(wuaItems[0].kbId, 'KB5046617');
+    assert.equal(wuaItems[0].severity, 'Critical');
+    assert.equal(wuaItems[0].rebootRequired, true);
+    assert.equal(wuaItems[1].category, 'Driver');
+    assert.equal(wuaItems[1].availableVersion, '2025-10-12');
+    assert.equal(wuaItems[2].category, 'Firmware');
+    assert.equal(wuaItems[2].rebootRequired, true);
+
+    const ps = buildPendingUpdatesPowerShellScript();
+    assert.ok(ps.length < 12000, `Expected compact pending-updates script (<12KB), got ${ps.length}`);
+    assert.ok(ps.includes('Microsoft.Update.Session'));
+    assert.ok(ps.includes('winget.exe'));
+    assert.ok(ps.includes('upgrade --accept-source-agreements --disable-interactivity'));
+    assert.ok(ps.includes("'[\\r\\n\\s]+'"), 'Expected verbatim whitespace/newline regex escape');
+    assert.ok(!ps.includes('`'), 'Expected no backticks inside String.raw PowerShell script');
+  });
+
+  it('formats raw WinRM/CIM/DCOM access errors into clear plain-language login messages', () => {
+    const rawAccessDenied =
+      'WinRM/Kerberos(mis-041.alseef-hospital.local): Connecting to remote server failed : Access is denied. | CIM/Dcom(mis-041.alseef-hospital.local): Access is denied.';
+    const missingCredMsg = formatFriendlyWindowsScanError(rawAccessDenied, {
+      host: 'mis-041.alseef-hospital.local',
+      hasCredentials: false,
+      purpose: 'inventory',
+    });
+    assert.ok(missingCredMsg.includes('Login credentials are required'));
+    assert.ok(!missingCredMsg.includes('WinRM/Kerberos'));
+    assert.ok(!missingCredMsg.includes('CIM/Dcom'));
+
+    const wrongCredMsg = formatFriendlyWindowsScanError(rawAccessDenied, {
+      host: 'mis-041.alseef-hospital.local',
+      hasCredentials: true,
+      purpose: 'inventory',
+    });
+    assert.ok(wrongCredMsg.includes('Access was denied'));
+    assert.ok(wrongCredMsg.includes('local administrator'));
+
+    const trustedHostsMsg = formatFriendlyWindowsScanError(
+      'The WinRM client cannot process the request. Kerberos authentication cannot be used when the destination is an IP address.',
+      { host: '10.10.102.65', hasCredentials: true, purpose: 'inventory' }
+    );
+    assert.ok(trustedHostsMsg.includes('FQDN') || trustedHostsMsg.includes('TrustedHosts'));
+
+    const domainErrMsg = formatFriendlyWindowsScanError(
+      "WinRM/Default(mis-041.alseef-hospital.local): WinRM cannot process the request. The following error with errorcode 0x80090311 occurred while using Kerberos authentication: We can't sign you in with this credential because your domain isn't available. | WinRM/Negotiate: 0x8009030e",
+      { host: 'mis-041.alseef-hospital.local', hasCredentials: true, purpose: 'inventory' }
+    );
+    assert.ok(domainErrMsg.includes('domain controller'));
+    assert.ok(domainErrMsg.includes('DOMAIN\\user'));
+    assert.ok(!domainErrMsg.includes('0x80090311'));
+
+    const idempotent = formatFriendlyWindowsScanError(missingCredMsg, {
+      host: 'mis-041.alseef-hospital.local',
+      hasCredentials: false,
+      reachable: true,
+    });
+    assert.equal(idempotent, missingCredMsg);
   });
 });
 

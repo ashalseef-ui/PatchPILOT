@@ -34,6 +34,11 @@ import {
 } from './AssetDetailTabs.tsx';
 import { AssetInstalledPatchesTab } from './AssetInstalledPatchesTab.tsx';
 import { type DomainScanCreds, DomainScanLoginBar } from './DomainScanLoginBar.tsx';
+import {
+  MissingUpdatesBanner,
+  collectMissingUpdatesForCategory,
+  getMissingCountsByCategory,
+} from './MissingUpdatesBanner.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetDetailDrawer({
@@ -136,6 +141,12 @@ export function AssetDetailDrawer({
     deployments: workspace.deployments,
     deploymentTargets: workspace.deploymentTargets,
   }).length;
+  const missingCounts = getMissingCountsByCategory(asset, pairs, workspace.updates);
+  const totalMissingCount =
+    missingCounts['OS Patch'] +
+    missingCounts.Driver +
+    missingCounts.Software +
+    missingCounts.Firmware;
   const backups = workspace.configurationBackups.filter((b) => b.assetId === asset.id);
   const supportsBackup = [
     'Linux Server',
@@ -198,11 +209,41 @@ export function AssetDetailDrawer({
           {(
             [
               { id: 'overview', label: 'Overview & Grouping' },
-              { id: 'hardware', label: 'Hardware' },
-              { id: 'drivers', label: `Drivers (${asset.hardware?.drivers?.length ?? 0})` },
-              { id: 'software', label: `Software (${software.length})` },
-              { id: 'patches', label: `Installed Patches (${installedPatchCount})` },
-              { id: 'updates', label: `Updates (${pairs.length})` },
+              {
+                id: 'hardware',
+                label:
+                  missingCounts.Firmware > 0
+                    ? `Hardware (${missingCounts.Firmware} missing)`
+                    : 'Hardware',
+              },
+              {
+                id: 'drivers',
+                label:
+                  missingCounts.Driver > 0
+                    ? `Drivers (${asset.hardware?.drivers?.length ?? 0} · ${missingCounts.Driver} missing)`
+                    : `Drivers (${asset.hardware?.drivers?.length ?? 0})`,
+              },
+              {
+                id: 'software',
+                label:
+                  missingCounts.Software > 0
+                    ? `Software (${software.length} · ${missingCounts.Software} missing)`
+                    : `Software (${software.length})`,
+              },
+              {
+                id: 'patches',
+                label:
+                  missingCounts['OS Patch'] > 0
+                    ? `Installed Patches (${installedPatchCount} · ${missingCounts['OS Patch']} missing)`
+                    : `Installed Patches (${installedPatchCount})`,
+              },
+              {
+                id: 'updates',
+                label:
+                  totalMissingCount > 0
+                    ? `Updates (${pairs.length} · ${totalMissingCount} missing)`
+                    : `Updates (${pairs.length})`,
+              },
             ] as const
           ).map((tab) => (
             <button
@@ -220,15 +261,38 @@ export function AssetDetailDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto p-5 space-y-5">
-          {asset.discoveryError && (
-            <div className="rounded-lg border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
-              <div className="flex items-center gap-2 font-semibold">
-                <AlertTriangle className="w-4 h-4 text-red-700 shrink-0" />
-                <span>Discovery / Reachability Note</span>
+          {asset.discoveryError && (() => {
+            const isLoginPrompt = /login credentials are (required|missing)/i.test(
+              asset.discoveryError
+            );
+            return (
+              <div
+                className={`rounded-lg border p-3.5 text-sm ${
+                  isLoginPrompt
+                    ? 'border-amber-200 bg-amber-50 text-amber-950'
+                    : 'border-red-200 bg-red-50 text-red-900'
+                }`}
+              >
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 ${
+                      isLoginPrompt ? 'text-amber-700' : 'text-red-700'
+                    }`}
+                  />
+                  <span>
+                    {isLoginPrompt ? 'Login Required' : 'Discovery / Reachability Note'}
+                  </span>
+                </div>
+                <p
+                  className={`mt-1 text-xs leading-relaxed ${
+                    isLoginPrompt ? 'text-amber-900' : 'text-red-800'
+                  }`}
+                >
+                  {asset.discoveryError}
+                </p>
               </div>
-              <p className="mt-1 text-xs font-mono text-red-800">{asset.discoveryError}</p>
-            </div>
-          )}
+            );
+          })()}
 
           {canOperate && (
             <div className="space-y-2.5">
@@ -448,6 +512,7 @@ export function AssetDetailDrawer({
               asset={asset}
               assetUpdates={pairs}
               updates={workspace.updates}
+              onSelectUpdate={onSelectUpdate}
             />
           )}
 
@@ -464,6 +529,8 @@ export function AssetDetailDrawer({
             <AssetSoftwareTab
               asset={asset}
               software={software}
+              assetUpdates={pairs}
+              updates={workspace.updates}
               canOperate={canOperate}
               readOnlyMode={isReadOnly}
               onOpenSettings={() => {
@@ -471,6 +538,7 @@ export function AssetDetailDrawer({
                 onOpenSettings?.();
               }}
               onEnableManagedMode={onEnableManagedMode}
+              onSelectUpdate={onSelectUpdate}
               onUninstallSoftware={
                 onUninstallSoftware
                   ? (items, reason) => onUninstallSoftware(asset.id, items, reason)
@@ -506,6 +574,46 @@ export function AssetDetailDrawer({
 
           {activeTab === 'updates' && (
             <>
+              <section className="space-y-3">
+                <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+                  Missing Updates &amp; Patches ({totalMissingCount})
+                </h3>
+                {(['OS Patch', 'Driver', 'Software', 'Firmware'] as const).map((cat) => {
+                  const catItems = collectMissingUpdatesForCategory(
+                    asset,
+                    cat,
+                    pairs,
+                    workspace.updates
+                  );
+                  if (catItems.length === 0) return null;
+                  const titleMap = {
+                    'OS Patch': 'Missing OS Patches',
+                    Driver: 'Missing / Available Drivers',
+                    Software: 'Missing / Available Software Updates',
+                    Firmware: 'Missing BIOS / Firmware Updates',
+                  } as const;
+                  return (
+                    <MissingUpdatesBanner
+                      key={cat}
+                      title={titleMap[cat]}
+                      emptyLabel={cat.toLowerCase()}
+                      items={catItems}
+                      scannedAt={asset.pendingUpdatesScannedAt}
+                      onSelectUpdate={onSelectUpdate}
+                    />
+                  );
+                })}
+                {totalMissingCount === 0 && (
+                  <MissingUpdatesBanner
+                    title="Missing Updates"
+                    emptyLabel="patches, drivers, software, or firmware updates"
+                    items={[]}
+                    scannedAt={asset.pendingUpdatesScannedAt}
+                    note={asset.pendingUpdatesNote}
+                  />
+                )}
+              </section>
+
               <section>
                 <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2.5">
                   Update Compliance Assessment ({pairs.length})

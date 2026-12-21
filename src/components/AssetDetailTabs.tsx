@@ -16,6 +16,10 @@ import {
   getUninstallCommandPreview,
   type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
+import {
+  MissingUpdatesBanner,
+  collectMissingUpdatesForCategory,
+} from './MissingUpdatesBanner.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
 export { AssetHardwareTab } from './AssetHardwareTab.tsx';
@@ -45,6 +49,11 @@ export function AssetDriversTab({
         Boolean(entry.upd && entry.upd.updateType === 'Driver')
       );
   }, [assetUpdates, updates]);
+
+  const missingDrivers = useMemo(
+    () => collectMissingUpdatesForCategory(asset, 'Driver', assetUpdates, updates),
+    [asset, assetUpdates, updates]
+  );
 
   const deviceClasses = useMemo(
     () =>
@@ -139,6 +148,15 @@ export function AssetDriversTab({
 
   return (
     <div className="space-y-3 text-xs">
+      <MissingUpdatesBanner
+        title="Missing / Available Drivers"
+        emptyLabel="driver updates"
+        items={missingDrivers}
+        scannedAt={asset.pendingUpdatesScannedAt}
+        note={asset.pendingUpdatesNote}
+        onSelectUpdate={onSelectUpdate}
+      />
+
       {driverAssessments.length > 0 && (
         <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2">
           <div className="font-semibold text-blue-950 flex items-center gap-1.5">
@@ -301,23 +319,33 @@ export function AssetDriversTab({
 export function AssetSoftwareTab({
   asset,
   software,
+  assetUpdates = [],
+  updates = [],
   canOperate = false,
   readOnlyMode = false,
   onOpenSettings,
   onEnableManagedMode,
+  onSelectUpdate,
   onUninstallSoftware,
 }: {
   asset: Asset;
   software: InstalledSoftware[];
+  assetUpdates?: AssetUpdate[];
+  updates?: UpdateItem[];
   canOperate?: boolean;
   readOnlyMode?: boolean;
   onOpenSettings?: () => void;
   onEnableManagedMode?: () => Promise<void>;
+  onSelectUpdate?: (update: UpdateItem) => void;
   onUninstallSoftware?: (
     items: InstalledSoftware[],
     reason: string
   ) => Promise<UninstallBatchOutcome | void>;
 }) {
+  const missingSoftware = useMemo(
+    () => collectMissingUpdatesForCategory(asset, 'Software', assetUpdates, updates),
+    [asset, assetUpdates, updates]
+  );
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | SoftwareSourceCategory>('ALL');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -446,6 +474,15 @@ export function AssetSoftwareTab({
 
   return (
     <div className="space-y-3 text-xs">
+      <MissingUpdatesBanner
+        title="Missing / Available Software Updates"
+        emptyLabel="software updates"
+        items={missingSoftware}
+        scannedAt={asset.pendingUpdatesScannedAt}
+        note={asset.pendingUpdatesNote}
+        onSelectUpdate={onSelectUpdate}
+      />
+
       {readOnlyMode && onUninstallSoftware && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-950 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-start gap-2">
