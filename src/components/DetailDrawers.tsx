@@ -787,6 +787,11 @@ function AssetInstallMsiTab({
             onChange={handleFileChange}
             className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
           />
+          {file && (
+            <p className="mt-1 text-[11px] font-mono text-slate-500">
+              Selected: <span className="font-semibold text-slate-700">{file.name}</span> ({(file.size / (1024 * 1024)).toFixed(2)} MB)
+            </p>
+          )}
         </div>
 
         <div>

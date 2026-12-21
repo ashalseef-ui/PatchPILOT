@@ -30,11 +30,15 @@ export function createApiApp(): express.Express {
   const app = express();
   app.set('trust proxy', 1);
   const standardJson = express.json({ limit: '2mb' });
-  const stageFileJson = express.json({ limit: '35mb' });
+  const largeUploadJson = express.json({ limit: '300mb' });
   const heartbeatJson = express.json({ limit: '10mb' });
   app.use((req, res, next) => {
-    if (req.path === '/api/patch-repo/stage-file') {
-      stageFileJson(req, res, next);
+    if (
+      req.path === '/api/patch-repo/stage-file' ||
+      req.path.endsWith('/install-msi') ||
+      req.path.includes('/install-msi')
+    ) {
+      largeUploadJson(req, res, next);
       return;
     }
     if (req.path === '/api/connector/heartbeat') {
@@ -160,9 +164,15 @@ async function createServer(): Promise<void> {
   app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
     console.error('[server] Unhandled route error:', err);
     if (res.headersSent) return;
+    const status =
+      typeof (err as { status?: number })?.status === 'number'
+        ? (err as { status?: number }).status!
+        : typeof (err as { statusCode?: number })?.statusCode === 'number'
+          ? (err as { statusCode?: number }).statusCode!
+          : 500;
     const message =
       err instanceof Error && err.message ? err.message : 'Internal server error.';
-    res.status(500).json({ error: message });
+    res.status(status).json({ error: message });
   });
 
   app.listen(PORT, '0.0.0.0', () => {
