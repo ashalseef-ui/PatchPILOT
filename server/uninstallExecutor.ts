@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { SoftwareSourceCategory } from '../shared/types.ts';
 import {
+  buildWindowsSilentUninstallCommand,
   extractKbId,
   getProtectedPackageReason,
   isSafeUninstallPackageName,
@@ -342,15 +343,17 @@ if ($match) { $match | ConvertTo-Json -Compress }
     removedOk = appxRes.ok;
     lastErr = appxRes.stderr;
   } else {
-    const guidMatch =
-      (matched.psChildName || '').match(/^\{[0-9a-fA-F-]{36}\}$/)?.[0] ||
-      (matched.quietUninstallString || '').match(/\{[0-9a-fA-F-]{36}\}/)?.[0] ||
-      (matched.uninstallString || '').match(/\{[0-9a-fA-F-]{36}\}/)?.[0];
+    const winCmd = buildWindowsSilentUninstallCommand({
+      uninstallString: matched.uninstallString,
+      quietUninstallString: matched.quietUninstallString,
+      windowsInstaller: matched.windowsInstaller,
+      psChildName: matched.psChildName,
+    });
 
-    if (guidMatch && (matched.windowsInstaller === 1 || /msiexec/i.test(`${matched.quietUninstallString || ''} ${matched.uninstallString || ''}`))) {
-      commandExecuted = `msiexec.exe /x ${guidMatch} /qn /norestart`;
+    if (winCmd && (winCmd.kind === 'msp-patch' || winCmd.kind === 'msi-product')) {
+      commandExecuted = winCmd.commandLine;
       try {
-        await execFileAsync('msiexec.exe', ['/x', guidMatch, '/qn', '/norestart'], {
+        await execFileAsync(winCmd.exe, winCmd.args, {
           timeout: 180_000,
           windowsHide: true,
         });

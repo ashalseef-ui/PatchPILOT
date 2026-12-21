@@ -114,6 +114,148 @@ export function isSafeUninstallPackageName(packageName: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9._+:@() /,-]{0,127}$/.test(trimmed);
 }
 
+export interface WindowsSilentUninstallCommand {
+  exe: string;
+  args: string[];
+  commandLine: string;
+  kind: 'msp-patch' | 'msi-product' | 'quiet-exe' | 'exe';
+  productGuid?: string;
+  patchGuid?: string;
+}
+
+function splitWindowsCmdString(raw: string): { exe: string; args: string } | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.startsWith('"')) {
+    const end = s.indexOf('"', 1);
+    if (end > 1) {
+      return { exe: s.slice(1, end).trim(), args: s.slice(end + 1).trim() };
+    }
+  }
+  const exeMatch = s.match(/^(.+?\.exe)\s*(.*)$/i);
+  if (exeMatch) {
+    return { exe: exeMatch[1].trim(), args: exeMatch[2].trim() };
+  }
+  return { exe: s, args: '' };
+}
+
+/**
+ * Converts a Windows Uninstall registry entry into the safest silent uninstall command.
+ * Specifically translates Microsoft Office Oarpmany.exe /removereleaseinpatch entries into
+ * `msiexec.exe /package {PRODUCT_GUID} /uninstall {PATCH_GUID} /qn /norestart` so it removes
+ * only the patch instead of appending invalid `/S` flags or removing the entire Office suite.
+ */
+export function buildWindowsSilentUninstallCommand(entry: {
+  uninstallString?: string | null;
+  quietUninstallString?: string | null;
+  windowsInstaller?: number | null;
+  psChildName?: string | null;
+}): WindowsSilentUninstallCommand | null {
+  const quiet = (entry.quietUninstallString || '').trim();
+  const uninst = (entry.uninstallString || '').trim();
+  const combo = `${quiet} ${uninst}`.trim();
+
+  // 1. Microsoft Office Oarpmany.exe /removereleaseinpatch "{PROD_GUID}" "{PATCH_GUID}" ...
+  const oarMatch = uninst.match(
+    /oarpmany\.exe["']?\s+\/removereleaseinpatch\s+["']?(\{[0-9a-fA-F-]{36}\})["']?\s+["']?(\{[0-9a-fA-F-]{36}\})["']?/i
+  );
+  if (oarMatch) {
+    const productGuid = oarMatch[1];
+    const patchGuid = oarMatch[2];
+    return {
+      exe: 'msiexec.exe',
+      args: ['/package', productGuid, '/uninstall', patchGuid, '/qn', '/norestart'],
+      commandLine: `msiexec.exe /package ${productGuid} /uninstall ${patchGuid} /qn /norestart`,
+      kind: 'msp-patch',
+      productGuid,
+      patchGuid,
+    };
+  }
+
+  // 2. General Windows Installer MSP patch: msiexec /package {PROD} /uninstall {PATCH}
+  const mspPkgMatch = combo.match(/\/(?:package|i)\s+["']?(\{[0-9a-fA-F-]{36}\})["']?/i);
+  const mspPatchMatch = combo.match(/\/(?:uninstall|x)\s+["']?(\{[0-9a-fA-F-]{36}\})["']?/i);
+  if (
+    mspPkgMatch &&
+    mspPatchMatch &&
+    mspPkgMatch[1].toLowerCase() !== mspPatchMatch[1].toLowerCase() &&
+    /msiexec/i.test(combo)
+  ) {
+    const productGuid = mspPkgMatch[1];
+    const patchGuid = mspPatchMatch[1];
+    return {
+      exe: 'msiexec.exe',
+      args: ['/package', productGuid, '/uninstall', patchGuid, '/qn', '/norestart'],
+      commandLine: `msiexec.exe /package ${productGuid} /uninstall ${patchGuid} /qn /norestart`,
+      kind: 'msp-patch',
+      productGuid,
+      patchGuid,
+    };
+  }
+
+  // 3. Standard MSI product uninstall (single GUID)
+  const guidMatch =
+    (entry.psChildName || '').match(/^\{[0-9a-fA-F-]{36}\}$/)?.[0] ||
+    quiet.match(/\{[0-9a-fA-F-]{36}\}/)?.[0] ||
+    uninst.match(/\{[0-9a-fA-F-]{36}\}/)?.[0];
+  if (guidMatch && (entry.windowsInstaller === 1 || /msiexec/i.test(combo))) {
+    return {
+      exe: 'msiexec.exe',
+      args: ['/x', guidMatch, '/qn', '/norestart'],
+      commandLine: `msiexec.exe /x ${guidMatch} /qn /norestart`,
+      kind: 'msi-product',
+      productGuid: guidMatch,
+    };
+  }
+
+  // 4. Explicit QuietUninstallString (run as-is, never append /S)
+  if (quiet) {
+    const sp = splitWindowsCmdString(quiet);
+    if (sp) {
+      const argStr = sp.args;
+      return {
+        exe: sp.exe,
+        args: argStr ? argStr.split(/\s+/) : [],
+        commandLine: argStr ? `"${sp.exe}" ${argStr}` : `"${sp.exe}"`,
+        kind: 'quiet-exe',
+      };
+    }
+  }
+
+  // 5. Fallback to UninstallString without appending /S to Microsoft system binaries
+  if (uninst) {
+    const sp = splitWindowsCmdString(uninst);
+    if (sp) {
+      let argStr = sp.args;
+      const baseExe = sp.exe.split(/[\\/]/).pop()?.toLowerCase() || '';
+      const isNoBlindSlashS =
+        /^(oarpmany|msiexec|wusa|dism|rundll32|cmd|powershell|pwsh|cscript|wscript)\.exe$/.test(
+          baseExe
+        );
+      if (
+        !isNoBlindSlashS &&
+        !/(?:\/quiet|\/qn|\/silent|\/verysilent|\s\/s(?:\s|$)|\s-s(?:\s|$)|^\/s(?:\s|$)|^-s(?:\s|$))/i.test(
+          argStr
+        )
+      ) {
+        if (/^unins\d*\.exe$/i.test(baseExe)) {
+          argStr = `${argStr} /VERYSILENT /SUPPRESSMSGBOXES /NORESTART`.trim();
+        } else {
+          argStr = `${argStr} /S`.trim();
+        }
+      }
+      return {
+        exe: sp.exe,
+        args: argStr ? argStr.split(/\s+/) : [],
+        commandLine: argStr ? `"${sp.exe}" ${argStr}` : `"${sp.exe}"`,
+        kind: 'exe',
+      };
+    }
+  }
+
+  return null;
+}
+
 export function getProtectedPackageReason(packageName: string): string | null {
   const normalized = packageName.trim().toLowerCase();
   if (!normalized) return 'Package name is required.';

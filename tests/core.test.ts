@@ -68,6 +68,7 @@ import {
   parseSnapListOutput,
 } from '../server/inventory/posix.ts';
 import {
+  buildRemoteUninstallPowerShellScript,
   buildSnmpV2cSysDescrPacket,
   discoverRemoteAssetWithCredential,
   isSafeRemoteHost,
@@ -124,6 +125,7 @@ import { executeLocalOsUninstall } from '../server/uninstallExecutor.ts';
 import {
   aggregateFleetSoftware,
   aggregateInstalledPatchesAndUpdates,
+  buildWindowsSilentUninstallCommand,
   extractKbId,
   getProtectedPackageReason,
   getUninstallCommandPreview,
@@ -4238,4 +4240,57 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     assert.equal(biosAu.status, 'Pending');
     assert.equal(biosAu.detectedVersion, '1.14.0');
   });
+
+  it('builds safe silent uninstall commands for Office Oarpmany MSP patches, MSI products, and preserves PowerShell regex escapes', () => {
+    const officePatch = buildWindowsSilentUninstallCommand({
+      uninstallString:
+        '"C:\\Program Files (x86)\\Common Files\\Microsoft Shared\\OFFICE16\\Oarpmany.exe" /removereleaseinpatch "{90160000-0011-0000-0000-0000000FF1CE}" "{A75D5966-CD33-49A9-93AD-68C39E887F49}" "1033" "0"',
+    });
+    assert.ok(officePatch);
+    assert.equal(officePatch.kind, 'msp-patch');
+    assert.equal(
+      officePatch.commandLine,
+      'msiexec.exe /package {90160000-0011-0000-0000-0000000FF1CE} /uninstall {A75D5966-CD33-49A9-93AD-68C39E887F49} /qn /norestart'
+    );
+
+    const msp = buildWindowsSilentUninstallCommand({
+      uninstallString:
+        'msiexec.exe /package {11111111-1111-1111-1111-111111111111} /uninstall {22222222-2222-2222-2222-222222222222}',
+    });
+    assert.ok(msp);
+    assert.equal(msp.kind, 'msp-patch');
+    assert.equal(
+      msp.commandLine,
+      'msiexec.exe /package {11111111-1111-1111-1111-111111111111} /uninstall {22222222-2222-2222-2222-222222222222} /qn /norestart'
+    );
+
+    const msi = buildWindowsSilentUninstallCommand({
+      uninstallString: 'MsiExec.exe /I{33333333-3333-3333-3333-333333333333}',
+      windowsInstaller: 1,
+    });
+    assert.ok(msi);
+    assert.equal(msi.kind, 'msi-product');
+    assert.equal(
+      msi.commandLine,
+      'msiexec.exe /x {33333333-3333-3333-3333-333333333333} /qn /norestart'
+    );
+
+    const inno = buildWindowsSilentUninstallCommand({
+      uninstallString: '"C:\\Program Files\\App\\unins000.exe"',
+    });
+    assert.ok(inno);
+    assert.equal(inno.commandLine, '"C:\\Program Files\\App\\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART');
+
+    const wusa = buildWindowsSilentUninstallCommand({
+      uninstallString: 'wusa.exe /uninstall /kb:5002919',
+    });
+    assert.ok(wusa);
+    assert.ok(!wusa.commandLine.endsWith('/S'));
+
+    const ps = buildRemoteUninstallPowerShellScript();
+    assert.ok(ps.includes('^KB(\\d{5,8})$'), 'Expected verbatim KB regex escape in PowerShell script');
+    assert.ok(ps.includes('\\{[0-9a-fA-F-]{36}\\}'), 'Expected verbatim GUID regex escape in PowerShell script');
+    assert.ok(ps.includes('oarpmany\\.exe'), 'Expected Office Oarpmany MSP handler in PowerShell script');
+  });
 });
+
