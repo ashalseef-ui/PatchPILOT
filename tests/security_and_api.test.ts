@@ -1334,4 +1334,72 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       'Finance / Broad'
     );
   });
+
+  it('POST /api/assets/discover validates inline domain credentials and never persists or logs secrets', async () => {
+    const assetsRes = await fetch(`${baseUrl}/api/assets?search=FIN-PC-101`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(assetsRes.status, 200);
+    const assetsJson = (await assetsRes.json()) as {
+      items: Array<{ id: string; credentialRefId?: string | null }>;
+    };
+    const targetAsset = assetsJson.items[0];
+    assert.ok(targetAsset);
+
+    // Username without password -> 400
+    const partialRes = await fetch(`${baseUrl}/api/assets/discover`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        assetIds: [targetAsset.id],
+        domainUsername: 'CORP\\svc-scan',
+      }),
+    });
+    assert.equal(partialRes.status, 400);
+
+    // Unsafe username -> 400
+    const badUserRes = await fetch(`${baseUrl}/api/assets/discover`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        assetIds: [targetAsset.id],
+        domainUsername: 'CORP\\admin;whoami',
+        domainPassword: 'SuperSecretValue!99',
+      }),
+    });
+    assert.equal(badUserRes.status, 400);
+
+    // Valid ephemeral domain login -> runs credentialed scan without persisting password or ID
+    const sentinelSecret = 'EphemeralTestSecret!42';
+    const okRes = await fetch(`${baseUrl}/api/assets/discover`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        assetIds: [targetAsset.id],
+        domainUsername: 'CORP\\svc-scan',
+        domainPassword: sentinelSecret,
+      }),
+    });
+    assert.equal(okRes.status, 200);
+    const okJson = (await okRes.json()) as { credentialedCount?: number };
+    assert.equal(okJson.credentialedCount, 1);
+
+    const wsRes = await fetch(`${baseUrl}/api/workspace`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(wsRes.status, 200);
+    const wsText = await wsRes.text();
+    assert.ok(!wsText.includes(sentinelSecret), 'Plaintext domain password leaked into workspace');
+    assert.ok(!wsText.includes('ephemeral-domain'), 'Ephemeral credential ID persisted into workspace');
+  });
 });
+

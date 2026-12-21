@@ -119,6 +119,12 @@ export default function App() {
     new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)
   );
 
+  // Ephemeral in-memory domain login for manual remote scans (never persisted)
+  const [domainScanCreds, setDomainScanCreds] = useState<{ username: string; password: string }>({
+    username: '',
+    password: '',
+  });
+
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
 
   const notify = useCallback((message: string, isError = false) => {
@@ -144,6 +150,7 @@ export default function App() {
     setSelectedAssetId(null);
     setSelectedUpdateId(null);
     setSelectedDeploymentId(null);
+    setDomainScanCreds({ username: '', password: '' });
     try {
       const status = await api.getAuthStatus();
       setAuthStatus(status);
@@ -684,6 +691,8 @@ export default function App() {
                   workspace={workspace}
                   canOperate={canOperate}
                   initialFilters={viewFilterHint}
+                  domainScanCreds={domainScanCreds}
+                  onDomainScanCredsChange={setDomainScanCreds}
                   onSelectAsset={(a) => setSelectedAssetId(a.id)}
                   onDiscoverLocal={async () => {
                     try {
@@ -698,7 +707,11 @@ export default function App() {
                   }}
                   onDiscover={async (ids) => {
                     try {
-                      const res = await api.discoverAssets(ids);
+                      const creds =
+                        domainScanCreds.username.trim() || domainScanCreds.password
+                          ? domainScanCreds
+                          : null;
+                      const res = await api.discoverAssets(ids, undefined, creds);
                       await refreshWorkspace();
                       const credPart =
                         res.credentialedCount && res.credentialedCount > 0
@@ -712,13 +725,24 @@ export default function App() {
                         res.queuedConnectorCount && res.queuedConnectorCount > 0
                           ? `, ${res.queuedConnectorCount} queued via Online connector`
                           : '';
+                      const invWarnPart =
+                        res.inventoryWarningCount && res.inventoryWarningCount > 0
+                          ? `, ${res.inventoryWarningCount} reachable without inventory`
+                          : '';
                       const isOnlyUnreachable =
                         res.discoveredCount === 0 &&
                         res.unreachableCount > 0 &&
                         !(res.queuedConnectorCount && res.queuedConnectorCount > 0);
+                      const hasWarn = Boolean(
+                        isOnlyUnreachable ||
+                          (res.authFailedCount && res.authFailedCount > 0) ||
+                          (res.inventoryWarningCount && res.inventoryWarningCount > 0)
+                      );
                       notify(
-                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${credPart}${authFailPart}${queuedPart}.`,
-                        isOnlyUnreachable || Boolean(res.authFailedCount && res.authFailedCount > 0)
+                        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${credPart}${authFailPart}${queuedPart}${invWarnPart}.${
+                          res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''
+                        }`,
+                        hasWarn
                       );
                       return true;
                     } catch (err) {
@@ -1124,10 +1148,16 @@ export default function App() {
         asset={selectedAsset}
         workspace={workspace}
         canOperate={canOperate}
+        domainScanCreds={domainScanCreds}
+        onDomainScanCredsChange={setDomainScanCreds}
         onClose={() => setSelectedAssetId(null)}
         onDiscoverOne={async (assetId) => {
           try {
-            const res = await api.discoverAssets([assetId]);
+            const creds =
+              domainScanCreds.username.trim() || domainScanCreds.password
+                ? domainScanCreds
+                : null;
+            const res = await api.discoverAssets([assetId], undefined, creds);
             await refreshWorkspace();
             if (res.queuedConnectorCount && res.queuedConnectorCount > 0) {
               notify(
@@ -1135,6 +1165,12 @@ export default function App() {
               );
             } else if (res.authFailedCount && res.authFailedCount > 0) {
               notify('Credentialed scan failed authentication — inspect error details or rotate secret.', true);
+            } else if (res.inventoryWarningCount && res.inventoryWarningCount > 0) {
+              notify(
+                res.lastInventoryWarning ||
+                  'Host is reachable, but no hardware/software inventory was collected.',
+                true
+              );
             } else {
               notify(
                 res.discoveredCount > 0

@@ -106,8 +106,7 @@ export interface UserAccount {
   lastLoginAt?: string | null;
 }
 
-export type TenantPlanTier = 'Starter' | 'Growth' | 'Enterprise';
-export type SubscriptionStatus = 'Trial' | 'Active' | 'Past Due' | 'Suspended';
+export type SubscriptionStatus = 'Active' | 'Suspended';
 
 export interface SsoConfig {
   enabled: boolean;
@@ -126,11 +125,7 @@ export interface TenantRecord {
   id: string;
   name: string;
   slug: string;
-  planTier: TenantPlanTier;
   subscriptionStatus: SubscriptionStatus;
-  trialEndsAt: string | null;
-  seatQuota: number;
-  assetQuota: number;
   billingEmail: string;
   createdAt: string;
   updatedAt: string;
@@ -138,17 +133,11 @@ export interface TenantRecord {
 }
 
 export interface TenantUsageSummary {
-  planTier: TenantPlanTier;
   subscriptionStatus: SubscriptionStatus;
-  monthlyUsd: number;
-  trialEndsAt: string | null;
   usedAssets: number;
-  assetQuota: number;
   usedSeats: number;
-  seatQuota: number;
   usedConnectors: number;
   storageBytes: number;
-  billingProviderConfigured: boolean;
 }
 
 export interface StorageHealthInfo {

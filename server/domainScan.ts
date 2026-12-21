@@ -898,7 +898,7 @@ $hasCreds = (-not [string]::IsNullOrWhiteSpace($bindUser)) -and (-not [string]::
 function Format-LdapPath([string]$server, [string]$suffix) {
   $authority = $server
   if ($authority -and $ldapPort -gt 0) {
-    $authority = "$authority:$ldapPort"
+    $authority = "$($authority):$($ldapPort)"
   }
   if ($authority) {
     return "LDAP://$authority/$suffix"

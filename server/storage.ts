@@ -8,7 +8,6 @@ import type {
   InstalledSoftware,
   PatchPilotDatabase,
   StorageHealthInfo,
-  TenantPlanTier,
   TenantRecord,
   TenantUsageSummary,
   UserAccount,
@@ -23,30 +22,6 @@ const LEGACY_DB_FILE = path.join(DATA_DIR, 'patchpilot-db.json');
 const LEGACY_BAK_FILE = path.join(DATA_DIR, 'patchpilot-db.legacy.bak');
 const PLATFORM_FILE = path.join(DATA_DIR, 'platform.json');
 const TENANTS_DIR = path.join(DATA_DIR, 'tenants');
-
-export const PLAN_CATALOG: Record<
-  TenantPlanTier,
-  { monthlyUsd: number; assetQuota: number; seatQuota: number; description: string }
-> = {
-  Starter: {
-    monthlyUsd: 0,
-    assetQuota: 25,
-    seatQuota: 3,
-    description: 'Small IT teams evaluating read-only discovery & grouping.',
-  },
-  Growth: {
-    monthlyUsd: 199,
-    assetQuota: 500,
-    seatQuota: 15,
-    description: 'Mid-market fleets with RBAC, domain scan, and compliance reports.',
-  },
-  Enterprise: {
-    monthlyUsd: 699,
-    assetQuota: 50000,
-    seatQuota: 250,
-    description: 'Multi-site enterprises with SSO/OIDC, connectors, and audit exports.',
-  },
-};
 
 export interface UserCredentialRecord {
   userId: string;
@@ -155,11 +130,7 @@ function createDefaultTenantRecord(id: string, name: string, billingEmail = ''):
     id,
     name,
     slug,
-    planTier: 'Growth',
-    subscriptionStatus: 'Trial',
-    trialEndsAt: new Date(Date.now() + 14 * 86400_000).toISOString(),
-    seatQuota: PLAN_CATALOG.Growth.seatQuota,
-    assetQuota: PLAN_CATALOG.Growth.assetQuota,
+    subscriptionStatus: 'Active',
     billingEmail,
     createdAt: now,
     updatedAt: now,
@@ -370,7 +341,6 @@ export function registerNewTenant(params: {
   adminName: string;
   adminEmail: string;
   adminPasswordHash: string;
-  planTier?: TenantPlanTier;
   department?: string;
 }): { tenant: TenantRecord; adminUser: UserAccount } {
   const p = getPlatformState();
@@ -379,16 +349,10 @@ export function registerNewTenant(params: {
     throw new Error('An account with this email address already exists.');
   }
 
-  const planTier: TenantPlanTier =
-    params.planTier && PLAN_CATALOG[params.planTier] ? params.planTier : 'Starter';
-  const plan = PLAN_CATALOG[planTier];
   const tenantId = `t-${crypto.randomUUID().slice(0, 8)}`;
   const now = new Date().toISOString();
 
   const tenant = createDefaultTenantRecord(tenantId, params.name.trim(), normalizedEmail);
-  tenant.planTier = planTier;
-  tenant.assetQuota = plan.assetQuota;
-  tenant.seatQuota = plan.seatQuota;
 
   const adminUser: UserAccount = {
     id: `usr-${crypto.randomUUID().slice(0, 8)}`,
@@ -598,59 +562,13 @@ export function getStorageHealth(tenantId = getCurrentTenantId()): StorageHealth
 export function computeTenantUsage(tenantId = getCurrentTenantId()): TenantUsageSummary {
   const tenant = getTenantById(tenantId) || getCurrentTenant();
   const db = getTenantDatabase(tenantId);
-  const plan = PLAN_CATALOG[tenant.planTier] || PLAN_CATALOG.Starter;
   return {
-    planTier: tenant.planTier,
     subscriptionStatus: tenant.subscriptionStatus,
-    monthlyUsd: plan.monthlyUsd,
-    trialEndsAt: tenant.trialEndsAt,
     usedAssets: db.assets.length,
-    assetQuota: tenant.assetQuota,
     usedSeats: db.users.filter((u) => u.active).length,
-    seatQuota: tenant.seatQuota,
     usedConnectors: db.connectors.length,
     storageBytes: getTenantStorageBytes(tenantId),
-    billingProviderConfigured: false,
   };
-}
-
-export function checkAssetQuota(tenantId: string, additionalCount = 1): {
-  allowed: boolean;
-  message?: string;
-} {
-  const tenant = getTenantById(tenantId);
-  if (!tenant) return { allowed: false, message: 'Workspace not found.' };
-  if (process.env.PATCHPILOT_ENFORCE_QUOTAS !== 'true') {
-    return { allowed: true };
-  }
-  const db = getTenantDatabase(tenantId);
-  if (db.assets.length + additionalCount > tenant.assetQuota) {
-    return {
-      allowed: false,
-      message: `Asset quota reached for ${tenant.planTier} plan (${db.assets.length}/${tenant.assetQuota}). Upgrade plan in Settings -> Workspace & Billing.`,
-    };
-  }
-  return { allowed: true };
-}
-
-export function checkSeatQuota(tenantId: string, additionalSeats = 1): {
-  allowed: boolean;
-  message?: string;
-} {
-  const tenant = getTenantById(tenantId);
-  if (!tenant) return { allowed: false, message: 'Workspace not found.' };
-  if (process.env.PATCHPILOT_ENFORCE_QUOTAS !== 'true') {
-    return { allowed: true };
-  }
-  const db = getTenantDatabase(tenantId);
-  const activeSeats = db.users.filter((u) => u.active).length;
-  if (activeSeats + additionalSeats > tenant.seatQuota) {
-    return {
-      allowed: false,
-      message: `Seat quota reached for ${tenant.planTier} plan (${activeSeats}/${tenant.seatQuota} active users). Upgrade plan in Settings -> Workspace & Billing.`,
-    };
-  }
-  return { allowed: true };
 }
 
 export function buildSoftwareCountsByAsset(software: InstalledSoftware[]): Record<string, number> {

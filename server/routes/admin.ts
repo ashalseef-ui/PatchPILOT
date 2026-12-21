@@ -31,7 +31,6 @@ import {
 } from '../patchRepo.ts';
 import {
   bumpUserTokenVersion,
-  checkSeatQuota,
   getCurrentTenant,
   getPlatformState,
   persistPlatformState,
@@ -533,11 +532,6 @@ export function createAdminRouter(): Router {
       res.status(400).json({ error: 'Initial password must be at least 8 characters.' });
       return;
     }
-    const quota = checkSeatQuota(tenantId, 1);
-    if (!quota.allowed) {
-      res.status(402).json({ error: quota.message });
-      return;
-    }
     const cleanEmail = email.trim().toLowerCase();
     const p = getPlatformState();
     if (db.users.some((u) => u.email.toLowerCase() === cleanEmail) || p.emailIndex[cleanEmail]) {
@@ -600,13 +594,6 @@ export function createAdminRouter(): Router {
         res
           .status(400)
           .json({ error: 'Cannot deactivate or demote the last active Administrator account.' });
-        return;
-      }
-    }
-    if (active === true && !target.active) {
-      const quota = checkSeatQuota(tenantId, 1);
-      if (!quota.allowed) {
-        res.status(402).json({ error: quota.message });
         return;
       }
     }

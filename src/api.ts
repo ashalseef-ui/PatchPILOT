@@ -209,13 +209,19 @@ export const api = {
       '/api/assets/discover-local',
       { method: 'POST' }
     ),
-  discoverAssets: (assetIds?: string[], credentialRefId?: string | null) =>
+  discoverAssets: (
+    assetIds?: string[],
+    credentialRefId?: string | null,
+    domainCreds?: { username: string; password: string } | null
+  ) =>
     apiFetch<{
       discoveredCount: number;
       unreachableCount: number;
       queuedConnectorCount?: number;
       credentialedCount?: number;
       authFailedCount?: number;
+      inventoryWarningCount?: number;
+      lastInventoryWarning?: string | null;
       matchedPairs: number;
       timestamp: string;
     }>('/api/assets/discover', {
@@ -223,6 +229,12 @@ export const api = {
       body: JSON.stringify({
         assetIds,
         ...(credentialRefId ? { credentialRefId } : {}),
+        ...(domainCreds?.username.trim() || domainCreds?.password
+          ? {
+              domainUsername: domainCreds.username.trim(),
+              domainPassword: domainCreds.password,
+            }
+          : {}),
       }),
     }),
   getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),

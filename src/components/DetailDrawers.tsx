@@ -33,12 +33,15 @@ import {
   AssetSoftwareTab,
 } from './AssetDetailTabs.tsx';
 import { AssetInstalledPatchesTab } from './AssetInstalledPatchesTab.tsx';
+import { type DomainScanCreds, DomainScanLoginBar } from './DomainScanLoginBar.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetDetailDrawer({
   asset,
   workspace,
   canOperate,
+  domainScanCreds,
+  onDomainScanCredsChange,
   onClose,
   onDiscoverOne,
   onCaptureBackup,
@@ -54,6 +57,8 @@ export function AssetDetailDrawer({
   asset: Asset | null;
   workspace: WorkspacePayload;
   canOperate: boolean;
+  domainScanCreds?: DomainScanCreds;
+  onDomainScanCredsChange?: (next: DomainScanCreds) => void;
   onClose: () => void;
   onDiscoverOne: (assetId: string) => Promise<void>;
   onCaptureBackup: (assetId: string) => Promise<void>;
@@ -226,39 +231,48 @@ export function AssetDetailDrawer({
           )}
 
           {canOperate && (
-            <div className="flex flex-wrap gap-2">
-              <button
-                disabled={busy}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onDiscoverOne(asset.id);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-                <span>{busy ? 'Scanning...' : 'Manual Read-Only Scan'}</span>
-              </button>
-              {supportsBackup && !isReadOnly && (
+            <div className="space-y-2.5">
+              {domainScanCreds && onDomainScanCredsChange && (
+                <DomainScanLoginBar
+                  value={domainScanCreds}
+                  onChange={onDomainScanCredsChange}
+                  compact
+                />
+              )}
+              <div className="flex flex-wrap gap-2">
                 <button
                   disabled={busy}
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      await onCaptureBackup(asset.id);
+                      await onDiscoverOne(asset.id);
                     } finally {
                       setBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
                 >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>Capture Config Backup</span>
+                  <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                  <span>{busy ? 'Scanning...' : 'Manual Read-Only Scan'}</span>
                 </button>
-              )}
+                {supportsBackup && !isReadOnly && (
+                  <button
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await onCaptureBackup(asset.id);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    <span>Capture Config Backup</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

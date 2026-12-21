@@ -18,7 +18,6 @@ import {
   triggerAlertWebhookAsync,
 } from '../middleware.ts';
 import {
-  checkAssetQuota,
   getCurrentTenantId,
   registerConnectorInPlatform,
   removeConnectorFromPlatform,
@@ -241,17 +240,6 @@ export function createConnectorRouter(): Router {
       }
     }
     if (hostTelemetry && typeof hostTelemetry.hostname === 'string' && hostTelemetry.hostname.trim()) {
-      const targetHostname = hostTelemetry.hostname.trim().toLowerCase();
-      const existingHost = db.assets.find(
-        (a) => a.connectorId === conn.id && a.hostname.toLowerCase() === targetHostname
-      );
-      if (!existingHost) {
-        const quota = checkAssetQuota(getCurrentTenantId(), 1);
-        if (!quota.allowed) {
-          res.status(402).json({ error: quota.message });
-          return;
-        }
-      }
       upsertConnectorHostAsset(db, conn.id, conn.site, hostTelemetry);
       assessAllAssetsAgainstUpdates(db);
     }

@@ -4,7 +4,7 @@ import { scanDomainAndNetwork, suggestLocalCidrs } from './domainScan.ts';
 import { appendAudit, getDatabase, persistDatabase } from './engine/context.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from './feeds.ts';
 import { applySavedAutoGroupRules } from './groupRules.ts';
-import { checkAssetQuota, getPlatformState, runInTenantContext } from './storage.ts';
+import { getPlatformState, runInTenantContext } from './storage.ts';
 
 export interface AutoDiscoveryRunResult {
   cidrsScanned: string[];
@@ -60,9 +60,6 @@ function enrollDiscoveredHost(
     }
     return 'updated';
   }
-
-  const quota = checkAssetQuota(tenantId, 1);
-  if (!quota.allowed) return 'skipped';
 
   const openPorts = Array.isArray(host.openPorts) ? host.openPorts : [];
   const connMethod: Asset['connectionMethod'] =

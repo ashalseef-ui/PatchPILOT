@@ -43,12 +43,15 @@ import {
 } from '../utils/assetManagement.ts';
 import { AssetAutoGroupModal } from './AssetAutoGroupModal.tsx';
 import { AssetBulkBar } from './AssetBulkBar.tsx';
+import { type DomainScanCreds, DomainScanLoginBar } from './DomainScanLoginBar.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetsView({
   workspace,
   canOperate,
   initialFilters,
+  domainScanCreds,
+  onDomainScanCredsChange,
   onSelectAsset,
   onDiscoverLocal,
   onDiscover,
@@ -64,6 +67,8 @@ export function AssetsView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   initialFilters?: Record<string, string>;
+  domainScanCreds?: DomainScanCreds;
+  onDomainScanCredsChange?: (next: DomainScanCreds) => void;
   onSelectAsset: (asset: Asset) => void;
   onDiscoverLocal: () => Promise<void>;
   onDiscover: (assetIds?: string[]) => Promise<boolean>;
@@ -668,6 +673,10 @@ export function AssetsView({
           )}
         </div>
       </div>
+
+      {canOperate && domainScanCreds && onDomainScanCredsChange && (
+        <DomainScanLoginBar value={domainScanCreds} onChange={onDomainScanCredsChange} />
+      )}
 
       {/* Filters + Grouping Controls */}
       <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5">

@@ -33,12 +33,13 @@ import {
 import {
   applyCredentialVerificationStatus,
   discoverRemoteAssetWithCredential,
+  isSafeRemoteUsername,
   resolveVaultedCredentialContext,
+  type VaultedCredentialContext,
 } from '../remoteScan.ts';
 import {
   buildPaginatedAssetsResult,
   buildSoftwareCountsByAsset,
-  checkAssetQuota,
   runInTenantContext,
 } from '../storage.ts';
 
@@ -241,9 +242,11 @@ export function createAssetsRouter(): Router {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
-      const { assetIds, credentialRefId } = (req.body || {}) as {
+      const { assetIds, credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
         assetIds?: string[];
         credentialRefId?: string | null;
+        domainUsername?: unknown;
+        domainPassword?: unknown;
       };
 
       const overrideCredId =
@@ -253,6 +256,41 @@ export function createAssetsRouter(): Router {
       if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
         res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
         return;
+      }
+
+      const rawDomainUser = typeof domainUsername === 'string' ? domainUsername.trim() : '';
+      const rawDomainPass = typeof domainPassword === 'string' ? domainPassword : '';
+      let ephemeralDomainCtx: VaultedCredentialContext | null = null;
+      if (rawDomainUser || rawDomainPass) {
+        if (!rawDomainUser || !rawDomainPass) {
+          res.status(400).json({
+            error: 'Provide both a domain username and password (or leave both blank).',
+          });
+          return;
+        }
+        if (!isSafeRemoteUsername(rawDomainUser, true)) {
+          res.status(400).json({
+            error: 'Invalid domain username format. Use DOMAIN\\user or user@domain.local.',
+          });
+          return;
+        }
+        const nowIso = new Date().toISOString();
+        ephemeralDomainCtx = {
+          cred: {
+            id: 'ephemeral-domain',
+            name: 'Inline Domain Login',
+            protocol: 'Domain User / Password',
+            category: 'Windows / AD',
+            authType: 'Password',
+            username: rawDomainUser,
+            port: 5985,
+            scope: 'Ephemeral session scan',
+            rotatedAt: nowIso,
+            vaultKeyId: 'ephemeral-memory',
+          },
+          secrets: { password: rawDomainPass },
+          hasSecret: true,
+        };
       }
 
       const requestedSelection = Array.isArray(assetIds) && assetIds.length > 0;
@@ -270,6 +308,8 @@ export function createAssetsRouter(): Router {
       let queuedConnectorCount = 0;
       let credentialedCount = 0;
       let authFailedCount = 0;
+      let inventoryWarningCount = 0;
+      let lastInventoryWarning: string | null = null;
 
       const localTargets = targets.filter((a) => isLocalHostAsset(a));
       const remoteTargets = targets.filter((a) => !isLocalHostAsset(a));
@@ -284,8 +324,10 @@ export function createAssetsRouter(): Router {
         const batch = remoteTargets.slice(i, i + PROBE_CONCURRENCY);
         const batchResults = await Promise.all(
           batch.map(async (asset) => {
-            const effectiveCredId = overrideCredId ?? asset.credentialRefId;
-            const ctx = resolveVaultedCredentialContext(db, tenantId, effectiveCredId);
+            const ctx = overrideCredId
+              ? resolveVaultedCredentialContext(db, tenantId, overrideCredId)
+              : ephemeralDomainCtx ??
+                resolveVaultedCredentialContext(db, tenantId, asset.credentialRefId);
             const outcome = await discoverRemoteAssetWithCredential(asset, ctx, (a) =>
               resolveAdapterForAsset(a).discover(a)
             );
@@ -297,7 +339,11 @@ export function createAssetsRouter(): Router {
           const { result } = outcome;
           if (outcome.credentialUsed) {
             credentialedCount++;
-            if (ctx?.cred && outcome.credentialVerified !== undefined) {
+            if (
+              ctx?.cred &&
+              ctx.cred.id !== 'ephemeral-domain' &&
+              outcome.credentialVerified !== undefined
+            ) {
               applyCredentialVerificationStatus(
                 ctx.cred,
                 outcome.credentialVerified,
@@ -317,7 +363,29 @@ export function createAssetsRouter(): Router {
             asset.lastScanAt = result.timestamp;
             asset.lastCheckInAt = result.timestamp;
             asset.connectorHealth = 'Healthy';
-            asset.discoveryError = null;
+            const collectedAnyInventory = Boolean(
+              outcome.collectedHardware ||
+                (outcome.collectedSoftware && outcome.collectedSoftware.length > 0)
+            );
+            const isWinAsset =
+              asset.assetType === 'Windows Desktop' ||
+              asset.assetType === 'Windows Laptop' ||
+              asset.assetType === 'Windows Server' ||
+              asset.connectionMethod === 'AD / WinRM' ||
+              asset.connectionMethod === 'WMI / CIM';
+            if (result.error) {
+              asset.discoveryError = result.error;
+              inventoryWarningCount++;
+              lastInventoryWarning = result.error;
+            } else if (!collectedAnyInventory && !asset.hardware && isWinAsset) {
+              const note =
+                'Host is reachable on the network, but no Windows inventory was collected. Run PatchPilot on a domain-joined Windows host (or assign a vaulted WinRM/AD credential or On-Prem Connector) to collect Hardware, BIOS, KBs, Drivers, and Software.';
+              asset.discoveryError = note;
+              inventoryWarningCount++;
+              lastInventoryWarning = note;
+            } else {
+              asset.discoveryError = null;
+            }
             if (outcome.collectedOsVersion) {
               asset.osOrFirmwareVersion = outcome.collectedOsVersion;
             }
@@ -387,7 +455,10 @@ export function createAssetsRouter(): Router {
                 jobType: 'Discovery',
                 state: 'Queued',
                 targetAssetIds: [asset.id],
-                credentialRefId: ctx?.cred.id ?? asset.credentialRefId ?? null,
+                credentialRefId:
+                  ctx?.cred.id && ctx.cred.id !== 'ephemeral-domain'
+                    ? ctx.cred.id
+                    : (asset.credentialRefId ?? null),
                 idempotencyKey: `idem-disc-${asset.id}-${Date.now()}`,
                 attempts: 0,
                 maxRetries: 2,
@@ -431,6 +502,8 @@ export function createAssetsRouter(): Router {
         queuedConnectorCount,
         credentialedCount,
         authFailedCount,
+        inventoryWarningCount,
+        lastInventoryWarning,
         matchedPairs,
         timestamp: new Date().toISOString(),
       });
@@ -779,28 +852,6 @@ export function createAssetsRouter(): Router {
         );
       };
 
-      const seenNewKeys = new Set<string>();
-      let netNewCount = 0;
-      for (const h of hosts) {
-        const cleanHost = String(h.hostname || '').trim();
-        if (!cleanHost) continue;
-        const cleanIp = h.ip ? String(h.ip).trim() : null;
-        if (!findExistingHost(cleanHost, cleanIp)) {
-          const shortKey = cleanHost.toLowerCase().split('.')[0];
-          if (!seenNewKeys.has(shortKey)) {
-            seenNewKeys.add(shortKey);
-            netNewCount++;
-          }
-        }
-      }
-      if (netNewCount > 0) {
-        const quota = checkAssetQuota(req.tenantId!, netNewCount);
-        if (!quota.allowed) {
-          res.status(402).json({ error: quota.message });
-          return;
-        }
-      }
-
       const now = new Date().toISOString();
       let createdCount = 0;
       let updatedCount = 0;
@@ -998,11 +1049,6 @@ export function createAssetsRouter(): Router {
       res.status(400).json({ error: 'hostname, ipAddresses, and assetType are required.' });
       return;
     }
-    const quota = checkAssetQuota(req.tenantId!, 1);
-    if (!quota.allowed) {
-      res.status(402).json({ error: quota.message });
-      return;
-    }
 
     const isLoopbackTarget =
       body.connectionMethod === 'Local Host Agent' ||
@@ -1114,11 +1160,6 @@ export function createAssetsRouter(): Router {
       );
       if (validRows.length === 0) {
         res.status(400).json({ error: 'No valid asset rows found (both hostname and ip are required).' });
-        return;
-      }
-      const quota = checkAssetQuota(req.tenantId!, validRows.length);
-      if (!quota.allowed) {
-        res.status(402).json({ error: quota.message });
         return;
       }
 

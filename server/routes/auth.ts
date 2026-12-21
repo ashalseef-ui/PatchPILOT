@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import type { TenantRecord } from '../../shared/types.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import {
   type AuthedRequest,
@@ -10,7 +9,6 @@ import {
   requireAuth,
 } from '../middleware.ts';
 import {
-  PLAN_CATALOG,
   computeTenantUsage,
   getCurrentTenant,
   getPlatformState,
@@ -164,12 +162,11 @@ export function createAuthRouter(): Router {
       res.status(429).json({ error: 'Too many signup attempts. Please try again later.' });
       return;
     }
-    const { orgName, name, email, password, planTier } = (req.body || {}) as {
+    const { orgName, name, email, password } = (req.body || {}) as {
       orgName?: string;
       name?: string;
       email?: string;
       password?: string;
-      planTier?: TenantRecord['planTier'];
     };
     const cleanEmail = (email || '').trim().toLowerCase();
     if (!orgName?.trim() || !name?.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
@@ -186,7 +183,6 @@ export function createAuthRouter(): Router {
         adminName: name.trim(),
         adminEmail: cleanEmail,
         adminPasswordHash: hashPassword(password),
-        planTier: planTier && PLAN_CATALOG[planTier] ? planTier : 'Starter',
       });
       const { token } = signSessionToken({
         tenantId: tenant.id,
@@ -206,7 +202,7 @@ export function createAuthRouter(): Router {
           tenant.id,
           tenant.name,
           'None',
-          `${tenant.planTier} (${tenant.subscriptionStatus})`,
+          `${tenant.subscriptionStatus}`,
           'Self-service organization workspace provisioned'
         );
         persistDatabase();

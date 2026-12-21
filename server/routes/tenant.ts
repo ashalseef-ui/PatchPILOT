@@ -11,7 +11,6 @@ import {
 } from '../middleware.ts';
 import { testOidcDiscovery, validateSafeHttpsUrl } from '../sso.ts';
 import {
-  PLAN_CATALOG,
   computeTenantUsage,
   getCurrentTenant,
   getStorageHealth,
@@ -32,7 +31,6 @@ export function createTenantRouter(): Router {
     res.json({
       tenant: getCurrentTenant(),
       usage: computeTenantUsage(tenantId),
-      plans: PLAN_CATALOG,
       storageHealth: getStorageHealth(tenantId),
     });
   });
@@ -42,22 +40,16 @@ export function createTenantRouter(): Router {
     res.json({
       tenant: getCurrentTenant(),
       usage: computeTenantUsage(tenantId),
-      plans: PLAN_CATALOG,
     });
   });
 
   router.put('/tenant/billing', requireRole(['Administrator']), (req: AuthedRequest, res) => {
     const actor = req.user!;
     const tenant = getCurrentTenant();
-    const { planTier, billingEmail, orgName } = (req.body || {}) as {
-      planTier?: TenantRecord['planTier'];
+    const { billingEmail, orgName } = (req.body || {}) as {
       billingEmail?: string;
       orgName?: string;
     };
-    if (planTier !== undefined && !PLAN_CATALOG[planTier]) {
-      res.status(400).json({ error: 'Invalid subscription plan tier.' });
-      return;
-    }
     if (typeof billingEmail === 'string' && billingEmail.trim() && !EMAIL_PATTERN.test(billingEmail.trim())) {
       res.status(400).json({ error: 'Provide a valid billing email address.' });
       return;
@@ -66,13 +58,7 @@ export function createTenantRouter(): Router {
       res.status(400).json({ error: 'Organization name cannot be blank.' });
       return;
     }
-    const prev = `${tenant.name} | ${tenant.planTier} (${tenant.assetQuota} assets, ${tenant.seatQuota} seats)`;
-    if (planTier && PLAN_CATALOG[planTier]) {
-      const nextPlan = PLAN_CATALOG[planTier];
-      tenant.planTier = planTier;
-      tenant.assetQuota = nextPlan.assetQuota;
-      tenant.seatQuota = nextPlan.seatQuota;
-    }
+    const prev = tenant.name;
     if (typeof billingEmail === 'string' && billingEmail.trim()) {
       tenant.billingEmail = billingEmail.trim().toLowerCase();
     }
@@ -93,8 +79,8 @@ export function createTenantRouter(): Router {
       tenant.id,
       tenant.name,
       prev,
-      `${tenant.name} | ${tenant.planTier} (${tenant.assetQuota} assets, ${tenant.seatQuota} seats)`,
-      'Administrator updated workspace plan or billing details'
+      tenant.name,
+      'Administrator updated workspace details'
     );
     persistDatabase();
 
