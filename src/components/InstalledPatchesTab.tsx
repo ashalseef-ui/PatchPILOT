@@ -111,7 +111,7 @@ export function InstalledPatchesTab({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {readOnlyMode && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-start gap-2">
@@ -395,7 +395,7 @@ export function InstalledPatchesTab({
             <tbody className="divide-y divide-slate-200">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canOperate ? 7 : 6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={canOperate ? 7 : 6} className="px-3 py-4 text-center text-slate-500">
                     {patches.length === 0
                       ? 'No installed patches, hotfixes, or verified updates recorded yet. Scan assets or sync advisories first.'
                       : 'No installed patches or updates match your current filters.'}

@@ -40,7 +40,7 @@ export function AssetHardwareTab({
   const hw = asset.hardware;
   if (!hw) {
     return (
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-600 space-y-1">
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-600 space-y-1">
         <div className="font-semibold text-slate-800">No hardware inventory collected yet</div>
         <p>
           Click Manual Scan to read CPU, RAM modules, physical disks, volumes, GPUs, BIOS,
@@ -73,7 +73,7 @@ export function AssetHardwareTab({
   );
 
   return (
-    <div className="space-y-4 text-xs">
+    <div className="space-y-3 text-xs">
       <MissingUpdatesBanner
         title="Missing BIOS / Firmware Updates"
         emptyLabel="BIOS or firmware updates"
@@ -97,15 +97,15 @@ export function AssetHardwareTab({
       )}
 
       {/* System Identity & OS */}
-      <section className="rounded-lg border border-slate-200 p-4 space-y-3">
+      <section className="rounded-lg border border-slate-200 p-3 space-y-3">
         <div className="font-semibold text-slate-900 flex items-center gap-1.5">
           <Laptop className="w-4 h-4 text-blue-700" />
           <span>System Identity &amp; Operating System</span>
         </div>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
           <Field
-            label="Manufacturer / Model"
-            value={`${hw.systemManufacturer || asset.manufacturer || 'N/A'} · ${hw.systemModel || asset.model || 'N/A'}`}
+            label="Model"
+            value={hw.systemModel || asset.model || 'N/A'}
           />
           <Field
             label="Chassis / Domain"
@@ -122,14 +122,14 @@ export function AssetHardwareTab({
       </section>
 
       {/* Processor */}
-      <section className="rounded-lg border border-slate-200 p-4 space-y-3">
+      <section className="rounded-lg border border-slate-200 p-3 space-y-3">
         <div className="font-semibold text-slate-900 flex items-center gap-1.5">
           <Cpu className="w-4 h-4 text-blue-700" />
           <span>Processor</span>
         </div>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
           <Field label="CPU Model" value={hw.cpuModel} />
-          <Field label="Manufacturer / Socket" value={`${hw.cpuManufacturer || 'N/A'} · ${hw.cpuSocket || 'N/A'}`} />
+          <Field label="Socket" value={hw.cpuSocket || 'N/A'} />
           <Field label="Physical Cores / Threads" value={`${hw.cpuCores} cores · ${hw.cpuThreads} threads`} />
           <Field
             label="Clock / Architecture"
@@ -140,7 +140,7 @@ export function AssetHardwareTab({
 
       {/* Memory & Physical RAM Modules */}
       <section className="rounded-lg border border-slate-200 overflow-hidden">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center justify-between gap-2">
+        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center justify-between gap-2">
           <span className="flex items-center gap-1.5">
             <MemoryStick className="w-4 h-4 text-blue-700" />
             <span>
@@ -166,7 +166,7 @@ export function AssetHardwareTab({
                   <th className="px-3 py-2 font-medium">Slot</th>
                   <th className="px-3 py-2 font-medium">Capacity / Type</th>
                   <th className="px-3 py-2 font-medium">Speed</th>
-                  <th className="px-3 py-2 font-medium">Manufacturer / Part #</th>
+                  <th className="px-3 py-2 font-medium">Part #</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
@@ -180,8 +180,7 @@ export function AssetHardwareTab({
                       {m.speedMhz ? `${m.speedMhz} MHz` : 'N/A'}
                     </td>
                     <td className="px-3 py-2 text-slate-600">
-                      {m.manufacturer || 'N/A'}
-                      {m.partNumber ? ` · ${m.partNumber}` : ''}
+                      {m.partNumber || 'N/A'}
                     </td>
                   </tr>
                 ))}
@@ -194,7 +193,7 @@ export function AssetHardwareTab({
       {/* Graphics / GPUs */}
       {gpus.length > 0 && (
         <section className="rounded-lg border border-slate-200 overflow-hidden">
-          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+          <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
             <Monitor className="w-4 h-4 text-blue-700" />
             <span>Graphics Adapters ({gpus.length})</span>
           </div>
@@ -226,7 +225,7 @@ export function AssetHardwareTab({
       )}
 
       {/* BIOS & Motherboard */}
-      <section className="rounded-lg border border-slate-200 p-4 space-y-3">
+      <section className="rounded-lg border border-slate-200 p-3 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="font-semibold text-slate-900">BIOS / Firmware &amp; System Board</div>
           <div className="flex flex-wrap items-center gap-2">
@@ -256,7 +255,7 @@ export function AssetHardwareTab({
           <Field label="BIOS Release Date" value={hw.biosReleaseDate || 'N/A'} />
           <Field
             label="Motherboard"
-            value={`${hw.boardManufacturer || 'N/A'} · ${hw.boardProduct || 'N/A'}`}
+            value={hw.boardProduct || 'N/A'}
           />
           <Field label="Board Serial" value={hw.boardSerial || 'N/A'} />
           <Field
@@ -271,7 +270,7 @@ export function AssetHardwareTab({
       {/* Physical Storage Drives */}
       {physicalDisks.length > 0 && (
         <section className="rounded-lg border border-slate-200 overflow-hidden">
-          <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+          <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
             <HardDrive className="w-4 h-4 text-blue-700" />
             <span>Physical Storage Drives ({physicalDisks.length})</span>
           </div>
@@ -309,7 +308,7 @@ export function AssetHardwareTab({
 
       {/* Logical Disk Volumes */}
       <section className="rounded-lg border border-slate-200 overflow-hidden">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
           <HardDrive className="w-4 h-4 text-blue-700" />
           <span>Logical Disk Volumes ({hw.disks.length})</span>
         </div>
@@ -353,7 +352,7 @@ export function AssetHardwareTab({
 
       {/* Battery (if laptop/UPS) */}
       {hw.battery && (
-        <section className="rounded-lg border border-slate-200 p-4 flex items-center justify-between gap-4">
+        <section className="rounded-lg border border-slate-200 p-3 flex items-center justify-between gap-4">
           <div className="font-semibold text-slate-900 flex items-center gap-1.5">
             <BatteryCharging className="w-4 h-4 text-blue-700" />
             <span>Battery</span>
@@ -368,7 +367,7 @@ export function AssetHardwareTab({
 
       {/* Network Interfaces */}
       <section className="rounded-lg border border-slate-200 overflow-hidden">
-        <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
+        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-900 flex items-center gap-1.5">
           <Network className="w-4 h-4 text-blue-700" />
           <span>Network Interfaces ({hw.networkInterfaces.length})</span>
         </div>

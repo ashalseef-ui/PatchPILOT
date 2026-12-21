@@ -113,7 +113,7 @@ export function ComplianceView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3">
         <div className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg">
           <button
@@ -249,7 +249,7 @@ export function ComplianceView({
                 <tbody className="divide-y divide-slate-200">
                   {pageItems.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                      <td colSpan={6} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
                         <div>No asset-update compliance pairs match your active filters.</div>
                         {hasActiveFilters && (
                           <button
@@ -328,7 +328,7 @@ export function ComplianceView({
 
           <div className="md:hidden space-y-2.5">
             {pageItems.length === 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+              <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 space-y-1.5">
                 <div>No asset-update pairs match your active filters.</div>
                 {hasActiveFilters && (
                   <button
@@ -428,7 +428,7 @@ export function ComplianceView({
               <tbody className="divide-y divide-slate-200">
                 {workspace.exclusions.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                    <td colSpan={6} className="px-3 py-4 text-center text-slate-500">
                       No exclusions recorded in the compliance ledger.
                     </td>
                   </tr>

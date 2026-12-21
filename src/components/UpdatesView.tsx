@@ -321,7 +321,7 @@ export function UpdatesView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Sub-navigation Tabs */}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <SectionTabs
@@ -460,7 +460,7 @@ export function UpdatesView({
                 <tbody className="divide-y divide-slate-200">
                   {filtered.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                      <td colSpan={6} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
                         <div>No updates match your active filters.</div>
                         {hasActiveFilters && (
                           <button
@@ -564,7 +564,7 @@ export function UpdatesView({
           {/* Mobile Cards */}
           <div className="md:hidden space-y-2.5">
             {filtered.length === 0 ? (
-              <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+              <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 space-y-1.5">
                 <div>No updates match your active filters.</div>
                 {hasActiveFilters && (
                   <button
@@ -1181,7 +1181,7 @@ export function UpdatesView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3.5 shadow-xl text-xs">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs">
             <h3 className="text-base font-semibold text-slate-900">
               Stage Patch to Central Local Storage
             </h3>
@@ -1335,7 +1335,7 @@ export function UpdatesView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">
               Import Update Catalog Metadata
             </h3>

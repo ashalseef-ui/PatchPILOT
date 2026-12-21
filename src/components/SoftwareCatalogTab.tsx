@@ -291,7 +291,7 @@ export function SoftwareCatalogTab({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Compact Catalog Summary */}
       <div className="flex flex-wrap items-center justify-between gap-3 px-1 text-xs text-slate-600">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">

@@ -85,7 +85,11 @@ import {
   addActivityStep,
   clearActivityForTests,
   finishActivity,
+  getActivityAbortSignal,
   getActivitySnapshot,
+  isActivityCancelled,
+  requestStopActivity,
+  requestStopAllActive,
   sanitizeActivityCommand,
   setActivityProgress,
   startActivity,
@@ -4459,6 +4463,48 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     assert.equal(snap.recent.length, 1);
     assert.equal(snap.recent[0].completedCount, 1);
     assert.equal(snap.recent[0].steps[0].detail, '42 apps/KBs');
+    clearActivityForTests();
+  });
+
+  it('cancels active tasks via requestStopActivity and enforces tenant isolation', () => {
+    clearActivityForTests();
+    const idA = startActivity('tenant-a', {
+      kind: 'manual-scan',
+      title: 'Manual Read-Only Scan',
+      targetLabel: 'mis-041',
+      currentStep: 'Scanning',
+    });
+    const idB = startActivity('tenant-b', {
+      kind: 'domain-scan',
+      title: 'Domain Scan',
+      targetLabel: '10.10.0.0/24',
+      currentStep: 'Sweeping',
+    });
+    const sigA = getActivityAbortSignal('tenant-a', idA);
+    assert.ok(sigA);
+    assert.equal(sigA.aborted, false);
+    assert.equal(isActivityCancelled('tenant-a', idA), false);
+
+    // Tenant B cannot stop Tenant A's task
+    const crossStop = requestStopActivity('tenant-b', idA);
+    assert.equal(crossStop.found, false);
+    assert.equal(sigA.aborted, false);
+
+    // Tenant A stops its own task
+    const okStop = requestStopActivity('tenant-a', idA);
+    assert.equal(okStop.found, true);
+    assert.equal(sigA.aborted, true);
+    assert.equal(isActivityCancelled('tenant-a', idA), true);
+
+    // Finish cleans up signal state
+    finishActivity('tenant-a', idA, 'warning', 'Stopped by user');
+    assert.equal(getActivityAbortSignal('tenant-a', idA), null);
+    assert.equal(isActivityCancelled('tenant-a', idA), false);
+
+    // Stop all only affects the caller's tenant
+    assert.equal(requestStopAllActive('tenant-a'), 0);
+    assert.equal(requestStopAllActive('tenant-b'), 1);
+    assert.equal(isActivityCancelled('tenant-b', idB), true);
     clearActivityForTests();
   });
 });

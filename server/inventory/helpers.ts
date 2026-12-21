@@ -213,8 +213,17 @@ export function runPowerShellPlain(
   timeoutMs = 20000,
   maxBuffer = 12 * 1024 * 1024,
   extraEnv?: Record<string, string>,
-  stdinPayload?: string
+  stdinPayload?: string,
+  signal?: AbortSignal
 ): Promise<{ stdout: string; stderr: string; ok: boolean; errorMessage?: string }> {
+  if (signal?.aborted) {
+    return Promise.resolve({
+      stdout: '',
+      stderr: '',
+      ok: false,
+      errorMessage: 'Stopped by user.',
+    });
+  }
   const env = extraEnv ? { ...process.env, ...extraEnv } : process.env;
   const fallbackShell =
     shell === 'powershell.exe' && os.platform() === 'win32'
@@ -236,21 +245,35 @@ export function runPowerShellPlain(
         ? ['-NoProfile', '-NonInteractive', '-Command', script]
         : ['-NoProfile', '-NonInteractive', '-Command', '-'];
 
+      let onAbort: (() => void) | null = null;
       const child = execFile(
         bin,
         args,
         { timeout: timeoutMs, maxBuffer, windowsHide: true, env },
         (err, stdout, stderr) => {
+          if (onAbort && signal) signal.removeEventListener('abort', onAbort);
           const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
           resolve({
             stdout: typeof stdout === 'string' ? stdout : '',
             stderr: typeof stderr === 'string' ? stderr : '',
             ok: !err,
             code: e?.code,
-            errorMessage: e?.message,
+            errorMessage: signal?.aborted ? 'Stopped by user.' : e?.message,
           });
         }
       );
+
+      if (signal) {
+        onAbort = () => {
+          try {
+            child.kill();
+          } catch {
+            // Ignore already-exited child
+          }
+        };
+        if (signal.aborted) onAbort();
+        else signal.addEventListener('abort', onAbort, { once: true });
+      }
 
       if (!useDirectCommand && child.stdin) {
         const cleaned = script

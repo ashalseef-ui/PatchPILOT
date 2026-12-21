@@ -90,7 +90,7 @@ export function AuditLogView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="no-print bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="text-xs text-slate-600 tabular-nums">
@@ -252,7 +252,7 @@ export function AuditLogView({
             <tbody className="divide-y divide-slate-200">
               {pageItems.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
                     <div>No audit events match your active filters.</div>
                     {hasActiveFilters && (
                       <button
@@ -300,7 +300,7 @@ export function AuditLogView({
 
       <div className="md:hidden space-y-2.5">
         {pageItems.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 space-y-1.5">
             <div>No audit events match your active filters.</div>
             {hasActiveFilters && (
               <button

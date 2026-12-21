@@ -269,7 +269,7 @@ export function RiskPriorityTab({
             <tbody className="divide-y divide-slate-200">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500">
                     No advisories match your active risk filters.
                   </td>
                 </tr>
@@ -432,7 +432,7 @@ export function RiskPriorityTab({
       {/* Ranked Risk Cards (Mobile) */}
       <div className="md:hidden space-y-2.5">
         {filtered.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500">
             No advisories match your active risk filters.
           </div>
         ) : (

@@ -39,16 +39,21 @@ function enrollDiscoveredHost(
     }
     if (!existing.groupTag && host.ouGroup) existing.groupTag = host.ouGroup;
     if (!existing.subGroupTag && host.subGroup) existing.subGroupTag = host.subGroup;
-    if (host.distinguishedName || host.ouPath || host.adGroups?.length) {
+    if (
+      host.distinguishedName ||
+      host.domain ||
+      host.adSite ||
+      host.adDepartment ||
+      host.adDescription ||
+      host.adManagedBy
+    ) {
       existing.adMetadata = {
         distinguishedName: host.distinguishedName ?? existing.adMetadata?.distinguishedName ?? null,
-        ouPath: host.ouPath ?? existing.adMetadata?.ouPath ?? null,
         domain: host.domain ?? existing.adMetadata?.domain ?? null,
         site: host.adSite ?? existing.adMetadata?.site ?? null,
         department: host.adDepartment ?? existing.adMetadata?.department ?? null,
         description: host.adDescription ?? existing.adMetadata?.description ?? null,
         managedBy: host.adManagedBy ?? existing.adMetadata?.managedBy ?? null,
-        securityGroups: host.adGroups?.length ? host.adGroups.slice(0, 20) : existing.adMetadata?.securityGroups,
         lastLogon: host.lastLogon ?? existing.adMetadata?.lastLogon ?? null,
       };
     }
@@ -98,11 +103,7 @@ function enrollDiscoveredHost(
     macAddress: '00:00:00:00:00:00',
     serialNumber: `AUTO-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
     assetType: host.suggestedAssetType,
-    manufacturer: host.suggestedAssetType.startsWith('macOS')
-      ? 'Apple'
-      : host.osHint.toLowerCase().includes('windows')
-        ? 'Microsoft / PC'
-        : 'Discovered Endpoint',
+    manufacturer: '',
     model: 'Auto-Discovered Endpoint',
     osOrFirmwareVersion: host.osVersion ? `${host.osHint} (${host.osVersion})` : host.osHint,
     site: host.adSite?.trim() || host.domain || 'Primary Site',
@@ -115,16 +116,19 @@ function enrollDiscoveredHost(
     groupTag: host.ouGroup || 'Auto-Discovered',
     subGroupTag: host.subGroup?.trim() || undefined,
     adMetadata:
-      host.distinguishedName || host.ouPath || host.adGroups?.length
+      host.distinguishedName ||
+      host.domain ||
+      host.adSite ||
+      host.adDepartment ||
+      host.adDescription ||
+      host.adManagedBy
         ? {
             distinguishedName: host.distinguishedName ?? null,
-            ouPath: host.ouPath ?? null,
             domain: host.domain ?? null,
             site: host.adSite ?? null,
             department: host.adDepartment ?? null,
             description: host.adDescription ?? null,
             managedBy: host.adManagedBy ?? null,
-            securityGroups: host.adGroups?.slice(0, 20),
             lastLogon: host.lastLogon ?? null,
           }
         : undefined,

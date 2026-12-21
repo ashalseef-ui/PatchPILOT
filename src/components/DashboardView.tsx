@@ -486,9 +486,9 @@ export function DashboardView({
     filterOptions.criticalities.length > 1;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-2.5">
       {/* Command Header + Live Controls */}
-      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-2">
         <div className="space-y-1">
           <div className="flex flex-wrap items-baseline gap-3">
             <h2 className="font-display text-2xl font-bold text-slate-900 tracking-tight">
@@ -590,7 +590,7 @@ export function DashboardView({
 
       {/* Multi-Dimension Scope Filter Bar */}
       {(showAnyScopeSelect || activeFilterCount > 0) && (
-        <section className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 flex flex-wrap items-center gap-2.5 no-print">
+        <section className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 flex flex-wrap items-center gap-2 no-print">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 mr-1">
             Scope
           </span>
@@ -684,7 +684,7 @@ export function DashboardView({
 
       {/* Onboarding Quick-Start (before first endpoint is inventoried) */}
       {assets.length === 0 && !wizardDismissed && (
-        <section className="rounded-lg border border-slate-200 bg-white p-6">
+        <section className="rounded-lg border border-slate-200 bg-white p-3.5">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1 max-w-2xl">
               <h3 className="text-base font-semibold text-slate-900">
@@ -704,7 +704,7 @@ export function DashboardView({
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="mt-5 flex flex-wrap items-center gap-3">
+          <div className="mt-3 flex flex-wrap items-center gap-2">
             {canOperate && (
               <>
                 <button
@@ -759,7 +759,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate(analytics.applicablePairs > 0 ? 'compliance' : 'assets')}
-          className="p-4 text-left hover:bg-slate-50/70 transition-colors"
+          className="p-2.5 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
@@ -808,7 +808,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('compliance', { severity: 'Critical' })}
-          className="p-4 text-left hover:bg-slate-50/70 transition-colors"
+          className="p-2.5 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Critical & KEV risk
@@ -831,7 +831,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => setQueueTab('cves')}
-          className="p-4 text-left hover:bg-slate-50/70 transition-colors"
+          className="p-2.5 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             SLA breached
@@ -856,7 +856,7 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => onNavigate('assets')}
-          className="p-4 text-left hover:bg-slate-50/70 transition-colors"
+          className="p-2.5 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Fleet reachability
@@ -887,7 +887,7 @@ export function DashboardView({
           onClick={() => {
             setQueueTab(analytics.rebootRequiredHosts.length > 0 ? 'endpoints' : 'rollouts');
           }}
-          className="p-4 text-left hover:bg-slate-50/70 transition-colors"
+          className="p-2.5 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Pending reboots
@@ -916,7 +916,7 @@ export function DashboardView({
           onClick={() => {
             setChartTab('lifecycle');
           }}
-          className="p-4 text-left hover:bg-slate-50/70 transition-colors"
+          className="p-2.5 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
             Backup & EOL risk
@@ -943,10 +943,10 @@ export function DashboardView({
       </section>
 
       {/* Primary Visual Analytics Band */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
         {/* Left: Fleet Gauges, Composition & Rollout Rings */}
-        <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white p-5 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
+        <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+          <div className="space-y-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">Telemetry & fleet mix</h3>
               <span className="text-[11px] text-slate-500 tabular-nums">
@@ -966,7 +966,7 @@ export function DashboardView({
           </div>
 
           {postureTab === 'gauges' && (
-            <div className="flex-1 flex flex-col justify-between space-y-5">
+            <div className="space-y-2.5">
               <div className="grid grid-cols-2 divide-x divide-slate-100">
                 <div className="pr-3">
                   <RadialGauge
@@ -1060,7 +1060,7 @@ export function DashboardView({
           )}
 
           {postureTab === 'mix' && (
-            <div className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <SegmentedToggle
                   value={mixDimension}
@@ -1158,8 +1158,8 @@ export function DashboardView({
         </div>
 
         {/* Right: Exposure, 30-Day Compliance Trend, Storage Capacity & Lifecycle */}
-        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-5 flex flex-col justify-between space-y-4">
-          <div className="space-y-3">
+        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+          <div className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Vulnerability exposure & capacity
@@ -1198,14 +1198,14 @@ export function DashboardView({
           </div>
 
           {chartTab === 'exposure' && (
-            <div className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-2.5">
               {analytics.severityExposure.every((r) => r.total === 0) ? (
                 <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
                   Sync CISA KEV / MSRC feeds or scan local host packages to map vulnerability
                   exposure across your endpoints.
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="space-y-2.5">
                   {analytics.severityExposure.map((row) => (
                     <StackedSegmentBar
                       key={row.severity}
@@ -1285,7 +1285,7 @@ export function DashboardView({
           )}
 
           {chartTab === 'capacity' && (
-            <div className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-2.5">
               <InteractiveBarChart
                 data={capacityData}
                 valueUnit="%"
@@ -1313,7 +1313,7 @@ export function DashboardView({
           )}
 
           {chartTab === 'lifecycle' && (
-            <div className="flex-1 flex flex-col justify-between space-y-4">
+            <div className="space-y-2.5">
               <InteractiveBarChart
                 data={lifecycleBarData}
                 emptyMessage="No OS or firmware lifecycle classifications recorded yet."
@@ -1332,9 +1332,9 @@ export function DashboardView({
       </section>
 
       {/* Operational Remediation Workbench + Patch Pipeline Health */}
-      <section className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
         {/* Left: Risk-Prioritized Remediation & Operations Queue */}
-        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <h3 className="text-sm font-semibold text-slate-900">
               Priority remediation & operations
@@ -1612,7 +1612,7 @@ export function DashboardView({
         {/* Right: Patch Pipeline, Connectors & Network Health */}
         <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
           {/* Live Execution Queue */}
-          <div className="p-5 space-y-2.5">
+          <div className="p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Execution queue
@@ -1642,7 +1642,7 @@ export function DashboardView({
           </div>
 
           {/* Pre-Patch Backup Readiness */}
-          <div className="p-5 space-y-2">
+          <div className="p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">Pre-patch backup readiness</h3>
               <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
@@ -1687,7 +1687,7 @@ export function DashboardView({
           </div>
 
           {/* Site Connectors & Credential Vault */}
-          <div className="p-5 space-y-2.5">
+          <div className="p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Collectors & credential vault
@@ -1738,7 +1738,7 @@ export function DashboardView({
           </div>
 
           {/* Subnet Reachability & Firmware Drift */}
-          <div className="p-5 space-y-2.5">
+          <div className="p-3 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
                 Subnets & firmware alignment
@@ -1804,8 +1804,8 @@ export function DashboardView({
 
       {/* Bottom Interactive Scoped Endpoint Posture Explorer */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="space-y-2">
+        <div className="px-3 py-2 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-2">
+          <div className="space-y-1.5">
             <div className="flex items-center gap-3">
               <h3 className="text-sm font-semibold text-slate-900">
                 Scoped endpoint posture matrix
@@ -1878,7 +1878,7 @@ export function DashboardView({
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                  <th className="py-2.5 px-4">
+                  <th className="py-1.5 px-3">
                     <button
                       type="button"
                       onClick={() => toggleMatrixSort('hostname')}
@@ -1888,9 +1888,9 @@ export function DashboardView({
                       {renderSortIcon('hostname')}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3">Role & OS</th>
-                  <th className="py-2.5 px-3">Health</th>
-                  <th className="py-2.5 px-3 text-right">
+                  <th className="py-1.5 px-2.5">Role & OS</th>
+                  <th className="py-1.5 px-2.5">Health</th>
+                  <th className="py-1.5 px-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => toggleMatrixSort('compliance')}
@@ -1900,7 +1900,7 @@ export function DashboardView({
                       {renderSortIcon('compliance')}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 text-right">
+                  <th className="py-1.5 px-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => toggleMatrixSort('risk')}
@@ -1910,8 +1910,8 @@ export function DashboardView({
                       {renderSortIcon('risk')}
                     </button>
                   </th>
-                  <th className="py-2.5 px-3 text-right">Apps</th>
-                  <th className="py-2.5 px-3 text-right">
+                  <th className="py-1.5 px-2.5 text-right">Apps</th>
+                  <th className="py-1.5 px-2.5 text-right">
                     <button
                       type="button"
                       onClick={() => toggleMatrixSort('disk')}
@@ -1921,7 +1921,7 @@ export function DashboardView({
                       {renderSortIcon('disk')}
                     </button>
                   </th>
-                  <th className="py-2.5 px-4 text-right">
+                  <th className="py-1.5 px-3 text-right">
                     <button
                       type="button"
                       onClick={() => toggleMatrixSort('lastScan')}
@@ -1941,7 +1941,7 @@ export function DashboardView({
                       onClick={() => onSelectAsset(row.asset)}
                       className="hover:bg-slate-50/80 cursor-pointer transition-colors"
                     >
-                      <td className="py-2.5 px-4 max-w-[220px]">
+                      <td className="py-1.5 px-3 max-w-[220px]">
                         <div className="font-medium text-slate-900 truncate">
                           {row.asset.hostname}
                         </div>
@@ -1950,11 +1950,11 @@ export function DashboardView({
                           {row.asset.groupTag ? ` · ${row.asset.groupTag}` : ''}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 max-w-[200px]">
+                      <td className="py-1.5 px-2.5 max-w-[200px]">
                         <div className="text-slate-800 truncate">{row.asset.assetType}</div>
                         <div className="text-[11px] text-slate-500 truncate">{row.osLabel}</div>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-1.5 px-2.5">
                         <div className="flex flex-col gap-0.5">
                           <StatusBadge label={row.effectiveHealth} compact />
                           {row.rebootPending && (
@@ -1964,10 +1964,10 @@ export function DashboardView({
                           )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-1.5 px-2.5 text-right">
                         <MicroMeter percent={row.compliancePct} invertTone={false} />
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums whitespace-nowrap">
+                      <td className="py-1.5 px-2.5 text-right font-mono tabular-nums whitespace-nowrap">
                         {row.openCriticalCount > 0 ? (
                           <span className="font-semibold text-red-700">
                             {row.openCriticalCount} crit
@@ -1977,13 +1977,13 @@ export function DashboardView({
                         )}
                         <span className="text-slate-400"> / {row.openPairsCount}</span>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono text-slate-700 tabular-nums">
+                      <td className="py-1.5 px-2.5 text-right font-mono text-slate-700 tabular-nums">
                         {row.softwareCount}
                       </td>
-                      <td className="py-2.5 px-3 text-right">
+                      <td className="py-1.5 px-2.5 text-right">
                         <MicroMeter percent={row.worstVolumePct} invertTone />
                       </td>
-                      <td className="py-2.5 px-4 text-right font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                      <td className="py-1.5 px-3 text-right font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
                         {row.lastScanLabel}
                       </td>
                     </tr>
@@ -1995,7 +1995,7 @@ export function DashboardView({
         )}
 
         {filteredMatrixRows.length > 10 && (
-          <div className="px-5 py-2.5 border-t border-slate-100 flex items-center justify-between text-xs bg-slate-50/40">
+          <div className="px-3 py-1.5 border-t border-slate-100 flex items-center justify-between text-xs bg-slate-50/40">
             <span className="text-slate-500 tabular-nums">
               Showing {showAllMatrix ? filteredMatrixRows.length : 10} of{' '}
               {filteredMatrixRows.length} scoped endpoints

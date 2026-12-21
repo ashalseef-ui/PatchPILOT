@@ -193,7 +193,7 @@ export function AssetAutoGroupModal({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
           {/* Scope & Strategy */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -300,7 +300,6 @@ export function AssetAutoGroupModal({
                     <option value="hostname">Hostname</option>
                     <option value="ip">IP Address</option>
                     <option value="os">OS / Version</option>
-                    <option value="manufacturer">Manufacturer</option>
                     <option value="site">Site</option>
                     <option value="department">Department</option>
                     <option value="tag">Existing Tag</option>
@@ -383,7 +382,7 @@ export function AssetAutoGroupModal({
             </div>
 
             {previewBuckets.length === 0 ? (
-              <div className="rounded-md border border-dashed border-slate-300 p-6 text-center text-slate-500">
+              <div className="rounded-md border border-dashed border-slate-300 p-4 text-center text-slate-500">
                 {onlyUngrouped
                   ? 'No ungrouped assets matched this rule. Uncheck "Only ungrouped assets" to preview regrouping existing assets.'
                   : strategy === 'customRule'

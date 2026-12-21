@@ -1231,7 +1231,7 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.ok(sweepJson.settings.lastAutoDiscoveryAt);
   });
 
-  it('persists Active Directory sub-groups, OU paths, and security groups across domain-import, patch, and bulk-update', async () => {
+  it('persists Active Directory sub-groups while skipping AD OU paths, security groups, and manufacturer on domain-import', async () => {
     const importRes = await fetch(`${baseUrl}/api/assets/domain-import`, {
       method: 'POST',
       headers: {
@@ -1272,7 +1272,7 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     const importJson = (await importRes.json()) as { createdCount: number };
     assert.equal(importJson.createdCount, 1);
 
-    const listRes = await fetch(`${baseUrl}/api/assets?search=Finance-Dept`, {
+    const listRes = await fetch(`${baseUrl}/api/assets?search=FIN-PC-101`, {
       headers: { Authorization: `Bearer ${tenantAToken}` },
     });
     assert.equal(listRes.status, 200);
@@ -1285,6 +1285,7 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
         site: string;
         department: string;
         owner: string;
+        manufacturer?: string;
         adMetadata?: { ouPath?: string | null; securityGroups?: string[] } | null;
       }>;
     };
@@ -1295,8 +1296,9 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(imported.site, 'HQ-Floor3');
     assert.equal(imported.department, 'Finance');
     assert.equal(imported.owner, 'CFO IT Lead');
-    assert.equal(imported.adMetadata?.ouPath, 'Workstations / Finance');
-    assert.deepEqual(imported.adMetadata?.securityGroups, ['Win11-Workstations', 'Finance-Dept']);
+    assert.equal(imported.manufacturer, '');
+    assert.equal(imported.adMetadata?.ouPath, undefined);
+    assert.equal(imported.adMetadata?.securityGroups, undefined);
 
     const patchRes = await fetch(`${baseUrl}/api/assets/${imported.id}`, {
       method: 'PATCH',
@@ -1477,6 +1479,52 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     const wsText = await wsRes.text();
     assert.ok(!wsText.includes(sentinelSecret), 'Plaintext domain password leaked into workspace');
     assert.ok(!wsText.includes('ephemeral-domain'), 'Ephemeral credential ID persisted into workspace');
+  });
+
+  it('does not import manufacturer via CSV import or manual asset create, and exposes activity stop endpoints', async () => {
+    const csvRes = await fetch(`${baseUrl}/api/assets/import-csv`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        rows: [
+          {
+            hostname: 'CSV-NO-MFG-01',
+            ip: '10.90.1.50',
+            assetType: 'Windows Desktop',
+            manufacturer: 'ShouldNotImport',
+          },
+        ],
+      }),
+    });
+    assert.equal(csvRes.status, 201);
+
+    const listRes = await fetch(`${baseUrl}/api/assets?search=CSV-NO-MFG-01`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as {
+      items: Array<{ hostname: string; manufacturer: string }>;
+    };
+    const row = listJson.items.find((a) => a.hostname === 'CSV-NO-MFG-01');
+    assert.ok(row);
+    assert.equal(row.manufacturer, '');
+
+    const missingStop = await fetch(`${baseUrl}/api/activity/nonexistent-id/stop`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(missingStop.status, 404);
+
+    const stopAll = await fetch(`${baseUrl}/api/activity/stop-all`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(stopAll.status, 200);
+    const stopAllJson = (await stopAll.json()) as { ok: boolean; stoppedCount: number };
+    assert.equal(stopAllJson.ok, true);
   });
 });
 

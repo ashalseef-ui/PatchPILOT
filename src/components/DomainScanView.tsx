@@ -538,11 +538,9 @@ export function DomainScanView({
         h.osHint.toLowerCase().includes(q) ||
         h.ouGroup.toLowerCase().includes(q) ||
         (h.subGroup || '').toLowerCase().includes(q) ||
-        (h.ouPath || '').toLowerCase().includes(q) ||
         (h.adSite || '').toLowerCase().includes(q) ||
         (h.adDepartment || '').toLowerCase().includes(q) ||
-        (h.adManagedBy || '').toLowerCase().includes(q) ||
-        (h.adGroups || []).some((g) => g.toLowerCase().includes(q))
+        (h.adManagedBy || '').toLowerCase().includes(q)
       );
     });
   }, [result, searchTerm, filterScope]);
@@ -643,7 +641,7 @@ export function DomainScanView({
   )?.id;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* Header */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
         <div>
@@ -854,7 +852,7 @@ export function DomainScanView({
       )}
 
       {/* Dedicated Scan Configuration Form */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <section className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
         <div className="border-b border-slate-100 pb-3">
           <h3 className="text-sm font-semibold text-slate-900">
             {isDomain ? 'Domain Scan Parameters' : 'CIDR Scan Parameters'}
@@ -1639,8 +1637,8 @@ export function DomainScanView({
                       <th className="px-3 py-2.5 font-semibold">OS / Role Hint</th>
                       {isDomain && (
                         <>
-                          <th className="px-3 py-2.5 font-semibold">Group / Sub-Group &amp; OU</th>
-                          <th className="px-3 py-2.5 font-semibold">AD Details &amp; Security Groups</th>
+                          <th className="px-3 py-2.5 font-semibold">Group / Sub-Group</th>
+                          <th className="px-3 py-2.5 font-semibold">AD Details</th>
                         </>
                       )}
                       <th className="px-3 py-2.5 font-semibold">Open Ports</th>
@@ -1699,46 +1697,17 @@ export function DomainScanView({
                                     </span>
                                   )}
                                 </div>
-                                {h.ouPath && (
-                                  <div className="font-mono text-[10px] text-slate-400 truncate max-w-[210px]">
-                                    {h.ouPath}
-                                  </div>
-                                )}
                               </td>
                               <td className="px-3 py-2.5 text-slate-600">
-                                {(h.adSite || h.adDepartment || h.adManagedBy) && (
+                                {(h.adSite || h.adDepartment || h.adManagedBy) ? (
                                   <div className="text-[11px] text-slate-700">
                                     {[h.adSite, h.adDepartment, h.adManagedBy]
                                       .filter(Boolean)
                                       .join(' · ')}
                                   </div>
+                                ) : (
+                                  <span className="text-slate-400">—</span>
                                 )}
-                                {(h.adGroups || []).length > 0 && (
-                                  <div className="flex flex-wrap gap-1 mt-0.5">
-                                    {(h.adGroups || []).slice(0, 3).map((grp) => (
-                                      <span
-                                        key={grp}
-                                        className="rounded border border-slate-200 bg-slate-50 px-1 py-0 text-[10px] font-mono text-slate-600"
-                                      >
-                                        {grp}
-                                      </span>
-                                    ))}
-                                    {(h.adGroups || []).length > 3 && (
-                                      <span
-                                        title={(h.adGroups || []).join(', ')}
-                                        className="text-[10px] font-mono text-slate-400"
-                                      >
-                                        +{(h.adGroups || []).length - 3}
-                                      </span>
-                                    )}
-                                  </div>
-                                )}
-                                {!h.adSite &&
-                                  !h.adDepartment &&
-                                  !h.adManagedBy &&
-                                  !(h.adGroups && h.adGroups.length > 0) && (
-                                    <span className="text-slate-400">—</span>
-                                  )}
                               </td>
                             </>
                           )}

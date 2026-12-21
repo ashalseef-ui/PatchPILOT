@@ -404,7 +404,7 @@ export function CredentialsView({
   const activeFormDef = getProtocolDefinition(formProtocol);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* Summary Metrics Strip */}
       <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-lg border border-slate-200 bg-white p-4">
@@ -906,7 +906,7 @@ export function CredentialsView({
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
+            <div className="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Profile Name *</label>
@@ -1297,7 +1297,7 @@ export function CredentialsView({
             role="dialog"
             aria-modal="true"
             aria-labelledby="rotate-cred-title"
-            className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl text-xs"
+            className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs"
           >
             <div className="flex items-start justify-between gap-3">
               <div>
@@ -1417,7 +1417,7 @@ export function CredentialsView({
             role="dialog"
             aria-modal="true"
             aria-labelledby="test-cred-title"
-            className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl text-xs"
+            className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs"
           >
             <div className="flex items-start justify-between gap-3">
               <div>

@@ -26,6 +26,7 @@ import {
 import {
   addActivityStep,
   finishActivity,
+  isActivityCancelled,
   setActivityProgress,
   startActivity,
   updateActivityStep,
@@ -360,8 +361,18 @@ export async function executeUninstallJob(
       })
     : null;
   let processedTargets = 0;
+  let stoppedByUser = false;
 
   for (const target of job.targets) {
+    if (actTenantId && actId && isActivityCancelled(actTenantId, actId)) {
+      stoppedByUser = true;
+      if (target.status === 'Pending') {
+        target.status = 'Skipped';
+        target.error = 'Stopped by user';
+        target.completedAt = new Date().toISOString();
+      }
+      continue;
+    }
     if (target.status === 'Succeeded' || target.status === 'Skipped') {
       processedTargets++;
       continue;
@@ -553,12 +564,14 @@ export async function executeUninstallJob(
     finishActivity(
       actTenantId,
       actId,
-      job.failureCount > 0 && job.successCount === 0
-        ? 'failed'
-        : job.failureCount > 0
-          ? 'warning'
-          : 'completed',
-      `${job.successCount} removed, ${job.failureCount} failed${job.skippedCount ? `, ${job.skippedCount} skipped` : ''}`
+      stoppedByUser
+        ? 'warning'
+        : job.failureCount > 0 && job.successCount === 0
+          ? 'failed'
+          : job.failureCount > 0
+            ? 'warning'
+            : 'completed',
+      `${stoppedByUser ? 'Stopped by user · ' : ''}${job.successCount} removed, ${job.failureCount} failed${job.skippedCount ? `, ${job.skippedCount} skipped` : ''}`
     );
   }
   assessAllAssetsAgainstUpdates(db);

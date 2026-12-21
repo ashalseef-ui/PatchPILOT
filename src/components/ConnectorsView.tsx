@@ -80,8 +80,8 @@ export function ConnectorsView({
   );
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+    <div className="space-y-3">
+      <section className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <Cable className="w-4 h-4 text-blue-700" />
@@ -251,7 +251,7 @@ export function ConnectorsView({
         })()}
 
         {workspace.connectors.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
             No site connectors registered yet. Register a connector above to dispatch authenticated
             remote jobs over outbound HTTPS.
           </div>
@@ -470,7 +470,7 @@ export function ConnectorsView({
             <tbody className="divide-y divide-slate-200">
               {filteredJobs.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
                     <div>No execution jobs match the active filter.</div>
                     {(jobConnFilter !== 'ALL' || jobStateFilter !== 'ALL') && (
                       <button
@@ -524,7 +524,7 @@ export function ConnectorsView({
 
         <div className="md:hidden divide-y divide-slate-200">
           {filteredJobs.length === 0 ? (
-            <div className="p-6 text-center text-xs text-slate-500">
+            <div className="p-4 text-center text-xs text-slate-500">
               No execution jobs match the active filter.
             </div>
           ) : (
@@ -576,7 +576,7 @@ export function ConnectorsView({
             <tbody className="divide-y divide-slate-200">
               {workspace.configurationBackups.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                  <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
                     No configuration backups captured yet.
                   </td>
                 </tr>
@@ -607,7 +607,7 @@ export function ConnectorsView({
         </div>
         <div className="md:hidden divide-y divide-slate-200">
           {workspace.configurationBackups.length === 0 ? (
-            <div className="p-6 text-center text-xs text-slate-500">
+            <div className="p-4 text-center text-xs text-slate-500">
               No configuration backups captured yet.
             </div>
           ) : (

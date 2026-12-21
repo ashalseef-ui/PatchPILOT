@@ -327,7 +327,7 @@ export function AssetInstalledPatchesTab({
                 <tr>
                   <td
                     colSpan={(onUninstallPatches ? 4 : 3) + (canOperate && onUninstallPatches ? 1 : 0)}
-                    className="px-4 py-8 text-center text-slate-500"
+                    className="px-3 py-4 text-center text-slate-500"
                   >
                     No installed patches, hotfixes, or verified updates found for this filter.
                   </td>

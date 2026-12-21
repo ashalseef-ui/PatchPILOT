@@ -283,7 +283,6 @@ export const api = {
       site?: string;
       department?: string;
       osOrFirmwareVersion?: string;
-      manufacturer?: string;
       model?: string;
     }>
   ) =>
@@ -867,6 +866,15 @@ export const api = {
       body: JSON.stringify({ confirmText, exportReceipt }),
     }),
   getActivity: () => apiFetch<ActivitySnapshot>('/api/activity'),
+  stopActivity: (taskId: string) =>
+    apiFetch<{ ok: boolean; alreadyFinished?: boolean; status?: string; message?: string }>(
+      `/api/activity/${encodeURIComponent(taskId)}/stop`,
+      { method: 'POST' }
+    ),
+  stopAllActivities: () =>
+    apiFetch<{ ok: boolean; stoppedCount: number }>('/api/activity/stop-all', {
+      method: 'POST',
+    }),
 };
 
 export type { ComplianceTrendPoint };

@@ -171,7 +171,7 @@ export function AssetDetailDrawer({
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
     >
       <div className="w-full sm:max-w-3xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
+        <div className="flex items-start justify-between gap-3 px-4 py-2.5 border-b border-slate-200">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-lg font-semibold text-slate-900 font-mono truncate">
@@ -191,7 +191,7 @@ export function AssetDetailDrawer({
               )}
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              {asset.assetType} · {asset.manufacturer} {asset.model} · {asset.site} ·{' '}
+              {asset.assetType} · {asset.model} · {asset.site} ·{' '}
               {asset.environment}
             </p>
           </div>
@@ -205,7 +205,7 @@ export function AssetDetailDrawer({
         </div>
 
         {/* Detail Tabs */}
-        <div className="flex items-center gap-1.5 px-5 py-2.5 border-b border-slate-200 bg-slate-50 overflow-x-auto">
+        <div className="flex items-center gap-1 px-4 py-2 border-b border-slate-200 bg-slate-50 overflow-x-auto">
           {(
             [
               { id: 'overview', label: 'Overview & Grouping' },
@@ -260,7 +260,7 @@ export function AssetDetailDrawer({
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
           {asset.discoveryError && (() => {
             const isLoginPrompt = /login credentials are (required|missing)/i.test(
               asset.discoveryError
@@ -295,7 +295,7 @@ export function AssetDetailDrawer({
           })()}
 
           {canOperate && (
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               {domainScanCreds && onDomainScanCredsChange && (
                 <DomainScanLoginBar
                   value={domainScanCreds}
@@ -314,7 +314,7 @@ export function AssetDetailDrawer({
                       setBusy(false);
                     }
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
                   <span>{busy ? 'Scanning...' : 'Manual Read-Only Scan'}</span>
@@ -330,7 +330,7 @@ export function AssetDetailDrawer({
                         setBusy(false);
                       }
                     }}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                   >
                     <Archive className="w-3.5 h-3.5" />
                     <span>Capture Config Backup</span>
@@ -342,8 +342,8 @@ export function AssetDetailDrawer({
 
           {activeTab === 'overview' && (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
                   <div className="text-slate-500">CPU / RAM</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                     {asset.hardware
@@ -351,19 +351,19 @@ export function AssetDetailDrawer({
                       : 'Not scanned'}
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
                   <div className="text-slate-500">Disk Volumes</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                     {asset.hardware ? asset.hardware.disks.length : 0}
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
                   <div className="text-slate-500">Registry / Pkg Mgr</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                     {regCount}
                   </div>
                 </div>
-                <div className="rounded-lg border border-slate-200 p-3 bg-slate-50/70">
+                <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
                   <div className="text-slate-500">On-Device / Runtime</div>
                   <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
                     {deviceCount}
@@ -371,7 +371,7 @@ export function AssetDetailDrawer({
                 </div>
               </div>
 
-              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-sm border border-slate-200 rounded-lg p-4 bg-slate-50/60">
+              <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-sm border border-slate-200 rounded-lg p-2.5 bg-slate-50/60">
                 <div>
                   <dt className="text-xs text-slate-500">IP / MAC Address</dt>
                   <dd className="font-mono text-xs text-slate-900 mt-0.5 tabular-nums">
@@ -418,17 +418,11 @@ export function AssetDetailDrawer({
               </dl>
 
               {asset.adMetadata && (
-                <section className="rounded-lg border border-slate-200 p-4 bg-white space-y-2.5">
+                <section className="rounded-lg border border-slate-200 p-2.5 bg-white space-y-1.5">
                   <div className="text-xs font-semibold text-slate-900">
                     Active Directory Organizational Details
                   </div>
-                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
-                    {asset.adMetadata.ouPath && (
-                      <div>
-                        <dt className="text-slate-500">OU Hierarchy</dt>
-                        <dd className="font-mono text-slate-900 mt-0.5">{asset.adMetadata.ouPath}</dd>
-                      </div>
-                    )}
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
                     {asset.adMetadata.domain && (
                       <div>
                         <dt className="text-slate-500">AD Domain</dt>
@@ -472,21 +466,6 @@ export function AssetDetailDrawer({
                         <dt className="text-slate-500">Distinguished Name</dt>
                         <dd className="font-mono text-[11px] text-slate-700 mt-0.5 break-all">
                           {asset.adMetadata.distinguishedName}
-                        </dd>
-                      </div>
-                    )}
-                    {(asset.adMetadata.securityGroups || []).length > 0 && (
-                      <div className="sm:col-span-2">
-                        <dt className="text-slate-500 mb-1">AD Security Groups</dt>
-                        <dd className="flex flex-wrap gap-1">
-                          {(asset.adMetadata.securityGroups || []).map((grp) => (
-                            <span
-                              key={grp}
-                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
-                            >
-                              {grp}
-                            </span>
-                          ))}
                         </dd>
                       </div>
                     )}
@@ -750,7 +729,7 @@ export function UpdateDetailDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
           {canOperate && (
             <button
               onClick={() => onScheduleDeployment(update.id)}
@@ -1021,7 +1000,7 @@ export function DeploymentDetailDrawer({
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
           {deployment.pausedReason && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
               <div className="font-semibold">Rollout Status Note</div>

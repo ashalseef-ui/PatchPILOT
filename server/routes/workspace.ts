@@ -22,7 +22,11 @@ import {
 } from '../storage.ts';
 import { getProtocolDefinition } from '../../shared/credentials.ts';
 import type { AuditEvent } from '../../shared/types.ts';
-import { getActivitySnapshot } from '../activityTracker.ts';
+import {
+  getActivitySnapshot,
+  requestStopActivity,
+  requestStopAllActive,
+} from '../activityTracker.ts';
 import { hasVaultSecret } from '../vault.ts';
 
 export function filterAuditEvents(
@@ -67,6 +71,38 @@ export function createWorkspaceRouter(): Router {
   router.get('/activity', (req: AuthedRequest, res) => {
     res.json(getActivitySnapshot(req.tenantId!));
   });
+
+  router.post(
+    '/activity/stop-all',
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const stoppedCount = requestStopAllActive(req.tenantId!);
+      res.json({ ok: true, stoppedCount });
+    }
+  );
+
+  router.post(
+    '/activity/:id/stop',
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const taskId = String(req.params.id || '').trim();
+      if (!taskId) {
+        res.status(400).json({ error: 'Activity task id is required.' });
+        return;
+      }
+      const outcome = requestStopActivity(req.tenantId!, taskId);
+      if (!outcome.found) {
+        res.status(404).json({ error: outcome.message });
+        return;
+      }
+      res.json({
+        ok: true,
+        alreadyFinished: Boolean(outcome.alreadyFinished),
+        status: outcome.status,
+        message: outcome.message,
+      });
+    }
+  );
 
   router.get('/workspace', (req: AuthedRequest, res) => {
     const tenantId = req.tenantId!;

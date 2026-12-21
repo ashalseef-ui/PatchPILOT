@@ -370,7 +370,7 @@ export function AssetsView({
   );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* Compact Fleet Summary & Quick Filters */}
       <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 px-1">
         <button
@@ -708,13 +708,11 @@ export function AssetsView({
               <option value="none">Group: None (Flat Table)</option>
               <option value="groupHierarchy">Group by: Group › Sub-Group (Hierarchy)</option>
               <option value="groupTag">Group by: Asset Group</option>
-              <option value="adSecurityGroup">Group by: AD Security Group</option>
               <option value="subnet24">Group by: Subnet (/24)</option>
               <option value="subnet16">Group by: Supernet (/16)</option>
               <option value="nameSeries">Group by: Name Series</option>
               <option value="domain">Group by: Domain / Workgroup</option>
               <option value="osFamily">Group by: OS Family</option>
-              <option value="vendor">Group by: Manufacturer</option>
               <option value="chassis">Group by: Chassis / Form Factor</option>
               <option value="site">Group by: Site</option>
               <option value="department">Group by: Department</option>
@@ -785,7 +783,6 @@ export function AssetsView({
             [
               { field: 'none', label: 'Flat List' },
               { field: 'groupHierarchy', label: 'Group › Sub-Group' },
-              { field: 'adSecurityGroup', label: 'AD Security Groups' },
               { field: 'department', label: 'Department' },
               { field: 'osFamily', label: 'OS Type' },
               { field: 'criticality', label: 'Criticality' },
@@ -1255,7 +1252,7 @@ export function AssetsView({
       {/* Mobile Card Stack */}
       <div className="md:hidden space-y-2.5">
         {visibleAssets.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-6 text-center text-xs text-slate-500 space-y-2">
+          <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 space-y-1.5">
             <div>No assets match your active filters.</div>
             {hasActiveFilters && (
               <button
@@ -1359,7 +1356,7 @@ export function AssetsView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Add Infrastructure Asset</h3>
             <p className="text-xs text-slate-500">
               Assets are tracked strictly in read-only inventory mode. Run the manual scanner on
@@ -1532,7 +1529,7 @@ export function AssetsView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-5 space-y-4 shadow-xl">
+          <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
             <h3 className="text-base font-semibold text-slate-900">Import Assets via CSV</h3>
             <p className="text-xs text-slate-600">
               Format:{' '}
@@ -1628,7 +1625,7 @@ export function AssetsView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-lg bg-white border border-slate-200 p-5 space-y-5 shadow-xl text-xs">
+          <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl text-xs">
             <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
               <div>
                 <h3 className="text-base font-semibold text-slate-900">
@@ -1803,7 +1800,6 @@ export function AssetsView({
                   <option value="ip">IPv4 Address</option>
                   <option value="site">Site</option>
                   <option value="domain">Domain / Workgroup</option>
-                  <option value="vendor">Manufacturer</option>
                 </select>
                 <select
                   value={ruleOp}

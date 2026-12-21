@@ -467,9 +467,9 @@ export function TutorialView({
   }, [glossarySearch, glossaryCategory]);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
       {/* Header Banner */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="space-y-1 max-w-3xl">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-blue-700" />
@@ -597,7 +597,7 @@ export function TutorialView({
             </aside>
 
             {/* Right Active Step Detail Panel */}
-            <section className="lg:col-span-8 rounded-lg border border-slate-200 bg-white p-5 space-y-5">
+            <section className="lg:col-span-8 rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3 pb-4 border-b border-slate-200">
                 <div className="space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -743,7 +743,7 @@ export function TutorialView({
           </div>
 
           {filteredGlossary.length === 0 ? (
-            <div className="py-8 text-center text-xs text-slate-500">
+            <div className="py-4 text-center text-xs text-slate-500">
               No matching definitions found. Clear the search or category filter.
             </div>
           ) : (

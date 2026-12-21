@@ -539,7 +539,7 @@ export default function App() {
       {/* Main Content Shell */}
       <div className="flex-1 min-w-0 flex flex-col">
         {/* Minimalist Top Bar */}
-        <header className="sticky top-0 z-30 h-14 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-4 lg:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-30 h-12 bg-white/95 backdrop-blur-sm border-b border-slate-200 px-3 lg:px-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -634,7 +634,7 @@ export default function App() {
         )}
 
         {/* Active View Viewport */}
-        <main className="flex-1 p-4 lg:p-6 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 p-2.5 lg:p-3.5 w-full">
           <ErrorBoundary scope={`${effectiveView.replace('-', ' ')} view`} resetKey={effectiveView}>
           {effectiveView === 'dashboard' && (
             <DashboardView

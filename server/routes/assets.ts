@@ -20,6 +20,9 @@ import {
 import {
   addActivityStep,
   finishActivity,
+  getActivityAbortSignal,
+  isActivityCancelled,
+  requestStopActivity,
   setActivityProgress,
   startActivity,
   updateActivityStep,
@@ -51,6 +54,8 @@ import {
   buildSoftwareCountsByAsset,
   runInTenantContext,
 } from '../storage.ts';
+
+const activeDomainJobActivityIds = new Map<string, string>();
 
 function sanitizeDomainScanRequestPayload(
   raw: Partial<DomainScanRequest>
@@ -242,7 +247,8 @@ export function createAssetsRouter(): Router {
           status: 'completed',
           detail: `${asset.osOrFirmwareVersion} · ${softwareCount} software/KB items`,
         });
-        if (os.platform() === 'win32') {
+        let stopped = isActivityCancelled(tenantId, actId);
+        if (!stopped && os.platform() === 'win32') {
           const updStep = addActivityStep(tenantId, actId, {
             label: 'Checking missing Windows updates & WinGet upgrades',
             command:
@@ -268,6 +274,7 @@ export function createAssetsRouter(): Router {
               detail: asset.pendingUpdatesNote,
             });
           }
+          stopped = isActivityCancelled(tenantId, actId);
         }
         const matchStep = addActivityStep(tenantId, actId, {
           label: 'Matching inventory against advisory catalog',
@@ -295,8 +302,10 @@ export function createAssetsRouter(): Router {
         finishActivity(
           tenantId,
           actId,
-          asset.pendingUpdatesNote ? 'warning' : 'completed',
-          `Scanned ${asset.hostname} (${softwareCount} items, ${matchedPairs} catalog match(es))`
+          stopped ? 'warning' : asset.pendingUpdatesNote ? 'warning' : 'completed',
+          stopped
+            ? `Stopped by user (${asset.hostname} local inventory saved)`
+            : `Scanned ${asset.hostname} (${softwareCount} items, ${matchedPairs} catalog match(es))`
         );
 
         res.status(created ? 201 : 200).json({
@@ -304,6 +313,7 @@ export function createAssetsRouter(): Router {
           softwareCount,
           created,
           matchedPairs,
+          stopped,
         });
       } catch (err) {
         finishActivity(
@@ -380,9 +390,14 @@ export function createAssetsRouter(): Router {
         totalCount: targets.length,
       });
       let processedCount = 0;
+      let stoppedByUser = false;
 
       try {
         for (const asset of localTargets) {
+          if (isActivityCancelled(tenantId, actId)) {
+            stoppedByUser = true;
+            break;
+          }
           const stepId = addActivityStep(tenantId, actId, {
             label: `Scanning local host ${asset.hostname}`,
             command:
@@ -391,7 +406,7 @@ export function createAssetsRouter(): Router {
                 : 'Local host OS & package inventory collector',
           });
           await discoverLiveLocalHost(db, asset);
-          if (os.platform() === 'win32') {
+          if (os.platform() === 'win32' && !isActivityCancelled(tenantId, actId)) {
             setActivityProgress(tenantId, actId, {
               currentStep: `Checking live updates on ${asset.hostname}`,
               currentCommand:
@@ -419,6 +434,10 @@ export function createAssetsRouter(): Router {
 
         const PROBE_CONCURRENCY = 8;
         for (let i = 0; i < remoteTargets.length; i += PROBE_CONCURRENCY) {
+          if (stoppedByUser || isActivityCancelled(tenantId, actId)) {
+            stoppedByUser = true;
+            break;
+          }
           const batch = remoteTargets.slice(i, i + PROBE_CONCURRENCY);
           const batchResults = await Promise.all(
             batch.map(async (asset) => {
@@ -499,9 +518,6 @@ export function createAssetsRouter(): Router {
             if (outcome.collectedOsVersion) {
               asset.osOrFirmwareVersion = outcome.collectedOsVersion;
             }
-            if (outcome.collectedManufacturer) {
-              asset.manufacturer = outcome.collectedManufacturer;
-            }
             if (outcome.collectedModel) {
               asset.model = outcome.collectedModel;
             }
@@ -538,6 +554,8 @@ export function createAssetsRouter(): Router {
               db.installedSoftware.push(...swRows);
             }
             if (
+              !stoppedByUser &&
+              !isActivityCancelled(tenantId, actId) &&
               os.platform() === 'win32' &&
               remoteTargets.length <= 15 &&
               isWindowsAssetForAgentlessScan(asset) &&
@@ -654,15 +672,17 @@ export function createAssetsRouter(): Router {
       recordDailyTrendSnapshot(db);
       persistDatabase();
 
-      const summary = `${discoveredCount} reachable, ${unreachableCount} unreachable${inventoryWarningCount ? `, ${inventoryWarningCount} warning(s)` : ''}${queuedConnectorCount ? `, ${queuedConnectorCount} queued` : ''}`;
+      const summary = `${stoppedByUser ? 'Stopped by user · ' : ''}${discoveredCount} reachable, ${unreachableCount} unreachable${inventoryWarningCount ? `, ${inventoryWarningCount} warning(s)` : ''}${queuedConnectorCount ? `, ${queuedConnectorCount} queued` : ''}`;
       finishActivity(
         tenantId,
         actId,
-        unreachableCount > 0 && discoveredCount === 0
-          ? 'failed'
-          : unreachableCount > 0 || inventoryWarningCount > 0 || authFailedCount > 0
-            ? 'warning'
-            : 'completed',
+        stoppedByUser
+          ? 'warning'
+          : unreachableCount > 0 && discoveredCount === 0
+            ? 'failed'
+            : unreachableCount > 0 || inventoryWarningCount > 0 || authFailedCount > 0
+              ? 'warning'
+              : 'completed',
         summary
       );
 
@@ -675,6 +695,7 @@ export function createAssetsRouter(): Router {
         inventoryWarningCount,
         lastInventoryWarning,
         matchedPairs,
+        stopped: stoppedByUser,
         timestamp: new Date().toISOString(),
       });
       } catch (err) {
@@ -752,6 +773,9 @@ export function createAssetsRouter(): Router {
         label: `Discovering hosts (${reqPayload.mode.toUpperCase()})`,
         command: dsCmd,
       });
+      const dsActivitySignal = getActivityAbortSignal(tenantId, dsActId);
+      const onActivityAbort = () => abortController.abort();
+      dsActivitySignal?.addEventListener('abort', onActivityAbort, { once: true });
       try {
         const result = await scanDomainAndNetwork(
           reqPayload,
@@ -799,6 +823,7 @@ export function createAssetsRouter(): Router {
           error: err instanceof Error ? err.message : 'Domain scan failed.',
         });
       } finally {
+        dsActivitySignal?.removeEventListener('abort', onActivityAbort);
         res.off('close', onClose);
       }
     }
@@ -871,7 +896,21 @@ export function createAssetsRouter(): Router {
       persistDatabase();
 
       const controller = new AbortController();
+      const bgActId = startActivity(tenantId, {
+        kind: 'domain-scan',
+        title: 'Domain & Network Discovery',
+        targetLabel: label,
+        currentStep: `Starting ${reqPayload.mode.toUpperCase()} scan job`,
+        currentCommand:
+          reqPayload.mode === 'ad'
+            ? `AD LDAP query -> ${reqPayload.domain || 'auto-detected domain'}`
+            : `Subnet sweep -> ${reqPayload.cidr || label}`,
+      });
+      const bgActivitySignal = getActivityAbortSignal(tenantId, bgActId);
+      const onBgAbort = () => controller.abort();
+      bgActivitySignal?.addEventListener('abort', onBgAbort, { once: true });
       activeDomainScanControllers.set(`${tenantId}:${jobId}`, controller);
+      activeDomainJobActivityIds.set(`${tenantId}:${jobId}`, bgActId);
 
       setImmediate(() => {
         runInTenantContext(tenantId, async () => {
@@ -889,6 +928,11 @@ export function createAssetsRouter(): Router {
                   activeJob.progress = progress;
                   activeJob.totalFound = progress.found;
                 }
+                setActivityProgress(tenantId, bgActId, {
+                  currentStep: `Scanning ${progress.phase.toUpperCase()} (${progress.found} host(s) found)`,
+                  completedCount: progress.checked,
+                  totalCount: progress.total,
+                });
               }
             );
             const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
@@ -904,6 +948,12 @@ export function createAssetsRouter(): Router {
               target.progress = null;
               target.result = result;
             }
+            finishActivity(
+              tenantId,
+              bgActId,
+              result.aborted ? 'warning' : 'completed',
+              `${result.aborted ? 'Stopped by user · ' : ''}${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)`
+            );
             appendAudit(
               tenantDb,
               actor,
@@ -925,9 +975,21 @@ export function createAssetsRouter(): Router {
               target.durationMs = Date.now() - startedMs;
               target.error = err instanceof Error ? err.message : 'Domain scan failed.';
             }
+            finishActivity(
+              tenantId,
+              bgActId,
+              controller.signal.aborted ? 'warning' : 'failed',
+              controller.signal.aborted
+                ? 'Stopped by user'
+                : err instanceof Error
+                  ? err.message
+                  : 'Domain scan failed.'
+            );
             persistDatabase();
           } finally {
+            bgActivitySignal?.removeEventListener('abort', onBgAbort);
             activeDomainScanControllers.delete(`${tenantId}:${jobId}`);
+            activeDomainJobActivityIds.delete(`${tenantId}:${jobId}`);
           }
         });
       });
@@ -960,6 +1022,10 @@ export function createAssetsRouter(): Router {
       const ctrl = activeDomainScanControllers.get(key);
       if (ctrl) {
         ctrl.abort();
+      }
+      const linkedActId = activeDomainJobActivityIds.get(key);
+      if (linkedActId) {
+        requestStopActivity(req.tenantId!, linkedActId);
       }
       const db = getDatabase();
       const job = (db.domainScanJobs ?? []).find((j) => j.id === req.params.jobId);
@@ -1114,21 +1180,19 @@ export function createAssetsRouter(): Router {
 
         const incomingAdMeta =
           h.distinguishedName ||
-          h.ouPath ||
+          h.domain ||
           h.adSite ||
           h.adDepartment ||
           h.adDescription ||
           h.adManagedBy ||
-          (Array.isArray(h.adGroups) && h.adGroups.length > 0)
+          h.lastLogon
             ? {
                 distinguishedName: h.distinguishedName ?? null,
-                ouPath: h.ouPath ?? null,
                 domain: h.domain ?? null,
                 site: h.adSite ?? null,
                 department: h.adDepartment ?? null,
                 description: h.adDescription ?? null,
                 managedBy: h.adManagedBy ?? null,
-                securityGroups: Array.isArray(h.adGroups) ? h.adGroups.slice(0, 20) : [],
                 lastLogon: h.lastLogon ?? null,
               }
             : null;
@@ -1150,11 +1214,13 @@ export function createAssetsRouter(): Router {
           }
           if (incomingAdMeta) {
             existing.adMetadata = {
-              ...existing.adMetadata,
-              ...incomingAdMeta,
-              securityGroups: incomingAdMeta.securityGroups?.length
-                ? incomingAdMeta.securityGroups
-                : existing.adMetadata?.securityGroups,
+              distinguishedName: incomingAdMeta.distinguishedName ?? existing.adMetadata?.distinguishedName ?? null,
+              domain: incomingAdMeta.domain ?? existing.adMetadata?.domain ?? null,
+              site: incomingAdMeta.site ?? existing.adMetadata?.site ?? null,
+              department: incomingAdMeta.department ?? existing.adMetadata?.department ?? null,
+              description: incomingAdMeta.description ?? existing.adMetadata?.description ?? null,
+              managedBy: incomingAdMeta.managedBy ?? existing.adMetadata?.managedBy ?? null,
+              lastLogon: incomingAdMeta.lastLogon ?? existing.adMetadata?.lastLogon ?? null,
             };
           }
           if (
@@ -1183,11 +1249,7 @@ export function createAssetsRouter(): Router {
           macAddress: '00:00:00:00:00:00',
           serialNumber: `DISC-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
           assetType: h.suggestedAssetType || 'Windows Desktop',
-          manufacturer: h.suggestedAssetType?.startsWith('macOS')
-            ? 'Apple'
-            : h.osHint.toLowerCase().includes('windows')
-              ? 'Microsoft / PC'
-              : 'Discovered Host',
+          manufacturer: '',
           model: h.source,
           osOrFirmwareVersion: h.osVersion ? `${h.osHint} (${h.osVersion})` : h.osHint || 'Unscanned',
           site: h.adSite?.trim() || defaultSite?.trim() || h.domain || 'Primary Site',
@@ -1291,7 +1353,7 @@ export function createAssetsRouter(): Router {
       macAddress: body.macAddress || '00:00:00:00:00:00',
       serialNumber: body.serialNumber || `AST-${Date.now().toString().slice(-6)}`,
       assetType: body.assetType,
-      manufacturer: body.manufacturer || 'Generic',
+      manufacturer: '',
       model: body.model || 'Managed Endpoint',
       osOrFirmwareVersion: body.osOrFirmwareVersion || 'Unknown',
       site: body.site || 'Primary Site',
@@ -1359,7 +1421,6 @@ export function createAssetsRouter(): Router {
           site?: string;
           department?: string;
           osOrFirmwareVersion?: string;
-          manufacturer?: string;
           model?: string;
         }>;
       };
@@ -1393,10 +1454,7 @@ export function createAssetsRouter(): Router {
           macAddress: '00:00:00:00:00:00',
           serialNumber: `CSV-${crypto.randomUUID().slice(0, 6).toUpperCase()}`,
           assetType: safeAssetType,
-          manufacturer:
-            typeof r.manufacturer === 'string' && r.manufacturer.trim()
-              ? r.manufacturer.trim()
-              : 'Unknown',
+          manufacturer: '',
           model:
             typeof r.model === 'string' && r.model.trim()
               ? r.model.trim()

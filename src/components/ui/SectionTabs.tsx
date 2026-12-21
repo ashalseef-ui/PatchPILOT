@@ -21,7 +21,7 @@ export function SectionTabs<T extends string>({
   return (
     <nav
       aria-label={ariaLabel}
-      className="flex items-center gap-6 border-b border-slate-200 overflow-x-auto no-print"
+      className="flex items-center gap-4 border-b border-slate-200 overflow-x-auto no-print"
     >
       {tabs.map((tab) => {
         const isActive = tab.id === active;
@@ -31,7 +31,7 @@ export function SectionTabs<T extends string>({
             type="button"
             onClick={() => onChange(tab.id)}
             aria-current={isActive ? 'page' : undefined}
-            className={`relative pb-2.5 text-sm font-medium whitespace-nowrap shrink-0 transition-colors ${
+            className={`relative pb-2 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
               isActive
                 ? 'text-slate-900'
                 : 'text-slate-500 hover:text-slate-800'

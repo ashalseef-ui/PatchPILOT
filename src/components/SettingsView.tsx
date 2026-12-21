@@ -42,7 +42,7 @@ export function SettingsView({
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <SectionTabs
         ariaLabel="Settings sections"
         active={activeTab}
@@ -55,7 +55,7 @@ export function SettingsView({
 
       {/* Governance Policies */}
       {activeTab === 'general' && (
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-5">
+      <section className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
             <SettingsIcon className="w-4 h-4 text-blue-700" />
@@ -332,7 +332,7 @@ export function SettingsView({
       )}
 
       {activeTab === 'alerts' && (
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4 text-xs">
+      <section className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Alerting &amp; Notifications</h2>
@@ -467,7 +467,7 @@ export function SettingsView({
 
       {/* Database Backup & Clear All */}
       {activeTab === 'general' && isAdmin && (
-        <section className="rounded-lg border border-red-200 bg-white p-5 space-y-3">
+        <section className="rounded-lg border border-red-200 bg-white p-3.5 space-y-2.5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
@@ -508,7 +508,7 @@ export function SettingsView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs">
             <h3 className="text-base font-semibold text-slate-900">Export Excel &amp; Clear All</h3>
             <p className="text-slate-600 leading-relaxed">
               This will automatically download a full Excel backup (
@@ -585,7 +585,7 @@ export function SettingsView({
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
         >
-          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs">
+          <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs">
             <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-600" />
               <span>Disable Read-Only Mode?</span>

@@ -11,6 +11,12 @@ const MAX_RECENT_PER_TENANT = 12;
 const MAX_STEPS_PER_TASK = 80;
 
 const tasksByTenant = new Map<string, ActivityTask[]>();
+const controllersByKey = new Map<string, AbortController>();
+const stopRequestedKeys = new Set<string>();
+
+function taskKey(tenantId: string, taskId: string): string {
+  return `${tenantId || 'default'}:${taskId}`;
+}
 
 /**
  * Defense-in-depth sanitizer so accidental passwords, bearer tokens, or secret flags
@@ -85,6 +91,7 @@ export function startActivity(
     steps: [],
   };
   list.push(task);
+  controllersByKey.set(taskKey(tenantId, id), new AbortController());
   pruneFinished(list);
   return id;
 }
@@ -196,7 +203,71 @@ export function finishActivity(
       s.finishedAt = now;
     }
   }
+  controllersByKey.delete(taskKey(tenantId, taskId));
+  stopRequestedKeys.delete(taskKey(tenantId, taskId));
   pruneFinished(list);
+}
+
+export function getActivityAbortSignal(tenantId: string, taskId: string): AbortSignal | null {
+  return controllersByKey.get(taskKey(tenantId, taskId))?.signal ?? null;
+}
+
+export function isActivityCancelled(tenantId: string, taskId: string): boolean {
+  const key = taskKey(tenantId, taskId);
+  return stopRequestedKeys.has(key) || Boolean(controllersByKey.get(key)?.signal.aborted);
+}
+
+export function requestStopActivity(
+  tenantId: string,
+  taskId: string
+): { found: boolean; alreadyFinished?: boolean; status?: ActivityStatus; message: string } {
+  const task = findTask(tenantId, taskId);
+  if (!task) {
+    return { found: false, message: 'Active process not found.' };
+  }
+  if (task.status !== 'running') {
+    return {
+      found: true,
+      alreadyFinished: true,
+      status: task.status,
+      message: `Process already finished (${task.status}).`,
+    };
+  }
+  const key = taskKey(tenantId, taskId);
+  const alreadyStopping = stopRequestedKeys.has(key);
+  stopRequestedKeys.add(key);
+  const ctrl = controllersByKey.get(key);
+  if (ctrl && !ctrl.signal.aborted) {
+    ctrl.abort();
+  }
+  if (!alreadyStopping) {
+    const now = new Date().toISOString();
+    task.currentStep = 'Stopping scan...';
+    task.updatedAt = now;
+    task.steps.push({
+      id: `stp-${crypto.randomUUID().slice(0, 8)}`,
+      label: 'Stop requested by user',
+      command: null,
+      status: 'warning',
+      startedAt: now,
+      finishedAt: now,
+      detail: 'Aborting remaining steps and targets...',
+    });
+    if (task.steps.length > MAX_STEPS_PER_TASK) {
+      task.steps.splice(0, task.steps.length - MAX_STEPS_PER_TASK);
+    }
+  }
+  return { found: true, status: task.status, message: 'Stop signal sent.' };
+}
+
+export function requestStopAllActive(tenantId: string): number {
+  const active = getTenantList(tenantId).filter((t) => t.status === 'running');
+  let stopped = 0;
+  for (const t of active) {
+    const res = requestStopActivity(tenantId, t.id);
+    if (res.found && !res.alreadyFinished) stopped++;
+  }
+  return stopped;
 }
 
 export function getActivitySnapshot(tenantId: string): ActivitySnapshot {
@@ -218,8 +289,17 @@ export function getActivitySnapshot(tenantId: string): ActivitySnapshot {
 
 export function clearActivityForTests(tenantId?: string): void {
   if (tenantId) {
+    const prefix = `${tenantId || 'default'}:`;
     tasksByTenant.delete(tenantId);
+    for (const k of Array.from(controllersByKey.keys())) {
+      if (k.startsWith(prefix)) controllersByKey.delete(k);
+    }
+    for (const k of Array.from(stopRequestedKeys)) {
+      if (k.startsWith(prefix)) stopRequestedKeys.delete(k);
+    }
   } else {
     tasksByTenant.clear();
+    controllersByKey.clear();
+    stopRequestedKeys.clear();
   }
 }

@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Loader2,
+  Square,
   Terminal,
   X,
   XCircle,
@@ -48,10 +49,44 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const [stoppingIds, setStoppingIds] = useState<Set<string>>(() => new Set());
+  const [stoppingAll, setStoppingAll] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const mountedRef = useRef(true);
 
   const hasActive = (snapshot?.active?.length ?? 0) > 0;
+
+  const handleStopTask = async (taskId: string) => {
+    setStoppingIds((prev) => new Set(prev).add(taskId));
+    try {
+      await api.stopActivity(taskId);
+      const data = await api.getActivity();
+      if (mountedRef.current) setSnapshot(data);
+    } catch {
+      // Poll will reconcile state
+    } finally {
+      if (mountedRef.current) {
+        setStoppingIds((prev) => {
+          const next = new Set(prev);
+          next.delete(taskId);
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleStopAll = async () => {
+    setStoppingAll(true);
+    try {
+      await api.stopAllActivities();
+      const data = await api.getActivity();
+      if (mountedRef.current) setSnapshot(data);
+    } catch {
+      // Poll will reconcile state
+    } finally {
+      if (mountedRef.current) setStoppingAll(false);
+    }
+  };
 
   // Poll backend activity endpoint faster while a task is running, quietly when idle
   useEffect(() => {
@@ -134,12 +169,12 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
   return (
     <div
-      className={`sticky top-14 z-20 border-b backdrop-blur-sm no-print ${barTone(primaryTask.status)}`}
+      className={`sticky top-12 z-20 border-b backdrop-blur-sm no-print ${barTone(primaryTask.status)}`}
       role="status"
       aria-live="polite"
     >
       {/* Compact collapsed bar */}
-      <div className="px-4 lg:px-8 py-2 flex items-center justify-between gap-3 max-w-[1440px] mx-auto text-xs">
+      <div className="px-3 lg:px-4 py-1.5 flex items-center justify-between gap-2.5 w-full text-xs">
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -170,6 +205,17 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
             </span>
           )}
           <span className="font-mono text-[11px] text-slate-600 tabular-nums">{elapsed}</span>
+          {primaryTask.status === 'running' && (
+            <button
+              type="button"
+              disabled={stoppingIds.has(primaryTask.id) || stoppingAll}
+              onClick={() => void handleStopTask(primaryTask.id)}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-300 bg-white text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>{stoppingIds.has(primaryTask.id) || stoppingAll ? 'Stopping...' : 'Stop Scanning'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
@@ -201,8 +247,8 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
       {/* Expanded full process & command details */}
       {expanded && (
-        <div className="border-t border-slate-200/80 bg-white px-4 lg:px-8 py-3">
-          <div className="max-w-[1440px] mx-auto space-y-3 text-xs">
+        <div className="border-t border-slate-200/80 bg-white px-3 lg:px-4 py-2.5">
+          <div className="w-full space-y-2.5 text-xs">
             {/* Task switcher when multiple active/recent tasks exist */}
             {allTasks.filter((t) => t.status === 'running' || !dismissedIds.has(t.id)).length > 1 && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -222,6 +268,17 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
                     <span className="font-mono text-[10px] opacity-80">{t.targetLabel}</span>
                   </button>
                 ))}
+                {(snapshot?.active.length ?? 0) > 1 && (
+                  <button
+                    type="button"
+                    disabled={stoppingAll}
+                    onClick={() => void handleStopAll()}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-300 bg-white text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 whitespace-nowrap"
+                  >
+                    <Square className="w-2.5 h-2.5 fill-current" />
+                    <span>{stoppingAll ? 'Stopping All...' : 'Stop All'}</span>
+                  </button>
+                )}
                 {visibleRecent.map((t) => (
                   <button
                     key={t.id}
