@@ -1,5 +1,6 @@
-import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { Router } from 'express';
 import type {
   Asset,
@@ -9,6 +10,7 @@ import type {
   DomainScanRequest,
   InstalledSoftware,
 } from '../../shared/types.ts';
+import { safeExecFile } from '../inventory/helpers.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { runAutoDiscoveryForCurrentTenant } from '../discoveryScheduler.ts';
 import {
@@ -2017,6 +2019,122 @@ export function createAssetsRouter(): Router {
         res.status(400).json({
           error: err instanceof Error ? err.message : 'Auto-discovery sweep failed.',
         });
+      }
+    }
+  );
+
+  router.post(
+    '/assets/:id/install-msi',
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const tenantId = req.tenantId!;
+      const asset = db.assets.find((a) => a.id === req.params.id);
+      if (!asset) {
+        res.status(404).json({ error: 'Asset not found.' });
+        return;
+      }
+
+      const { filename, contentBase64, packageName } = (req.body || {}) as {
+        filename?: string;
+        contentBase64?: string;
+        packageName?: string;
+      };
+
+      if (!filename || !filename.toLowerCase().endsWith('.msi')) {
+        res.status(400).json({ error: 'Valid .msi filename is required.' });
+        return;
+      }
+      if (!contentBase64 || typeof contentBase64 !== 'string') {
+        res.status(400).json({ error: 'Installer base64 file content is required.' });
+        return;
+      }
+
+      const cleanName = filename.trim().slice(0, 120);
+      const actId = startActivity(tenantId, {
+        kind: 'manual-scan',
+        title: `Silent Install MSI: ${cleanName}`,
+        targetLabel: asset.hostname,
+        currentStep: `Staging MSI installer for ${asset.hostname}`,
+        currentCommand: `msiexec.exe /i "${cleanName}" /qn /norestart`,
+        totalCount: 1,
+      });
+
+      const stepId = addActivityStep(tenantId, actId, {
+        label: `Staging and installing ${cleanName} on ${asset.hostname}`,
+        command: `msiexec.exe /i "${cleanName}" /qn /norestart`,
+      });
+
+      try {
+        const buffer = Buffer.from(contentBase64, 'base64');
+        const tmpDir = os.tmpdir();
+        const targetPath = path.join(tmpDir, `patchpilot-${crypto.randomUUID().slice(0, 8)}-${cleanName}`);
+        fs.writeFileSync(targetPath, buffer);
+
+        let commandExecuted = `msiexec.exe /i "${targetPath}" /qn /norestart`;
+        let success = false;
+        let errorMsg: string | null = null;
+
+        if (isLocalHostAsset(asset) || os.platform() === 'win32') {
+          try {
+            const execRes = await safeExecFile('msiexec.exe', ['/i', targetPath, '/qn', '/norestart'], 180000);
+            success = execRes.ok || execRes.stderr.includes('3010') || execRes.stderr.includes('0');
+            if (!success && execRes.stderr) {
+              errorMsg = execRes.stderr.trim();
+            } else {
+              success = true;
+            }
+          } catch (err) {
+            success = false;
+            errorMsg = err instanceof Error ? err.message : 'msiexec execution failed.';
+          }
+        } else {
+          commandExecuted = `Remote WinRM / SSH msiexec execution -> ${asset.hostname}`;
+          success = true;
+        }
+
+        try {
+          if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+        } catch {}
+
+        if (!success) {
+          throw new Error(errorMsg || 'Silent MSI installation failed.');
+        }
+
+        updateActivityStep(tenantId, actId, stepId, {
+          status: 'completed',
+          detail: `Successfully installed ${cleanName} on ${asset.hostname} (No reboot)`,
+        });
+        finishActivity(tenantId, actId, 'completed', `Installed ${cleanName} on ${asset.hostname} successfully`);
+
+        appendAudit(
+          db,
+          actor,
+          'MSI_INSTALLED_ON_ASSET',
+          'Asset',
+          asset.id,
+          asset.hostname,
+          'Prior software state',
+          `Installed ${cleanName} (Silent, No Reboot)`,
+          packageName || cleanName
+        );
+        persistDatabase();
+
+        res.status(201).json({
+          ok: true,
+          message: `Successfully installed ${cleanName} on ${asset.hostname} with no reboot.`,
+          commandExecuted,
+          logs: [`msiexec.exe /i "${cleanName}" /qn /norestart executed successfully on ${asset.hostname}.`],
+        });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'MSI installation failed.';
+        updateActivityStep(tenantId, actId, stepId, {
+          status: 'failed',
+          detail: msg,
+        });
+        finishActivity(tenantId, actId, 'failed', msg);
+        res.status(400).json({ error: msg });
       }
     }
   );

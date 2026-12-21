@@ -1289,6 +1289,8 @@ export default function App() {
           handleUninstallPatches(patches, reason, [assetId])
         }
         onRollbackDeployment={handleRollbackDeployment}
+        onInstallMsi={(assetId, payload) => api.installAssetMsi(assetId, payload)}
+        onNotify={(msg, err) => notify(msg, err)}
       />
 
       <UpdateDetailDrawer

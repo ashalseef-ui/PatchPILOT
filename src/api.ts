@@ -875,6 +875,14 @@ export const api = {
     apiFetch<{ ok: boolean; stoppedCount: number }>('/api/activity/stop-all', {
       method: 'POST',
     }),
+  installAssetMsi: (
+    assetId: string,
+    payload: { filename: string; contentBase64: string; packageName?: string }
+  ) =>
+    apiFetch<{ ok: boolean; message: string; commandExecuted: string; logs: string[] }>(
+      `/api/assets/${encodeURIComponent(assetId)}/install-msi`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
 };
 
 export type { ComplianceTrendPoint };

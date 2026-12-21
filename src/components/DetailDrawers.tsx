@@ -2,10 +2,12 @@ import {
   AlertTriangle,
   Archive,
   CheckCircle2,
+  Loader2,
   Play,
   RefreshCw,
   RotateCcw,
   ShieldBan,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -58,6 +60,8 @@ export function AssetDetailDrawer({
   onRollbackDeployment,
   onOpenSettings,
   onEnableManagedMode,
+  onInstallMsi,
+  onNotify,
 }: {
   asset: Asset | null;
   workspace: WorkspacePayload;
@@ -97,10 +101,21 @@ export function AssetDetailDrawer({
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
   onOpenSettings?: () => void;
   onEnableManagedMode?: () => Promise<void>;
+  onInstallMsi?: (
+    assetId: string,
+    payload: { filename: string; contentBase64: string; packageName?: string }
+  ) => Promise<{ ok: boolean; message: string; commandExecuted: string; logs: string[] }>;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'hardware' | 'drivers' | 'software' | 'patches' | 'updates'
+    | 'overview'
+    | 'hardware'
+    | 'drivers'
+    | 'software'
+    | 'patches'
+    | 'updates'
+    | 'install-msi'
   >('overview');
 
   useEffect(() => {
@@ -244,6 +259,7 @@ export function AssetDetailDrawer({
                     ? `Updates (${pairs.length} · ${totalMissingCount} missing)`
                     : `Updates (${pairs.length})`,
               },
+              { id: 'install-msi', label: 'Install MSI' },
             ] as const
           ).map((tab) => (
             <button
@@ -668,6 +684,138 @@ export function AssetDetailDrawer({
               )}
             </>
           )}
+
+          {activeTab === 'install-msi' && (
+            <AssetInstallMsiTab
+              asset={asset}
+              onInstallMsi={onInstallMsi}
+              onNotify={onNotify}
+            />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AssetInstallMsiTab({
+  asset,
+  onInstallMsi,
+  onNotify,
+}: {
+  asset: Asset;
+  onInstallMsi?: (
+    assetId: string,
+    payload: { filename: string; contentBase64: string; packageName?: string }
+  ) => Promise<{ ok: boolean; message: string; commandExecuted: string; logs: string[] }>;
+  onNotify?: (msg: string, isError?: boolean) => void;
+}) {
+  const [file, setFile] = useState<File | null>(null);
+  const [packageName, setPackageName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [logMessage, setLogMessage] = useState<string | null>(null);
+
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) {
+      setFile(f);
+      if (!packageName) {
+        setPackageName(f.name.replace(/\.[^/.]+$/, ''));
+      }
+    }
+  };
+
+  const handleDeploy = async () => {
+    if (!file) {
+      onNotify?.('Select a valid .msi installer file first.', true);
+      return;
+    }
+    if (!onInstallMsi) {
+      onNotify?.('MSI installation handler is not configured.', true);
+      return;
+    }
+    setBusy(true);
+    setLogMessage(null);
+    try {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const base64 = (reader.result as string).split(',')[1] || '';
+          const res = await onInstallMsi(asset.id, {
+            filename: file.name,
+            contentBase64: base64,
+            packageName: packageName.trim() || file.name,
+          });
+          setLogMessage(res.message);
+          onNotify?.(res.message);
+          setFile(null);
+        } catch (err) {
+          onNotify?.(err instanceof Error ? err.message : 'MSI installation failed.', true);
+        } finally {
+          setBusy(false);
+        }
+      };
+      reader.onerror = () => {
+        setBusy(false);
+        onNotify?.('Failed to read installer file.', true);
+      };
+      reader.readAsDataURL(file);
+    } catch (err) {
+      setBusy(false);
+      onNotify?.(err instanceof Error ? err.message : 'Failed to process installer.', true);
+    }
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+        <h4 className="font-semibold text-slate-900 flex items-center gap-1.5">
+          <Upload className="w-4 h-4 text-blue-700" />
+          <span>Upload &amp; Silent MSI Install ({asset.hostname})</span>
+        </h4>
+        <p className="text-slate-600">
+          Upload any local <span className="font-mono">.msi</span> installer package. PatchPilot will execute it silently on this device with no reboot (<span className="font-mono">msiexec.exe /i ... /quiet /norestart</span>).
+        </p>
+      </div>
+
+      <div className="space-y-3 bg-white border border-slate-200 rounded-lg p-4">
+        <div>
+          <label className="block font-medium text-slate-700 mb-1">Select MSI Installer File</label>
+          <input
+            type="file"
+            accept=".msi"
+            onChange={handleFileChange}
+            className="w-full text-xs text-slate-600 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100 cursor-pointer"
+          />
+        </div>
+
+        <div>
+          <label className="block font-medium text-slate-700 mb-1">Package Name / Display Label</label>
+          <input
+            type="text"
+            value={packageName}
+            onChange={(e) => setPackageName(e.target.value)}
+            placeholder="e.g. Adobe Acrobat Reader DC"
+            className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs"
+          />
+        </div>
+
+        {logMessage && (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900 font-mono text-[11px]">
+            {logMessage}
+          </div>
+        )}
+
+        <div className="flex justify-end pt-2">
+          <button
+            type="button"
+            disabled={busy || !file}
+            onClick={() => void handleDeploy()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 text-white font-medium hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
+          >
+            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+            <span>{busy ? 'Installing MSI...' : 'Execute Silent Install (No Reboot)'}</span>
+          </button>
         </div>
       </div>
     </div>
