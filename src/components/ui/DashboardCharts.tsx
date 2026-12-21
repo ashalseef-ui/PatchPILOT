@@ -38,20 +38,10 @@ const TONE_TEXT: Record<NonNullable<RadialGaugeProps['tone']>, string> = {
   slate: 'text-slate-600',
 };
 
-function resolveAutoTone(
-  percent: number,
-  explicitTone: RadialGaugeProps['tone'] | undefined,
-  invertTone: boolean
-): NonNullable<RadialGaugeProps['tone']> {
+function resolveAutoTone(percent: number, explicitTone: RadialGaugeProps['tone'] | undefined, invertTone: boolean): NonNullable<RadialGaugeProps['tone']> {
   if (explicitTone) return explicitTone;
-  if (invertTone) {
-    if (percent >= 85) return 'red';
-    if (percent >= 70) return 'amber';
-    return 'emerald';
-  }
-  if (percent >= 85) return 'emerald';
-  if (percent >= 60) return 'amber';
-  return 'red';
+  if (invertTone) return percent >= 85 ? 'red' : percent >= 70 ? 'amber' : 'emerald';
+  return percent >= 85 ? 'emerald' : percent >= 60 ? 'amber' : 'red';
 }
 
 export function RadialGauge({
@@ -70,36 +60,22 @@ export function RadialGauge({
 
   const hasValue = value !== null && Number.isFinite(value);
   const ratio = hasValue && max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-  const pct = ratio * 100;
-  const resolvedTone = hasValue ? resolveAutoTone(pct, tone, invertTone) : 'slate';
+  const resolvedTone = hasValue ? resolveAutoTone(ratio * 100, tone, invertTone) : 'slate';
 
-  // 240-degree sweep arc centered at bottom gap
   const size = 136;
   const strokeWidth = 10;
   const radius = (size - strokeWidth) / 2 - 4;
   const cx = size / 2;
   const cy = size / 2 + 6;
-  const startAngle = 150;
-  const sweepAngle = 240;
-
-  const polarToCartesian = (angleDeg: number) => {
-    const rad = (angleDeg * Math.PI) / 180;
-    return {
-      x: cx + radius * Math.cos(rad),
-      y: cy + radius * Math.sin(rad),
-    };
-  };
-
-  const describeArc = (start: number, end: number) => {
-    const s = polarToCartesian(start);
-    const e = polarToCartesian(end);
-    const largeArc = Math.abs(end - start) > 180 ? 1 : 0;
-    return `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${largeArc} 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
-  };
-
-  const arcLength = (2 * Math.PI * radius * sweepAngle) / 360;
+  const polar = (deg: number) => ({
+    x: cx + radius * Math.cos((deg * Math.PI) / 180),
+    y: cy + radius * Math.sin((deg * Math.PI) / 180),
+  });
+  const s = polar(150);
+  const e = polar(390);
+  const fullArcPath = `M ${s.x.toFixed(2)} ${s.y.toFixed(2)} A ${radius.toFixed(2)} ${radius.toFixed(2)} 0 1 1 ${e.x.toFixed(2)} ${e.y.toFixed(2)}`;
+  const arcLength = (2 * Math.PI * radius * 240) / 360;
   const dashOffset = arcLength * (1 - ratio);
-  const fullArcPath = describeArc(startAngle, startAngle + sweepAngle);
 
   const displayValue = hasValue
     ? unit === '%'
@@ -115,59 +91,24 @@ export function RadialGauge({
       : 'cursor-pointer hover:border-slate-300 hover:bg-slate-50/40 focus:outline-none focus:ring-2 focus:ring-blue-600/20'
     : '';
 
-  const containerClass = embedded
-    ? `flex flex-col justify-between transition-colors ${interactiveClass}`
-    : `rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between transition-colors ${interactiveClass}`;
-
   return (
     <div
       role={onClick ? 'button' : undefined}
       tabIndex={onClick ? 0 : undefined}
       onClick={onClick}
-      onKeyDown={
-        onClick
-          ? (e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onClick();
-              }
-            }
-          : undefined
-      }
+      onKeyDown={onClick ? (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); onClick(); } } : undefined}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
-      className={containerClass}
+      className={`${embedded ? '' : 'rounded-lg border border-slate-200 bg-white p-4 '}flex flex-col justify-between transition-colors ${interactiveClass}`}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-          {title}
-        </div>
-        {onClick && (
-          <span
-            className={`text-[11px] font-medium transition-colors ${
-              hovered ? 'text-blue-700' : 'text-slate-400'
-            }`}
-          >
-            Inspect
-          </span>
-        )}
+        <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{title}</div>
+        {onClick && <span className={`text-[11px] font-medium transition-colors ${hovered ? 'text-blue-700' : 'text-slate-400'}`}>Inspect</span>}
       </div>
 
       <div className="flex flex-col items-center my-1">
-        <svg
-          width={size}
-          height={98}
-          viewBox={`0 0 ${size} 108`}
-          className="overflow-visible select-none"
-          aria-label={`${title}: ${hasValue ? `${displayValue}${unit}` : 'No data'}`}
-        >
-          <path
-            d={fullArcPath}
-            fill="none"
-            stroke="#e2e8f0"
-            strokeWidth={strokeWidth}
-            strokeLinecap="round"
-          />
+        <svg width={size} height={98} viewBox={`0 0 ${size} 108`} className="overflow-visible select-none" aria-label={`${title}: ${hasValue ? `${displayValue}${unit}` : 'No data'}`}>
+          <path d={fullArcPath} fill="none" stroke="#e2e8f0" strokeWidth={strokeWidth} strokeLinecap="round" />
           {hasValue && ratio > 0 && (
             <path
               d={fullArcPath}
@@ -177,18 +118,10 @@ export function RadialGauge({
               strokeLinecap="round"
               strokeDasharray={arcLength}
               strokeDashoffset={dashOffset}
-              style={{
-                transition: 'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), stroke-width 150ms ease',
-              }}
+              style={{ transition: 'stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1), stroke-width 150ms ease' }}
             />
           )}
-          <text
-            x={cx}
-            y={cy + 2}
-            textAnchor="middle"
-            className="fill-slate-900 font-display font-bold tabular-nums"
-            style={{ fontSize: '26px' }}
-          >
+          <text x={cx} y={cy + 2} textAnchor="middle" className="fill-slate-900 font-display font-bold tabular-nums" style={{ fontSize: '26px' }}>
             {displayValue}
             {hasValue && (
               <tspan className="fill-slate-500 font-sans font-medium" style={{ fontSize: '12px' }}>
@@ -196,21 +129,13 @@ export function RadialGauge({
               </tspan>
             )}
           </text>
-          <text
-            x={cx}
-            y={cy + 20}
-            textAnchor="middle"
-            className={`font-sans font-medium ${TONE_TEXT[resolvedTone]}`}
-            style={{ fontSize: '11px' }}
-          >
+          <text x={cx} y={cy + 20} textAnchor="middle" className={`font-sans font-medium ${TONE_TEXT[resolvedTone]}`} style={{ fontSize: '11px' }}>
             {hasValue ? subtitle : 'Awaiting scan'}
           </text>
         </svg>
       </div>
 
-      <div className="text-[11px] text-slate-500 text-center tabular-nums truncate min-h-[16px]">
-        {detailLine || ''}
-      </div>
+      <div className="text-[11px] text-slate-500 text-center tabular-nums truncate min-h-[16px]">{detailLine || ''}</div>
     </div>
   );
 }
@@ -229,17 +154,10 @@ export function InteractiveBarChart({
   onSelect?: (datum: ChartDatum) => void;
 }) {
   const [hoveredKey, setHoveredKey] = useState<string | null>(null);
-  const topVal = useMemo(() => {
-    if (maxValue !== undefined && maxValue > 0) return maxValue;
-    return Math.max(1, ...data.map((d) => d.value));
-  }, [data, maxValue]);
+  const topVal = useMemo(() => (maxValue !== undefined && maxValue > 0 ? maxValue : Math.max(1, ...data.map((d) => d.value))), [data, maxValue]);
 
   if (data.length === 0) {
-    return (
-      <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-        {emptyMessage}
-      </div>
-    );
+    return <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">{emptyMessage}</div>;
   }
 
   return (
@@ -247,16 +165,17 @@ export function InteractiveBarChart({
       {data.map((d) => {
         const pctWidth = Math.max(0, Math.min(100, (d.value / topVal) * 100));
         const isHovered = hoveredKey === d.key;
-        const isInteractive = Boolean(onSelect);
-        const rowClass = `w-full text-left group rounded px-2 py-1.5 -mx-2 transition-colors ${
-          isHovered ? 'bg-slate-50' : ''
-        } ${isInteractive ? 'cursor-pointer' : 'cursor-default'}`;
-        const barContent = (
-          <>
+        const Tag = onSelect ? 'button' : 'div';
+        return (
+          <Tag
+            key={d.key}
+            {...(onSelect ? { type: 'button' as const, onClick: () => onSelect(d) } : {})}
+            onMouseEnter={() => setHoveredKey(d.key)}
+            onMouseLeave={() => setHoveredKey(null)}
+            className={`w-full text-left group rounded px-2 py-1.5 -mx-2 transition-colors ${isHovered ? 'bg-slate-50' : ''} ${onSelect ? 'cursor-pointer' : 'cursor-default'}`}
+          >
             <div className="flex items-center justify-between gap-3 text-xs mb-1">
-              <span className="font-medium text-slate-800 truncate group-hover:text-blue-700 transition-colors">
-                {d.label}
-              </span>
+              <span className="font-medium text-slate-800 truncate group-hover:text-blue-700 transition-colors">{d.label}</span>
               <span className="flex items-center gap-2 shrink-0 tabular-nums font-mono text-[11px]">
                 {d.secondary && <span className="text-slate-400">{d.secondary}</span>}
                 <span className="font-semibold text-slate-900">
@@ -266,37 +185,9 @@ export function InteractiveBarChart({
               </span>
             </div>
             <div className="h-2.5 w-full bg-slate-100 rounded-sm overflow-hidden">
-              <div
-                className="h-full rounded-sm transition-all duration-500"
-                style={{
-                  width: `${pctWidth}%`,
-                  backgroundColor: d.color,
-                  opacity: hoveredKey && !isHovered ? 0.55 : 1,
-                }}
-              />
+              <div className="h-full rounded-sm transition-all duration-500" style={{ width: `${pctWidth}%`, backgroundColor: d.color, opacity: hoveredKey && !isHovered ? 0.55 : 1 }} />
             </div>
-          </>
-        );
-        return isInteractive ? (
-          <button
-            key={d.key}
-            type="button"
-            onMouseEnter={() => setHoveredKey(d.key)}
-            onMouseLeave={() => setHoveredKey(null)}
-            onClick={() => onSelect?.(d)}
-            className={rowClass}
-          >
-            {barContent}
-          </button>
-        ) : (
-          <div
-            key={d.key}
-            onMouseEnter={() => setHoveredKey(d.key)}
-            onMouseLeave={() => setHoveredKey(null)}
-            className={rowClass}
-          >
-            {barContent}
-          </div>
+          </Tag>
         );
       })}
     </div>
@@ -323,11 +214,7 @@ export function InteractiveAreaChart({
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   if (points.length === 0) {
-    return (
-      <div className="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-        {emptyMessage}
-      </div>
-    );
+    return <div className="py-12 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">{emptyMessage}</div>;
   }
 
   const width = 620;
@@ -342,11 +229,11 @@ export function InteractiveAreaChart({
   const yMax = unit === '%' ? 100 : Math.max(10, Math.ceil(Math.max(...points.map((p) => p.value)) * 1.15));
   const yTicks = unit === '%' ? [0, 25, 50, 75, 100] : [0, Math.round(yMax / 2), yMax];
 
-  const coords = points.map((p, i) => {
-    const x = points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW;
-    const y = padT + plotH - (Math.max(0, Math.min(yMax, p.value)) / yMax) * plotH;
-    return { x, y, point: p };
-  });
+  const coords = points.map((p, i) => ({
+    x: points.length === 1 ? padL + plotW / 2 : padL + (i / (points.length - 1)) * plotW,
+    y: padT + plotH - (Math.max(0, Math.min(yMax, p.value)) / yMax) * plotH,
+    point: p,
+  }));
 
   const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'} ${c.x.toFixed(2)} ${c.y.toFixed(2)}`).join(' ');
   const areaPath =
@@ -364,9 +251,7 @@ export function InteractiveAreaChart({
       setHoverIdx((prev) => (prev === null ? 0 : Math.min(points.length - 1, prev + 1)));
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
       e.preventDefault();
-      setHoverIdx((prev) =>
-        prev === null ? points.length - 1 : Math.max(0, prev - 1)
-      );
+      setHoverIdx((prev) => (prev === null ? points.length - 1 : Math.max(0, prev - 1)));
     } else if (e.key === 'Home') {
       e.preventDefault();
       setHoverIdx(0);
@@ -402,21 +287,8 @@ export function InteractiveAreaChart({
           const y = padT + plotH - (t / yMax) * plotH;
           return (
             <g key={t}>
-              <line
-                x1={padL}
-                y1={y}
-                x2={width - padR}
-                y2={y}
-                stroke="#e2e8f0"
-                strokeWidth="1"
-              />
-              <text
-                x={padL - 8}
-                y={y + 3.5}
-                textAnchor="end"
-                className="fill-slate-400 font-mono tabular-nums"
-                style={{ fontSize: '10px' }}
-              >
+              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="#e2e8f0" strokeWidth="1" />
+              <text x={padL - 8} y={y + 3.5} textAnchor="end" className="fill-slate-400 font-mono tabular-nums" style={{ fontSize: '10px' }}>
                 {t}
                 {unit}
               </text>
@@ -425,37 +297,15 @@ export function InteractiveAreaChart({
         })}
 
         {areaPath && <path d={areaPath} fill={`url(#${gradId})`} />}
-        {coords.length > 1 && (
-          <path d={linePath} fill="none" stroke={color} strokeWidth="2.2" strokeLinejoin="round" />
-        )}
+        {coords.length > 1 && <path d={linePath} fill="none" stroke={color} strokeWidth="2.2" strokeLinejoin="round" />}
+        {active && <line x1={active.x} y1={padT} x2={active.x} y2={padT + plotH} stroke="#94a3b8" strokeWidth="1" strokeDasharray="3 3" />}
 
-        {/* Interactive vertical crosshair */}
-        {active && (
-          <line
-            x1={active.x}
-            y1={padT}
-            x2={active.x}
-            y2={padT + plotH}
-            stroke="#94a3b8"
-            strokeWidth="1"
-            strokeDasharray="3 3"
-          />
-        )}
-
-        {/* Data dots & generous hover targets */}
         {coords.map((c, idx) => {
           const isHovered = hoverIdx === idx;
           return (
             <g key={`${c.point.label}-${idx}`}>
               {(isHovered || coords.length <= 12) && (
-                <circle
-                  cx={c.x}
-                  cy={c.y}
-                  r={isHovered ? 5 : 2.8}
-                  fill="#ffffff"
-                  stroke={color}
-                  strokeWidth={isHovered ? 2.5 : 1.8}
-                />
+                <circle cx={c.x} cy={c.y} r={isHovered ? 5 : 2.8} fill="#ffffff" stroke={color} strokeWidth={isHovered ? 2.5 : 1.8} />
               )}
               <rect
                 x={c.x - Math.max(plotW / Math.max(coords.length * 2, 2), 10)}
@@ -470,26 +320,14 @@ export function InteractiveAreaChart({
           );
         })}
 
-        {/* First, middle, last X labels */}
         {coords
-          .filter(
-            (_, i) =>
-              i === 0 ||
-              i === coords.length - 1 ||
-              (coords.length >= 6 && i === Math.floor(coords.length / 2))
-          )
+          .filter((_, i) => i === 0 || i === coords.length - 1 || (coords.length >= 6 && i === Math.floor(coords.length / 2)))
           .map((c) => (
             <text
               key={`lbl-${c.point.label}`}
               x={c.x}
               y={height - 8}
-              textAnchor={
-                c === coords[0]
-                  ? 'start'
-                  : c === coords[coords.length - 1]
-                    ? 'end'
-                    : 'middle'
-              }
+              textAnchor={c === coords[0] ? 'start' : c === coords[coords.length - 1] ? 'end' : 'middle'}
               className="fill-slate-400 font-mono tabular-nums"
               style={{ fontSize: '10px' }}
             >
@@ -498,11 +336,7 @@ export function InteractiveAreaChart({
           ))}
       </svg>
 
-      {/* Dynamic hover/keyboard readout */}
-      <div
-        aria-live="polite"
-        className="mt-1 flex items-center justify-between text-[11px] min-h-[18px] px-1"
-      >
+      <div aria-live="polite" className="mt-1 flex items-center justify-between text-[11px] min-h-[18px] px-1">
         {active ? (
           <>
             <span className="font-medium text-slate-700">
@@ -515,9 +349,7 @@ export function InteractiveAreaChart({
             </span>
           </>
         ) : (
-          <span className="text-slate-400">
-            Hover or focus with arrow keys to inspect historical points
-          </span>
+          <span className="text-slate-400">Hover or focus with arrow keys to inspect historical points</span>
         )}
       </div>
     </div>
@@ -535,23 +367,20 @@ export function SegmentedToggle<T extends string>({
 }) {
   return (
     <div className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5">
-      {options.map((opt) => {
-        const active = value === opt.value;
-        return (
-          <button
-            key={opt.value}
-            type="button"
-            onClick={() => onChange(opt.value)}
-            className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
-              active
-                ? 'bg-white text-slate-900 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
-                : 'text-slate-600 hover:text-slate-900 border border-transparent'
-            }`}
-          >
-            {opt.label}
-          </button>
-        );
-      })}
+      {options.map((opt) => (
+        <button
+          key={opt.value}
+          type="button"
+          onClick={() => onChange(opt.value)}
+          className={`px-2.5 py-1 text-[11px] font-medium rounded transition-colors whitespace-nowrap ${
+            value === opt.value
+              ? 'bg-white text-slate-900 border border-slate-200/80 shadow-[0_1px_2px_rgba(15,23,42,0.06)]'
+              : 'text-slate-600 hover:text-slate-900 border border-transparent'
+          }`}
+        >
+          {opt.label}
+        </button>
+      ))}
     </div>
   );
 }
@@ -580,6 +409,7 @@ export function StackedSegmentBar({
   const total = segments.reduce((sum, s) => sum + s.value, 0);
   const active = segments.find((s) => s.key === hoveredKey) || null;
   const fmt = (v: number) => (valueFormatter ? valueFormatter(v) : v.toLocaleString());
+  const visible = segments.filter((s) => s.value > 0);
 
   return (
     <div className="space-y-1.5">
@@ -587,111 +417,56 @@ export function StackedSegmentBar({
         <div className="flex items-center justify-between text-xs">
           <span className="font-medium text-slate-800">{label}</span>
           <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-            {active
-              ? `${active.label}: ${fmt(active.value)} (${total > 0 ? Math.round((active.value / total) * 100) : 0}%)`
-              : `${fmt(total)} total`}
+            {active ? `${active.label}: ${fmt(active.value)} (${total > 0 ? Math.round((active.value / total) * 100) : 0}%)` : `${fmt(total)} total`}
           </span>
         </div>
       )}
       <div className="h-2.5 w-full rounded-sm bg-slate-100 overflow-hidden flex gap-[1px]">
         {total > 0 &&
-          segments
-            .filter((s) => s.value > 0)
-            .map((s) => {
-              const pct = (s.value / total) * 100;
-              const segStyle = {
-                width: `${pct}%`,
-                backgroundColor: s.color,
-                opacity: hoveredKey && hoveredKey !== s.key ? 0.45 : 1,
-              };
-              return onSelect ? (
-                <button
-                  key={s.key}
-                  type="button"
-                  title={`${s.label}: ${fmt(s.value)}`}
-                  aria-label={`${s.label}: ${fmt(s.value)}`}
-                  onMouseEnter={() => setHoveredKey(s.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                  onFocus={() => setHoveredKey(s.key)}
-                  onBlur={() => setHoveredKey(null)}
-                  onClick={() => onSelect(s)}
-                  style={segStyle}
-                  className="h-full transition-opacity cursor-pointer"
-                />
-              ) : (
-                <div
-                  key={s.key}
-                  title={`${s.label}: ${fmt(s.value)}`}
-                  aria-label={`${s.label}: ${fmt(s.value)}`}
-                  onMouseEnter={() => setHoveredKey(s.key)}
-                  onMouseLeave={() => setHoveredKey(null)}
-                  style={segStyle}
-                  className="h-full transition-opacity"
-                />
-              );
-            })}
+          visible.map((s) => {
+            const Tag = onSelect ? 'button' : 'div';
+            return (
+              <Tag
+                key={s.key}
+                {...(onSelect ? { type: 'button' as const, onClick: () => onSelect(s), onFocus: () => setHoveredKey(s.key), onBlur: () => setHoveredKey(null) } : {})}
+                title={`${s.label}: ${fmt(s.value)}`}
+                aria-label={`${s.label}: ${fmt(s.value)}`}
+                onMouseEnter={() => setHoveredKey(s.key)}
+                onMouseLeave={() => setHoveredKey(null)}
+                style={{ width: `${(s.value / total) * 100}%`, backgroundColor: s.color, opacity: hoveredKey && hoveredKey !== s.key ? 0.45 : 1 }}
+                className={`h-full transition-opacity ${onSelect ? 'cursor-pointer' : ''}`}
+              />
+            );
+          })}
       </div>
       {showCounts && (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-500">
-          {segments
-            .filter((s) => s.value > 0)
-            .map((s) => (
-              <span
-                key={s.key}
-                onMouseEnter={() => setHoveredKey(s.key)}
-                onMouseLeave={() => setHoveredKey(null)}
-                className="inline-flex items-center gap-1 tabular-nums"
-              >
-                <span
-                  className="w-2 h-2 rounded-[2px] shrink-0"
-                  style={{ backgroundColor: s.color }}
-                />
-                <span>{s.label}</span>
-                <span className="font-mono font-semibold text-slate-700">{fmt(s.value)}</span>
-              </span>
-            ))}
+          {visible.map((s) => (
+            <span key={s.key} onMouseEnter={() => setHoveredKey(s.key)} onMouseLeave={() => setHoveredKey(null)} className="inline-flex items-center gap-1 tabular-nums">
+              <span className="w-2 h-2 rounded-[2px] shrink-0" style={{ backgroundColor: s.color }} />
+              <span>{s.label}</span>
+              <span className="font-mono font-semibold text-slate-700">{fmt(s.value)}</span>
+            </span>
+          ))}
         </div>
       )}
     </div>
   );
 }
 
-export function MicroMeter({
-  percent,
-  invertTone = true,
-  widthClass = 'w-16',
-}: {
-  percent: number | null;
-  invertTone?: boolean;
-  widthClass?: string;
-}) {
-  if (percent === null || !Number.isFinite(percent)) {
-    return <span className="font-mono text-[11px] text-slate-400">—</span>;
-  }
+export function MicroMeter({ percent, invertTone = true, widthClass = 'w-16' }: { percent: number | null; invertTone?: boolean; widthClass?: string }) {
+  if (percent === null || !Number.isFinite(percent)) return <span className="font-mono text-[11px] text-slate-400">—</span>;
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   const color = invertTone
-    ? clamped >= 85
-      ? '#dc2626'
-      : clamped >= 70
-        ? '#d97706'
-        : '#16a34a'
-    : clamped >= 85
-      ? '#16a34a'
-      : clamped >= 60
-        ? '#d97706'
-        : '#dc2626';
+    ? clamped >= 85 ? '#dc2626' : clamped >= 70 ? '#d97706' : '#16a34a'
+    : clamped >= 85 ? '#16a34a' : clamped >= 60 ? '#d97706' : '#dc2626';
 
   return (
     <div className="inline-flex items-center gap-2 justify-end">
       <div className={`h-1.5 ${widthClass} bg-slate-100 rounded-sm overflow-hidden`}>
-        <div
-          className="h-full rounded-sm transition-all duration-300"
-          style={{ width: `${clamped}%`, backgroundColor: color }}
-        />
+        <div className="h-full rounded-sm transition-all duration-300" style={{ width: `${clamped}%`, backgroundColor: color }} />
       </div>
-      <span className="font-mono text-[11px] font-medium text-slate-800 tabular-nums w-8 text-right">
-        {clamped}%
-      </span>
+      <span className="font-mono text-[11px] font-medium text-slate-800 tabular-nums w-8 text-right">{clamped}%</span>
     </div>
   );
 }
@@ -714,11 +489,7 @@ export function InteractiveDonutChart({
   const total = useMemo(() => nonZero.reduce((sum, d) => sum + d.value, 0), [nonZero]);
 
   if (total === 0 || nonZero.length === 0) {
-    return (
-      <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">
-        {emptyMessage}
-      </div>
-    );
+    return <div className="py-10 text-center text-xs text-slate-500 border border-dashed border-slate-200 rounded-lg">{emptyMessage}</div>;
   }
 
   const size = 148;
@@ -738,29 +509,13 @@ export function InteractiveDonutChart({
 
   const hoveredSlice = slices.find((s) => s.datum.key === hoveredKey) || null;
   const readoutValue = hoveredSlice ? hoveredSlice.datum.value.toLocaleString() : centerValue;
-  const readoutLabel = hoveredSlice
-    ? `${hoveredSlice.datum.label} (${Math.round(hoveredSlice.ratio * 100)}%)`
-    : centerLabel;
+  const readoutLabel = hoveredSlice ? `${hoveredSlice.datum.label} (${Math.round(hoveredSlice.ratio * 100)}%)` : centerLabel;
 
   return (
     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
       <div className="sm:col-span-5 flex items-center justify-center">
-        <svg
-          width={size}
-          height={size}
-          viewBox={`0 0 ${size} ${size}`}
-          className="select-none overflow-visible"
-          role="img"
-          aria-label={`${centerLabel}: ${centerValue}`}
-        >
-          <circle
-            cx={size / 2}
-            cy={size / 2}
-            r={radius}
-            fill="none"
-            stroke="#f1f5f9"
-            strokeWidth={strokeWidth}
-          />
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="select-none overflow-visible" role="img" aria-label={`${centerLabel}: ${centerValue}`}>
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#f1f5f9" strokeWidth={strokeWidth} />
           <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
             {slices.map((s) => {
               const isHovered = hoveredKey === s.datum.key;
@@ -775,10 +530,7 @@ export function InteractiveDonutChart({
                   strokeWidth={isHovered ? strokeWidth + 3 : strokeWidth}
                   strokeDasharray={s.dashArray}
                   strokeDashoffset={s.dashOffset}
-                  style={{
-                    opacity: hoveredKey && !isHovered ? 0.45 : 1,
-                    transition: 'stroke-width 150ms ease, opacity 150ms ease',
-                  }}
+                  style={{ opacity: hoveredKey && !isHovered ? 0.45 : 1, transition: 'stroke-width 150ms ease, opacity 150ms ease' }}
                   className={onSelect ? 'cursor-pointer' : 'cursor-default'}
                   onMouseEnter={() => setHoveredKey(s.datum.key)}
                   onMouseLeave={() => setHoveredKey(null)}
@@ -787,22 +539,10 @@ export function InteractiveDonutChart({
               );
             })}
           </g>
-          <text
-            x={size / 2}
-            y={size / 2 - 2}
-            textAnchor="middle"
-            className="fill-slate-900 font-display font-bold tabular-nums"
-            style={{ fontSize: '22px' }}
-          >
+          <text x={size / 2} y={size / 2 - 2} textAnchor="middle" className="fill-slate-900 font-display font-bold tabular-nums" style={{ fontSize: '22px' }}>
             {readoutValue}
           </text>
-          <text
-            x={size / 2}
-            y={size / 2 + 15}
-            textAnchor="middle"
-            className="fill-slate-500 font-sans"
-            style={{ fontSize: '10px' }}
-          >
+          <text x={size / 2} y={size / 2 + 15} textAnchor="middle" className="fill-slate-500 font-sans" style={{ fontSize: '10px' }}>
             {readoutLabel.length > 20 ? `${readoutLabel.slice(0, 19)}…` : readoutLabel}
           </text>
         </svg>
@@ -811,52 +551,27 @@ export function InteractiveDonutChart({
       <div className="sm:col-span-7 divide-y divide-slate-100 text-xs">
         {slices.slice(0, 6).map((s) => {
           const isHovered = hoveredKey === s.datum.key;
-          const pct = Math.round(s.ratio * 100);
-          const content = (
-            <>
+          const Tag = onSelect ? 'button' : 'div';
+          return (
+            <Tag
+              key={s.datum.key}
+              {...(onSelect ? { type: 'button' as const, onClick: () => onSelect(s.datum) } : {})}
+              onMouseEnter={() => setHoveredKey(s.datum.key)}
+              onMouseLeave={() => setHoveredKey(null)}
+              className={`w-full py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 text-left transition-colors ${isHovered ? 'bg-slate-50' : ''}`}
+            >
               <span className="flex items-center gap-2 min-w-0">
-                <span
-                  className="w-2.5 h-2.5 rounded-[2px] shrink-0"
-                  style={{ backgroundColor: s.datum.color }}
-                />
+                <span className="w-2.5 h-2.5 rounded-[2px] shrink-0" style={{ backgroundColor: s.datum.color }} />
                 <span className="truncate font-medium text-slate-800">{s.datum.label}</span>
               </span>
               <span className="flex items-center gap-2 shrink-0 font-mono text-[11px] tabular-nums">
-                <span className="text-slate-400">{pct}%</span>
-                <span className="font-semibold text-slate-900">
-                  {s.datum.value.toLocaleString()}
-                </span>
+                <span className="text-slate-400">{Math.round(s.ratio * 100)}%</span>
+                <span className="font-semibold text-slate-900">{s.datum.value.toLocaleString()}</span>
               </span>
-            </>
-          );
-          return onSelect ? (
-            <button
-              key={s.datum.key}
-              type="button"
-              onMouseEnter={() => setHoveredKey(s.datum.key)}
-              onMouseLeave={() => setHoveredKey(null)}
-              onClick={() => onSelect(s.datum)}
-              className={`w-full py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 text-left transition-colors ${
-                isHovered ? 'bg-slate-50' : ''
-              }`}
-            >
-              {content}
-            </button>
-          ) : (
-            <div
-              key={s.datum.key}
-              onMouseEnter={() => setHoveredKey(s.datum.key)}
-              onMouseLeave={() => setHoveredKey(null)}
-              className={`py-2 px-1.5 -mx-1.5 rounded flex items-center justify-between gap-2 ${
-                isHovered ? 'bg-slate-50' : ''
-              }`}
-            >
-              {content}
-            </div>
+            </Tag>
           );
         })}
       </div>
     </div>
   );
 }
-

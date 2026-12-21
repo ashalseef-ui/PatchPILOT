@@ -1,0 +1,106 @@
+export const DEFAULT_PORTS_TEXT = '445, 135, 5985, 3389, 22, 443';
+
+export const CIDR_SPEED_PRESETS: Array<{
+  id: 'fast' | 'balanced' | 'wan' | 'gentle';
+  label: string;
+  hint: string;
+  timeoutMs: number;
+  concurrency: number;
+  delayMs: number;
+  portProbeMode: 'parallel' | 'sequential';
+}> = [
+  {
+    id: 'fast',
+    label: 'Fast LAN',
+    hint: '128 workers · 150ms · parallel',
+    timeoutMs: 150,
+    concurrency: 128,
+    delayMs: 0,
+    portProbeMode: 'parallel',
+  },
+  {
+    id: 'balanced',
+    label: 'Balanced',
+    hint: '32 workers · 300ms · parallel',
+    timeoutMs: 300,
+    concurrency: 32,
+    delayMs: 0,
+    portProbeMode: 'parallel',
+  },
+  {
+    id: 'wan',
+    label: 'WAN / VPN',
+    hint: '24 workers · 700ms · parallel',
+    timeoutMs: 700,
+    concurrency: 24,
+    delayMs: 10,
+    portProbeMode: 'parallel',
+  },
+  {
+    id: 'gentle',
+    label: 'Gentle',
+    hint: '8 workers · 600ms · sequential',
+    timeoutMs: 600,
+    concurrency: 8,
+    delayMs: 25,
+    portProbeMode: 'sequential',
+  },
+];
+
+export const PORT_PROFILE_PRESETS: Array<{ label: string; ports: string }> = [
+  { label: 'Default (6)', ports: DEFAULT_PORTS_TEXT },
+  { label: 'Fast Core (4)', ports: '445, 3389, 22, 443' },
+  { label: 'Windows / AD (4)', ports: '445, 135, 5985, 3389' },
+  { label: 'Linux / Net (4)', ports: '22, 443, 80, 161' },
+];
+
+export function estimateIpv4TargetCount(raw: string): number {
+  const tokens = raw
+    .split(/[\s,;]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  let total = 0;
+  for (const token of tokens) {
+    const cidr = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
+    if (cidr) {
+      const prefix = Number(cidr[2]);
+      if (prefix >= 0 && prefix <= 32) {
+        total += prefix === 32 ? 1 : prefix === 31 ? 2 : Math.max(0, Math.pow(2, 32 - prefix) - 2);
+      }
+      continue;
+    }
+    const shortRange = token.match(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3})-(\d{1,3})$/);
+    if (shortRange) {
+      total += Math.abs(Number(shortRange[2]) - Number(shortRange[1])) + 1;
+      continue;
+    }
+    const fullRange = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (fullRange) {
+      const toNum = (ip: string) =>
+        ip.split('.').reduce((acc, part) => acc * 256 + Number(part), 0);
+      total += Math.abs(toNum(fullRange[2]) - toNum(fullRange[1])) + 1;
+      continue;
+    }
+    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(token)) total += 1;
+  }
+  return total;
+}
+
+export function formatDurationEstimate(seconds: number): string {
+  if (seconds < 1) return '<1s';
+  if (seconds < 60) return `${seconds.toFixed(1)}s`;
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.round(seconds % 60);
+  if (mins < 60) return secs > 0 ? `${mins}m ${secs}s` : `${mins}m`;
+  const hrs = Math.floor(mins / 60);
+  const remMins = mins % 60;
+  return remMins > 0 ? `${hrs}h ${remMins}m` : `${hrs}h`;
+}
+
+export function parsePortsInput(text: string): number[] | undefined {
+  const nums = text
+    .split(/[\s,;]+/)
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 65535);
+  return nums.length > 0 ? Array.from(new Set(nums)) : undefined;
+}

@@ -215,7 +215,7 @@ export function runPowerShellPlain(
   extraEnv?: Record<string, string>,
   stdinPayload?: string,
   signal?: AbortSignal
-): Promise<{ stdout: string; stderr: string; ok: boolean; errorMessage?: string }> {
+): Promise<{ stdout: string; stderr: string; ok: boolean; errorMessage?: string; code?: string }> {
   if (signal?.aborted) {
     return Promise.resolve({
       stdout: '',
@@ -299,6 +299,7 @@ export function runPowerShellPlain(
         stdout: second.stdout,
         stderr: second.stderr,
         ok: second.ok,
+        code: second.code,
         errorMessage: second.errorMessage,
       };
     }
@@ -306,9 +307,38 @@ export function runPowerShellPlain(
       stdout: first.stdout,
       stderr: first.stderr,
       ok: first.ok,
+      code: first.code,
       errorMessage: first.errorMessage,
     };
   });
+}
+
+/** Runs PowerShell using powershell.exe first, falling back to pwsh.exe if powershell.exe is missing (or errored with empty stdout when fallbackOnError is set). */
+export async function runPowerShellWithFallback(
+  script: string,
+  options: {
+    timeoutMs?: number;
+    maxBuffer?: number;
+    extraEnv?: Record<string, string>;
+    stdinPayload?: string;
+    signal?: AbortSignal;
+    fallbackOnError?: boolean;
+  } = {}
+): Promise<{ stdout: string; stderr: string; ok: boolean; errorMessage?: string; code?: string; notFound?: boolean }> {
+  const { timeoutMs = 45_000, maxBuffer = 8 * 1024 * 1024, extraEnv, stdinPayload, signal, fallbackOnError = false } = options;
+  const first = await runPowerShellPlain('powershell.exe', script, timeoutMs, maxBuffer, extraEnv, stdinPayload, signal);
+  if (first.ok) return first;
+  const shouldFallback = first.code === 'ENOENT' || (fallbackOnError && !first.stdout.trim() && !signal?.aborted);
+  if (!shouldFallback) return first;
+  const second = await runPowerShellPlain('pwsh.exe', script, timeoutMs, maxBuffer, extraEnv, stdinPayload, signal);
+  if (!second.ok && second.code === 'ENOENT') {
+    return {
+      ...second,
+      notFound: true,
+      stderr: second.stderr || 'Neither powershell.exe nor pwsh.exe is available on PATH.',
+    };
+  }
+  return second;
 }
 
 export function normalizeMac(mac: string | undefined | null): string {

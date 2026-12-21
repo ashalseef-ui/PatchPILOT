@@ -1,4 +1,5 @@
 import type { Asset, DeploymentRing, InstalledSoftware } from '../../shared/types.ts';
+import { downloadCsvRows } from './download.ts';
 
 export type AssetSortField =
   | 'hostname'
@@ -647,14 +648,6 @@ export function groupAssets(
     .map(([key, list]) => ({ key, label: key, assets: list }));
 }
 
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const s = String(value ?? '');
-  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-  if (/[",\n]/.test(neutralized)) {
-    return `"${neutralized.replace(/"/g, '""')}"`;
-  }
-  return neutralized;
-}
 
 export function downloadAssetsCsv(
   assets: Asset[],
@@ -721,15 +714,5 @@ export function downloadAssetsCsv(
     a.lastScanAt || 'Never',
   ]);
 
-  const csv = [
-    headers.map(escapeCsvCell).join(','),
-    ...rows.map((r) => r.map(escapeCsvCell).join(',')),
-  ].join('\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  URL.revokeObjectURL(url);
+  downloadCsvRows(headers, rows, filename);
 }

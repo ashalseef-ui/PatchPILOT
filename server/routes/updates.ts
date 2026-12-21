@@ -10,6 +10,7 @@ import {
   requireRole,
   triggerAlertWebhookAsync,
 } from '../middleware.ts';
+import { validateSafeHttpsUrl } from '../sso.ts';
 
 export function createUpdatesRouter(): Router {
   const router = Router();
@@ -49,7 +50,7 @@ export function createUpdatesRouter(): Router {
   router.post(
     '/updates/import',
     requireRole(['Administrator', 'Operator']),
-    (req: AuthedRequest, res) => {
+    async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const body = req.body as Partial<UpdateItem>;
@@ -92,6 +93,23 @@ export function createUpdatesRouter(): Router {
         ? body.cwes.map((c) => String(c || '').trim().toUpperCase()).filter(Boolean)
         : [];
 
+      let downloadUrl: string | null = null;
+      if (typeof body.downloadUrl === 'string' && body.downloadUrl.trim()) {
+        try {
+          const parsed = await validateSafeHttpsUrl(body.downloadUrl.trim(), 'Update Download URL');
+          downloadUrl = parsed.toString();
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid HTTPS download URL.',
+          });
+          return;
+        }
+      }
+      const expectedSha256 =
+        typeof body.expectedSha256 === 'string' && /^[a-fA-F0-9]{64}$/.test(body.expectedSha256.trim())
+          ? body.expectedSha256.trim().toLowerCase()
+          : null;
+
       const item: UpdateItem = {
         id: `upd-${crypto.randomUUID().slice(0, 8)}`,
         externalId,
@@ -123,6 +141,8 @@ export function createUpdatesRouter(): Router {
         rebootRequired: Boolean(body.rebootRequired),
         serviceDisruption: Boolean(body.serviceDisruption),
         upgradePathNotes: body.upgradePathNotes || 'Imported manually; verify vendor release notes.',
+        downloadUrl,
+        expectedSha256,
         supportStatus: 'Supported',
         eolDate: null,
       };
@@ -142,6 +162,62 @@ export function createUpdatesRouter(): Router {
       );
       persistDatabase();
       res.status(201).json({ update: item });
+    }
+  );
+
+  router.put(
+    '/updates/:id/download-url',
+    requireRole(['Administrator', 'Operator']),
+    async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const upd = db.updates.find((u) => u.id === req.params.id);
+      if (!upd) {
+        res.status(404).json({ error: 'Update not found.' });
+        return;
+      }
+      const { downloadUrl, expectedSha256 } = (req.body || {}) as {
+        downloadUrl?: string | null;
+        expectedSha256?: string | null;
+      };
+      let safeUrl: string | null = null;
+      if (typeof downloadUrl === 'string' && downloadUrl.trim()) {
+        try {
+          const parsed = await validateSafeHttpsUrl(downloadUrl.trim(), 'Update Download URL');
+          safeUrl = parsed.toString();
+        } catch (err) {
+          res.status(400).json({
+            error: err instanceof Error ? err.message : 'Invalid HTTPS download URL.',
+          });
+          return;
+        }
+      }
+      let safeSha: string | null = null;
+      if (typeof expectedSha256 === 'string' && expectedSha256.trim()) {
+        const clean = expectedSha256.trim().toLowerCase();
+        if (!/^[a-f0-9]{64}$/.test(clean)) {
+          res.status(400).json({ error: 'Expected SHA-256 must be a 64-character hex digest.' });
+          return;
+        }
+        safeSha = clean;
+      }
+
+      const prevUrl = upd.downloadUrl || 'None';
+      upd.downloadUrl = safeUrl;
+      upd.expectedSha256 = safeSha;
+      appendAudit(
+        db,
+        actor,
+        'UPDATE_DOWNLOAD_URL_SET',
+        'Update',
+        upd.id,
+        upd.externalId,
+        prevUrl,
+        safeUrl || 'Cleared',
+        'Updated verified vendor HTTPS download URL for automatic local repository collection'
+      );
+      persistDatabase();
+      res.json({ update: upd });
     }
   );
 

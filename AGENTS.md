@@ -1,0 +1,66 @@
+# PatchPilot — AI & Contributor Operating Notes
+
+**IMPORTANT:** All AI assistants and contributors MUST read and follow these rules before planning or executing any code changes in this repository.
+
+## 1. User-Friendly First (Core Rule)
+- **Make every feature intuitive for non-engineers:** Use clear, plain-language labels, helpful empty states, inline validation, and step-by-step workflows rather than raw technical codes or cryptic system errors.
+- **Avoid clutter and unnecessary steps:** Keep common actions (scanning, checking missing updates, downloading Windows patches, deploying) one click away, and guide first-time users through the Startup Setup Wizard (`SetupWizardModal`).
+- **Keep explanations & documentation synchronized:** Whenever you change setup, scanning, credentials, or deployment workflows, update the interactive **Workflow Guide** (`src/components/TutorialView.tsx`), **Setup Flowchart** (`src/components/WorkflowFlowchartDiagram.tsx`), and downloadable PDF (`src/utils/flowchartPdf.ts`) so the user's reference stays accurate.
+
+## 2. Established Product & UX Decisions (Do Not Break)
+- **On-Demand Credentials Only:** Do NOT re-add permanent login bars to device or drawer views. Read-only actions (browsing, scanning, AD/CIDR discovery) must work without login prompts. Credentials should popup (`ActionCredentialModal`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
+- **Credential Vault Auto-Reflection:** Saving a credential in the Startup Wizard or Settings must reflect immediately on matching devices and allow testing against an IP/PC name + port as well as one-click binding. Admin one-time logins in the popup should offer the optional "Save to Credential Vault & bind to target" checkbox.
+- **Persist Verified Changes to Disk:** Any verified install, uninstall, deployment execution, rollback, deletion, or credential binding must call `persistDatabase()` so changes survive restarts.
+- **Windows-Focused Patch Collection:** Automatic repository collection (`collectRequiredPatchesToRepo`) targets **Windows KBs, drivers, firmware, and third-party Windows installers** (skipping Linux `apt-get` downloads). Use Microsoft Update Catalog allowlisted HTTPS downloads for KBs/drivers, `winget download` on Windows hosts, and saved verified vendor HTTPS URLs for firmware/vendor installers.
+- **Proper Install Sequence & Urgency Modes:** Missing updates in the **Install Sequence** tab (`shared/installSequence.ts`) follow safe phased ordering (**Servicing Stack & Prerequisites → BIOS & Firmware → Hardware Drivers → Windows OS & Cumulative Updates → Third-Party Apps**) with reboot checkpoints and quick filters for **All Missing**, **Urgent**, **Important**, and **Risky Fix**.
+- **Privacy & Zero Telemetry:** Do not add analytics, tracking, or outbound data sharing. External calls must remain pull-only (threat feeds, allowlisted Microsoft/vendor patch downloads) or explicitly admin-configured (alert webhooks, SSO).
+
+## 3. Quality & Verification Before Finishing
+- Keep code clean, TypeScript-strict (`npm run lint`), and passing all tests (`npm test`).
+- Never expose internal error stacks, secrets, or `window.alert` / `window.open` dialogs in the UI.
+
+## 4. Code Sequence & Quick File Map (Read Before Searching)
+Always follow the layered code sequence (`shared/` → `server/` → `src/` → `tests/`). Jump directly to the file below instead of scanning the codebase:
+
+### 4.1 `shared/` — Cross-Tier Domain Contracts & Pure Helpers
+- `shared/types.ts` — Core entities (`Asset`, `UpdateItem`, `AssetUpdate`, `Deployment`, `CredentialProfile`, etc.)
+- `shared/compliance.ts` — Pure compliance percentages & check-in freshness checks
+- `shared/risk.ts` — Vulnerability risk scoring (KEV, ransomware, EPSS, blast radius, SLA countdowns)
+- `shared/installSequence.ts` — Phased Windows install sequence & urgency modes (`All Missing`, `Urgent`, `Important`, `Risky Fix`)
+- `shared/maintenance.ts` — Timezone-aware maintenance window & blackout date checks
+- `shared/credentials.ts` — 8-protocol credential catalog, secret validation, rotation health, asset matching
+- `shared/uninstall.ts` — Protected-package guards, Win/Linux uninstall commands, fleet patch/app aggregation
+
+### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
+- **App Entry & Security**: `server.ts`, `server/middleware.ts`, `server/vault.ts`, `server/sso.ts`, `server/storage.ts`, `server/seed.ts`
+- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `server/engine/gates.ts`, `server/engine/deployments.ts`, `server/engine/deploymentHelpers.ts`, `server/engine/uninstalls.ts`, `server/engine/reporting.ts`
+- **Adapters & Threat Feeds**:
+  - `server/adapters.ts` (barrel) → `server/adapters/types.ts`, `versions.ts`, `localHost.ts`, `networkProbe.ts`
+  - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`
+- **Patch Repository & Windows Downloads**: `server/patchRepo.ts` (`server/patchRepo/paths.ts`), `server/windowsPatchDownloader.ts`, `server/exportExcel.ts`
+- **Discovery & Remote Scanning**:
+  - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`
+  - `server/remoteScan.ts` (barrel) → `server/remoteScan/context.ts`, `networkProbes.ts`, `windowsInventory.ts`, `windowsUninstall.ts`, `windowsPending.ts`
+  - `server/inventory/` (`index.ts`, `helpers.ts`, `windows.ts`, `posix.ts`), `server/connectorAgent.ts`, `server/discoveryScheduler.ts`, `server/groupRules.ts`, `server/activityTracker.ts`, `server/alerts.ts`, `server/uninstallExecutor.ts`
+- **HTTP Routes (`server/routes/`)**:
+  - `server/routes/assets.ts` (composer) → `server/routes/assets/helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`
+  - `server/routes/auth.ts`, `admin.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `credentials.ts`, `connector.ts`
+
+### 4.3 `src/` — Frontend Client, Utilities & Modular Views
+- **API & Utils**: `src/api.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts`, `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/flowchartPdf.ts`
+- **App Shell & Modals**:
+  - `src/App.tsx` (orchestrator) → `src/components/layout/ConsoleSidebar.tsx`, `ConsoleHeader.tsx`; `src/components/modals/AlertsDrawer.tsx`, `ExcludeAssetModal.tsx`
+  - Shared UI & Modals: `src/components/ActionCredentialModal.tsx`, `AuthGate.tsx`, `LiveActivityStrip.tsx`, `MissingUpdatesBanner.tsx`, `StatusBadge.tsx`, `ErrorBoundary.tsx`, `src/components/ui/DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
+- **Views & Domain Subcomponents**:
+  - `src/components/DashboardView.tsx` → `src/components/dashboard/DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`
+  - `src/components/AssetsView.tsx` → `src/components/assets/AssetsTable.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
+  - `src/components/UpdatesView.tsx` → `src/components/updates/AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`
+  - `src/components/DetailDrawers.tsx` (barrel) → `src/components/drawers/AssetDetailDrawer.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `src/components/AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
+  - `src/components/DomainScanView.tsx` → `src/components/domain/useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `DomainScanUtils.ts`, `DomainScanResultsTable.tsx`
+  - `src/components/CredentialsView.tsx` → `src/components/credentials/CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
+  - `src/components/SetupWizardModal.tsx` → `src/components/wizard/WizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`
+  - `src/components/DeploymentsView.tsx`, `ComplianceView.tsx`, `ConnectorsView.tsx`, `ReportsView.tsx`, `AuditLogView.tsx`, `SettingsView.tsx`, `TutorialView.tsx` (`tutorialData.ts`), `WorkflowFlowchartDiagram.tsx`
+
+### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
+- Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
+- Test suites: `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/installSequence.test.ts`, `tests/windowsPatchDownloader.test.ts`, `tests/security_and_api.test.ts`

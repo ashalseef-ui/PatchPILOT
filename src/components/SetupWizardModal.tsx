@@ -1,95 +1,26 @@
 import {
-  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
-  CheckCircle2,
-  FolderTree,
   GitBranch,
-  KeyRound,
-  Link2,
-  PlugZap,
-  Radar,
   RefreshCw,
-  ScanSearch,
   ShieldCheck,
   ShieldOff,
   X,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { doesAssetMatchCredential, getProtocolDefinition } from '../../shared/credentials.ts';
-import type { CredentialProtocol, GovernanceSettings } from '../../shared/types.ts';
+import type { GovernanceSettings } from '../../shared/types.ts';
 import { api, type WorkspacePayload } from '../api.ts';
-import { buildAutoGroupPreview, type AutoGroupStrategy } from '../utils/assetManagement.ts';
 import type { NavView } from './DashboardView.tsx';
+import { WizardCredentialsStep } from './wizard/WizardCredentialsStep.tsx';
+import { WizardDiscoverStep } from './wizard/WizardDiscoverStep.tsx';
+import {
+  getSetupSteps,
+  type SetupStepStatus,
+  type WizardStepId,
+} from './wizard/WizardStepsMeta.ts';
 
-export type WizardStepId = 'policy' | 'credentials' | 'discover' | 'feeds' | 'launch';
-
-export interface SetupStepStatus {
-  id: WizardStepId;
-  title: string;
-  shortLabel: string;
-  description: string;
-  optional?: boolean;
-  complete: boolean;
-}
-
-export function getSetupSteps(
-  workspace: WorkspacePayload,
-  policyConfirmed: boolean
-): SetupStepStatus[] {
-  const hasPolicy = policyConfirmed || workspace.assets.length > 0 || workspace.updates.length > 0;
-  const hasCredentials = workspace.credentialRefs.length > 0;
-  const hasAssets = workspace.assets.length > 0;
-  const hasUpdates = workspace.updates.length > 0;
-  const hasDeployments = workspace.deployments.length > 0;
-
-  return [
-    {
-      id: 'policy',
-      title: 'Organization & Safety Mode',
-      shortLabel: 'Safety Mode',
-      description: 'Confirm your organization name and choose Read-Only or Managed mode.',
-      complete: hasPolicy,
-    },
-    {
-      id: 'credentials',
-      title: 'Access Credentials',
-      shortLabel: 'Credentials',
-      description: 'Store an encrypted credential for remote Windows, Linux, or AD scans.',
-      optional: true,
-      complete: hasCredentials,
-    },
-    {
-      id: 'discover',
-      title: 'Discover & Group Endpoints',
-      shortLabel: 'Discovery',
-      description: 'Scan this host, sweep a subnet CIDR, or launch Active Directory discovery.',
-      complete: hasAssets,
-    },
-    {
-      id: 'feeds',
-      title: 'Sync Vulnerability Intelligence',
-      shortLabel: 'Threat Feeds',
-      description: 'Pull live CISA KEV, MSRC, and EPSS data and match against your inventory.',
-      complete: hasUpdates,
-    },
-    {
-      id: 'launch',
-      title: 'Ready to Patch',
-      shortLabel: 'Launch',
-      description: 'Review your readiness summary and jump straight into remediation.',
-      complete: hasDeployments || (hasAssets && hasUpdates),
-    },
-  ];
-}
-
-const WIZARD_PROTOCOLS: CredentialProtocol[] = [
-  'Domain User / Password',
-  'WinRM / Kerberos',
-  'SSH Password',
-  'SNMPv3',
-];
+export { getSetupSteps, type SetupStepStatus, type WizardStepId };
 
 export function SetupWizardModal({
   workspace,
@@ -123,127 +54,21 @@ export function SetupWizardModal({
   const completedCount = steps.filter((s) => s.complete).length;
 
   const [stepId, setStepId] = useState<WizardStepId>(initialStep);
-  const stepIndex = Math.max(
-    0,
-    steps.findIndex((s) => s.id === stepId)
-  );
+  const stepIndex = Math.max(0, steps.findIndex((s) => s.id === stepId));
   const currentStep = steps[stepIndex] || steps[0];
 
-  // Step 1: Organization & Safety Policy
   const [orgName, setOrgName] = useState(workspace.settings.orgName || workspace.tenant.name);
   const [readOnlyMode, setReadOnlyMode] = useState(Boolean(workspace.settings.readOnlyMode));
   const [manualScanOnly, setManualScanOnly] = useState(Boolean(workspace.settings.manualScanOnly));
   const [savingPolicy, setSavingPolicy] = useState(false);
 
-  // Step 2: Optional Quick Credential
-  const [credName, setCredName] = useState('');
-  const [credProtocol, setCredProtocol] = useState<CredentialProtocol>('Domain User / Password');
-  const [credUsername, setCredUsername] = useState('');
-  const [credDomain, setCredDomain] = useState('');
-  const [credPassword, setCredPassword] = useState('');
-  const [credScope, setCredScope] = useState('All Managed Endpoints');
-  const [autoBindMatching, setAutoBindMatching] = useState(true);
-  const [savingCred, setSavingCred] = useState(false);
-  const [credSavedMsg, setCredSavedMsg] = useState<string | null>(null);
-  const [testCredId, setTestCredId] = useState<string>(
-    () => workspace.credentialRefs[0]?.id || ''
-  );
-  const [testHost, setTestHost] = useState('');
-  const [testPort, setTestPort] = useState('');
-  const [testingCred, setTestingCred] = useState(false);
-  const [bindingTestedAsset, setBindingTestedAsset] = useState(false);
-  const [credTestResult, setCredTestResult] = useState<{
-    ok: boolean;
-    headline: string;
-    target?: string;
-    port?: number;
-    transport?: 'TCP' | 'UDP';
-    latencyMs?: number;
-    detail?: string;
-  } | null>(null);
-
-  // Step 3: Endpoint Discovery & Quick Grouping
-  const [cidrOverride, setCidrOverride] = useState(workspace.settings.autoDiscoveryCidrs || '');
-  const [scanningLocal, setScanningLocal] = useState(false);
-  const [sweepingCidr, setSweepingCidr] = useState(false);
-  const [groupingBusy, setGroupingBusy] = useState(false);
-  const [groupStrategy, setGroupStrategy] = useState<AutoGroupStrategy>('osFamily');
-  const [discoverFeedback, setDiscoverFeedback] = useState<{ ok: boolean; msg: string } | null>(
-    null
-  );
-
-  // Step 4: Live Feed Sync
   const [syncingFeeds, setSyncingFeeds] = useState(false);
   const [feedFeedback, setFeedFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
-
   const [inlineError, setInlineError] = useState<string | null>(null);
-
-  const protocolDef = useMemo(() => getProtocolDefinition(credProtocol), [credProtocol]);
-
-  const effectiveTestCredId = useMemo(() => {
-    if (testCredId && workspace.credentialRefs.some((c) => c.id === testCredId)) {
-      return testCredId;
-    }
-    return workspace.credentialRefs[0]?.id || '';
-  }, [testCredId, workspace.credentialRefs]);
-
-  const selectedTestCred = useMemo(
-    () => workspace.credentialRefs.find((c) => c.id === effectiveTestCredId) || null,
-    [workspace.credentialRefs, effectiveTestCredId]
-  );
-
-  const selectedTestPortPlaceholder = useMemo(() => {
-    if (!selectedTestCred) return 'Auto';
-    const def = getProtocolDefinition(selectedTestCred.protocol);
-    const defaultPort =
-      selectedTestCred.port ??
-      (selectedTestCred.useTls && def.tlsPort ? def.tlsPort : def.defaultPort);
-    return defaultPort ? String(defaultPort) : 'Auto';
-  }, [selectedTestCred]);
-
-  const boundCountByCredId = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const a of workspace.assets) {
-      if (!a.credentialRefId) continue;
-      map.set(a.credentialRefId, (map.get(a.credentialRefId) ?? 0) + 1);
-    }
-    return map;
-  }, [workspace.assets]);
-
-  const matchingUnassignedAssets = useMemo(
-    () =>
-      workspace.assets.filter(
-        (a) =>
-          !a.credentialRefId &&
-          doesAssetMatchCredential(a, {
-            protocol: credProtocol,
-            scope: credScope,
-          })
-      ),
-    [workspace.assets, credProtocol, credScope]
-  );
-
-  const matchedTestAsset = useMemo(() => {
-    const raw = (credTestResult?.target || '').trim().toLowerCase();
-    if (!raw) return null;
-    const shortRaw = raw.split('.')[0];
-    return (
-      workspace.assets.find((a) => {
-        const host = a.hostname.toLowerCase();
-        const shortHost = host.split('.')[0];
-        if (host === raw || shortHost === shortRaw) return true;
-        return a.ipAddresses.some((ip) => ip.toLowerCase() === raw);
-      }) || null
-    );
-  }, [credTestResult?.target, workspace.assets]);
-
-  const ungroupedCount = useMemo(
-    () => workspace.assets.filter((a) => !a.groupTag?.trim()).length,
-    [workspace.assets]
-  );
 
   const matchedPairsCount = workspace.summary.applicableNonExcludedPairs;
   const kevGapCount = workspace.summary.missingKevCount;
+  const progressPct = Math.round((completedCount / steps.length) * 100);
 
   const goToIndex = (nextIdx: number) => {
     setInlineError(null);
@@ -284,236 +109,6 @@ export function SetupWizardModal({
     }
   };
 
-  const handleCreateCredential = async () => {
-    setInlineError(null);
-    setCredSavedMsg(null);
-    if (!credName.trim()) {
-      setInlineError('Enter a clear label for this credential (e.g., Corp Domain Scan).');
-      return;
-    }
-    if (!credUsername.trim()) {
-      setInlineError('Enter a username for this credential.');
-      return;
-    }
-    if (!credPassword) {
-      setInlineError('Enter a password or passphrase to vault.');
-      return;
-    }
-    setSavingCred(true);
-    try {
-      const isSnmp = credProtocol === 'SNMPv3';
-      const bindAssetIds =
-        autoBindMatching && matchingUnassignedAssets.length > 0
-          ? matchingUnassignedAssets.map((a) => a.id)
-          : undefined;
-      const created = await api.createCredentialRef({
-        name: credName.trim(),
-        protocol: credProtocol,
-        username: credUsername.trim(),
-        domain: protocolDef.supportsDomain ? credDomain.trim() || undefined : undefined,
-        scope: credScope.trim() || 'All Managed Endpoints',
-        rotationIntervalDays: 90,
-        secrets: isSnmp
-          ? { authPassphrase: credPassword, privPassphrase: credPassword }
-          : { password: credPassword },
-        ...(bindAssetIds ? { bindAssetIds } : {}),
-        ...(isSnmp
-          ? {
-              snmpConfig: {
-                securityLevel: 'authPriv',
-                authProtocol: 'SHA-256',
-                privProtocol: 'AES-128',
-              },
-            }
-          : {}),
-      });
-      const boundCount = bindAssetIds?.length ?? 0;
-      setCredName('');
-      setCredUsername('');
-      setCredDomain('');
-      setCredPassword('');
-      setTestCredId(created.credentialRef.id);
-      setCredTestResult(null);
-      await onRefreshWorkspace();
-      setCredSavedMsg(
-        boundCount > 0
-          ? `Credential encrypted, stored in the vault, and bound to ${boundCount} matching endpoint${boundCount === 1 ? '' : 's'}.`
-          : 'Credential encrypted and stored in the vault. You can test it below or assign it to endpoints in Inventory.'
-      );
-      onNotify(
-        boundCount > 0
-          ? `Vaulted credential added and bound to ${boundCount} endpoint${boundCount === 1 ? '' : 's'}.`
-          : 'Vaulted credential added for remote scanning.'
-      );
-    } catch (err) {
-      setInlineError(err instanceof Error ? err.message : 'Failed to store credential.');
-    } finally {
-      setSavingCred(false);
-    }
-  };
-
-  const handleBindTestedAsset = async () => {
-    if (!matchedTestAsset || !effectiveTestCredId) return;
-    setInlineError(null);
-    setBindingTestedAsset(true);
-    try {
-      await api.assignCredentialAssets(effectiveTestCredId, {
-        assetIds: [matchedTestAsset.id],
-        mode: 'add',
-      });
-      await onRefreshWorkspace();
-      onNotify(`Bound credential to ${matchedTestAsset.hostname}.`);
-    } catch (err) {
-      setInlineError(err instanceof Error ? err.message : 'Could not bind credential to host.');
-    } finally {
-      setBindingTestedAsset(false);
-    }
-  };
-
-  const handleTestCredential = async () => {
-    setInlineError(null);
-    setCredTestResult(null);
-    if (!effectiveTestCredId) {
-      setInlineError('Save or select a vaulted credential before testing a target host.');
-      return;
-    }
-    const trimmedHost = testHost.trim();
-    if (!trimmedHost) {
-      setInlineError('Enter a target IP address or PC name to test connectivity.');
-      return;
-    }
-    let parsedPort: number | undefined;
-    const trimmedPort = testPort.trim();
-    if (trimmedPort) {
-      const n = Number(trimmedPort);
-      if (!Number.isInteger(n) || n < 1 || n > 65535) {
-        setInlineError('Port must be a whole number between 1 and 65535.');
-        return;
-      }
-      parsedPort = n;
-    }
-    setTestingCred(true);
-    try {
-      const res = await api.testCredentialRef(effectiveTestCredId, {
-        targetHost: trimmedHost,
-        ...(parsedPort !== undefined ? { port: parsedPort } : {}),
-      });
-      const probe = res.transportProbe;
-      if (probe?.tested) {
-        const reachable = Boolean(probe.reachable);
-        setCredTestResult({
-          ok: res.ok && reachable,
-          headline: reachable
-            ? `Vault verified and ${probe.target} is reachable`
-            : `Vault verified, but ${probe.target} did not respond`,
-          target: probe.target,
-          port: probe.port,
-          transport: probe.transport,
-          latencyMs: probe.latencyMs,
-          detail: probe.detail,
-        });
-        onNotify(
-          reachable
-            ? `Target ${probe.target}:${probe.port} reachable (${probe.latencyMs ?? 0}ms).`
-            : `Target ${probe.target}:${probe.port} unreachable.`,
-          !reachable
-        );
-      } else {
-        setCredTestResult({
-          ok: res.ok,
-          headline: res.ok
-            ? `Vault secret verified (${res.byteLength} bytes, key v${res.keyVersion})`
-            : 'Credential verification failed',
-        });
-      }
-      await onRefreshWorkspace();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Credential test failed.';
-      setCredTestResult({
-        ok: false,
-        headline: 'Credential test failed',
-        detail: msg,
-      });
-    } finally {
-      setTestingCred(false);
-    }
-  };
-
-  const handleScanLocal = async () => {
-    setInlineError(null);
-    setDiscoverFeedback(null);
-    setScanningLocal(true);
-    try {
-      const res = await api.discoverLocalHost();
-      await onRefreshWorkspace();
-      const msg = `Scanned ${res.asset.hostname} (${res.softwareCount} software item${res.softwareCount === 1 ? '' : 's'}, ${res.matchedPairs} advisory match${res.matchedPairs === 1 ? '' : 'es'}).`;
-      setDiscoverFeedback({ ok: true, msg });
-      onNotify(msg);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Local host scan failed.';
-      setDiscoverFeedback({ ok: false, msg });
-    } finally {
-      setScanningLocal(false);
-    }
-  };
-
-  const handleSubnetSweep = async () => {
-    setInlineError(null);
-    setDiscoverFeedback(null);
-    setSweepingCidr(true);
-    try {
-      const res = await api.runAutoDiscovery({
-        cidrOverride: cidrOverride.trim() || undefined,
-        autoEnroll: true,
-      });
-      await onRefreshWorkspace();
-      setDiscoverFeedback({ ok: true, msg: res.result.summary });
-      onNotify(res.result.summary);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Subnet discovery sweep failed.';
-      setDiscoverFeedback({ ok: false, msg });
-    } finally {
-      setSweepingCidr(false);
-    }
-  };
-
-  const handleQuickAutoGroup = async () => {
-    setInlineError(null);
-    setGroupingBusy(true);
-    try {
-      const buckets = buildAutoGroupPreview({
-        assets: workspace.assets,
-        strategy: groupStrategy,
-        onlyUngrouped: false,
-      });
-      const assignments: Array<{ assetId: string; groupTag: string }> = [];
-      for (const b of buckets) {
-        for (const a of b.assets) {
-          assignments.push({ assetId: a.id, groupTag: b.groupName });
-        }
-      }
-      if (assignments.length === 0) {
-        setDiscoverFeedback({ ok: true, msg: 'No endpoints available to group yet.' });
-        return;
-      }
-      const strategyLabel =
-        groupStrategy === 'osFamily'
-          ? 'OS Family'
-          : groupStrategy === 'environmentCriticality'
-            ? 'Prod vs Test Tiers'
-            : 'Department';
-      const res = await api.autoGroupAssets({ assignments, strategyLabel });
-      await onRefreshWorkspace();
-      const msg = `Grouped ${res.updatedCount} endpoint${res.updatedCount === 1 ? '' : 's'} into ${res.groupCount} group${res.groupCount === 1 ? '' : 's'} by ${strategyLabel}.`;
-      setDiscoverFeedback({ ok: true, msg });
-      onNotify(msg);
-    } catch (err) {
-      setInlineError(err instanceof Error ? err.message : 'Auto-grouping failed.');
-    } finally {
-      setGroupingBusy(false);
-    }
-  };
-
   const handleSyncFeeds = async () => {
     setInlineError(null);
     setFeedFeedback(null);
@@ -525,14 +120,14 @@ export function SetupWizardModal({
       setFeedFeedback({ ok: true, msg });
       onNotify(msg);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Feed sync failed.';
-      setFeedFeedback({ ok: false, msg });
+      setFeedFeedback({
+        ok: false,
+        msg: err instanceof Error ? err.message : 'Feed sync failed.',
+      });
     } finally {
       setSyncingFeeds(false);
     }
   };
-
-  const progressPct = Math.round((completedCount / steps.length) * 100);
 
   return (
     <div
@@ -646,7 +241,6 @@ export function SetupWizardModal({
               </div>
             )}
 
-            {/* STEP 1: Organization & Safety Mode */}
             {currentStep.id === 'policy' && (
               <div className="space-y-5">
                 <div>
@@ -741,498 +335,31 @@ export function SetupWizardModal({
               </div>
             )}
 
-            {/* STEP 2: Access Credentials */}
             {currentStep.id === 'credentials' && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-2 text-slate-700">
-                    <KeyRound className="w-4 h-4 text-blue-700 shrink-0" />
-                    <span className="font-medium tabular-nums">
-                      {workspace.credentialRefs.length} credential
-                      {workspace.credentialRefs.length === 1 ? '' : 's'} currently in vault
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-500">
-                    Secrets are encrypted at rest and never logged
-                  </span>
-                </div>
-
-                {credSavedMsg && (
-                  <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-900 flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
-                    <span>{credSavedMsg}</span>
-                  </div>
-                )}
-
-                {workspace.credentialRefs.length > 0 && (
-                  <div className="divide-y divide-slate-100 border-y border-slate-200">
-                    {workspace.credentialRefs.slice(0, 3).map((c) => {
-                      const count = boundCountByCredId.get(c.id) ?? 0;
-                      return (
-                        <div key={c.id} className="py-2 flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <span className="font-medium text-slate-900">{c.name}</span>
-                            <span className="text-slate-400 mx-1.5">·</span>
-                            <span className="text-slate-500">{c.protocol}</span>
-                          </div>
-                          <div className="flex items-center gap-3 shrink-0">
-                            <span className="text-[11px] text-slate-500 tabular-nums">
-                              {count} bound
-                            </span>
-                            <span className="font-mono text-[11px] text-slate-500 truncate max-w-[140px]">
-                              {c.username || c.scope}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-
-                {isAdmin ? (
-                  <div className="space-y-3 pt-1">
-                    <div className="text-xs font-medium text-slate-800">
-                      Quick-add a scanning credential (or skip for local / basic CIDR scans)
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Label</label>
-                        <input
-                          type="text"
-                          value={credName}
-                          onChange={(e) => setCredName(e.target.value)}
-                          placeholder="e.g. Corp Windows Scan"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Protocol</label>
-                        <select
-                          value={credProtocol}
-                          onChange={(e) => setCredProtocol(e.target.value as CredentialProtocol)}
-                          className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                        >
-                          {WIZARD_PROTOCOLS.map((p) => (
-                            <option key={p} value={p}>
-                              {p}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          {protocolDef.usernameLabel || 'Username'}
-                        </label>
-                        <input
-                          type="text"
-                          value={credUsername}
-                          onChange={(e) => setCredUsername(e.target.value)}
-                          placeholder={protocolDef.usernamePlaceholder || 'svc-patch'}
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">
-                          Password / Passphrase
-                        </label>
-                        <input
-                          type="password"
-                          value={credPassword}
-                          onChange={(e) => setCredPassword(e.target.value)}
-                          placeholder="Vaulted secret value"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      {protocolDef.supportsDomain && (
-                        <div>
-                          <label className="block text-[11px] text-slate-600 mb-1">
-                            Domain / Realm (optional)
-                          </label>
-                          <input
-                            type="text"
-                            value={credDomain}
-                            onChange={(e) => setCredDomain(e.target.value)}
-                            placeholder="corp.example.com"
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                          />
-                        </div>
-                      )}
-                      <div>
-                        <label className="block text-[11px] text-slate-600 mb-1">Scope</label>
-                        <input
-                          type="text"
-                          value={credScope}
-                          onChange={(e) => setCredScope(e.target.value)}
-                          placeholder="All Managed Endpoints"
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                    </div>
-                    {workspace.assets.length > 0 && (
-                      <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={autoBindMatching}
-                          onChange={(e) => setAutoBindMatching(e.target.checked)}
-                          className="rounded border-slate-300"
-                        />
-                        <span>
-                          Auto-bind to{' '}
-                          <span className="font-medium tabular-nums">
-                            {matchingUnassignedAssets.length}
-                          </span>{' '}
-                          unassigned matching endpoint
-                          {matchingUnassignedAssets.length === 1 ? '' : 's'}
-                        </span>
-                      </label>
-                    )}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                      <button
-                        type="button"
-                        disabled={savingCred}
-                        onClick={handleCreateCredential}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <KeyRound className="w-3.5 h-3.5" />
-                        <span>{savingCred ? 'Vaulting…' : 'Save to Vault'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onClose();
-                          onNavigate('credentials');
-                        }}
-                        className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-                      >
-                        Open full Credential Vault (SSH keys, API tokens)
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-3">
-                    Administrator permissions are required to add vaulted credentials. You can test
-                    existing credentials below or skip this step.
-                  </p>
-                )}
-
-                {canOperate && (
-                  <div className="pt-4 border-t border-slate-200 space-y-3">
-                    <div className="flex flex-wrap items-baseline justify-between gap-2">
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                          <PlugZap className="w-3.5 h-3.5 text-blue-700" />
-                          <span>Test Credential Against Target</span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
-                          Verifies the vaulted secret and probes TCP/UDP reachability on an IP
-                          address or PC name before sweeping your network.
-                        </p>
-                      </div>
-                      {selectedTestCred && (
-                        <span className="text-[11px] text-slate-500">
-                          Protocol: {selectedTestCred.protocol}
-                        </span>
-                      )}
-                    </div>
-
-                    {workspace.credentialRefs.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[11px] text-slate-500">
-                        Save a credential above to enable target IP / PC name testing.
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-                        <div className="sm:col-span-4">
-                          <label
-                            htmlFor="wizard-test-cred"
-                            className="block text-[11px] text-slate-600 mb-1"
-                          >
-                            Credential
-                          </label>
-                          <select
-                            id="wizard-test-cred"
-                            value={effectiveTestCredId}
-                            onChange={(e) => {
-                              setTestCredId(e.target.value);
-                              setCredTestResult(null);
-                            }}
-                            className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                          >
-                            {workspace.credentialRefs.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name} ({c.protocol})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                        <div className="sm:col-span-4">
-                          <label
-                            htmlFor="wizard-test-host"
-                            className="block text-[11px] text-slate-600 mb-1"
-                          >
-                            Target IP / PC Name
-                          </label>
-                          <input
-                            id="wizard-test-host"
-                            type="text"
-                            value={testHost}
-                            onChange={(e) => setTestHost(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !testingCred) {
-                                e.preventDefault();
-                                void handleTestCredential();
-                              }
-                            }}
-                            placeholder="192.168.1.20 or WS-FIN-01"
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <label
-                            htmlFor="wizard-test-port"
-                            className="block text-[11px] text-slate-600 mb-1"
-                          >
-                            Port (opt.)
-                          </label>
-                          <input
-                            id="wizard-test-port"
-                            type="text"
-                            inputMode="numeric"
-                            value={testPort}
-                            onChange={(e) => setTestPort(e.target.value.replace(/[^\d]/g, ''))}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' && !testingCred) {
-                                e.preventDefault();
-                                void handleTestCredential();
-                              }
-                            }}
-                            placeholder={selectedTestPortPlaceholder}
-                            className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums"
-                          />
-                        </div>
-                        <div className="sm:col-span-2">
-                          <button
-                            type="button"
-                            disabled={testingCred || !testHost.trim()}
-                            onClick={() => void handleTestCredential()}
-                            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-                          >
-                            <PlugZap className="w-3.5 h-3.5 shrink-0" />
-                            <span>{testingCred ? 'Testing…' : 'Test'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    )}
-
-                    {credTestResult && (
-                      <div
-                        role="status"
-                        className={`rounded-lg border px-3.5 py-2.5 flex items-start gap-2.5 ${
-                          credTestResult.ok
-                            ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                            : 'border-red-200 bg-red-50 text-red-900'
-                        }`}
-                      >
-                        {credTestResult.ok ? (
-                          <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
-                        ) : (
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
-                        )}
-                        <div className="min-w-0 flex-1 space-y-1">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="font-medium">{credTestResult.headline}</div>
-                            {credTestResult.ok && matchedTestAsset && effectiveTestCredId && (
-                              matchedTestAsset.credentialRefId === effectiveTestCredId ? (
-                                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800">
-                                  <Link2 className="w-3 h-3 shrink-0" />
-                                  <span>Bound to {matchedTestAsset.hostname}</span>
-                                </span>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={bindingTestedAsset}
-                                  onClick={() => void handleBindTestedAsset()}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-emerald-300 text-emerald-900 text-[11px] font-medium hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
-                                >
-                                  <Link2 className="w-3 h-3 shrink-0" />
-                                  <span>
-                                    {bindingTestedAsset
-                                      ? 'Binding…'
-                                      : `Bind to ${matchedTestAsset.hostname}`}
-                                  </span>
-                                </button>
-                              )
-                            )}
-                          </div>
-                          {(credTestResult.transport ||
-                            credTestResult.latencyMs !== undefined ||
-                            credTestResult.detail) && (
-                            <div className="text-[11px] opacity-90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                              {credTestResult.transport && credTestResult.port && (
-                                <span className="font-mono tabular-nums">
-                                  {credTestResult.transport}/{credTestResult.port}
-                                </span>
-                              )}
-                              {credTestResult.latencyMs !== undefined && (
-                                <span className="font-mono tabular-nums">
-                                  {credTestResult.latencyMs}ms
-                                </span>
-                              )}
-                              {credTestResult.detail && <span>{credTestResult.detail}</span>}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
+              <WizardCredentialsStep
+                workspace={workspace}
+                isAdmin={isAdmin}
+                canOperate={canOperate}
+                onClose={onClose}
+                onRefreshWorkspace={onRefreshWorkspace}
+                onNavigate={onNavigate}
+                onNotify={onNotify}
+                onInlineError={setInlineError}
+              />
             )}
 
-            {/* STEP 3: Discover & Group Endpoints */}
             {currentStep.id === 'discover' && (
-              <div className="space-y-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-100">
-                  <div className="text-xs text-slate-700 tabular-nums">
-                    <span className="text-lg font-bold text-slate-900 mr-1.5">
-                      {workspace.assets.length}
-                    </span>
-                    endpoint{workspace.assets.length === 1 ? '' : 's'} discovered
-                    <span className="text-slate-300 mx-2">·</span>
-                    <span className="font-semibold text-slate-900">
-                      {workspace.totalSoftwareCount}
-                    </span>{' '}
-                    software items cataloged
-                    {ungroupedCount > 0 && (
-                      <>
-                        <span className="text-slate-300 mx-2">·</span>
-                        <span className="text-amber-700 font-medium">
-                          {ungroupedCount} ungrouped
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {discoverFeedback && (
-                  <div
-                    className={`rounded-lg border px-3.5 py-2.5 text-xs ${
-                      discoverFeedback.ok
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        : 'border-red-200 bg-red-50 text-red-900'
-                    }`}
-                  >
-                    {discoverFeedback.msg}
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-4 rounded-lg border border-slate-200 bg-white flex flex-col justify-between gap-3">
-                    <div>
-                      <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                        <ScanSearch className="w-4 h-4 text-blue-700" />
-                        <span>Local Host</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                        Fastest way to start. Inventories this machine’s OS, hardware, and software.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!canOperate || scanningLocal}
-                      onClick={handleScanLocal}
-                      className="w-full px-3 py-2 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {scanningLocal ? 'Scanning…' : 'Scan Local Host'}
-                    </button>
-                  </div>
-
-                  <div className="p-4 rounded-lg border border-slate-200 bg-white flex flex-col justify-between gap-3">
-                    <div className="space-y-2">
-                      <div>
-                        <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                          <Radar className="w-4 h-4 text-blue-700" />
-                          <span>Subnet (CIDR) Sweep</span>
-                        </div>
-                        <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                          Leave blank to sweep local subnets automatically.
-                        </p>
-                      </div>
-                      <input
-                        type="text"
-                        disabled={!canOperate || sweepingCidr}
-                        value={cidrOverride}
-                        onChange={(e) => setCidrOverride(e.target.value)}
-                        placeholder="e.g. 192.168.1.0/24"
-                        className="w-full rounded border border-slate-300 px-2 py-1 text-[11px] font-mono"
-                      />
-                    </div>
-                    <button
-                      type="button"
-                      disabled={!canOperate || sweepingCidr}
-                      onClick={handleSubnetSweep}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      {sweepingCidr ? 'Sweeping…' : 'Run Subnet Sweep'}
-                    </button>
-                  </div>
-
-                  <div className="p-4 rounded-lg border border-slate-200 bg-white flex flex-col justify-between gap-3">
-                    <div>
-                      <div className="font-semibold text-slate-900 flex items-center gap-1.5">
-                        <FolderTree className="w-4 h-4 text-blue-700" />
-                        <span>Active Directory</span>
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1 leading-relaxed">
-                        Query domain computers and OUs using your vaulted or inline domain login.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onNavigate('domain-scan');
-                      }}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 whitespace-nowrap"
-                    >
-                      Open AD Scanner
-                    </button>
-                  </div>
-                </div>
-
-                {workspace.assets.length > 0 && canOperate && (
-                  <div className="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                    <div className="space-y-0.5">
-                      <div className="font-medium text-slate-900">Quick-group discovered fleet</div>
-                      <div className="text-[11px] text-slate-500">
-                        Organize devices cleanly before prioritizing patches.
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <select
-                        aria-label="Grouping strategy"
-                        value={groupStrategy}
-                        onChange={(e) => setGroupStrategy(e.target.value as AutoGroupStrategy)}
-                        className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                      >
-                        <option value="osFamily">By OS Family</option>
-                        <option value="environmentCriticality">By Prod vs Test</option>
-                        <option value="department">By Department</option>
-                      </select>
-                      <button
-                        type="button"
-                        disabled={groupingBusy}
-                        onClick={handleQuickAutoGroup}
-                        className="px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        {groupingBusy ? 'Grouping…' : 'Auto-Group'}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
+              <WizardDiscoverStep
+                workspace={workspace}
+                canOperate={canOperate}
+                onClose={onClose}
+                onRefreshWorkspace={onRefreshWorkspace}
+                onNavigate={onNavigate}
+                onNotify={onNotify}
+                onInlineError={setInlineError}
+              />
             )}
 
-            {/* STEP 4: Sync Vulnerability Feeds */}
             {currentStep.id === 'feeds' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-3 divide-x divide-slate-200 border-y border-slate-200 py-4">
@@ -1286,9 +413,7 @@ export function SetupWizardModal({
                         onClick={handleSyncFeeds}
                         className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
                       >
-                        <RefreshCw
-                          className={`w-3.5 h-3.5 ${syncingFeeds ? 'animate-spin' : ''}`}
-                        />
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncingFeeds ? 'animate-spin' : ''}`} />
                         <span>
                           {syncingFeeds
                             ? 'Syncing live feeds…'
@@ -1312,7 +437,6 @@ export function SetupWizardModal({
               </div>
             )}
 
-            {/* STEP 5: Launch Summary */}
             {currentStep.id === 'launch' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border-y border-slate-200 py-4">
@@ -1358,8 +482,7 @@ export function SetupWizardModal({
                         <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors" />
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
-                        Inspect CISA KEV, ransomware-linked, and high-EPSS patches matched to your
-                        endpoints.
+                        Inspect CISA KEV, ransomware-linked, and high-EPSS patches matched to your endpoints.
                       </p>
                     </button>
 
@@ -1390,7 +513,6 @@ export function SetupWizardModal({
             )}
           </div>
 
-          {/* Sticky Footer Controls */}
           <div className="px-6 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
             <div>
               {stepIndex > 0 ? (
@@ -1422,11 +544,7 @@ export function SetupWizardModal({
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <span>
-                    {savingPolicy
-                      ? 'Saving…'
-                      : isAdmin
-                        ? 'Save & Continue'
-                        : 'Continue'}
+                    {savingPolicy ? 'Saving…' : isAdmin ? 'Save & Continue' : 'Continue'}
                   </span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>

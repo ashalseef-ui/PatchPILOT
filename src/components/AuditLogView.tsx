@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { api, type WorkspacePayload } from "../api.ts";
+import { downloadBlob } from "../utils/download.ts";
 import { formatShortDate } from "./StatusBadge.tsx";
 
 function formatReadableAuditValue(val: string): string {
@@ -142,14 +143,7 @@ export function AuditLogView({
                     dateFrom,
                     dateTo,
                   });
-                  const url = URL.createObjectURL(blob);
-                  const a = document.createElement('a');
-                  a.href = url;
-                  a.download = filename;
-                  document.body.appendChild(a);
-                  a.click();
-                  a.remove();
-                  setTimeout(() => URL.revokeObjectURL(url), 1000);
+                  downloadBlob(blob, filename);
                   await onRefreshWorkspace?.();
                   onNotify?.(`Exported ${filename}`);
                 } catch (err) {

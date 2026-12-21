@@ -401,6 +401,8 @@ export interface UpdateItem {
   rebootRequired: boolean;
   serviceDisruption: boolean;
   upgradePathNotes: string;
+  downloadUrl?: string | null;
+  expectedSha256?: string | null;
   supportStatus: SupportStatus;
   eolDate: string | null;
 }
@@ -414,7 +416,13 @@ export interface StagedPatchFile {
   folderName?: string;
   sizeBytes: number;
   sha256: string;
-  sourceType: 'APT Collect' | 'HTTPS Fetch' | 'Uploaded' | 'Manual Local File';
+  sourceType:
+    | 'MS Update Catalog'
+    | 'Winget Collect'
+    | 'HTTPS Fetch'
+    | 'Uploaded'
+    | 'Manual Local File'
+    | 'APT Collect';
   sourceUrl?: string | null;
   stagedAt: string;
   verified: boolean;

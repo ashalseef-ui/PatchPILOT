@@ -9,6 +9,7 @@ import {
 import { useMemo, useState } from 'react';
 import type { Asset, InstalledSoftware, SoftwareSourceCategory } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { downloadCsvRows } from '../utils/download.ts';
 import {
   extractOsFamily,
   extractOsPlatform,
@@ -31,14 +32,6 @@ interface AggregatedSoftwareRow {
   latestSeen: string;
 }
 
-function escapeCsvCell(value: string | number | null | undefined): string {
-  const s = String(value ?? '');
-  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-  if (/[",\n]/.test(neutralized)) {
-    return `"${neutralized.replace(/"/g, '""')}"`;
-  }
-  return neutralized;
-}
 
 export function SoftwareCatalogTab({
   workspace,
@@ -301,17 +294,11 @@ export function SoftwareCatalogTab({
       ]);
     }
 
-    const csv = [
-      headers.map(escapeCsvCell).join(','),
-      ...rows.map((r) => r.map(escapeCsvCell).join(',')),
-    ].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = `patchpilot-software-catalog-${mode}-${new Date().toISOString().slice(0, 10)}.csv`;
-    anchor.click();
-    URL.revokeObjectURL(url);
+    downloadCsvRows(
+      headers,
+      rows,
+      `patchpilot-software-catalog-${mode}-${new Date().toISOString().slice(0, 10)}.csv`
+    );
   };
 
   return (

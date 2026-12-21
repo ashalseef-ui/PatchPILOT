@@ -167,61 +167,27 @@ export function SettingsView({
             <span>Block network/storage firmware deployment without recent verified backup</span>
           </label>
           <div className="grid grid-cols-2 gap-2">
-            <div className="p-2.5 rounded border border-slate-200">
-              <div className="text-[11px] text-slate-500">Default Failure Auto-Pause %</div>
-              <input
-                type="number"
-                disabled={!isAdmin}
-                value={settings.defaultFailureThresholdPercent}
-                onChange={(e) =>
-                  setSettings({
-                    ...settings,
-                    defaultFailureThresholdPercent: Number(e.target.value),
-                  })
-                }
-                className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
-              />
-            </div>
-            <div className="p-2.5 rounded border border-slate-200">
-              <div className="text-[11px] text-slate-500">Stale Asset Threshold (hrs)</div>
-              <input
-                type="number"
-                disabled={!isAdmin}
-                value={settings.staleAssetHours}
-                onChange={(e) =>
-                  setSettings({ ...settings, staleAssetHours: Number(e.target.value) })
-                }
-                className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
-              />
-            </div>
-            <div className="p-2.5 rounded border border-slate-200">
-              <div className="text-[11px] text-slate-500">Connector Token TTL (min)</div>
-              <input
-                type="number"
-                min={10}
-                max={1440}
-                disabled={!isAdmin}
-                value={settings.connectorTokenTtlMinutes}
-                onChange={(e) =>
-                  setSettings({ ...settings, connectorTokenTtlMinutes: Number(e.target.value) })
-                }
-                className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
-              />
-            </div>
-            <div className="p-2.5 rounded border border-slate-200">
-              <div className="text-[11px] text-slate-500">Audit Retention (days)</div>
-              <input
-                type="number"
-                min={1}
-                max={3650}
-                disabled={!isAdmin}
-                value={settings.auditRetentionDays ?? 365}
-                onChange={(e) =>
-                  setSettings({ ...settings, auditRetentionDays: Number(e.target.value) })
-                }
-                className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
-              />
-            </div>
+            {(
+              [
+                ['defaultFailureThresholdPercent', 'Default Failure Auto-Pause %', undefined, undefined, undefined],
+                ['staleAssetHours', 'Stale Asset Threshold (hrs)', undefined, undefined, undefined],
+                ['connectorTokenTtlMinutes', 'Connector Token TTL (min)', 10, 1440, undefined],
+                ['auditRetentionDays', 'Audit Retention (days)', 1, 3650, 365],
+              ] as const
+            ).map(([key, label, min, max, fallback]) => (
+              <div key={key} className="p-2.5 rounded border border-slate-200">
+                <div className="text-[11px] text-slate-500">{label}</div>
+                <input
+                  type="number"
+                  min={min}
+                  max={max}
+                  disabled={!isAdmin}
+                  value={settings[key] ?? fallback ?? 0}
+                  onChange={(e) => setSettings({ ...settings, [key]: Number(e.target.value) })}
+                  className="w-full mt-1 font-mono text-xs border border-slate-300 rounded px-2 py-1"
+                />
+              </div>
+            ))}
             <div className="col-span-2 p-2.5 rounded border border-slate-200">
               <div className="flex items-center justify-between gap-2">
                 <div className="text-[11px] text-slate-500">
@@ -442,50 +408,24 @@ export function SettingsView({
                 </div>
               )}
             </div>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={settings.alertWebhookEnabled}
-                onChange={(e) =>
-                  setSettings({ ...settings, alertWebhookEnabled: e.target.checked })
-                }
-              />
-              <span>Dispatch critical alerts to configured HTTPS webhook</span>
-            </label>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={settings.alertOnKevMissing}
-                onChange={(e) =>
-                  setSettings({ ...settings, alertOnKevMissing: e.target.checked })
-                }
-              />
-              <span>Alert on unpatched Known Exploited Vulnerabilities (KEV)</span>
-            </label>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={settings.alertOnDeploymentFailure}
-                onChange={(e) =>
-                  setSettings({ ...settings, alertOnDeploymentFailure: e.target.checked })
-                }
-              />
-              <span>Alert on failed or auto-paused deployments</span>
-            </label>
-            <label className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={settings.alertOnStaleConnector}
-                onChange={(e) =>
-                  setSettings({ ...settings, alertOnStaleConnector: e.target.checked })
-                }
-              />
-              <span>Alert on unreachable assets &amp; degraded connectors</span>
-            </label>
+            {(
+              [
+                ['alertWebhookEnabled', 'Dispatch critical alerts to configured HTTPS webhook'],
+                ['alertOnKevMissing', 'Alert on unpatched Known Exploited Vulnerabilities (KEV)'],
+                ['alertOnDeploymentFailure', 'Alert on failed or auto-paused deployments'],
+                ['alertOnStaleConnector', 'Alert on unreachable assets & degraded connectors'],
+              ] as const
+            ).map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2.5 p-2.5 rounded border border-slate-200">
+                <input
+                  type="checkbox"
+                  disabled={!isAdmin}
+                  checked={settings[key]}
+                  onChange={(e) => setSettings({ ...settings, [key]: e.target.checked })}
+                />
+                <span>{label}</span>
+              </label>
+            ))}
           </div>
         {isAdmin && (
           <div className="pt-2">

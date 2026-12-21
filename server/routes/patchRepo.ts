@@ -329,6 +329,8 @@ export function createPatchRepoRouter(): Router {
     const { updateIds } = (req.body || {}) as { updateIds?: string[] };
     try {
       const result = await collectRequiredPatchesToRepo(db, updateIds, tenantId);
+      const skipNote =
+        result.skippedLinuxCount > 0 ? `, ${result.skippedLinuxCount} Linux skipped` : '';
       appendAudit(
         db,
         actor,
@@ -337,8 +339,8 @@ export function createPatchRepoRouter(): Router {
         'local-repo',
         result.repoPath,
         'Pending collection',
-        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.createdFoldersCount} update folders ready, ${result.awaitingManualIds.length} awaiting file`,
-        'Collected required patch artifacts into central local storage'
+        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.createdFoldersCount} update folders ready${skipNote}, ${result.awaitingManualIds.length} awaiting file`,
+        'Collected required Windows patch artifacts into central local storage'
       );
       persistDatabase();
       res.json({
@@ -430,6 +432,15 @@ export function createPatchRepoRouter(): Router {
         expectedSha256,
         tenantId
       );
+      if (staged.updateId) {
+        const linked = db.updates.find((u) => u.id === staged.updateId);
+        if (linked) {
+          linked.downloadUrl = staged.sourceUrl || url.trim();
+          if (expectedSha256?.trim() && /^[a-fA-F0-9]{64}$/.test(expectedSha256.trim())) {
+            linked.expectedSha256 = expectedSha256.trim().toLowerCase();
+          }
+        }
+      }
       appendAudit(
         db,
         actor,

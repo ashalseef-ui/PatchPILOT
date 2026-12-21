@@ -25,54 +25,24 @@ import {
 function decodeChassisType(code: number | null): string | null {
   if (code === null || !Number.isFinite(code)) return null;
   const map: Record<number, string> = {
-    3: 'Desktop',
-    4: 'Low Profile Desktop',
-    5: 'Pizza Box',
-    6: 'Mini Tower',
-    7: 'Tower',
-    8: 'Portable',
-    9: 'Laptop',
-    10: 'Notebook',
-    11: 'Hand Held',
-    12: 'Docking Station',
-    13: 'All-in-One',
-    14: 'Sub Notebook',
-    15: 'Space-saving',
-    17: 'Main Server Chassis',
-    23: 'Rack Mount Chassis',
-    24: 'Sealed-case PC',
-    30: 'Tablet',
-    31: 'Convertible',
-    32: 'Detachable',
+    3: 'Desktop', 4: 'Low Profile Desktop', 5: 'Pizza Box', 6: 'Mini Tower', 7: 'Tower', 8: 'Portable',
+    9: 'Laptop', 10: 'Notebook', 11: 'Hand Held', 12: 'Docking Station', 13: 'All-in-One',
+    14: 'Sub Notebook', 15: 'Space-saving', 17: 'Main Server Chassis', 23: 'Rack Mount Chassis',
+    24: 'Sealed-case PC', 30: 'Tablet', 31: 'Convertible', 32: 'Detachable',
   };
   return map[code] || `Chassis #${code}`;
 }
 
 function decodeMemoryType(code: number | null): string {
   if (code === null || !Number.isFinite(code)) return 'RAM';
-  const map: Record<number, string> = {
-    20: 'DDR',
-    21: 'DDR2',
-    24: 'DDR3',
-    26: 'DDR4',
-    34: 'DDR5',
-    35: 'LPDDR5',
-    30: 'LPDDR4',
-  };
+  const map: Record<number, string> = { 20: 'DDR', 21: 'DDR2', 24: 'DDR3', 26: 'DDR4', 30: 'LPDDR4', 34: 'DDR5', 35: 'LPDDR5' };
   return map[code] || 'DRAM';
 }
 
 function decodeBatteryStatus(code: number | null): string {
   const map: Record<number, string> = {
-    1: 'Discharging',
-    2: 'AC Power / Charged',
-    3: 'Fully Charged',
-    4: 'Low',
-    5: 'Critical',
-    6: 'Charging',
-    7: 'Charging (High)',
-    8: 'Charging (Low)',
-    9: 'Charging (Critical)',
+    1: 'Discharging', 2: 'AC Power / Charged', 3: 'Fully Charged', 4: 'Low', 5: 'Critical',
+    6: 'Charging', 7: 'Charging (High)', 8: 'Charging (Low)', 9: 'Charging (Critical)',
   };
   return code !== null && map[code] ? map[code] : 'Present';
 }
@@ -750,45 +720,14 @@ export async function collectWindowsHardware(): Promise<PlatformHardwareResult> 
         : 'PowerShell was not accessible to read Windows CIM/WMI hardware details.'
     );
     return {
-      systemManufacturer: null,
-      systemModel: null,
-      systemFamily: null,
-      chassisType: null,
-      domainOrWorkgroup: null,
-      serialNumber: null,
-      systemUuid: null,
-      biosVendor: null,
-      biosVersion: null,
-      biosReleaseDate: null,
-      boardManufacturer: null,
-      boardProduct: null,
-      boardSerial: null,
-      cpuModel: null,
-      cpuManufacturer: null,
-      cpuSocket: null,
-      cpuCores: null,
-      cpuThreads: null,
-      cpuSpeedMhz: null,
-      cpuMaxClockMhz: null,
-      ramTotalMb: null,
-      ramTotalGb: null,
-      ramAvailableGb: null,
-      ramModules: [],
-      physicalDisks: [],
-      disks: [],
-      gpus: [],
-      drivers: [],
-      battery: null,
-      networkEnrichment: [],
-      osName: 'Windows',
-      osVersion: os.release(),
-      osBuild: null,
-      osDisplayVersion: null,
-      osInstallDate: null,
-      kernelVersion: os.release(),
-      virtualization: null,
-      sources: ['Node os.* fallback'],
-      warnings,
+      systemManufacturer: null, systemModel: null, systemFamily: null, chassisType: null, domainOrWorkgroup: null,
+      serialNumber: null, systemUuid: null, biosVendor: null, biosVersion: null, biosReleaseDate: null,
+      boardManufacturer: null, boardProduct: null, boardSerial: null, cpuModel: null, cpuManufacturer: null,
+      cpuSocket: null, cpuCores: null, cpuThreads: null, cpuSpeedMhz: null, cpuMaxClockMhz: null,
+      ramTotalMb: null, ramTotalGb: null, ramAvailableGb: null, ramModules: [], physicalDisks: [],
+      disks: [], gpus: [], drivers: [], battery: null, networkEnrichment: [],
+      osName: 'Windows', osVersion: os.release(), osBuild: null, osDisplayVersion: null, osInstallDate: null,
+      kernelVersion: os.release(), virtualization: null, sources: ['Node os.* fallback'], warnings,
     };
   }
 

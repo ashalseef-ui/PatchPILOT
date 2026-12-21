@@ -1,5 +1,4 @@
 import crypto from 'node:crypto';
-import net from 'node:net';
 import { Router } from 'express';
 import {
   buildVaultedSecretPayload,
@@ -14,7 +13,7 @@ import {
   type VaultedSecretPayload,
 } from '../../shared/credentials.ts';
 import type { AssetType, CredentialProtocol, CredentialRef, SnmpV3Config } from '../../shared/types.ts';
-import { probeSnmpV3Udp } from '../adapters.ts';
+import { probeSnmpV3Udp, probeTcpPort } from '../adapters.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { type AuthedRequest, requireAuth, requireRole, VALID_ASSET_TYPES } from '../middleware.ts';
 import {
@@ -105,31 +104,6 @@ function isDisallowedProbeHost(host: string): boolean {
   // Block cloud instance metadata service IP to prevent metadata SSRF during probe tests
   if (clean === '169.254.169.254' || clean === 'metadata.google.internal') return true;
   return false;
-}
-
-function probeTcpSocket(
-  host: string,
-  port: number,
-  timeoutMs = 2500
-): Promise<{ reachable: boolean; latencyMs: number; error?: string }> {
-  const start = Date.now();
-  const cleanHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
-  return new Promise((resolve) => {
-    const socket = net.createConnection({ host: cleanHost, port });
-    let settled = false;
-    const finish = (reachable: boolean, error?: string) => {
-      if (settled) return;
-      settled = true;
-      socket.destroy();
-      resolve({ reachable, latencyMs: Date.now() - start, error });
-    };
-    socket.setTimeout(timeoutMs);
-    socket.on('connect', () => finish(true));
-    socket.on('timeout', () => finish(false, `TCP/${port} timed out after ${timeoutMs}ms`));
-    socket.on('error', (err: NodeJS.ErrnoException) =>
-      finish(false, `TCP/${port} ${err.code || 'ERROR'}: ${err.message}`)
-    );
-  });
 }
 
 function enrichCredentialForClient(
@@ -609,7 +583,7 @@ export function createCredentialsRouter(): Router {
             : udp.error || `UDP/${probePort} no response`,
         };
       } else {
-        const tcp = await probeTcpSocket(probeTarget, probePort, 2500);
+        const tcp = await probeTcpPort(probeTarget, probePort, 2500);
         transportProbe = {
           tested: true,
           target: probeTarget,

@@ -2,6 +2,8 @@
 
 Enterprise patch governance, read-only asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane.
 
+> **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules.
+
 ## Core Capabilities
 
 - **Read-Only-First Asset Inventory**: Cross-platform host hardware, OS, and installed runtime/package collection (`server/inventory/`) alongside Active Directory and CIDR/TCP-port network discovery (`server/domainScan.ts`).
