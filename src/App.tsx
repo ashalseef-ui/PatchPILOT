@@ -40,6 +40,7 @@ import { ComplianceView } from './components/ComplianceView.tsx';
 import { ConnectorsView } from './components/ConnectorsView.tsx';
 import { CredentialsView } from './components/CredentialsView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
+import { LiveActivityStrip } from './components/LiveActivityStrip.tsx';
 import { DeploymentsView } from './components/DeploymentsView.tsx';
 import {
   AssetDetailDrawer,
@@ -606,6 +607,8 @@ export default function App() {
             )}
           </div>
         </header>
+
+        <LiveActivityStrip enabled={Boolean(workspace)} />
 
         {/* Toast Notification (always floats above drawers and modals) */}
         {toast && (

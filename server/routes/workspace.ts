@@ -22,6 +22,7 @@ import {
 } from '../storage.ts';
 import { getProtocolDefinition } from '../../shared/credentials.ts';
 import type { AuditEvent } from '../../shared/types.ts';
+import { getActivitySnapshot } from '../activityTracker.ts';
 import { hasVaultSecret } from '../vault.ts';
 
 export function filterAuditEvents(
@@ -62,6 +63,10 @@ export function filterAuditEvents(
 export function createWorkspaceRouter(): Router {
   const router = Router();
   router.use(requireAuth);
+
+  router.get('/activity', (req: AuthedRequest, res) => {
+    res.json(getActivitySnapshot(req.tenantId!));
+  });
 
   router.get('/workspace', (req: AuthedRequest, res) => {
     const tenantId = req.tenantId!;

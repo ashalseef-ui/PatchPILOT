@@ -1049,4 +1049,42 @@ export interface DomainScanJobRecord {
   result: DomainScanResult | null;
 }
 
+export type ActivityStatus = 'running' | 'completed' | 'warning' | 'failed';
+
+export type ActivityKind = 'manual-scan' | 'local-scan' | 'domain-scan' | 'uninstall';
+
+export interface ActivityStep {
+  id: string;
+  label: string;
+  command?: string | null;
+  status: ActivityStatus;
+  startedAt: string;
+  finishedAt?: string | null;
+  detail?: string | null;
+}
+
+export interface ActivityTask {
+  id: string;
+  kind: ActivityKind;
+  title: string;
+  targetLabel: string;
+  status: ActivityStatus;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string | null;
+  currentStep: string;
+  currentCommand?: string | null;
+  completedCount?: number;
+  totalCount?: number;
+  summary?: string | null;
+  steps: ActivityStep[];
+}
+
+export interface ActivitySnapshot {
+  active: ActivityTask[];
+  recent: ActivityTask[];
+  serverTime: string;
+}
+
+
 

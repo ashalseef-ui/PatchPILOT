@@ -1,0 +1,310 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Loader2,
+  Terminal,
+  X,
+  XCircle,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ActivitySnapshot, ActivityStatus, ActivityTask } from '../../shared/types.ts';
+import { api } from '../api.ts';
+
+function formatElapsed(startedAt: string, finishedAt?: string | null, nowMs?: number): string {
+  const start = new Date(startedAt).getTime();
+  const end = finishedAt ? new Date(finishedAt).getTime() : (nowMs ?? Date.now());
+  if (!Number.isFinite(start) || !Number.isFinite(end)) return '0s';
+  const totalSec = Math.max(0, Math.round((end - start) / 1000));
+  if (totalSec < 60) return `${totalSec}s`;
+  const min = Math.floor(totalSec / 60);
+  const sec = totalSec % 60;
+  return `${min}m ${sec}s`;
+}
+
+function StatusIcon({ status, className = 'w-3.5 h-3.5 shrink-0' }: { status: ActivityStatus; className?: string }) {
+  if (status === 'running') {
+    return <Loader2 className={`${className} animate-spin text-blue-600`} />;
+  }
+  if (status === 'completed') {
+    return <CheckCircle2 className={`${className} text-emerald-600`} />;
+  }
+  if (status === 'warning') {
+    return <AlertTriangle className={`${className} text-amber-600`} />;
+  }
+  return <XCircle className={`${className} text-red-600`} />;
+}
+
+function barTone(status: ActivityStatus): string {
+  if (status === 'running') return 'border-blue-200 bg-blue-50/90 text-slate-900';
+  if (status === 'completed') return 'border-emerald-200 bg-emerald-50/80 text-slate-900';
+  if (status === 'warning') return 'border-amber-200 bg-amber-50/90 text-slate-900';
+  return 'border-red-200 bg-red-50/90 text-slate-900';
+}
+
+export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
+  const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const mountedRef = useRef(true);
+
+  const hasActive = (snapshot?.active?.length ?? 0) > 0;
+
+  // Poll backend activity endpoint faster while a task is running, quietly when idle
+  useEffect(() => {
+    mountedRef.current = true;
+    if (!enabled) return;
+
+    let timer: number | undefined;
+    let inFlight = false;
+
+    const poll = async () => {
+      if (inFlight || document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const data = await api.getActivity();
+        if (!mountedRef.current) return;
+        setSnapshot(data);
+        // Auto-select any newly started active task
+        if (data.active.length > 0) {
+          setSelectedTaskId((prev) =>
+            prev && data.active.some((t) => t.id === prev) ? prev : data.active[0].id
+          );
+        }
+      } catch {
+        // Ignore transient network errors during polling
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    void poll();
+    timer = window.setInterval(poll, hasActive ? 1000 : 4000);
+    return () => {
+      mountedRef.current = false;
+      if (timer) window.clearInterval(timer);
+    };
+  }, [enabled, hasActive]);
+
+  // Smooth 1s elapsed timer while a task is running
+  useEffect(() => {
+    if (!hasActive) return;
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [hasActive]);
+
+  const allTasks = useMemo<ActivityTask[]>(() => {
+    if (!snapshot) return [];
+    return [...snapshot.active, ...snapshot.recent];
+  }, [snapshot]);
+
+  const primaryTask = useMemo<ActivityTask | null>(() => {
+    if (!snapshot) return null;
+    if (snapshot.active.length > 0) {
+      return snapshot.active.find((t) => t.id === selectedTaskId) ?? snapshot.active[0];
+    }
+    const latestUndismissed = snapshot.recent.find((t) => !dismissedIds.has(t.id));
+    if (!latestUndismissed) return null;
+    if (selectedTaskId) {
+      const sel = snapshot.recent.find((t) => t.id === selectedTaskId && !dismissedIds.has(t.id));
+      if (sel) return sel;
+    }
+    return latestUndismissed;
+  }, [snapshot, selectedTaskId, dismissedIds]);
+
+  if (!enabled || !primaryTask) return null;
+
+  const progressText =
+    typeof primaryTask.totalCount === 'number' && primaryTask.totalCount > 0
+      ? `${primaryTask.completedCount ?? 0}/${primaryTask.totalCount}`
+      : null;
+
+  const elapsed = formatElapsed(primaryTask.startedAt, primaryTask.finishedAt, nowMs);
+  const runningCmd =
+    primaryTask.status === 'running'
+      ? primaryTask.currentCommand ||
+        [...primaryTask.steps].reverse().find((s) => s.status === 'running' && s.command)?.command ||
+        null
+      : null;
+
+  const visibleRecent = (snapshot?.recent ?? []).filter((t) => !dismissedIds.has(t.id)).slice(0, 6);
+
+  return (
+    <div
+      className={`sticky top-14 z-20 border-b backdrop-blur-sm no-print ${barTone(primaryTask.status)}`}
+      role="status"
+      aria-live="polite"
+    >
+      {/* Compact collapsed bar */}
+      <div className="px-4 lg:px-8 py-2 flex items-center justify-between gap-3 max-w-[1440px] mx-auto text-xs">
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
+        >
+          <StatusIcon status={primaryTask.status} className="w-4 h-4 shrink-0" />
+          <span className="font-semibold text-slate-900 whitespace-nowrap shrink-0">
+            {primaryTask.title}
+          </span>
+          <span className="font-mono text-[11px] text-slate-700 truncate max-w-[200px] shrink-0">
+            {primaryTask.targetLabel}
+          </span>
+          <span className="hidden sm:inline text-slate-400">·</span>
+          <span className="hidden sm:inline text-slate-700 truncate flex-1 min-w-0">
+            {primaryTask.currentStep}
+          </span>
+          {(snapshot?.active.length ?? 0) > 1 && (
+            <span className="rounded border border-blue-200 bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-blue-800 whitespace-nowrap shrink-0">
+              +{(snapshot?.active.length ?? 1) - 1} more
+            </span>
+          )}
+        </button>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {progressText && (
+            <span className="font-mono text-[11px] font-medium text-slate-800 tabular-nums">
+              {progressText}
+            </span>
+          )}
+          <span className="font-mono text-[11px] text-slate-600 tabular-nums">{elapsed}</span>
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300/80 bg-white/90 text-[11px] font-medium text-slate-700 hover:bg-white hover:text-slate-900 whitespace-nowrap"
+          >
+            <Terminal className="w-3 h-3" />
+            <span>{expanded ? 'Hide' : 'Details'}</span>
+            {expanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+          </button>
+          {primaryTask.status !== 'running' && (
+            <button
+              type="button"
+              aria-label="Dismiss activity bar"
+              onClick={() => {
+                setExpanded(false);
+                setDismissedIds((prev) => {
+                  const next = new Set(prev);
+                  for (const t of snapshot?.recent ?? []) next.add(t.id);
+                  return next;
+                });
+              }}
+              className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-white/70"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Expanded full process & command details */}
+      {expanded && (
+        <div className="border-t border-slate-200/80 bg-white px-4 lg:px-8 py-3">
+          <div className="max-w-[1440px] mx-auto space-y-3 text-xs">
+            {/* Task switcher when multiple active/recent tasks exist */}
+            {allTasks.filter((t) => t.status === 'running' || !dismissedIds.has(t.id)).length > 1 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {snapshot?.active.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSelectedTaskId(t.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] font-medium ${
+                      primaryTask.id === t.id
+                        ? 'border-blue-300 bg-blue-50 text-blue-900'
+                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                    }`}
+                  >
+                    <StatusIcon status={t.status} className="w-3 h-3" />
+                    <span>{t.title}</span>
+                    <span className="font-mono text-[10px] opacity-80">{t.targetLabel}</span>
+                  </button>
+                ))}
+                {visibleRecent.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setSelectedTaskId(t.id)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded border text-[11px] ${
+                      primaryTask.id === t.id
+                        ? 'border-slate-400 bg-slate-100 text-slate-900 font-medium'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <StatusIcon status={t.status} className="w-3 h-3" />
+                    <span>{t.title}</span>
+                    <span className="font-mono text-[10px] opacity-75">{t.targetLabel}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {/* Active command banner */}
+            {runningCmd && (
+              <div className="rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono text-[11px] space-y-1">
+                <div className="text-[10px] uppercase tracking-wider text-slate-400">
+                  Running Process / Command
+                </div>
+                <div className="text-emerald-300 break-words whitespace-pre-wrap">
+                  $ {runningCmd}
+                </div>
+              </div>
+            )}
+
+            {/* Full step-by-step execution details */}
+            <div className="rounded-lg border border-slate-200 overflow-hidden">
+              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-medium text-slate-600">
+                <span>Process Steps &amp; Commands ({primaryTask.steps.length})</span>
+                <span className="font-mono tabular-nums">
+                  Started {new Date(primaryTask.startedAt).toLocaleTimeString()} · Duration {elapsed}
+                </span>
+              </div>
+              {primaryTask.steps.length === 0 ? (
+                <div className="px-3 py-2.5 text-[11px] text-slate-500">
+                  {primaryTask.currentStep}
+                </div>
+              ) : (
+                <div className="max-h-60 overflow-y-auto divide-y divide-slate-100">
+                  {primaryTask.steps.map((step) => (
+                    <div key={step.id} className="px-3 py-2 flex items-start gap-2.5 text-[11px]">
+                      <StatusIcon status={step.status} className="w-3.5 h-3.5 mt-0.5 shrink-0" />
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-medium text-slate-900">{step.label}</span>
+                          <span className="font-mono text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
+                            {new Date(step.startedAt).toLocaleTimeString()} ·{' '}
+                            {formatElapsed(step.startedAt, step.finishedAt, nowMs)}
+                          </span>
+                        </div>
+                        {step.command && (
+                          <div className="font-mono text-[10px] text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-1 break-words whitespace-pre-wrap">
+                            {step.command}
+                          </div>
+                        )}
+                        {step.detail && (
+                          <div
+                            className={`text-[11px] break-words ${
+                              step.status === 'failed'
+                                ? 'text-red-700'
+                                : step.status === 'warning'
+                                  ? 'text-amber-800'
+                                  : 'text-slate-600'
+                            }`}
+                          >
+                            {step.detail}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,4 +1,5 @@
 import type {
+  ActivitySnapshot,
   AlertNotification,
   ApprovalRequest,
   Asset,
@@ -865,6 +866,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ confirmText, exportReceipt }),
     }),
+  getActivity: () => apiFetch<ActivitySnapshot>('/api/activity'),
 };
 
 export type { ComplianceTrendPoint };

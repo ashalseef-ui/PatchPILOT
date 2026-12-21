@@ -82,6 +82,16 @@ import {
   parseWinGetUpgradeOutput,
 } from '../server/remoteScan.ts';
 import {
+  addActivityStep,
+  clearActivityForTests,
+  finishActivity,
+  getActivitySnapshot,
+  sanitizeActivityCommand,
+  setActivityProgress,
+  startActivity,
+  updateActivityStep,
+} from '../server/activityTracker.ts';
+import {
   applyAutoGroupAssignments,
   applySavedAutoGroupRules,
   doesRuleMatchAsset,
@@ -4412,6 +4422,44 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
       reachable: true,
     });
     assert.equal(idempotent, missingCredMsg);
+  });
+
+  it('tracks live activity steps, isolates tenants, and redacts secrets from commands', () => {
+    clearActivityForTests();
+    const redacted = sanitizeActivityCommand(
+      'powershell.exe -AsPlainText MySecretPass! password=TopSecret123 Bearer abcdef1234567890'
+    );
+    assert.ok(redacted);
+    assert.ok(!redacted.includes('MySecretPass!'));
+    assert.ok(!redacted.includes('TopSecret123'));
+    assert.ok(!redacted.includes('abcdef1234567890'));
+    assert.ok(redacted.includes('[REDACTED]'));
+
+    const id = startActivity('tenant-a', {
+      kind: 'manual-scan',
+      title: 'Manual Read-Only Scan',
+      targetLabel: 'mis-041',
+      currentStep: 'Connecting',
+      currentCommand: 'Invoke-Command -> mis-041:5985',
+      totalCount: 1,
+    });
+    const stepId = addActivityStep('tenant-a', id, {
+      label: 'Scanning mis-041',
+      command: 'Invoke-Command -> mis-041:5985',
+    });
+    assert.equal(getActivitySnapshot('tenant-a').active.length, 1);
+    assert.equal(getActivitySnapshot('tenant-b').active.length, 0);
+
+    updateActivityStep('tenant-a', id, stepId, { status: 'completed', detail: '42 apps/KBs' });
+    setActivityProgress('tenant-a', id, { completedCount: 1 });
+    finishActivity('tenant-a', id, 'completed', '1 reachable, 0 unreachable');
+
+    const snap = getActivitySnapshot('tenant-a');
+    assert.equal(snap.active.length, 0);
+    assert.equal(snap.recent.length, 1);
+    assert.equal(snap.recent[0].completedCount, 1);
+    assert.equal(snap.recent[0].steps[0].detail, '42 apps/KBs');
+    clearActivityForTests();
   });
 });
 

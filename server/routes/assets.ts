@@ -17,6 +17,13 @@ import {
   parseIpv4TargetSpans,
   scanDomainAndNetwork,
 } from '../domainScan.ts';
+import {
+  addActivityStep,
+  finishActivity,
+  setActivityProgress,
+  startActivity,
+  updateActivityStep,
+} from '../activityTracker.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds.ts';
@@ -211,41 +218,102 @@ export function createAssetsRouter(): Router {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { asset, softwareCount, created } = await discoverLiveLocalHost(db);
-      if (os.platform() === 'win32') {
-        try {
-          const livePending = await runWindowsPendingUpdatesScan(asset, null, true);
-          asset.pendingUpdates = livePending.items;
-          asset.pendingUpdatesScannedAt = livePending.scannedAt;
-          asset.pendingUpdatesNote = livePending.note;
-        } catch (err) {
-          asset.pendingUpdatesScannedAt = new Date().toISOString();
-          asset.pendingUpdatesNote =
-            err instanceof Error ? err.message : 'Live pending-updates check failed.';
-        }
-      }
-      const matchedPairs = assessAllAssetsAgainstUpdates(db);
-
-      appendAudit(
-        db,
-        actor,
-        'LOCAL_HOST_DISCOVERED',
-        'Asset',
-        asset.id,
-        asset.hostname,
-        created ? 'Not inventoried' : 'Prior host snapshot',
-        `${asset.osOrFirmwareVersion} (${softwareCount} packages inventoried)`,
-        'Live local host OS, network, and dpkg package discovery'
-      );
-      recordDailyTrendSnapshot(db);
-      persistDatabase();
-
-      res.status(created ? 201 : 200).json({
-        asset,
-        softwareCount,
-        created,
-        matchedPairs,
+      const tenantId = req.tenantId!;
+      const actId = startActivity(tenantId, {
+        kind: 'local-scan',
+        title: 'Local Host Scan',
+        targetLabel: os.hostname(),
+        currentStep: 'Reading OS, hardware, drivers, KBs & software',
+        currentCommand:
+          os.platform() === 'win32'
+            ? 'powershell.exe -> Get-CimInstance Win32_OperatingSystem, Win32_BIOS, Win32_QuickFixEngineering, Win32_PnPSignedDriver, Uninstall registry'
+            : 'os.* + dpkg-query -W -f=... / installed package managers',
       });
+      try {
+        const invStep = addActivityStep(tenantId, actId, {
+          label: 'Collecting local OS, hardware, drivers, KBs & software',
+          command:
+            os.platform() === 'win32'
+              ? 'powershell.exe -> Get-CimInstance (Hardware, BIOS, KBs, Drivers) + Registry Uninstall keys'
+              : 'Local host OS & package inventory collector',
+        });
+        const { asset, softwareCount, created } = await discoverLiveLocalHost(db);
+        updateActivityStep(tenantId, actId, invStep, {
+          status: 'completed',
+          detail: `${asset.osOrFirmwareVersion} · ${softwareCount} software/KB items`,
+        });
+        if (os.platform() === 'win32') {
+          const updStep = addActivityStep(tenantId, actId, {
+            label: 'Checking missing Windows updates & WinGet upgrades',
+            command:
+              'Microsoft.Update.Session.Search("IsInstalled=0 and IsHidden=0") + winget.exe upgrade --accept-source-agreements --disable-interactivity',
+          });
+          try {
+            const livePending = await runWindowsPendingUpdatesScan(asset, null, true);
+            asset.pendingUpdates = livePending.items;
+            asset.pendingUpdatesScannedAt = livePending.scannedAt;
+            asset.pendingUpdatesNote = livePending.note;
+            updateActivityStep(tenantId, actId, updStep, {
+              status: livePending.note ? 'warning' : 'completed',
+              detail: livePending.note
+                ? `${livePending.items.length} missing item(s) · ${livePending.note}`
+                : `${livePending.items.length} missing update(s)/upgrade(s) reported`,
+            });
+          } catch (err) {
+            asset.pendingUpdatesScannedAt = new Date().toISOString();
+            asset.pendingUpdatesNote =
+              err instanceof Error ? err.message : 'Live pending-updates check failed.';
+            updateActivityStep(tenantId, actId, updStep, {
+              status: 'warning',
+              detail: asset.pendingUpdatesNote,
+            });
+          }
+        }
+        const matchStep = addActivityStep(tenantId, actId, {
+          label: 'Matching inventory against advisory catalog',
+          command: 'assessAllAssetsAgainstUpdates(db)',
+        });
+        const matchedPairs = assessAllAssetsAgainstUpdates(db);
+        updateActivityStep(tenantId, actId, matchStep, {
+          status: 'completed',
+          detail: `${matchedPairs} advisory match(es)`,
+        });
+
+        appendAudit(
+          db,
+          actor,
+          'LOCAL_HOST_DISCOVERED',
+          'Asset',
+          asset.id,
+          asset.hostname,
+          created ? 'Not inventoried' : 'Prior host snapshot',
+          `${asset.osOrFirmwareVersion} (${softwareCount} packages inventoried)`,
+          'Live local host OS, network, and dpkg package discovery'
+        );
+        recordDailyTrendSnapshot(db);
+        persistDatabase();
+        finishActivity(
+          tenantId,
+          actId,
+          asset.pendingUpdatesNote ? 'warning' : 'completed',
+          `Scanned ${asset.hostname} (${softwareCount} items, ${matchedPairs} catalog match(es))`
+        );
+
+        res.status(created ? 201 : 200).json({
+          asset,
+          softwareCount,
+          created,
+          matchedPairs,
+        });
+      } catch (err) {
+        finishActivity(
+          tenantId,
+          actId,
+          'failed',
+          err instanceof Error ? err.message : 'Local host scan failed.'
+        );
+        throw err;
+      }
     }
   );
 
@@ -299,41 +367,85 @@ export function createAssetsRouter(): Router {
 
       const localTargets = targets.filter((a) => isLocalHostAsset(a));
       const remoteTargets = targets.filter((a) => !isLocalHostAsset(a));
+      const targetLabel =
+        targets.length === 1 ? targets[0].hostname : `${targets.length} device(s)`;
+      const actId = startActivity(tenantId, {
+        kind: 'manual-scan',
+        title: 'Manual Read-Only Scan',
+        targetLabel,
+        currentStep: `Preparing scan for ${targetLabel}`,
+        currentCommand: ephemeralDomainCtx
+          ? 'Using inline Domain Login (memory only)'
+          : 'Using saved credential profile or current Windows login',
+        totalCount: targets.length,
+      });
+      let processedCount = 0;
 
-      for (const asset of localTargets) {
-        await discoverLiveLocalHost(db, asset);
-        if (os.platform() === 'win32') {
-          try {
-            const livePending = await runWindowsPendingUpdatesScan(asset, null, true);
-            asset.pendingUpdates = livePending.items;
-            asset.pendingUpdatesScannedAt = livePending.scannedAt;
-            asset.pendingUpdatesNote = livePending.note;
-          } catch (err) {
-            asset.pendingUpdatesScannedAt = new Date().toISOString();
-            asset.pendingUpdatesNote =
-              err instanceof Error ? err.message : 'Live pending-updates check failed.';
+      try {
+        for (const asset of localTargets) {
+          const stepId = addActivityStep(tenantId, actId, {
+            label: `Scanning local host ${asset.hostname}`,
+            command:
+              os.platform() === 'win32'
+                ? 'powershell.exe -> Local OS, hardware, drivers, KBs, software'
+                : 'Local host OS & package inventory collector',
+          });
+          await discoverLiveLocalHost(db, asset);
+          if (os.platform() === 'win32') {
+            setActivityProgress(tenantId, actId, {
+              currentStep: `Checking live updates on ${asset.hostname}`,
+              currentCommand:
+                'Microsoft.Update.Session.Search("IsInstalled=0 and IsHidden=0") + winget.exe upgrade --accept-source-agreements --disable-interactivity',
+            });
+            try {
+              const livePending = await runWindowsPendingUpdatesScan(asset, null, true);
+              asset.pendingUpdates = livePending.items;
+              asset.pendingUpdatesScannedAt = livePending.scannedAt;
+              asset.pendingUpdatesNote = livePending.note;
+            } catch (err) {
+              asset.pendingUpdatesScannedAt = new Date().toISOString();
+              asset.pendingUpdatesNote =
+                err instanceof Error ? err.message : 'Live pending-updates check failed.';
+            }
           }
+          updateActivityStep(tenantId, actId, stepId, {
+            status: asset.pendingUpdatesNote ? 'warning' : 'completed',
+            detail: asset.pendingUpdatesNote || 'Hardware, software & live updates collected',
+          });
+          processedCount++;
+          setActivityProgress(tenantId, actId, { completedCount: processedCount });
+          discoveredCount++;
         }
-        discoveredCount++;
-      }
 
-      const PROBE_CONCURRENCY = 8;
-      for (let i = 0; i < remoteTargets.length; i += PROBE_CONCURRENCY) {
-        const batch = remoteTargets.slice(i, i + PROBE_CONCURRENCY);
-        const batchResults = await Promise.all(
-          batch.map(async (asset) => {
-            const ctx = overrideCredId
-              ? resolveVaultedCredentialContext(db, tenantId, overrideCredId)
-              : ephemeralDomainCtx ??
-                resolveVaultedCredentialContext(db, tenantId, asset.credentialRefId);
-            const outcome = await discoverRemoteAssetWithCredential(asset, ctx, (a) =>
-              resolveAdapterForAsset(a).discover(a)
-            );
-            return { asset, ctx, outcome };
-          })
-        );
+        const PROBE_CONCURRENCY = 8;
+        for (let i = 0; i < remoteTargets.length; i += PROBE_CONCURRENCY) {
+          const batch = remoteTargets.slice(i, i + PROBE_CONCURRENCY);
+          const batchResults = await Promise.all(
+            batch.map(async (asset) => {
+              const ctx = overrideCredId
+                ? resolveVaultedCredentialContext(db, tenantId, overrideCredId)
+                : ephemeralDomainCtx ??
+                  resolveVaultedCredentialContext(db, tenantId, asset.credentialRefId);
+              const targetHint = asset.hostname || asset.ipAddresses[0] || asset.id;
+              const isWin = isWindowsAssetForAgentlessScan(asset);
+              const cmdHint =
+                isWin && os.platform() === 'win32'
+                  ? `powershell.exe -> Invoke-Command / New-CimSession (WSMan, DCOM) -> ${targetHint}:5985`
+                  : ctx?.cred.protocol
+                    ? `${ctx.cred.protocol} probe -> ${targetHint}`
+                    : `TCP/network reachability probe -> ${targetHint}`;
+              const stepId = addActivityStep(tenantId, actId, {
+                label: `Scanning ${targetHint}`,
+                command: cmdHint,
+              });
+              const outcome = await discoverRemoteAssetWithCredential(asset, ctx, (a) =>
+                resolveAdapterForAsset(a).discover(a)
+              );
+              return { asset, ctx, outcome, stepId };
+            })
+          );
 
-        for (const { asset, ctx, outcome } of batchResults) {
+          for (const { asset, ctx, outcome, stepId } of batchResults) {
           const { result } = outcome;
           if (outcome.credentialUsed) {
             credentialedCount++;
@@ -431,17 +543,42 @@ export function createAssetsRouter(): Router {
               isWindowsAssetForAgentlessScan(asset) &&
               outcome.credentialVerified !== false
             ) {
+              const updStepId = addActivityStep(tenantId, actId, {
+                label: `Checking missing updates on ${asset.hostname}`,
+                command: `Invoke-Command -> Microsoft.Update.Session.Search("IsInstalled=0 and IsHidden=0") + winget.exe upgrade -> ${asset.hostname}`,
+              });
               try {
                 const livePending = await runWindowsPendingUpdatesScan(asset, ctx, false);
                 asset.pendingUpdates = livePending.items;
                 asset.pendingUpdatesScannedAt = livePending.scannedAt;
                 asset.pendingUpdatesNote = livePending.note;
+                updateActivityStep(tenantId, actId, updStepId, {
+                  status: livePending.note ? 'warning' : 'completed',
+                  detail: livePending.note
+                    ? `${livePending.items.length} item(s) · ${livePending.note}`
+                    : `${livePending.items.length} missing update(s)/upgrade(s)`,
+                });
               } catch (err) {
                 asset.pendingUpdatesScannedAt = new Date().toISOString();
                 asset.pendingUpdatesNote =
                   err instanceof Error ? err.message : 'Live pending-updates check failed.';
+                updateActivityStep(tenantId, actId, updStepId, {
+                  status: 'warning',
+                  detail: asset.pendingUpdatesNote,
+                });
               }
             }
+            const swCount = outcome.collectedSoftware?.length ?? 0;
+            const drvCount = outcome.collectedHardware?.drivers?.length ?? 0;
+            updateActivityStep(tenantId, actId, stepId, {
+              status: result.error ? 'warning' : 'completed',
+              command: result.adapterName,
+              detail: result.error
+                ? result.error
+                : `${result.adapterName}${swCount ? ` · ${swCount} apps/KBs` : ''}${drvCount ? ` · ${drvCount} drivers` : ''}`,
+            });
+            processedCount++;
+            setActivityProgress(tenantId, actId, { completedCount: processedCount });
             discoveredCount++;
             continue;
           }
@@ -490,6 +627,12 @@ export function createAssetsRouter(): Router {
             asset.connectorHealth = 'Unreachable';
             asset.discoveryError =
               result.error ?? 'Device unreachable during live network probe';
+            updateActivityStep(tenantId, actId, stepId, {
+              status: 'failed',
+              detail: asset.discoveryError,
+            });
+            processedCount++;
+            setActivityProgress(tenantId, actId, { completedCount: processedCount });
             unreachableCount++;
           }
         }
@@ -511,6 +654,18 @@ export function createAssetsRouter(): Router {
       recordDailyTrendSnapshot(db);
       persistDatabase();
 
+      const summary = `${discoveredCount} reachable, ${unreachableCount} unreachable${inventoryWarningCount ? `, ${inventoryWarningCount} warning(s)` : ''}${queuedConnectorCount ? `, ${queuedConnectorCount} queued` : ''}`;
+      finishActivity(
+        tenantId,
+        actId,
+        unreachableCount > 0 && discoveredCount === 0
+          ? 'failed'
+          : unreachableCount > 0 || inventoryWarningCount > 0 || authFailedCount > 0
+            ? 'warning'
+            : 'completed',
+        summary
+      );
+
       res.json({
         discoveredCount,
         unreachableCount,
@@ -522,6 +677,15 @@ export function createAssetsRouter(): Router {
         matchedPairs,
         timestamp: new Date().toISOString(),
       });
+      } catch (err) {
+        finishActivity(
+          tenantId,
+          actId,
+          'failed',
+          err instanceof Error ? err.message : 'Manual scan failed.'
+        );
+        throw err;
+      }
     }
   );
 
@@ -570,12 +734,40 @@ export function createAssetsRouter(): Router {
         }
       };
       res.on('close', onClose);
+      const dsTarget = reqPayload.domain || reqPayload.cidr || reqPayload.mode;
+      const dsCmd =
+        reqPayload.mode === 'ad'
+          ? `AD LDAP query -> ${reqPayload.domain || 'auto-detected domain'}${reqPayload.ouFilter ? ` (OU: ${reqPayload.ouFilter})` : ''}`
+          : reqPayload.mode === 'subnet'
+            ? `ICMP/TCP subnet sweep -> ${reqPayload.cidr || 'local subnet'}`
+            : `AD LDAP + subnet sweep -> ${reqPayload.domain || 'auto domain'} / ${reqPayload.cidr || 'local subnet'}`;
+      const dsActId = startActivity(tenantId, {
+        kind: 'domain-scan',
+        title: 'Domain & Network Discovery',
+        targetLabel: dsTarget,
+        currentStep: `Running ${reqPayload.mode.toUpperCase()} discovery`,
+        currentCommand: dsCmd,
+      });
+      const dsStepId = addActivityStep(tenantId, dsActId, {
+        label: `Discovering hosts (${reqPayload.mode.toUpperCase()})`,
+        command: dsCmd,
+      });
       try {
         const result = await scanDomainAndNetwork(
           reqPayload,
           db.assets,
           abortController.signal,
           ephemeralAdAuth
+        );
+        updateActivityStep(tenantId, dsActId, dsStepId, {
+          status: result.aborted ? 'warning' : 'completed',
+          detail: `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)`,
+        });
+        finishActivity(
+          tenantId,
+          dsActId,
+          result.aborted ? 'warning' : 'completed',
+          `${result.totalFound} host(s) found (${result.reachableCount} reachable, ${result.newCount} new)`
         );
         if (res.writableEnded || res.destroyed) return;
         appendAudit(
@@ -592,6 +784,16 @@ export function createAssetsRouter(): Router {
         persistDatabase();
         res.json(result);
       } catch (err) {
+        updateActivityStep(tenantId, dsActId, dsStepId, {
+          status: 'failed',
+          detail: err instanceof Error ? err.message : 'Domain scan failed.',
+        });
+        finishActivity(
+          tenantId,
+          dsActId,
+          'failed',
+          err instanceof Error ? err.message : 'Domain scan failed.'
+        );
         if (res.writableEnded || res.destroyed) return;
         res.status(400).json({
           error: err instanceof Error ? err.message : 'Domain scan failed.',

@@ -23,6 +23,13 @@ import {
   runRemoteWindowsUninstall,
   type VaultedCredentialContext,
 } from '../remoteScan.ts';
+import {
+  addActivityStep,
+  finishActivity,
+  setActivityProgress,
+  startActivity,
+  updateActivityStep,
+} from '../activityTracker.ts';
 import { appendAudit } from './context.ts';
 import { validateMaintenanceWindowEligibility } from './gates.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';
@@ -338,18 +345,45 @@ export async function executeUninstallJob(
   job.startedAt = job.startedAt || now;
   job.status = 'Running';
 
+  const actTenantId = options?.tenantId;
+  const actId = actTenantId
+    ? startActivity(actTenantId, {
+        kind: 'uninstall',
+        title: `Uninstall: ${job.packageName}`,
+        targetLabel:
+          job.targets.length === 1
+            ? job.targets[0].hostname
+            : `${job.targets.length} device(s)`,
+        currentStep: `Preparing uninstall of ${job.packageName}`,
+        currentCommand: job.targets[0]?.commandPreview || null,
+        totalCount: job.targets.length,
+      })
+    : null;
+  let processedTargets = 0;
+
   for (const target of job.targets) {
-    if (target.status === 'Succeeded' || target.status === 'Skipped') continue;
+    if (target.status === 'Succeeded' || target.status === 'Skipped') {
+      processedTargets++;
+      continue;
+    }
     const asset = db.assets.find((a) => a.id === target.assetId);
     if (!asset) {
       target.status = 'Skipped';
       target.error = 'Asset no longer exists in inventory.';
       target.completedAt = now;
+      processedTargets++;
       continue;
     }
 
     if (isLocalHostAsset(asset)) {
       const adapter = resolveAdapterForAsset(asset);
+      const stepId =
+        actTenantId && actId
+          ? addActivityStep(actTenantId, actId, {
+              label: `Uninstalling on local host ${asset.hostname}`,
+              command: target.commandPreview,
+            })
+          : null;
       const res = adapter.uninstall
         ? await adapter.uninstall(asset, job.packageName, target.sourceCategory)
         : {
@@ -380,6 +414,15 @@ export async function executeUninstallJob(
         target.status = 'Failed';
         target.verifiedRemoved = false;
         target.error = res.error || 'Uninstallation failed.';
+      }
+      if (actTenantId && actId) {
+        updateActivityStep(actTenantId, actId, stepId, {
+          status: target.status === 'Succeeded' ? 'completed' : 'failed',
+          command: res.commandExecuted,
+          detail: target.status === 'Succeeded' ? `Verified removed (${res.adapterName})` : target.error,
+        });
+        processedTargets++;
+        setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
       }
       continue;
     }
@@ -444,6 +487,13 @@ export async function executeUninstallJob(
         (options?.tenantId
           ? resolveVaultedCredentialContext(db, options.tenantId, asset.credentialRefId)
           : null);
+      const stepId =
+        actTenantId && actId
+          ? addActivityStep(actTenantId, actId, {
+              label: `Uninstalling on ${asset.hostname}`,
+              command: `powershell.exe -> WinRM/CIM/DCOM -> ${target.commandPreview}`,
+            })
+          : null;
       const res = await runRemoteWindowsUninstall(
         asset,
         job.packageName,
@@ -466,6 +516,15 @@ export async function executeUninstallJob(
         target.status = 'Failed';
         target.verifiedRemoved = false;
         target.error = res.error || 'Remote Windows uninstall failed.';
+      }
+      if (actTenantId && actId) {
+        updateActivityStep(actTenantId, actId, stepId, {
+          status: target.status === 'Succeeded' ? 'completed' : 'failed',
+          command: res.commandExecuted,
+          detail: target.status === 'Succeeded' ? `Verified removed (${res.adapterName})` : target.error,
+        });
+        processedTargets++;
+        setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
       }
       continue;
     }
@@ -490,6 +549,18 @@ export async function executeUninstallJob(
   }
 
   recomputeUninstallJobSummary(job, new Date().toISOString());
+  if (actTenantId && actId) {
+    finishActivity(
+      actTenantId,
+      actId,
+      job.failureCount > 0 && job.successCount === 0
+        ? 'failed'
+        : job.failureCount > 0
+          ? 'warning'
+          : 'completed',
+      `${job.successCount} removed, ${job.failureCount} failed${job.skippedCount ? `, ${job.skippedCount} skipped` : ''}`
+    );
+  }
   assessAllAssetsAgainstUpdates(db);
   recordDailyTrendSnapshot(db);
   appendAudit(
