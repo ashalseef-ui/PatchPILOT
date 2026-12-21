@@ -12,6 +12,7 @@ import {
   Radar,
   Search,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import React, { useMemo, useState } from 'react';
 import type { WorkspacePayload } from '../api.ts';
@@ -143,9 +144,11 @@ const GLOSSARY_ENTRIES: GlossaryEntry[] = [
 export function TutorialView({
   workspace,
   onNavigate,
+  onClose,
 }: {
   workspace: WorkspacePayload;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
+  onClose?: () => void;
 }) {
   const [subTab, setSubTab] = useState<'workflow' | 'glossary'>('workflow');
   const [glossarySearch, setGlossarySearch] = useState('');
@@ -498,6 +501,16 @@ export function TutorialView({
             <ShieldCheck className="w-3.5 h-3.5" />
             <span>Jump to: Check Needed Patches</span>
           </button>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close guide"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          )}
         </div>
       </section>
 

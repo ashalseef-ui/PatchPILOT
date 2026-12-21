@@ -2,19 +2,16 @@ import {
   Activity,
   Bell,
   BookOpen,
-  Cable,
   Check,
-  CheckSquare,
   ExternalLink,
-  FileBarChart2,
   GitBranch,
   HardDrive,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   Menu,
   PackageCheck,
   Settings,
+  SlidersHorizontal,
   X,
 } from 'lucide-react';
 import React, { useCallback, useEffect, useState } from 'react';
@@ -33,12 +30,13 @@ import {
   setOnUnauthorized,
   type WorkspacePayload,
 } from './api.ts';
+import {
+  ActionCredentialModal,
+  type ActionCredentialChoice,
+  type ActionCredentialPromptRequest,
+} from './components/ActionCredentialModal.tsx';
 import { AssetsView } from './components/AssetsView.tsx';
-import { AuditLogView } from './components/AuditLogView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
-import { ComplianceView } from './components/ComplianceView.tsx';
-import { ConnectorsView } from './components/ConnectorsView.tsx';
-import { CredentialsView } from './components/CredentialsView.tsx';
 import { DashboardView, type NavView } from './components/DashboardView.tsx';
 import { LiveActivityStrip } from './components/LiveActivityStrip.tsx';
 import { DeploymentsView } from './components/DeploymentsView.tsx';
@@ -49,25 +47,24 @@ import {
 } from './components/DetailDrawers.tsx';
 import { DomainScanView } from './components/DomainScanView.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary.tsx';
-import { ReportsView } from './components/ReportsView.tsx';
-import { SettingsView } from './components/SettingsView.tsx';
 import { SoftwareCatalogTab } from './components/SoftwareCatalogTab.tsx';
 import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
 import { TutorialView } from './components/TutorialView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
+import { SettingsView, type SettingsTab } from './components/SettingsView.tsx';
+import {
+  getSetupSteps,
+  SetupWizardModal,
+  type WizardStepId,
+} from './components/SetupWizardModal.tsx';
 
-type PrimaryView =
+export type PrimaryView =
   | 'dashboard'
   | 'assets'
   | 'updates'
-  | 'compliance'
   | 'deployments'
-  | 'reports'
-  | 'connectors'
-  | 'credentials'
-  | 'settings'
-  | 'tutorial';
+  | 'settings';
 
 const PRIMARY_NAV: Array<{
   id: PrimaryView;
@@ -76,15 +73,10 @@ const PRIMARY_NAV: Array<{
   group: 'core' | 'system';
 }> = [
   { id: 'dashboard', label: 'Overview', Icon: LayoutDashboard, group: 'core' },
-  { id: 'assets', label: 'Assets', Icon: HardDrive, group: 'core' },
-  { id: 'updates', label: 'Updates', Icon: PackageCheck, group: 'core' },
-  { id: 'compliance', label: 'Compliance', Icon: CheckSquare, group: 'core' },
+  { id: 'assets', label: 'Endpoints', Icon: HardDrive, group: 'core' },
+  { id: 'updates', label: 'Patches', Icon: PackageCheck, group: 'core' },
   { id: 'deployments', label: 'Deployments', Icon: GitBranch, group: 'core' },
-  { id: 'reports', label: 'Reports', Icon: FileBarChart2, group: 'system' },
-  { id: 'connectors', label: 'Connectors', Icon: Cable, group: 'system' },
-  { id: 'credentials', label: 'Credentials', Icon: KeyRound, group: 'system' },
   { id: 'settings', label: 'Settings', Icon: Settings, group: 'system' },
-  { id: 'tutorial', label: 'Tutorial', Icon: BookOpen, group: 'system' },
 ];
 
 export default function App() {
@@ -95,7 +87,17 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
   const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'domain' | 'cidr'>('inventory');
+  const [updatesInitialTab, setUpdatesInitialTab] = useState<
+    'risk' | 'catalog' | 'installed' | 'repo' | 'compliance'
+  >('risk');
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
+  const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
+  const [setupWizardOpen, setSetupWizardOpen] = useState(false);
+  const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('policy');
+  const [policyConfirmed, setPolicyConfirmed] = useState(false);
+  const [checklistDismissed, setChecklistDismissed] = useState(false);
+  const [wizardAutoCheckedTenantId, setWizardAutoCheckedTenantId] = useState<string | null>(null);
   const [viewFilterHint, setViewFilterHint] = useState<Record<string, string> | undefined>(
     undefined
   );
@@ -120,11 +122,84 @@ export default function App() {
     new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)
   );
 
-  // Ephemeral in-memory domain login for manual remote scans (never persisted)
-  const [domainScanCreds, setDomainScanCreds] = useState<{ username: string; password: string }>({
-    username: '',
-    password: '',
-  });
+  // On-demand action credential modal state (only shown on install / uninstall / update / rollback)
+  const [credPrompt, setCredPrompt] = useState<{
+    request: ActionCredentialPromptRequest;
+    resolve: (choice: ActionCredentialChoice | null) => void;
+  } | null>(null);
+
+  const promptForActionCredentials = useCallback(
+    (request: ActionCredentialPromptRequest): Promise<ActionCredentialChoice | null> =>
+      new Promise((resolve) => {
+        setCredPrompt({ request, resolve });
+      }),
+    []
+  );
+
+  const resolveCredPrompt = useCallback((choice: ActionCredentialChoice | null) => {
+    setCredPrompt((prev) => {
+      if (prev) prev.resolve(choice);
+      return null;
+    });
+  }, []);
+
+  const resolveActionCredPayload = async (
+    choice: ActionCredentialChoice,
+    bindAssetIds: string[] = []
+  ): Promise<{
+    credentialRefId?: string;
+    domainUsername?: string;
+    domainPassword?: string;
+  }> => {
+    if (choice.mode === 'vault') {
+      return { credentialRefId: choice.credentialRefId };
+    }
+    if (choice.mode === 'ephemeral') {
+      if (choice.saveToVault) {
+        const rawUser = choice.username.trim();
+        let domain: string | undefined;
+        let username = rawUser;
+        if (rawUser.includes('\\')) {
+          const [d, ...rest] = rawUser.split('\\');
+          if (d && rest.length > 0) {
+            domain = d;
+            username = rest.join('\\');
+          }
+        }
+        try {
+          const created = await api.createCredentialRef({
+            name: choice.vaultLabel?.trim() || `${username} (${domain || 'Remote'})`,
+            protocol: 'Domain User / Password',
+            username,
+            domain,
+            scope: 'Assigned Fleet Assets',
+            rotationIntervalDays: 90,
+            secrets: { password: choice.password },
+            ...(bindAssetIds.length > 0 ? { bindAssetIds } : {}),
+          });
+          await refreshWorkspace();
+          notify(
+            bindAssetIds.length > 0
+              ? `Saved "${created.credentialRef.name}" to vault and bound ${bindAssetIds.length} endpoint(s).`
+              : `Saved "${created.credentialRef.name}" to vault.`
+          );
+          return { credentialRefId: created.credentialRef.id };
+        } catch (err) {
+          notify(
+            err instanceof Error
+              ? `Could not save credential to vault (${err.message}); continuing with one-time login.`
+              : 'Could not save credential to vault; continuing with one-time login.',
+            true
+          );
+        }
+      }
+      return {
+        domainUsername: choice.username,
+        domainPassword: choice.password,
+      };
+    }
+    return {};
+  };
 
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
 
@@ -151,7 +226,7 @@ export default function App() {
     setSelectedAssetId(null);
     setSelectedUpdateId(null);
     setSelectedDeploymentId(null);
-    setDomainScanCreds({ username: '', password: '' });
+    resolveCredPrompt(null);
     try {
       const status = await api.getAuthStatus();
       setAuthStatus(status);
@@ -220,9 +295,36 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (!workspace) return;
+    const tid = workspace.tenant.id;
+    if (wizardAutoCheckedTenantId === tid) return;
+    setWizardAutoCheckedTenantId(tid);
+    try {
+      const dismissed = localStorage.getItem(`patchpilot_setup_dismissed_${tid}`) === '1';
+      const confirmed = localStorage.getItem(`patchpilot_setup_policy_${tid}`) === '1';
+      const barHidden = localStorage.getItem(`patchpilot_setup_checklist_hidden_${tid}`) === '1';
+      setPolicyConfirmed(confirmed);
+      setChecklistDismissed(barHidden);
+      if (workspace.assets.length === 0 && workspace.updates.length === 0 && !dismissed) {
+        setSetupWizardStep('policy');
+        setSetupWizardOpen(true);
+      }
+    } catch {
+      if (workspace.assets.length === 0 && workspace.updates.length === 0) {
+        setSetupWizardStep('policy');
+        setSetupWizardOpen(true);
+      }
+    }
+  }, [workspace, wizardAutoCheckedTenantId]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (excludeTarget) {
+      if (setupWizardOpen) {
+        setSetupWizardOpen(false);
+      } else if (tutorialModalOpen) {
+        setTutorialModalOpen(false);
+      } else if (excludeTarget) {
         setExcludeTarget(null);
       } else if (alertsOpen) {
         setAlertsOpen(false);
@@ -239,6 +341,8 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
+    setupWizardOpen,
+    tutorialModalOpen,
     excludeTarget,
     alertsOpen,
     selectedDeploymentId,
@@ -308,12 +412,29 @@ export default function App() {
     if (view === 'domain-scan') {
       setActiveView('assets');
       setAssetsTab(filterHint?.tab === 'cidr' ? 'cidr' : 'domain');
+    } else if (view === 'compliance') {
+      setActiveView('updates');
+      setUpdatesInitialTab('compliance');
     } else if (view === 'audit') {
-      setActiveView('reports');
+      setActiveView('settings');
+      setSettingsTab('audit');
       setReportsTab('audit');
+    } else if (view === 'reports') {
+      setActiveView('settings');
+      setSettingsTab('audit');
+      setReportsTab('exports');
+    } else if (view === 'connectors') {
+      setActiveView('settings');
+      setSettingsTab('connectors');
+    } else if (view === 'credentials') {
+      setActiveView('settings');
+      setSettingsTab('credentials');
+    } else if (view === 'tutorial') {
+      setTutorialModalOpen(true);
     } else {
       if (view === 'assets') setAssetsTab('inventory');
-      if (view === 'reports') setReportsTab('exports');
+      if (view === 'updates') setUpdatesInitialTab('risk');
+      if (view === 'settings') setSettingsTab('general');
       setActiveView(view as PrimaryView);
     }
     setMobileNavOpen(false);
@@ -380,13 +501,39 @@ export default function App() {
       let firstError: string | null = null;
       const failedPackageNames: string[] = [];
       let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
-      const credsPayload =
-        domainScanCreds.username.trim() || domainScanCreds.password
-          ? {
-              domainUsername: domainScanCreds.username.trim(),
-              domainPassword: domainScanCreds.password,
-            }
-          : {};
+      const assetIds = targetAssetIdsOverride || patches.flatMap((p) => p.assetIds);
+      const uniqueAssetIds = Array.from(new Set(assetIds));
+      const preferredCredId =
+        uniqueAssetIds.length === 1
+          ? workspace?.assets.find((a) => a.id === uniqueAssetIds[0])?.credentialRefId || null
+          : null;
+      const targetLabel =
+        uniqueAssetIds.length === 1
+          ? workspace?.assets.find((a) => a.id === uniqueAssetIds[0])?.hostname || '1 endpoint'
+          : `${uniqueAssetIds.length} endpoint(s)`;
+      const choice = await promptForActionCredentials({
+        actionLabel: 'Uninstall Patch',
+        title:
+          patches.length === 1
+            ? `Remove ${patches[0].kbId || patches[0].name}`
+            : `Remove ${patches.length} installed patches`,
+        targetLabel,
+        preferredCredentialRefId: preferredCredId,
+        confirmLabel: 'Authorize & Uninstall',
+        tone: 'danger',
+      });
+      if (!choice) {
+        return {
+          completedCount: 0,
+          runningCount: 0,
+          pendingApprovalCount: 0,
+          failedCount: 0,
+          firstError: null,
+          failedPackageNames: [],
+          cancelled: true,
+        };
+      }
+      const credsPayload = await resolveActionCredPayload(choice, uniqueAssetIds);
       for (const patch of patches) {
         const res = await api.createUninstallJob({
           packageName: patch.uninstallPackageName,
@@ -431,7 +578,34 @@ export default function App() {
     }
   };
 
+  const getDeploymentTargetIds = (deploymentId: string): string[] =>
+    workspace
+      ? workspace.deploymentTargets
+          .filter((t) => t.deploymentId === deploymentId)
+          .map((t) => t.assetId)
+      : [];
+
   const handleRollbackDeployment = async (deploymentId: string) => {
+    const dep = workspace?.deployments.find((d) => d.id === deploymentId);
+    const depAssetIds = getDeploymentTargetIds(deploymentId);
+    const choice = await promptForActionCredentials({
+      actionLabel: 'Rollback Deployment',
+      title: dep ? `Rollback ${dep.name}` : `Rollback ${deploymentId}`,
+      targetLabel:
+        depAssetIds.length === 1
+          ? workspace?.assets.find((a) => a.id === depAssetIds[0])?.hostname || '1 endpoint'
+          : `${depAssetIds.length} endpoint(s)`,
+      preferredCredentialRefId:
+        depAssetIds.length === 1
+          ? workspace?.assets.find((a) => a.id === depAssetIds[0])?.credentialRefId || null
+          : null,
+      confirmLabel: 'Authorize & Rollback',
+      tone: 'danger',
+    });
+    if (!choice) return;
+    if (choice.mode === 'ephemeral' && choice.saveToVault) {
+      await resolveActionCredPayload(choice, depAssetIds);
+    }
     try {
       const res = await api.rollbackDeployment(
         deploymentId,
@@ -562,16 +736,37 @@ export default function App() {
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => navigateTo('tutorial')}
-              aria-label="Open step-by-step tutorial"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
-                effectiveView === 'tutorial'
-                  ? 'bg-blue-50 text-blue-800'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-              }`}
+              onClick={() => {
+                const steps = getSetupSteps(workspace, policyConfirmed);
+                const next = steps.find((s) => !s.optional && !s.complete)?.id || 'policy';
+                setSetupWizardStep(next);
+                setSetupWizardOpen(true);
+              }}
+              aria-label="Open startup setup wizard"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
             >
-              <BookOpen className="w-4 h-4 shrink-0" />
-              <span className="hidden sm:inline">Tutorial</span>
+              <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-700" />
+              <span className="hidden sm:inline">Setup</span>
+              {(() => {
+                const steps = getSetupSteps(workspace, policyConfirmed);
+                const done = steps.filter((s) => s.complete).length;
+                const incomplete = steps.some((s) => !s.optional && !s.complete);
+                return incomplete ? (
+                  <span className="font-mono text-[11px] font-semibold text-blue-700 tabular-nums">
+                    {done}/{steps.length}
+                  </span>
+                ) : null;
+              })()}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setTutorialModalOpen(true)}
+              aria-label="Open step-by-step tutorial and patch management guide"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <BookOpen className="w-4 h-4 shrink-0 text-blue-700" />
+              <span className="hidden sm:inline">Workflow Guide</span>
             </button>
 
             <button
@@ -676,6 +871,23 @@ export default function App() {
               onSelectAsset={(a) => setSelectedAssetId(a.id)}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
               onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+              policyConfirmed={policyConfirmed}
+              checklistDismissed={checklistDismissed}
+              onOpenSetupWizard={(step) => {
+                setSetupWizardStep(step || 'policy');
+                setSetupWizardOpen(true);
+              }}
+              onDismissChecklist={() => {
+                setChecklistDismissed(true);
+                try {
+                  localStorage.setItem(
+                    `patchpilot_setup_checklist_hidden_${workspace.tenant.id}`,
+                    '1'
+                  );
+                } catch {
+                  // ignore storage errors
+                }
+              }}
             />
           )}
 
@@ -702,8 +914,6 @@ export default function App() {
                   workspace={workspace}
                   canOperate={canOperate}
                   initialFilters={viewFilterHint}
-                  domainScanCreds={domainScanCreds}
-                  onDomainScanCredsChange={setDomainScanCreds}
                   onSelectAsset={(a) => setSelectedAssetId(a.id)}
                   onDiscoverLocal={async () => {
                     try {
@@ -718,11 +928,7 @@ export default function App() {
                   }}
                   onDiscover={async (ids) => {
                     try {
-                      const creds =
-                        domainScanCreds.username.trim() || domainScanCreds.password
-                          ? domainScanCreds
-                          : null;
-                      const res = await api.discoverAssets(ids, undefined, creds);
+                      const res = await api.discoverAssets(ids);
                       await refreshWorkspace();
                       const credPart =
                         res.credentialedCount && res.credentialedCount > 0
@@ -861,6 +1067,20 @@ export default function App() {
               workspace={workspace}
               canOperate={canOperate}
               isAdmin={isAdmin}
+              initialTab={updatesInitialTab}
+              canManageExclusions={canManageExclusions}
+              canRevokeExclusions={canApprove}
+              onSelectAsset={(a) => setSelectedAssetId(a.id)}
+              onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
+              onRevokeExclusion={async (excId) => {
+                try {
+                  await api.revokeExclusion(excId);
+                  await refreshWorkspace();
+                  notify('Exclusion revoked and returned to Pending.');
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Revoke failed', true);
+                }
+              }}
               onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
               onScheduleDeployment={(updateId) => {
                 setSchedulePreselectedUpdateId(updateId);
@@ -953,27 +1173,6 @@ export default function App() {
             />
           )}
 
-          {effectiveView === 'compliance' && (
-            <ComplianceView
-              workspace={workspace}
-              canManageExclusions={canManageExclusions}
-              canRevokeExclusions={canApprove}
-              initialFilters={viewFilterHint}
-              onSelectAsset={(a) => setSelectedAssetId(a.id)}
-              onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
-              onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
-              onRevokeExclusion={async (excId) => {
-                try {
-                  await api.revokeExclusion(excId);
-                  await refreshWorkspace();
-                  notify('Exclusion revoked and returned to Pending.');
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Revoke failed', true);
-                }
-              }}
-            />
-          )}
-
           {effectiveView === 'deployments' && (
             <div className="space-y-5">
               {readOnlyMode && (
@@ -1014,55 +1213,15 @@ export default function App() {
             </div>
           )}
 
-          {effectiveView === 'reports' && (
-            <div className="space-y-5">
-              <SectionTabs
-                ariaLabel="Reports sections"
-                active={reportsTab}
-                onChange={setReportsTab}
-                tabs={[
-                  { id: 'exports', label: 'Exports' },
-                  { id: 'audit', label: 'Audit Log', count: workspace.totalAuditCount },
-                ]}
-              />
-              {reportsTab === 'exports' ? (
-                <ReportsView
-                  workspace={workspace}
-                  onExportCsv={async (reportType, filters) => {
-                    try {
-                      const res = await api.exportReportCsv(reportType, filters);
-                      const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8;' });
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement('a');
-                      a.href = url;
-                      a.download = res.filename;
-                      a.click();
-                      URL.revokeObjectURL(url);
-                      await refreshWorkspace();
-                      notify(`Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).`);
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Export failed', true);
-                    }
-                  }}
-                />
-              ) : (
-                <AuditLogView
-                  workspace={workspace}
-                  isAdmin={isAdmin}
-                  onRefreshWorkspace={refreshWorkspace}
-                  onNotify={notify}
-                />
-              )}
-            </div>
-          )}
-
-          {effectiveView === 'connectors' && (
-            <ConnectorsView
+          {effectiveView === 'settings' && (
+            <SettingsView
               workspace={workspace}
               isAdmin={isAdmin}
               canOperate={canOperate}
-              onRefreshWorkspace={refreshWorkspace}
+              initialTab={settingsTab}
+              initialAuditSubTab={reportsTab === 'exports' ? 'reports' : 'log'}
               onNotify={notify}
+              onRefreshWorkspace={refreshWorkspace}
               onRegisterConnector={async (payload) => {
                 const res = await api.registerConnector(payload);
                 await refreshWorkspace();
@@ -1098,24 +1257,22 @@ export default function App() {
                   notify(err instanceof Error ? err.message : 'Backup failed', true);
                 }
               }}
-            />
-          )}
-
-          {effectiveView === 'credentials' && (
-            <CredentialsView
-              workspace={workspace}
-              isAdmin={isAdmin}
-              canOperate={canOperate}
-              onRefreshWorkspace={refreshWorkspace}
-              onNotify={notify}
-            />
-          )}
-
-          {effectiveView === 'settings' && (
-            <SettingsView
-              workspace={workspace}
-              isAdmin={isAdmin}
-              onNotify={notify}
+              onExportCsv={async (reportType, filters) => {
+                try {
+                  const res = await api.exportReportCsv(reportType, filters);
+                  const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8;' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = res.filename;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                  await refreshWorkspace();
+                  notify(`Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).`);
+                } catch (err) {
+                  notify(err instanceof Error ? err.message : 'Export failed', true);
+                }
+              }}
               onUpdateSettings={async (patch) => {
                 try {
                   await api.updateSettings(patch);
@@ -1140,15 +1297,21 @@ export default function App() {
                 setSelectedAssetId(null);
                 setSelectedUpdateId(null);
                 setSelectedDeploymentId(null);
+                setPolicyConfirmed(false);
+                setChecklistDismissed(false);
+                try {
+                  localStorage.removeItem(`patchpilot_setup_dismissed_${workspace.tenant.id}`);
+                  localStorage.removeItem(`patchpilot_setup_policy_${workspace.tenant.id}`);
+                  localStorage.removeItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`);
+                } catch {
+                  // ignore storage errors
+                }
                 await refreshWorkspace();
                 notify(
                   `Exported ${filename} (${sheets} sheets), cleared database, and removed ${res.cleanedPatchFiles} staged patch file(s).`
                 );
               }}
             />
-          )}
-          {effectiveView === 'tutorial' && (
-            <TutorialView workspace={workspace} onNavigate={navigateTo} />
           )}
           </ErrorBoundary>
         </main>
@@ -1159,16 +1322,10 @@ export default function App() {
         asset={selectedAsset}
         workspace={workspace}
         canOperate={canOperate}
-        domainScanCreds={domainScanCreds}
-        onDomainScanCredsChange={setDomainScanCreds}
         onClose={() => setSelectedAssetId(null)}
         onDiscoverOne={async (assetId) => {
           try {
-            const creds =
-              domainScanCreds.username.trim() || domainScanCreds.password
-                ? domainScanCreds
-                : null;
-            const res = await api.discoverAssets([assetId], undefined, creds);
+            const res = await api.discoverAssets([assetId]);
             await refreshWorkspace();
             if (res.queuedConnectorCount && res.queuedConnectorCount > 0) {
               notify(
@@ -1235,13 +1392,30 @@ export default function App() {
             let firstError: string | null = null;
             const failedPackageNames: string[] = [];
             let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
-            const credsPayload =
-              domainScanCreds.username.trim() || domainScanCreds.password
-                ? {
-                    domainUsername: domainScanCreds.username.trim(),
-                    domainPassword: domainScanCreds.password,
-                  }
-                : {};
+            const targetAsset = workspace.assets.find((a) => a.id === assetId);
+            const choice = await promptForActionCredentials({
+              actionLabel: 'Uninstall Software',
+              title:
+                items.length === 1
+                  ? `Remove ${items[0].name}`
+                  : `Remove ${items.length} packages`,
+              targetLabel: targetAsset?.hostname || assetId,
+              preferredCredentialRefId: targetAsset?.credentialRefId || null,
+              confirmLabel: 'Authorize & Uninstall',
+              tone: 'danger',
+            });
+            if (!choice) {
+              return {
+                completedCount: 0,
+                runningCount: 0,
+                pendingApprovalCount: 0,
+                failedCount: 0,
+                firstError: null,
+                failedPackageNames: [],
+                cancelled: true,
+              };
+            }
+            const credsPayload = await resolveActionCredPayload(choice, [assetId]);
             for (const sw of items) {
               const res = await api.createUninstallJob({
                 packageName: sw.name,
@@ -1289,7 +1463,33 @@ export default function App() {
           handleUninstallPatches(patches, reason, [assetId])
         }
         onRollbackDeployment={handleRollbackDeployment}
-        onInstallMsi={(assetId, payload) => api.installAssetMsi(assetId, payload)}
+        onInstallMsi={async (assetId, payload) => {
+          const targetAsset = workspace.assets.find((a) => a.id === assetId);
+          const choice = await promptForActionCredentials({
+            actionLabel: 'Install Software',
+            title: `Install ${payload.packageName || payload.filename}`,
+            targetLabel: targetAsset?.hostname || assetId,
+            preferredCredentialRefId: targetAsset?.credentialRefId || null,
+            confirmLabel: 'Authorize & Install',
+            tone: 'primary',
+          });
+          if (!choice) {
+            return {
+              ok: false,
+              verified: false,
+              status: 'failed' as const,
+              message: '',
+              commandExecuted: '',
+              logs: [],
+              cancelled: true,
+            };
+          }
+          const credsPayload = await resolveActionCredPayload(choice, [assetId]);
+          return api.installAssetMsi(assetId, {
+            ...payload,
+            ...credsPayload,
+          });
+        }}
         onNotify={(msg, err) => notify(msg, err)}
       />
 
@@ -1311,6 +1511,26 @@ export default function App() {
         canOperate={canOperate}
         onClose={() => setSelectedDeploymentId(null)}
         onExecute={async (depId) => {
+          const dep = workspace.deployments.find((d) => d.id === depId);
+          const depAssetIds = getDeploymentTargetIds(depId);
+          const choice = await promptForActionCredentials({
+            actionLabel: 'Execute Update Deployment',
+            title: dep ? dep.name : `Deployment ${depId}`,
+            targetLabel:
+              depAssetIds.length === 1
+                ? workspace.assets.find((a) => a.id === depAssetIds[0])?.hostname || '1 endpoint'
+                : `${depAssetIds.length} endpoint(s)`,
+            preferredCredentialRefId:
+              depAssetIds.length === 1
+                ? workspace.assets.find((a) => a.id === depAssetIds[0])?.credentialRefId || null
+                : null,
+            confirmLabel: 'Authorize & Run',
+            tone: 'primary',
+          });
+          if (!choice) return;
+          if (choice.mode === 'ephemeral' && choice.saveToVault) {
+            await resolveActionCredPayload(choice, depAssetIds);
+          }
           try {
             const res = await api.executeDeployment(depId);
             await refreshWorkspace();
@@ -1336,6 +1556,26 @@ export default function App() {
           }
         }}
         onRollback={async (depId, reason) => {
+          const dep = workspace.deployments.find((d) => d.id === depId);
+          const depAssetIds = getDeploymentTargetIds(depId);
+          const choice = await promptForActionCredentials({
+            actionLabel: 'Rollback Deployment',
+            title: dep ? `Rollback ${dep.name}` : `Rollback ${depId}`,
+            targetLabel:
+              depAssetIds.length === 1
+                ? workspace.assets.find((a) => a.id === depAssetIds[0])?.hostname || '1 endpoint'
+                : `${depAssetIds.length} endpoint(s)`,
+            preferredCredentialRefId:
+              depAssetIds.length === 1
+                ? workspace.assets.find((a) => a.id === depAssetIds[0])?.credentialRefId || null
+                : null,
+            confirmLabel: 'Authorize & Rollback',
+            tone: 'danger',
+          });
+          if (!choice) return;
+          if (choice.mode === 'ephemeral' && choice.saveToVault) {
+            await resolveActionCredPayload(choice, depAssetIds);
+          }
           try {
             const res = await api.rollbackDeployment(depId, reason);
             await refreshWorkspace();
@@ -1553,6 +1793,79 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Tutorial & Workflow Guide Modal */}
+      {tutorialModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Patch Management Workflow Guide"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setTutorialModalOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 sm:p-6"
+        >
+          <div className="w-full max-w-5xl max-h-[92vh] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <div className="overflow-y-auto flex-1 p-4 sm:p-6">
+              <TutorialView
+                workspace={workspace}
+                onNavigate={(v, hint) => {
+                  setTutorialModalOpen(false);
+                  navigateTo(v, hint);
+                }}
+                onClose={() => setTutorialModalOpen(false)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Startup Setup Wizard Modal */}
+      {setupWizardOpen && (
+        <SetupWizardModal
+          workspace={workspace}
+          isAdmin={isAdmin}
+          canOperate={canOperate}
+          initialStep={setupWizardStep}
+          policyConfirmed={policyConfirmed}
+          onPolicyConfirmed={() => {
+            setPolicyConfirmed(true);
+            try {
+              localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1');
+            } catch {
+              // ignore storage errors
+            }
+          }}
+          onClose={() => {
+            setSetupWizardOpen(false);
+            try {
+              localStorage.setItem(`patchpilot_setup_dismissed_${workspace.tenant.id}`, '1');
+            } catch {
+              // ignore storage errors
+            }
+          }}
+          onFinish={() => {
+            setSetupWizardOpen(false);
+            setPolicyConfirmed(true);
+            try {
+              localStorage.setItem(`patchpilot_setup_dismissed_${workspace.tenant.id}`, '1');
+              localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1');
+            } catch {
+              // ignore storage errors
+            }
+            notify('Startup setup complete. Your workspace is ready for patch operations.');
+          }}
+          onRefreshWorkspace={refreshWorkspace}
+          onNavigate={navigateTo}
+          onNotify={notify}
+        />
+      )}
+      {/* On-demand credential prompt shown only for mutating actions */}
+      <ActionCredentialModal
+        request={credPrompt?.request ?? null}
+        credentialRefs={workspace.credentialRefs}
+        isAdmin={isAdmin}
+        onResolve={resolveCredPrompt}
+      />
     </div>
   );
 }

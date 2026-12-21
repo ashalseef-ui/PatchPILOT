@@ -7,6 +7,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Download,
+  Filter,
   FolderKanban,
   Layers,
   Pencil,
@@ -43,15 +44,12 @@ import {
 } from '../utils/assetManagement.ts';
 import { AssetAutoGroupModal } from './AssetAutoGroupModal.tsx';
 import { AssetBulkBar } from './AssetBulkBar.tsx';
-import { type DomainScanCreds, DomainScanLoginBar } from './DomainScanLoginBar.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 export function AssetsView({
   workspace,
   canOperate,
   initialFilters,
-  domainScanCreds,
-  onDomainScanCredsChange,
   onSelectAsset,
   onDiscoverLocal,
   onDiscover,
@@ -67,8 +65,6 @@ export function AssetsView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   initialFilters?: Record<string, string>;
-  domainScanCreds?: DomainScanCreds;
-  onDomainScanCredsChange?: (next: DomainScanCreds) => void;
   onSelectAsset: (asset: Asset) => void;
   onDiscoverLocal: () => Promise<void>;
   onDiscover: (assetIds?: string[]) => Promise<boolean>;
@@ -131,6 +127,7 @@ export function AssetsView({
   const [showCsvModal, setShowCsvModal] = useState(false);
   const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
   const [showManageGroupsModal, setShowManageGroupsModal] = useState(false);
+  const [showMoreFilters, setShowMoreFilters] = useState(false);
 
   const [editingFilterId, setEditingFilterId] = useState<string | null>(null);
   const [editingFilterName, setEditingFilterName] = useState('');
@@ -674,10 +671,6 @@ export function AssetsView({
         </div>
       </div>
 
-      {canOperate && domainScanCreds && onDomainScanCredsChange && (
-        <DomainScanLoginBar value={domainScanCreds} onChange={onDomainScanCredsChange} />
-      )}
-
       {/* Filters + Grouping Controls */}
       <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
@@ -812,7 +805,8 @@ export function AssetsView({
           })}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-10 gap-2">
+        {/* Primary Filter Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
           <select
             aria-label="Filter by asset group"
             value={groupFilter}
@@ -820,49 +814,20 @@ export function AssetsView({
               setGroupFilter(e.target.value);
               setPage(1);
             }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
           >
-            <option value="ALL">All Groups</option>
-            <option value="__UNGROUPED__">Ungrouped</option>
-            {existingGroups.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
+            <option value="ALL">All Groups ({workspace.assets.length})</option>
+            <option value="__UNGROUPED__">Ungrouped ({summary.ungrouped})</option>
+            {existingGroups.map((g) => {
+              const count = workspace.assets.filter((a) => a.groupTag === g).length;
+              return (
+                <option key={g} value={g}>
+                  {g} ({count})
+                </option>
+              );
+            })}
           </select>
-          <select
-            aria-label="Filter by sub-group"
-            value={subGroupFilter}
-            onChange={(e) => {
-              setSubGroupFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
-          >
-            <option value="ALL">All Sub-Groups</option>
-            <option value="__NONE__">No Sub-Group</option>
-            {existingSubGroups.map((sg) => (
-              <option key={sg} value={sg}>
-                {sg}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by subnet /24"
-            value={subnetFilter}
-            onChange={(e) => {
-              setSubnetFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono"
-          >
-            <option value="ALL">All Subnets</option>
-            {subnets.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
+
           <select
             aria-label="Filter by asset type"
             value={typeFilter}
@@ -870,77 +835,16 @@ export function AssetsView({
               setTypeFilter(e.target.value);
               setPage(1);
             }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
           >
-            <option value="ALL">All Types</option>
+            <option value="ALL">All Asset Types</option>
             {assetTypes.map((t) => (
               <option key={t} value={t}>
                 {t}
               </option>
             ))}
           </select>
-          <select
-            aria-label="Filter by site"
-            value={siteFilter}
-            onChange={(e) => {
-              setSiteFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
-          >
-            <option value="ALL">All Sites</option>
-            {sites.map((s) => (
-              <option key={s} value={s}>
-                {s}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by department"
-            value={departmentFilter}
-            onChange={(e) => {
-              setDepartmentFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
-          >
-            <option value="ALL">All Depts</option>
-            {departments.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by environment"
-            value={envFilter}
-            onChange={(e) => {
-              setEnvFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
-          >
-            <option value="ALL">All Envs</option>
-            <option value="Production">Production</option>
-            <option value="Staging">Staging</option>
-            <option value="Corporate">Corporate</option>
-            <option value="Lab">Lab</option>
-          </select>
-          <select
-            aria-label="Filter by criticality"
-            value={critFilter}
-            onChange={(e) => {
-              setCritFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
-          >
-            <option value="ALL">All Criticality</option>
-            <option value="Critical">Critical</option>
-            <option value="High">High</option>
-            <option value="Medium">Medium</option>
-            <option value="Low">Low</option>
-          </select>
+
           <select
             aria-label="Filter by connector health"
             value={healthFilter}
@@ -948,28 +852,186 @@ export function AssetsView({
               setHealthFilter(e.target.value);
               setPage(1);
             }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
           >
-            <option value="ALL">All Health</option>
-            <option value="Healthy">Healthy</option>
-            <option value="UnreachableOrStale">Unreachable/Stale</option>
+            <option value="ALL">All Health &amp; Reachability</option>
+            <option value="Healthy">Healthy ({workspace.assets.filter((a) => a.connectorHealth === 'Healthy').length})</option>
+            <option value="UnreachableOrStale">Unreachable / Stale ({summary.attention})</option>
             <option value="Unreachable">Unreachable</option>
-            <option value="Stale">Stale</option>
+            <option value="Stale">Stale Check-in</option>
           </select>
-          <select
-            aria-label="Filter by lifecycle support status"
-            value={supportFilter}
-            onChange={(e) => {
-              setSupportFilter(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+
+          <button
+            type="button"
+            onClick={() => setShowMoreFilters((prev) => !prev)}
+            className={`inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${
+              showMoreFilters ||
+              subGroupFilter !== 'ALL' ||
+              subnetFilter !== 'ALL' ||
+              siteFilter !== 'ALL' ||
+              departmentFilter !== 'ALL' ||
+              envFilter !== 'ALL' ||
+              critFilter !== 'ALL' ||
+              supportFilter !== 'ALL'
+                ? 'border-blue-300 bg-blue-50/60 text-blue-800'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+            }`}
           >
-            <option value="ALL">All Lifecycle</option>
-            <option value="Supported">Supported</option>
-            <option value="EOL">EOL / Soon</option>
-          </select>
+            <span className="flex items-center gap-1.5">
+              <Filter className="w-3.5 h-3.5" />
+              <span>More Filters</span>
+            </span>
+            <div className="flex items-center gap-1">
+              {[
+                subGroupFilter !== 'ALL',
+                subnetFilter !== 'ALL',
+                siteFilter !== 'ALL',
+                departmentFilter !== 'ALL',
+                envFilter !== 'ALL',
+                critFilter !== 'ALL',
+                supportFilter !== 'ALL',
+              ].filter(Boolean).length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full bg-blue-700 text-white font-mono text-[10px] tabular-nums">
+                  {[
+                    subGroupFilter !== 'ALL',
+                    subnetFilter !== 'ALL',
+                    siteFilter !== 'ALL',
+                    departmentFilter !== 'ALL',
+                    envFilter !== 'ALL',
+                    critFilter !== 'ALL',
+                    supportFilter !== 'ALL',
+                  ].filter(Boolean).length}
+                </span>
+              )}
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showMoreFilters ? 'rotate-180' : ''
+                }`}
+              />
+            </div>
+          </button>
         </div>
+
+        {/* Collapsible Secondary Filter Bar */}
+        {(showMoreFilters ||
+          subGroupFilter !== 'ALL' ||
+          subnetFilter !== 'ALL' ||
+          siteFilter !== 'ALL' ||
+          departmentFilter !== 'ALL' ||
+          envFilter !== 'ALL' ||
+          critFilter !== 'ALL' ||
+          supportFilter !== 'ALL') && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 pt-2 border-t border-slate-100">
+            <select
+              aria-label="Filter by sub-group"
+              value={subGroupFilter}
+              onChange={(e) => {
+                setSubGroupFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="ALL">All Sub-Groups</option>
+              <option value="__NONE__">No Sub-Group</option>
+              {existingSubGroups.map((sg) => (
+                <option key={sg} value={sg}>
+                  {sg}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by subnet /24"
+              value={subnetFilter}
+              onChange={(e) => {
+                setSubnetFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5 font-mono"
+            >
+              <option value="ALL">All Subnets</option>
+              {subnets.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by site"
+              value={siteFilter}
+              onChange={(e) => {
+                setSiteFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="ALL">All Sites</option>
+              {sites.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by department"
+              value={departmentFilter}
+              onChange={(e) => {
+                setDepartmentFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="ALL">All Depts</option>
+              {departments.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label="Filter by environment"
+              value={envFilter}
+              onChange={(e) => {
+                setEnvFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="ALL">All Envs</option>
+              <option value="Production">Production</option>
+              <option value="Staging">Staging</option>
+              <option value="Corporate">Corporate</option>
+              <option value="Lab">Lab</option>
+            </select>
+            <select
+              aria-label="Filter by criticality"
+              value={critFilter}
+              onChange={(e) => {
+                setCritFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="ALL">All Criticality</option>
+              <option value="Critical">Critical</option>
+              <option value="High">High</option>
+              <option value="Medium">Medium</option>
+              <option value="Low">Low</option>
+            </select>
+            <select
+              aria-label="Filter by lifecycle support status"
+              value={supportFilter}
+              onChange={(e) => {
+                setSupportFilter(e.target.value);
+                setPage(1);
+              }}
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+            >
+              <option value="ALL">All Lifecycle</option>
+              <option value="Supported">Supported</option>
+              <option value="EOL">EOL / Soon</option>
+            </select>
+          </div>
+        )}
       </div>
 
       {/* Modular Bulk Action Bar */}

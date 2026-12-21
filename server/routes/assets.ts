@@ -2248,8 +2248,17 @@ if ($hit) {
           } else if (os.platform() === 'win32') {
             const manualUser = typeof req.body.domainUsername === 'string' ? req.body.domainUsername.trim() : '';
             const manualPass = typeof req.body.domainPassword === 'string' ? req.body.domainPassword : '';
-            const credCtx = asset.credentialRefId
-              ? resolveVaultedCredentialContext(db, tenantId, asset.credentialRefId)
+            const overrideCredId =
+              typeof req.body.credentialRefId === 'string' && req.body.credentialRefId.trim()
+                ? req.body.credentialRefId.trim()
+                : null;
+            if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
+              res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+              return;
+            }
+            const effCredId = overrideCredId || asset.credentialRefId;
+            const credCtx = effCredId
+              ? resolveVaultedCredentialContext(db, tenantId, effCredId)
               : null;
             const hasCreds = Boolean((manualUser && manualPass) || (credCtx && credCtx.hasSecret));
 

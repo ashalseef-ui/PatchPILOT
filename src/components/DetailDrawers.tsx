@@ -43,7 +43,6 @@ import {
   AssetSoftwareTab,
 } from './AssetDetailTabs.tsx';
 import { AssetInstalledPatchesTab } from './AssetInstalledPatchesTab.tsx';
-import { type DomainScanCreds, DomainScanLoginBar } from './DomainScanLoginBar.tsx';
 import {
   MissingUpdatesBanner,
   collectMissingUpdatesForCategory,
@@ -55,8 +54,6 @@ export function AssetDetailDrawer({
   asset,
   workspace,
   canOperate,
-  domainScanCreds,
-  onDomainScanCredsChange,
   onClose,
   onDiscoverOne,
   onCaptureBackup,
@@ -74,8 +71,6 @@ export function AssetDetailDrawer({
   asset: Asset | null;
   workspace: WorkspacePayload;
   canOperate: boolean;
-  domainScanCreds?: DomainScanCreds;
-  onDomainScanCredsChange?: (next: DomainScanCreds) => void;
   onClose: () => void;
   onDiscoverOne: (assetId: string) => Promise<void>;
   onCaptureBackup: (assetId: string) => Promise<void>;
@@ -117,6 +112,7 @@ export function AssetDetailDrawer({
       packageName?: string;
       siteToken?: string;
       additionalArgs?: string;
+      credentialRefId?: string | null;
       domainUsername?: string;
       domainPassword?: string;
     }
@@ -128,6 +124,7 @@ export function AssetDetailDrawer({
     commandExecuted: string;
     logs: string[];
     detectedSoftware?: { name: string; version?: string };
+    cancelled?: boolean;
   }>;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
@@ -336,13 +333,6 @@ export function AssetDetailDrawer({
 
           {canOperate && (
             <div className="space-y-2">
-              {domainScanCreds && onDomainScanCredsChange && (
-                <DomainScanLoginBar
-                  value={domainScanCreds}
-                  onChange={onDomainScanCredsChange}
-                  compact
-                />
-              )}
               <div className="flex flex-wrap gap-2">
                 <button
                   disabled={busy}
@@ -713,7 +703,6 @@ export function AssetDetailDrawer({
             <AssetInstallMsiTab
               asset={asset}
               workspace={workspace}
-              domainScanCreds={domainScanCreds}
               onDiscoverOne={onDiscoverOne}
               onInstallMsi={onInstallMsi}
               onNotify={onNotify}
@@ -728,14 +717,12 @@ export function AssetDetailDrawer({
 function AssetInstallMsiTab({
   asset,
   workspace,
-  domainScanCreds,
   onDiscoverOne,
   onInstallMsi,
   onNotify,
 }: {
   asset: Asset;
   workspace?: WorkspacePayload;
-  domainScanCreds?: DomainScanCreds;
   onDiscoverOne?: (assetId: string) => Promise<void>;
   onInstallMsi?: (
     assetId: string,
@@ -745,6 +732,7 @@ function AssetInstallMsiTab({
       packageName?: string;
       siteToken?: string;
       additionalArgs?: string;
+      credentialRefId?: string | null;
       domainUsername?: string;
       domainPassword?: string;
     }
@@ -756,6 +744,7 @@ function AssetInstallMsiTab({
     commandExecuted: string;
     logs: string[];
     detectedSoftware?: { name: string; version?: string };
+    cancelled?: boolean;
   }>;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
@@ -845,9 +834,10 @@ function AssetInstallMsiTab({
             packageName: packageName.trim() || file.name,
             siteToken: siteToken.trim() || undefined,
             additionalArgs: additionalArgs.trim() || undefined,
-            domainUsername: domainScanCreds?.username?.trim() || undefined,
-            domainPassword: domainScanCreds?.password || undefined,
           });
+          if (res.cancelled) {
+            return;
+          }
           setInstallResult(res);
           onNotify?.(res.message, !res.ok || !res.verified);
           if (res.ok) {

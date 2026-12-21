@@ -530,6 +530,7 @@ export const api = {
     overrideReason?: string;
     reason: string;
     executeNow?: boolean;
+    credentialRefId?: string | null;
     domainUsername?: string;
     domainPassword?: string;
   }) =>
@@ -883,6 +884,7 @@ export const api = {
       packageName?: string;
       siteToken?: string;
       additionalArgs?: string;
+      credentialRefId?: string | null;
       domainUsername?: string;
       domainPassword?: string;
     }

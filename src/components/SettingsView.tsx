@@ -9,21 +9,45 @@ import { useEffect, useState } from "react";
 import { DEFAULT_RISK_SLA_DAYS, type RiskTier } from "../../shared/risk.ts";
 import type { GovernanceSettings } from "../../shared/types.ts";
 import { api, type WorkspacePayload } from "../api.ts";
+import { AuditLogView } from "./AuditLogView.tsx";
+import { ConnectorsView } from "./ConnectorsView.tsx";
+import { CredentialsView } from "./CredentialsView.tsx";
+import { ReportsView } from "./ReportsView.tsx";
 import { formatShortDate } from "./StatusBadge.tsx";
 import { SectionTabs } from "./ui/SectionTabs.tsx";
+
+export type SettingsTab = 'general' | 'alerts' | 'connectors' | 'credentials' | 'audit';
 
 export function SettingsView({
   workspace,
   isAdmin,
+  canOperate = false,
+  initialTab = 'general',
+  initialAuditSubTab = 'log',
   onNotify,
   onUpdateSettings,
   onClearAll,
+  onRefreshWorkspace,
+  onRegisterConnector,
+  onRotateToken,
+  onDeleteConnector,
+  onCaptureBackups,
+  onExportCsv,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
+  canOperate?: boolean;
+  initialTab?: SettingsTab;
+  initialAuditSubTab?: 'log' | 'reports';
   onNotify: (msg: string, isError?: boolean) => void;
   onUpdateSettings: (patch: Partial<GovernanceSettings>) => Promise<void>;
   onClearAll: () => Promise<void>;
+  onRefreshWorkspace?: () => Promise<void>;
+  onRegisterConnector?: (payload: { name: string; site: string; allowedCidrs?: string }) => Promise<any>;
+  onRotateToken?: (connId: string) => Promise<any>;
+  onDeleteConnector?: (connId: string) => Promise<void>;
+  onCaptureBackups?: (assetIds: string[]) => Promise<void>;
+  onExportCsv?: (reportType: string, filters: Record<string, string>) => Promise<void>;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
   useEffect(() => {
@@ -37,9 +61,18 @@ export function SettingsView({
 
   const [managedModalOpen, setManagedModalOpen] = useState(false);
   const [managedAck, setManagedAck] = useState(false);
-  const [activeTab, setActiveTab] = useState<'general' | 'alerts'>('general');
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [auditSubTab, setAuditSubTab] = useState<'log' | 'reports'>(initialAuditSubTab);
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+
+  useEffect(() => {
+    if (initialAuditSubTab) setAuditSubTab(initialAuditSubTab);
+  }, [initialAuditSubTab]);
 
   return (
     <div className="space-y-3">
@@ -48,8 +81,11 @@ export function SettingsView({
         active={activeTab}
         onChange={setActiveTab}
         tabs={[
-          { id: 'general', label: 'General' },
-          { id: 'alerts', label: 'Alerts' },
+          { id: 'general', label: 'Policy & Safety' },
+          { id: 'alerts', label: 'Webhooks & Alerts' },
+          { id: 'connectors', label: 'Connectors', count: workspace.connectors.length },
+          { id: 'credentials', label: 'Credentials', count: workspace.credentialRefs.length },
+          { id: 'audit', label: 'Audit & Reports', count: workspace.totalAuditCount },
         ]}
       />
 
@@ -499,6 +535,73 @@ export function SettingsView({
             events
           </div>
         </section>
+      )}
+
+      {activeTab === 'connectors' && (
+        <ConnectorsView
+          workspace={workspace}
+          isAdmin={isAdmin}
+          canOperate={canOperate}
+          onRefreshWorkspace={onRefreshWorkspace ?? (async () => {})}
+          onNotify={onNotify}
+          onRegisterConnector={onRegisterConnector ?? (async () => ({} as any))}
+          onRotateToken={onRotateToken ?? (async () => ({} as any))}
+          onDeleteConnector={onDeleteConnector ?? (async () => {})}
+          onCaptureBackups={onCaptureBackups ?? (async () => {})}
+        />
+      )}
+
+      {activeTab === 'credentials' && (
+        <CredentialsView
+          workspace={workspace}
+          isAdmin={isAdmin}
+          canOperate={canOperate}
+          onRefreshWorkspace={onRefreshWorkspace ?? (async () => {})}
+          onNotify={onNotify}
+        />
+      )}
+
+      {activeTab === 'audit' && (
+        <div className="space-y-4">
+          <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
+            <button
+              type="button"
+              onClick={() => setAuditSubTab('log')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                auditSubTab === 'log'
+                  ? 'bg-blue-50 text-blue-800'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              Audit Trail ({workspace.totalAuditCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => setAuditSubTab('reports')}
+              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                auditSubTab === 'reports'
+                  ? 'bg-blue-50 text-blue-800'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              Compliance Reports &amp; CSV Export
+            </button>
+          </div>
+
+          {auditSubTab === 'log' ? (
+            <AuditLogView
+              workspace={workspace}
+              isAdmin={isAdmin}
+              onRefreshWorkspace={onRefreshWorkspace}
+              onNotify={onNotify}
+            />
+          ) : (
+            <ReportsView
+              workspace={workspace}
+              onExportCsv={onExportCsv ?? (async () => {})}
+            />
+          )}
+        </div>
       )}
 
       {clearModalOpen && (

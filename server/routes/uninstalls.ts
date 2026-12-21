@@ -38,9 +38,21 @@ export function createUninstallsRouter(): Router {
       overrideReason?: string;
       reason?: string;
       executeNow?: boolean;
+      credentialRefId?: string | null;
       domainUsername?: unknown;
       domainPassword?: unknown;
     };
+    const overrideCredentialRefId =
+      typeof body.credentialRefId === 'string' && body.credentialRefId.trim()
+        ? body.credentialRefId.trim()
+        : null;
+    if (
+      overrideCredentialRefId &&
+      !db.credentialRefs.some((c) => c.id === overrideCredentialRefId)
+    ) {
+      res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+      return;
+    }
     const { ctx: ephemeralDomainCtx, error: domainCredError } =
       buildEphemeralDomainCredentialContext(body.domainUsername, body.domainPassword);
     if (domainCredError) {
@@ -75,6 +87,7 @@ export function createUninstallsRouter(): Router {
           job = await executeUninstallJob(db, job.id, actor, {
             tenantId: req.tenantId,
             ephemeralDomainCtx,
+            overrideCredentialRefId,
           });
         }
       }
@@ -128,10 +141,22 @@ export function createUninstallsRouter(): Router {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { domainUsername, domainPassword } = (req.body || {}) as {
+      const { credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+        credentialRefId?: string | null;
         domainUsername?: unknown;
         domainPassword?: unknown;
       };
+      const overrideCredentialRefId =
+        typeof credentialRefId === 'string' && credentialRefId.trim()
+          ? credentialRefId.trim()
+          : null;
+      if (
+        overrideCredentialRefId &&
+        !db.credentialRefs.some((c) => c.id === overrideCredentialRefId)
+      ) {
+        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+        return;
+      }
       const { ctx: ephemeralDomainCtx, error: domainCredError } =
         buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
       if (domainCredError) {
@@ -142,6 +167,7 @@ export function createUninstallsRouter(): Router {
         const job = await executeUninstallJob(db, req.params.id, actor, {
           tenantId: req.tenantId,
           ephemeralDomainCtx,
+          overrideCredentialRefId,
         });
         persistDatabase();
         res.json({ uninstallJob: job });

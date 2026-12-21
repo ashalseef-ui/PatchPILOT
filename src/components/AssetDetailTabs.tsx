@@ -816,6 +816,9 @@ export function AssetSoftwareTab({
                     await onEnableManagedMode();
                   }
                   const outcome = await onUninstallSoftware(confirmTargets, uninstallReason.trim());
+                  if (outcome?.cancelled) {
+                    return;
+                  }
                   if (outcome) {
                     const failedSet = new Set(outcome.failedPackageNames);
                     const succeededIds = new Set(
@@ -915,6 +918,10 @@ export function AssetMetadataEditor({
   const [internetFacing, setInternetFacing] = useState(Boolean(asset.internetFacing));
   const [credentialRefId, setCredentialRefId] = useState(asset.credentialRefId || '');
   const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setCredentialRefId(asset.credentialRefId || '');
+  }, [asset.credentialRefId]);
 
   return (
     <section className="rounded-lg border border-slate-200 p-4 space-y-3 text-xs bg-white">
@@ -1019,6 +1026,12 @@ export function AssetMetadataEditor({
               </option>
             ))}
           </select>
+          {credentialRefs.length > 0 && !credentialRefId && (
+            <p className="text-[11px] text-slate-500 mt-1 tabular-nums">
+              {credentialRefs.length} credential{credentialRefs.length === 1 ? '' : 's'} available
+              in the vault — select one above and click Save to bind this device.
+            </p>
+          )}
         </div>
         <div className="sm:col-span-2">
           <label className="block text-[11px] text-slate-500 mb-1">Tags (comma-separated)</label>

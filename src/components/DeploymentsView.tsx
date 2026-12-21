@@ -190,15 +190,30 @@ export function DeploymentsView({
             return (
               <div
                 key={ring.id}
-                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs"
+                className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 text-xs flex flex-col justify-between"
               >
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-slate-900">
-                    {ring.order}. {ring.name}
-                  </span>
-                  <span className="font-mono text-slate-700 tabular-nums">{count} assets</span>
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900">
+                      {ring.order}. {ring.name}
+                    </span>
+                    <span className="font-mono text-slate-700 tabular-nums">{count} assets</span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">{ring.criteriaSummary}</p>
                 </div>
-                <p className="text-[11px] text-slate-500 mt-1">{ring.criteriaSummary}</p>
+                {canOperate && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSchedRingId(ring.id);
+                      setShowSchedule(true);
+                    }}
+                    className="mt-2.5 inline-flex items-center justify-center gap-1 w-full px-2 py-1 text-[11px] font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 transition-colors"
+                  >
+                    <Plus className="w-3 h-3 text-blue-700" />
+                    <span>Deploy to {ring.name}</span>
+                  </button>
+                )}
               </div>
             );
           })}
@@ -208,7 +223,7 @@ export function DeploymentsView({
         <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 pt-2 border-t border-slate-200">
           <div className="md:col-span-2">
             <label className="block text-[11px] font-medium text-slate-600 mb-1">
-              Update / Firmware to Promote
+              Verify Promotion Readiness For:
             </label>
             <select
               value={promoUpdateId}
@@ -237,7 +252,7 @@ export function DeploymentsView({
             </select>
           </div>
           <div>
-            <label className="block text-[11px] font-medium text-slate-600 mb-1">Promote To</label>
+            <label className="block text-[11px] font-medium text-slate-600 mb-1">Promote To Ring</label>
             <select
               value={toRingId}
               onChange={(e) => setToRingId(e.target.value)}
@@ -605,17 +620,25 @@ export function DeploymentsView({
                 })()}
               </div>
               <div>
-                <label className="block font-medium text-slate-700 mb-1">Target Ring</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="block font-medium text-slate-700">Target Ring</label>
+                  <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                    {workspace.assets.filter((a) => a.ringId === schedRingId).length} target asset(s)
+                  </span>
+                </div>
                 <select
                   value={schedRingId}
                   onChange={(e) => setSchedRingId(e.target.value)}
                   className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
                 >
-                  {workspace.rings.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name} Ring
-                    </option>
-                  ))}
+                  {workspace.rings.map((r) => {
+                    const count = workspace.assets.filter((a) => a.ringId === r.id).length;
+                    return (
+                      <option key={r.id} value={r.id}>
+                        {r.order}. {r.name} Ring ({count} asset{count === 1 ? '' : 's'})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -625,15 +648,28 @@ export function DeploymentsView({
                 </div>
               )}
 
-              <div>
-                <label className="block font-medium text-slate-700 mb-1">Rollback Plan</label>
-                <textarea
-                  rows={2}
-                  value={rollbackPlan}
-                  onChange={(e) => setRollbackPlan(e.target.value)}
-                  placeholder="Optional custom rollback procedure (defaults to adapter standard rollback)"
-                  className="w-full rounded-lg border border-slate-300 p-2.5"
-                />
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-slate-800">Automated Rollback &amp; Snapshot</span>
+                  <span className="text-[10px] uppercase font-mono tracking-wider font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
+                    Active
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Takes pre-update state snapshots and executes automatic package uninstallation if verification fails or exceeds failure threshold.
+                </p>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-600 mt-1 mb-0.5">
+                    Custom Rollback Instructions (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={rollbackPlan}
+                    onChange={(e) => setRollbackPlan(e.target.value)}
+                    placeholder="Leave empty for standard automated rollback"
+                    className="w-full text-xs rounded border border-slate-300 px-2 py-1 bg-white"
+                  />
+                </div>
               </div>
             </div>
 

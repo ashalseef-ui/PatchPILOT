@@ -11,13 +11,14 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { rankVulnerabilitiesByRisk } from '../../shared/risk.ts';
-import type { Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
+import type { Asset, Severity, UpdateItem, UpdateType } from '../../shared/types.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
   type FleetInstalledPatchGroup,
   type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
 import type { WorkspacePayload } from '../api.ts';
+import { ComplianceView } from './ComplianceView.tsx';
 import { InstalledPatchesTab } from './InstalledPatchesTab.tsx';
 import { RiskPriorityTab } from './RiskPriorityTab.tsx';
 import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
@@ -33,7 +34,13 @@ export function UpdatesView({
   workspace,
   canOperate,
   isAdmin = false,
+  initialTab,
+  canManageExclusions,
+  canRevokeExclusions,
   onSelectUpdate,
+  onSelectAsset,
+  onOpenExclude,
+  onRevokeExclusion,
   onScheduleDeployment,
   onSyncFeeds,
   onImportUpdate,
@@ -51,7 +58,13 @@ export function UpdatesView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   isAdmin?: boolean;
+  initialTab?: 'risk' | 'compliance' | 'catalog' | 'installed' | 'repo';
+  canManageExclusions?: boolean;
+  canRevokeExclusions?: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
+  onSelectAsset?: (asset: Asset) => void;
+  onOpenExclude?: (assetId: string, updateId: string) => void;
+  onRevokeExclusion?: (exclusionId: string) => Promise<void>;
   onScheduleDeployment?: (updateId: string) => void;
   onSyncFeeds: () => Promise<void>;
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
@@ -87,7 +100,12 @@ export function UpdatesView({
   ) => Promise<UninstallBatchOutcome | void>;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
 }) {
-  const [activeTab, setActiveTab] = useState<'risk' | 'catalog' | 'installed' | 'repo'>('risk');
+  const [activeTab, setActiveTab] = useState<'risk' | 'compliance' | 'catalog' | 'installed' | 'repo'>(
+    initialTab || 'risk'
+  );
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState('ALL');
   const [severityFilter, setSeverityFilter] = useState('ALL');
@@ -329,10 +347,11 @@ export function UpdatesView({
           active={activeTab}
           onChange={setActiveTab}
           tabs={[
-            { id: 'risk', label: 'Risk Priority', count: riskBadgeCount },
-            { id: 'catalog', label: 'Update Catalog', count: workspace.updates.length },
+            { id: 'risk', label: 'Priority Vulnerabilities', count: riskBadgeCount },
+            { id: 'compliance', label: 'Compliance Matrix', count: workspace.summary.applicableNonExcludedPairs },
+            { id: 'catalog', label: 'Advisory Catalog', count: workspace.updates.length },
             { id: 'installed', label: 'Installed Patches', count: installedPatchCount },
-            { id: 'repo', label: 'Central Repo Storage', count: workspace.stagedPatches.length },
+            { id: 'repo', label: 'Patch Storage', count: workspace.stagedPatches.length },
           ]}
         />
         <div className="text-[11px] text-slate-500 font-mono truncate max-w-full pb-2">
@@ -355,6 +374,16 @@ export function UpdatesView({
           }}
           onSelectUpdate={onSelectUpdate}
           onScheduleDeployment={onScheduleDeployment}
+        />
+      ) : activeTab === 'compliance' ? (
+        <ComplianceView
+          workspace={workspace}
+          canManageExclusions={Boolean(canManageExclusions)}
+          canRevokeExclusions={Boolean(canRevokeExclusions)}
+          onSelectAsset={onSelectAsset || (() => {})}
+          onSelectUpdate={onSelectUpdate}
+          onOpenExclude={onOpenExclude || (() => {})}
+          onRevokeExclusion={onRevokeExclusion || (async () => {})}
         />
       ) : activeTab === 'catalog' ? (
         <>

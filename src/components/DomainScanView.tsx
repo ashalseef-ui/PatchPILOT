@@ -238,6 +238,16 @@ export function DomainScanView({
     [adCredentials, adCredentialRefId]
   );
 
+  const hasManuallyChosenAdCred = useRef(false);
+
+  useEffect(() => {
+    if (hasManuallyChosenAdCred.current || adCredentialRefId) return;
+    const preferred = adCredentials.find((c) => c.secretPresent !== false);
+    if (preferred) {
+      setAdCredentialRefId(preferred.id);
+    }
+  }, [adCredentials, adCredentialRefId]);
+
   const scopedHistory = useMemo(
     () => scanHistory.filter((job) => job.request.mode === kind || job.request.mode === 'both'),
     [scanHistory, kind]
@@ -419,6 +429,7 @@ export function DomainScanView({
         setDomainInput('');
       }
       setOuFilter(req.ouFilter || '');
+      hasManuallyChosenAdCred.current = true;
       setAdCredentialRefId(req.adCredentialRefId || '');
       setBindPassword('');
       setProbePorts(Boolean(req.probePorts));
@@ -950,7 +961,10 @@ export function DomainScanView({
               </div>
               <select
                 value={adCredentialRefId}
-                onChange={(e) => setAdCredentialRefId(e.target.value)}
+                onChange={(e) => {
+                  hasManuallyChosenAdCred.current = true;
+                  setAdCredentialRefId(e.target.value);
+                }}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
               >
                 <option value="">

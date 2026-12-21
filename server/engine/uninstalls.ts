@@ -314,6 +314,7 @@ export async function executeUninstallJob(
   options?: {
     tenantId?: string;
     ephemeralDomainCtx?: VaultedCredentialContext | null;
+    overrideCredentialRefId?: string | null;
   }
 ): Promise<UninstallJob> {
   const job = (db.uninstallJobs ?? []).find((j) => j.id === uninstallJobId);
@@ -496,7 +497,11 @@ export async function executeUninstallJob(
       const ctx =
         options?.ephemeralDomainCtx ??
         (options?.tenantId
-          ? resolveVaultedCredentialContext(db, options.tenantId, asset.credentialRefId)
+          ? resolveVaultedCredentialContext(
+              db,
+              options.tenantId,
+              options.overrideCredentialRefId || asset.credentialRefId
+            )
           : null);
       const stepId =
         actTenantId && actId

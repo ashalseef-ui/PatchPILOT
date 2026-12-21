@@ -16,6 +16,7 @@ export interface UninstallBatchOutcome {
   failedCount: number;
   firstError: string | null;
   failedPackageNames: string[];
+  cancelled?: boolean;
 }
 
 const EXACT_PROTECTED_PACKAGES = new Set([

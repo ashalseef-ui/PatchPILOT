@@ -501,6 +501,9 @@ export function AssetInstalledPatchesTab({
                     await onEnableManagedMode();
                   }
                   const outcome = await onUninstallPatches(confirmTargets, uninstallReason.trim());
+                  if (outcome?.cancelled) {
+                    return;
+                  }
                   if (outcome) {
                     const failedSet = new Set(outcome.failedPackageNames);
                     const succeededKeys = new Set(

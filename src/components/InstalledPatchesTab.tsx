@@ -327,6 +327,9 @@ export function InstalledPatchesTab({
                         await onEnableManagedMode();
                       }
                       const outcome = await onBulkUninstallPatches(selectedPatches, bulkReason.trim());
+                      if (outcome?.cancelled) {
+                        return;
+                      }
                       if (outcome) {
                         const failedSet = new Set(outcome.failedPackageNames);
                         const succeededKeys = new Set(
