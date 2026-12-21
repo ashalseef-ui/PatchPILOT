@@ -7,6 +7,7 @@ import type {
   Asset,
   AssetBatteryInfo,
   AssetDiskVolume,
+  AssetDriverInfo,
   AssetGpuInfo,
   AssetHardwareDetails,
   AssetMemoryModule,
@@ -56,6 +57,7 @@ export interface PlatformHardwareResult {
   physicalDisks: AssetPhysicalDisk[];
   disks: AssetDiskVolume[];
   gpus: AssetGpuInfo[];
+  drivers?: AssetDriverInfo[];
   battery: AssetBatteryInfo | null;
   networkEnrichment: Array<{
     name?: string;

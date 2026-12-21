@@ -1,20 +1,302 @@
-import { AlertTriangle, Download, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, Cpu, Download, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   Asset,
+  AssetDriverInfo,
+  AssetUpdate,
   CredentialRef,
   Criticality,
   EnvironmentType,
   InstalledSoftware,
   SoftwareSourceCategory,
+  UpdateItem,
 } from '../../shared/types.ts';
 import {
   getProtectedPackageReason,
   getUninstallCommandPreview,
   type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
+import { StatusBadge } from './StatusBadge.tsx';
 
 export { AssetHardwareTab } from './AssetHardwareTab.tsx';
+
+export function AssetDriversTab({
+  asset,
+  assetUpdates = [],
+  updates = [],
+  onSelectUpdate,
+}: {
+  asset: Asset;
+  assetUpdates?: AssetUpdate[];
+  updates?: UpdateItem[];
+  onSelectUpdate?: (update: UpdateItem) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [classFilter, setClassFilter] = useState('ALL');
+  const drivers = useMemo(() => asset.hardware?.drivers ?? [], [asset.hardware?.drivers]);
+
+  const driverAssessments = useMemo(() => {
+    return assetUpdates
+      .map((au) => ({
+        au,
+        upd: updates.find((u) => u.id === au.updateId),
+      }))
+      .filter((entry): entry is { au: AssetUpdate; upd: UpdateItem } =>
+        Boolean(entry.upd && entry.upd.updateType === 'Driver')
+      );
+  }, [assetUpdates, updates]);
+
+  const deviceClasses = useMemo(
+    () =>
+      Array.from(
+        new Set(drivers.map((d) => (d.deviceClass || 'Other').trim()).filter(Boolean))
+      ).sort(),
+    [drivers]
+  );
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return drivers
+      .filter((d) => {
+        const cls = (d.deviceClass || 'Other').trim();
+        if (classFilter !== 'ALL' && cls !== classFilter) return false;
+        if (q) {
+          return (
+            d.deviceName.toLowerCase().includes(q) ||
+            (d.deviceClass || '').toLowerCase().includes(q) ||
+            (d.provider || '').toLowerCase().includes(q) ||
+            (d.driverVersion || '').toLowerCase().includes(q) ||
+            (d.signer || '').toLowerCase().includes(q) ||
+            (d.infName || '').toLowerCase().includes(q) ||
+            (d.hardwareId || '').toLowerCase().includes(q)
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => a.deviceName.localeCompare(b.deviceName));
+  }, [drivers, query, classFilter]);
+
+  const findAssessmentForDriver = (d: AssetDriverInfo) => {
+    const devLower = d.deviceName.toLowerCase();
+    return driverAssessments.find(({ au, upd }) => {
+      if (au.detectedVersion && d.driverVersion && au.detectedVersion === d.driverVersion) {
+        const matchProd = upd.affectedProducts.some((p) => {
+          const pl = p.trim().toLowerCase();
+          return pl.length >= 3 && (devLower.includes(pl) || pl.includes(devLower));
+        });
+        if (matchProd || au.evidence.toLowerCase().includes(devLower)) return true;
+      }
+      return upd.affectedProducts.some((p) => {
+        const pl = p.trim().toLowerCase();
+        return pl.length >= 4 && (devLower.includes(pl) || pl.includes(devLower));
+      });
+    });
+  };
+
+  const exportCsv = () => {
+    const esc = (v: unknown) => {
+      let s = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+      return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const headers = [
+      'Device Name',
+      'Class',
+      'Provider',
+      'Driver Version',
+      'Driver Date',
+      'Signer',
+      'INF',
+      'Hardware ID',
+    ];
+    const lines = [
+      headers.join(','),
+      ...filtered.map((d) =>
+        [
+          d.deviceName,
+          d.deviceClass || '',
+          d.provider || '',
+          d.driverVersion || '',
+          d.driverDate || '',
+          d.signer || '',
+          d.infName || '',
+          d.hardwareId || '',
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${asset.hostname}-drivers-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  return (
+    <div className="space-y-3 text-xs">
+      {driverAssessments.length > 0 && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50/70 p-3 space-y-2">
+          <div className="font-semibold text-blue-950 flex items-center gap-1.5">
+            <Cpu className="w-4 h-4 text-blue-700" />
+            <span>Assessed Driver Updates ({driverAssessments.length})</span>
+          </div>
+          <div className="space-y-1.5">
+            {driverAssessments.map(({ au, upd }) => (
+              <div
+                key={au.id}
+                className="flex flex-wrap items-center justify-between gap-2 bg-white border border-blue-200/80 rounded px-2.5 py-1.5"
+              >
+                <div className="min-w-0">
+                  {onSelectUpdate ? (
+                    <button
+                      type="button"
+                      onClick={() => onSelectUpdate(upd)}
+                      className="font-semibold text-blue-700 hover:underline text-left"
+                    >
+                      <span className="font-mono">{upd.externalId}</span> — {upd.title}
+                    </button>
+                  ) : (
+                    <span className="font-semibold text-slate-900">
+                      <span className="font-mono">{upd.externalId}</span> — {upd.title}
+                    </span>
+                  )}
+                  <div className="text-[11px] font-mono text-slate-600 tabular-nums">
+                    Installed: {au.detectedVersion ?? 'N/A'} → Target:{' '}
+                    {au.targetVersion ?? upd.targetVersion}
+                  </div>
+                </div>
+                <StatusBadge label={au.status} compact />
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            aria-label="Filter by device class"
+            value={classFilter}
+            onChange={(e) => setClassFilter(e.target.value)}
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+          >
+            <option value="ALL">All Device Classes ({drivers.length})</option>
+            {deviceClasses.map((cls) => (
+              <option key={cls} value={cls}>
+                {cls}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          disabled={filtered.length === 0}
+          onClick={exportCsv}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+        >
+          <Download className="w-3 h-3" />
+          <span>Export Drivers CSV</span>
+        </button>
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2" />
+        <input
+          type="text"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Search device name, class, provider, driver version, INF, or hardware ID..."
+          className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-300"
+        />
+      </div>
+
+      {drivers.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-slate-600 space-y-1">
+          <div className="font-semibold text-slate-800">No signed device drivers collected yet</div>
+          <p>
+            Run a Manual Read-Only Scan on this Windows workstation or server to collect signed PnP
+            drivers (`Win32_PnPSignedDriver`), versions, signers, and INF files.
+          </p>
+        </div>
+      ) : (
+        <div className="border border-slate-200 rounded-lg overflow-hidden">
+          <div className="overflow-x-auto max-h-[54vh]">
+            <table className="w-full text-left">
+              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Device / INF</th>
+                  <th className="px-3 py-2 font-medium">Class</th>
+                  <th className="px-3 py-2 font-medium">Provider / Signer</th>
+                  <th className="px-3 py-2 font-medium">Driver Version / Date</th>
+                  <th className="px-3 py-2 font-medium text-right">Update Check</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">
+                      No matching drivers for this filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((d, idx) => {
+                    const assessed = findAssessmentForDriver(d);
+                    return (
+                      <tr key={`${d.deviceName}-${d.infName || idx}`} className="hover:bg-slate-50">
+                        <td className="px-3 py-2 align-top">
+                          <div className="font-medium text-slate-900">{d.deviceName}</div>
+                          {(d.infName || d.hardwareId) && (
+                            <div className="font-mono text-[10px] text-slate-500 truncate max-w-[240px]">
+                              {d.infName || ''}
+                              {d.infName && d.hardwareId ? ' · ' : ''}
+                              {d.hardwareId || ''}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 align-top text-slate-700 whitespace-nowrap">
+                          {d.deviceClass || 'Other'}
+                        </td>
+                        <td className="px-3 py-2 align-top">
+                          <div className="text-slate-800">{d.provider || 'Unknown'}</div>
+                          {d.signer && (
+                            <div className="text-[10px] text-slate-500 truncate max-w-[180px]">
+                              Signed: {d.signer}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2 align-top font-mono text-[11px] tabular-nums whitespace-nowrap">
+                          <div className="text-slate-900">{d.driverVersion || 'N/A'}</div>
+                          <div className="text-[10px] text-slate-500">{d.driverDate || '—'}</div>
+                        </td>
+                        <td className="px-3 py-2 align-top text-right whitespace-nowrap">
+                          {assessed ? (
+                            <div className="inline-flex flex-col items-end gap-0.5">
+                              <StatusBadge label={assessed.au.status} compact />
+                              <span className="font-mono text-[10px] text-slate-500">
+                                → {assessed.au.targetVersion ?? assessed.upd.targetVersion}
+                              </span>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400">No advisory</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function AssetSoftwareTab({
   asset,
@@ -564,14 +846,17 @@ export function AssetSoftwareTab({
 export function AssetMetadataEditor({
   asset,
   existingGroups,
+  existingSubGroups = [],
   credentialRefs = [],
   onSave,
 }: {
   asset: Asset;
   existingGroups: string[];
+  existingSubGroups?: string[];
   credentialRefs?: CredentialRef[];
   onSave: (patch: {
     groupTag?: string;
+    subGroupTag?: string;
     site?: string;
     department?: string;
     owner?: string;
@@ -583,6 +868,7 @@ export function AssetMetadataEditor({
   }) => Promise<void>;
 }) {
   const [groupTag, setGroupTag] = useState(asset.groupTag || '');
+  const [subGroupTag, setSubGroupTag] = useState(asset.subGroupTag || '');
   const [site, setSite] = useState(asset.site);
   const [department, setDepartment] = useState(asset.department);
   const [owner, setOwner] = useState(asset.owner);
@@ -605,12 +891,27 @@ export function AssetMetadataEditor({
             list="drawer-group-list"
             value={groupTag}
             onChange={(e) => setGroupTag(e.target.value)}
-            placeholder="e.g. Finance PCs"
+            placeholder="e.g. Workstations"
             className="w-full rounded border border-slate-300 px-2.5 py-1.5"
           />
           <datalist id="drawer-group-list">
             {existingGroups.map((g) => (
               <option key={g} value={g} />
+            ))}
+          </datalist>
+        </div>
+        <div>
+          <label className="block text-[11px] text-slate-500 mb-1">Sub-Group</label>
+          <input
+            list="drawer-subgroup-list"
+            value={subGroupTag}
+            onChange={(e) => setSubGroupTag(e.target.value)}
+            placeholder="e.g. Finance / Win11"
+            className="w-full rounded border border-slate-300 px-2.5 py-1.5"
+          />
+          <datalist id="drawer-subgroup-list">
+            {existingSubGroups.map((sg) => (
+              <option key={sg} value={sg} />
             ))}
           </datalist>
         </div>
@@ -713,6 +1014,7 @@ export function AssetMetadataEditor({
             try {
               await onSave({
                 groupTag: groupTag.trim(),
+                subGroupTag: subGroupTag.trim(),
                 site: site.trim(),
                 department: department.trim(),
                 owner: owner.trim(),

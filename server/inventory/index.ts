@@ -135,6 +135,7 @@ export async function collectLocalHostInventory(): Promise<FullDeviceInventory> 
     physicalDisks: platformHw.physicalDisks,
     disks: platformHw.disks,
     gpus: platformHw.gpus,
+    drivers: platformHw.drivers ?? [],
     battery: platformHw.battery,
     networkInterfaces,
     biosVendor: platformHw.biosVendor,

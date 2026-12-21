@@ -16,6 +16,8 @@ export type AssetSortField =
 export type AssetGroupByField =
   | 'none'
   | 'groupTag'
+  | 'groupHierarchy'
+  | 'adSecurityGroup'
   | 'subnet24'
   | 'subnet16'
   | 'nameSeries'
@@ -57,6 +59,7 @@ export interface AssetFilterState {
   search: string;
   assetType: string;
   groupTag: string;
+  subGroupTag?: string;
   subnet: string;
   site: string;
   department: string;
@@ -450,9 +453,20 @@ export function filterAssets(
         a.manufacturer.toLowerCase().includes(q) ||
         a.model.toLowerCase().includes(q) ||
         (a.groupTag || '').toLowerCase().includes(q) ||
+        (a.subGroupTag || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.ouPath || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.managedBy || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.description || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.securityGroups || []).some((g) => g.toLowerCase().includes(q)) ||
         (a.tags || []).some((t) => t.toLowerCase().includes(q)) ||
         (a.hardware?.cpuModel || '').toLowerCase().includes(q) ||
         (a.hardware?.biosVersion || '').toLowerCase().includes(q) ||
+        (a.hardware?.drivers || []).some(
+          (d) =>
+            d.deviceName.toLowerCase().includes(q) ||
+            (d.provider || '').toLowerCase().includes(q) ||
+            (d.driverVersion || '').toLowerCase().includes(q)
+        ) ||
         matchingSoftwareAssetIds.has(a.id);
       if (!hitMeta) return false;
     }
@@ -462,6 +476,13 @@ export function filterAssets(
       if (a.groupTag && a.groupTag.trim().length > 0) return false;
     } else if (filters.groupTag !== 'ALL' && (a.groupTag || '') !== filters.groupTag) {
       return false;
+    }
+    if (filters.subGroupTag && filters.subGroupTag !== 'ALL') {
+      if (filters.subGroupTag === '__NONE__') {
+        if (a.subGroupTag && a.subGroupTag.trim().length > 0) return false;
+      } else if ((a.subGroupTag || '') !== filters.subGroupTag) {
+        return false;
+      }
     }
     if (filters.subnet && filters.subnet !== 'ALL') {
       if (extractSubnetCidr(a, 24) !== filters.subnet) return false;
@@ -505,8 +526,11 @@ export function sortAssets(
       }
       case 'assetType':
         return a.assetType.localeCompare(b.assetType) * dir;
-      case 'group':
-        return (a.groupTag || 'ZZZ').localeCompare(b.groupTag || 'ZZZ') * dir;
+      case 'group': {
+        const ga = `${a.groupTag || 'ZZZ'}\u0000${a.subGroupTag || 'ZZZ'}`;
+        const gb = `${b.groupTag || 'ZZZ'}\u0000${b.subGroupTag || 'ZZZ'}`;
+        return ga.localeCompare(gb) * dir;
+      }
       case 'site':
         return a.site.localeCompare(b.site) * dir;
       case 'os':
@@ -543,11 +567,33 @@ export function groupAssets(
   const ringLabel = new Map(rings.map((r) => [r.id, `${r.name} Ring`]));
 
   for (const a of assets) {
+    if (groupBy === 'adSecurityGroup') {
+      const secGroups = (a.adMetadata?.securityGroups || [])
+        .map((g) => g.trim())
+        .filter(Boolean);
+      const keys = secGroups.length > 0 ? secGroups : ['No AD Security Groups'];
+      for (const k of keys) {
+        const list = buckets.get(k) || [];
+        list.push(a);
+        buckets.set(k, list);
+      }
+      continue;
+    }
+
     let key = '';
     switch (groupBy) {
       case 'groupTag':
         key = a.groupTag?.trim() || 'Ungrouped';
         break;
+      case 'groupHierarchy': {
+        const g = a.groupTag?.trim();
+        const sg = a.subGroupTag?.trim();
+        if (g && sg) key = `${g} › ${sg}`;
+        else if (g) key = g;
+        else if (sg) key = `Ungrouped › ${sg}`;
+        else key = 'Ungrouped';
+        break;
+      }
       case 'subnet24':
         key = extractSubnetCidr(a, 24);
         break;
@@ -618,6 +664,9 @@ export function downloadAssetsCsv(
   const headers = [
     'Hostname',
     'Group',
+    'Sub-Group',
+    'AD OU Path',
+    'AD Security Groups',
     'Subnet (/24)',
     'Name Series',
     'Domain / Workgroup',
@@ -634,6 +683,7 @@ export function downloadAssetsCsv(
     'CPU Threads',
     'RAM (GB)',
     'BIOS Version',
+    'Drivers Count',
     'Software Count',
     'Site',
     'Department',
@@ -647,6 +697,9 @@ export function downloadAssetsCsv(
   const rows = assets.map((a) => [
     a.hostname,
     a.groupTag || 'Ungrouped',
+    a.subGroupTag || '',
+    a.adMetadata?.ouPath || '',
+    (a.adMetadata?.securityGroups || []).join('; '),
     extractSubnetCidr(a, 24),
     extractHostnameSeries(a.hostname, 'alphaPrefix'),
     extractDomainName(a),
@@ -663,6 +716,7 @@ export function downloadAssetsCsv(
     a.hardware?.cpuThreads || '',
     a.hardware?.ramTotalGb ?? '',
     a.hardware?.biosVersion || '',
+    a.hardware?.drivers?.length ?? 0,
     softwareCountMap.get(a.id) || 0,
     a.site,
     a.department,

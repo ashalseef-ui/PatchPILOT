@@ -8,8 +8,8 @@ import {
   Monitor,
   Network,
 } from 'lucide-react';
-import type { Asset } from '../../shared/types.ts';
-import { formatShortDate } from './StatusBadge.tsx';
+import type { Asset, AssetUpdate, UpdateItem } from '../../shared/types.ts';
+import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 
 function Field({ label, value, breakAll = false }: { label: string; value: string; breakAll?: boolean }) {
   return (
@@ -22,7 +22,15 @@ function Field({ label, value, breakAll = false }: { label: string; value: strin
   );
 }
 
-export function AssetHardwareTab({ asset }: { asset: Asset }) {
+export function AssetHardwareTab({
+  asset,
+  assetUpdates = [],
+  updates = [],
+}: {
+  asset: Asset;
+  assetUpdates?: AssetUpdate[];
+  updates?: UpdateItem[];
+}) {
   const hw = asset.hardware;
   if (!hw) {
     return (
@@ -39,7 +47,17 @@ export function AssetHardwareTab({ asset }: { asset: Asset }) {
   const ramModules = hw.ramModules ?? [];
   const physicalDisks = hw.physicalDisks ?? [];
   const gpus = hw.gpus ?? [];
+  const drivers = hw.drivers ?? [];
   const warnings = hw.warnings ?? [];
+
+  const firmwareAssessed = assetUpdates
+    .map((au) => ({
+      au,
+      upd: updates.find((u) => u.id === au.updateId),
+    }))
+    .filter((entry): entry is { au: AssetUpdate; upd: UpdateItem } =>
+      Boolean(entry.upd && entry.upd.updateType === 'Firmware')
+    );
 
   return (
     <div className="space-y-4 text-xs">
@@ -188,7 +206,27 @@ export function AssetHardwareTab({ asset }: { asset: Asset }) {
 
       {/* BIOS & Motherboard */}
       <section className="rounded-lg border border-slate-200 p-4 space-y-3">
-        <div className="font-semibold text-slate-900">BIOS / Firmware &amp; System Board</div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="font-semibold text-slate-900">BIOS / Firmware &amp; System Board</div>
+          <div className="flex flex-wrap items-center gap-2">
+            {drivers.length > 0 && (
+              <span className="rounded border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-mono text-slate-700 tabular-nums">
+                {drivers.length} signed driver(s)
+              </span>
+            )}
+            {firmwareAssessed.map(({ au, upd }) => (
+              <span
+                key={au.id}
+                className="inline-flex items-center gap-1.5 text-[11px]"
+              >
+                <StatusBadge label={au.status} compact />
+                <span className="font-mono text-slate-600">
+                  {upd.externalId} ({au.detectedVersion ?? 'N/A'} → {au.targetVersion ?? upd.targetVersion})
+                </span>
+              </span>
+            ))}
+          </div>
+        </div>
         <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
           <Field
             label="BIOS Vendor / Version"

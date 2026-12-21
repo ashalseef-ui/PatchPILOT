@@ -55,6 +55,7 @@ import {
   buildAssetLookupIndex,
   countSpanTargets,
   expandIpv4Cidr,
+  extractAdGroupingDetails,
   findMatchingAdEntries,
   indexAdDiscoveredEntry,
   inferAssetType,
@@ -71,6 +72,7 @@ import {
   discoverRemoteAssetWithCredential,
   isSafeRemoteHost,
   isSafeRemoteUsername,
+  normalizeRemoteWindowsCollectorPayload,
   parseSnmpV2cSysDescrResponse,
   parseSshInventoryOutput,
 } from '../server/remoteScan.ts';
@@ -98,6 +100,8 @@ import {
   extractOsFamily,
   extractOsPlatform,
   extractSubnetCidr,
+  filterAssets,
+  groupAssets,
 } from '../src/utils/assetManagement.ts';
 import {
   applyApprovalDecision,
@@ -3979,5 +3983,259 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     const applied = applySavedAutoGroupRules([rule], [prodCrit, macLaptop, testLab], true);
     assert.equal(applied.length, 1);
     assert.equal(prodCrit.groupTag, 'Banking / Prod');
+  });
+
+  it('extracts multi-level AD OU hierarchy, attributes, security groups, and supports hierarchical/AD group bucketing', () => {
+    const ldif = [
+      'dn: CN=FIN-WKS-01,OU=Finance\\, West,OU=Workstations,OU=HQ,DC=corp,DC=local',
+      'name: FIN-WKS-01',
+      'dNSHostName: fin-wks-01.corp.local',
+      'operatingSystem: Windows 11 Enterprise',
+      'operatingSystemVersion: 10.0 (22631)',
+      'location: Building A - Floor 3',
+      'department: Corporate Finance',
+      'description: Primary accounting desktop',
+      'managedBy: CN=Jane Doe,OU=Admins,DC=corp,DC=local',
+      'memberOf: CN=WSUS-Ring-Pilot,OU=Groups,DC=corp,DC=local',
+      'memberOf: CN=Finance-Workstations,OU=Groups,DC=corp,DC=local',
+      'userAccountControl: 4096',
+    ].join('\n');
+
+    const entries = parseLdifComputerEntries(ldif);
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0].memberOf, [
+      'CN=WSUS-Ring-Pilot,OU=Groups,DC=corp,DC=local',
+      'CN=Finance-Workstations,OU=Groups,DC=corp,DC=local',
+    ]);
+
+    const adDetails = extractAdGroupingDetails(entries[0]);
+    assert.equal(adDetails.ouGroup, 'HQ');
+    assert.equal(adDetails.subGroup, 'Workstations / Finance, West');
+    assert.equal(adDetails.ouPath, 'HQ / Workstations / Finance, West');
+    assert.equal(adDetails.adSite, 'Building A - Floor 3');
+    assert.equal(adDetails.adDepartment, 'Corporate Finance');
+    assert.equal(adDetails.adDescription, 'Primary accounting desktop');
+    assert.equal(adDetails.adManagedBy, 'Jane Doe');
+    assert.deepEqual(adDetails.adGroups, ['WSUS-Ring-Pilot', 'Finance-Workstations']);
+
+    const assetA = makeAsset({
+      id: 'ad-a',
+      hostname: 'FIN-WKS-01',
+      groupTag: adDetails.ouGroup,
+      subGroupTag: adDetails.subGroup,
+      adMetadata: {
+        ouPath: adDetails.ouPath,
+        securityGroups: adDetails.adGroups,
+      },
+    });
+    const assetB = makeAsset({
+      id: 'ad-b',
+      hostname: 'ENG-WKS-01',
+      groupTag: 'HQ',
+      subGroupTag: 'Engineering',
+      adMetadata: {
+        ouPath: 'HQ / Engineering',
+        securityGroups: ['WSUS-Ring-Pilot'],
+      },
+    });
+
+    const hierarchyBuckets = groupAssets([assetA, assetB], 'groupHierarchy', []);
+    assert.deepEqual(
+      hierarchyBuckets.map((b) => b.label),
+      ['HQ › Engineering', 'HQ › Workstations / Finance, West']
+    );
+
+    const secBuckets = groupAssets([assetA, assetB], 'adSecurityGroup', []);
+    assert.equal(secBuckets.find((b) => b.key === 'WSUS-Ring-Pilot')?.assets.length, 2);
+    assert.equal(secBuckets.find((b) => b.key === 'Finance-Workstations')?.assets.length, 1);
+
+    const subFiltered = filterAssets([assetA, assetB], [], {
+      search: '',
+      assetType: 'ALL',
+      groupTag: 'ALL',
+      subGroupTag: 'Engineering',
+      subnet: 'ALL',
+      site: 'ALL',
+      department: 'ALL',
+      environment: 'ALL',
+      criticality: 'ALL',
+      health: 'ALL',
+      support: 'ALL',
+    });
+    assert.deepEqual(subFiltered.map((a) => a.id), ['ad-b']);
+  });
+
+  it('normalizes remote Windows hardware, BIOS, KBs, and PnP drivers and assesses matching updates accurately', () => {
+    const nowIso = new Date().toISOString();
+    const normalized = normalizeRemoteWindowsCollectorPayload(
+      {
+        ok: true,
+        transport: 'WinRM',
+        hostname: 'WIN-WS-01',
+        hardware: {
+          systemManufacturer: 'Dell Inc.',
+          systemModel: 'OptiPlex 7010',
+          chassisCode: 3,
+          domainOrWorkgroup: 'CORP.LOCAL',
+          osName: 'Microsoft Windows 11 Enterprise',
+          osVersion: '10.0.22631',
+          osBuild: '22631',
+          osDisplayVersion: '23H2',
+          osArchitecture: '64-bit',
+          biosVendor: 'Dell Inc.',
+          biosVersion: '1.14.0',
+          biosReleaseDate: '2024-04-01',
+          biosSerial: 'SERVICE-777',
+          boardManufacturer: 'Dell Inc.',
+          boardProduct: '0ABCD1',
+          systemUuid: 'UUID-777',
+          cpuModel: 'Intel Core i7-13700',
+          cpuManufacturer: 'Intel',
+          cpuCores: 16,
+          cpuThreads: 24,
+          cpuSpeedMhz: 2100,
+          ramTotalMb: 32768,
+          ramTotalGb: 32,
+          ramAvailableGb: 16,
+          ramModules: [{ slot: 'DIMM1', capacityGb: 32, speedMhz: 4800, smbiosMemoryType: 34, manufacturer: 'Samsung', partNumber: 'M323', serialNumber: 'R1' }],
+          physicalDisks: [{ model: 'NVMe Micron 2450', mediaType: 'SSD', busType: 'NVMe', sizeGb: 512, serialNumber: 'D1', healthStatus: 'Healthy', firmwareVersion: '1.0' }],
+          disks: [{ device: 'C:', mount: 'C:', label: 'OS', filesystem: 'NTFS', totalGb: 500, usedGb: 250, freeGb: 250, usedPercent: 50 }],
+          gpus: [{ name: 'Intel UHD Graphics 770', vramMb: 1024, driverVersion: '31.0.101.5186', driverDate: '2024-02-01' }],
+          drivers: [
+            {
+              deviceName: 'Intel(R) Ethernet Connection I219-LM',
+              deviceClass: 'Net',
+              provider: 'Intel',
+              driverVersion: '12.19.2.45',
+              driverDate: '2023-08-10',
+              signer: 'Microsoft Windows Hardware Compatibility Publisher',
+              infName: 'oem12.inf',
+              hardwareId: 'PCI\\VEN_8086&DEV_15F9',
+            },
+            {
+              deviceName: 'Realtek High Definition Audio',
+              deviceClass: 'MEDIA',
+              provider: 'Realtek',
+              driverVersion: '6.0.9600.1',
+              driverDate: '2024-05-01',
+              signer: 'Microsoft Windows',
+              infName: 'oem22.inf',
+              hardwareId: 'HDAUDIO\\FUNC_01',
+            },
+          ],
+          networkInfo: [{ name: 'Ethernet', description: 'Intel I219-LM', ip: '10.10.20.55', mac: 'AA:BB:CC:DD:EE:01', speedMbps: 1000, status: 'Up', gateway: '10.10.20.1', dnsServers: ['10.10.20.10'] }],
+        },
+        software: [
+          { name: 'Windows Hotfix KB5041585', version: 'KB5041585', vendor: 'Microsoft Corporation', source: 'Win32_QuickFixEngineering', sourceCategory: 'Registry' },
+          { name: '7-Zip 24.08 (x64)', version: '24.08', vendor: 'Igor Pavlov', source: 'Remote Registry (HKLM)', sourceCategory: 'Registry' },
+        ],
+      },
+      nowIso,
+      'WinRM Remote Collector'
+    );
+
+    assert.equal(normalized.manufacturer, 'Dell Inc.');
+    assert.equal(normalized.model, 'OptiPlex 7010');
+    assert.equal(normalized.serialNumber, 'SERVICE-777');
+    assert.equal(normalized.primaryMac, 'AA:BB:CC:DD:EE:01');
+    assert.equal(normalized.hardware?.biosVersion, '1.14.0');
+    assert.equal(normalized.hardware?.drivers?.length, 2);
+    assert.equal(normalized.hardware?.drivers?.[0].infName, 'oem12.inf');
+    assert.equal(normalized.software.length, 2);
+
+    const db = createLiveDatabase();
+    const asset = makeAsset({
+      id: 'win-ws-1',
+      hostname: 'WIN-WS-01',
+      manufacturer: normalized.manufacturer!,
+      model: normalized.model!,
+      osOrFirmwareVersion: normalized.osOrFirmwareVersion!,
+      hardware: normalized.hardware,
+      lastCheckInAt: nowIso,
+      lastScanAt: nowIso,
+    });
+    db.assets = [asset];
+    db.installedSoftware = normalized.software.map((s, i) => ({
+      id: `sw-${i}`,
+      assetId: asset.id,
+      name: s.name,
+      vendor: s.vendor,
+      version: s.version,
+      installDate: nowIso,
+      source: s.source,
+      sourceCategory: s.sourceCategory,
+    }));
+
+    const baseUpd = {
+      vendor: 'Dell / Microsoft',
+      category: 'Security',
+      bulletinId: 'BLT-1',
+      cves: [],
+      severity: 'Important' as const,
+      cvssScore: 7.5,
+      knownExploited: false,
+      minRequiredVersion: null,
+      intermediateReleases: [],
+      releaseDate: nowIso,
+      downloadSizeMb: 25,
+      source: 'Vendor Catalog' as const,
+      supersededBy: null,
+      prerequisites: [],
+      rebootRequired: true,
+      serviceDisruption: false,
+      upgradePathNotes: '',
+      supportStatus: 'Supported' as const,
+      eolDate: null,
+    };
+
+    db.updates = [
+      {
+        ...baseUpd,
+        id: 'u-kb',
+        externalId: 'KB5041585',
+        title: 'Windows 11 Cumulative Update KB5041585',
+        updateType: 'OS Patch',
+        bulletinId: 'KB5041585',
+        affectedProducts: ['Windows 11'],
+        targetVersion: '23H2',
+      },
+      {
+        ...baseUpd,
+        id: 'u-drv-net',
+        externalId: 'DRV-INTEL-I219',
+        title: 'Intel I219-LM Ethernet Driver Update',
+        updateType: 'Driver',
+        affectedProducts: ['Ethernet Connection I219-LM'],
+        targetVersion: '12.19.2.57',
+      },
+      {
+        ...baseUpd,
+        id: 'u-drv-audio',
+        externalId: 'DRV-REALTEK-AUD',
+        title: 'Realtek Audio Driver',
+        updateType: 'Driver',
+        affectedProducts: ['Realtek High Definition Audio'],
+        targetVersion: '6.0.9500.1',
+      },
+      {
+        ...baseUpd,
+        id: 'u-bios',
+        externalId: 'BIOS-7010-1.18',
+        title: 'Dell OptiPlex 7010 BIOS Firmware 1.18.0',
+        updateType: 'Firmware',
+        affectedProducts: ['OptiPlex 7010 BIOS'],
+        targetVersion: '1.18.0',
+      },
+    ];
+
+    const matched = assessAllAssetsAgainstUpdates(db);
+    assert.equal(matched, 4);
+
+    assert.equal(db.assetUpdates.find((a) => a.updateId === 'u-kb')?.status, 'Compliant');
+    assert.equal(db.assetUpdates.find((a) => a.updateId === 'u-drv-net')?.status, 'Pending');
+    assert.equal(db.assetUpdates.find((a) => a.updateId === 'u-drv-audio')?.status, 'Compliant');
+    const biosAu = db.assetUpdates.find((a) => a.updateId === 'u-bios')!;
+    assert.equal(biosAu.status, 'Pending');
+    assert.equal(biosAu.detectedVersion, '1.14.0');
   });
 });

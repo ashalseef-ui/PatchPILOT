@@ -27,6 +27,7 @@ import {
   type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
 import {
+  AssetDriversTab,
   AssetHardwareTab,
   AssetMetadataEditor,
   AssetSoftwareTab,
@@ -60,6 +61,7 @@ export function AssetDetailDrawer({
     assetId: string,
     patch: {
       groupTag?: string;
+      subGroupTag?: string;
       site?: string;
       department?: string;
       owner?: string;
@@ -88,7 +90,7 @@ export function AssetDetailDrawer({
 }) {
   const [busy, setBusy] = useState(false);
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'hardware' | 'software' | 'patches' | 'updates'
+    'overview' | 'hardware' | 'drivers' | 'software' | 'patches' | 'updates'
   >('overview');
 
   useEffect(() => {
@@ -99,6 +101,14 @@ export function AssetDetailDrawer({
     () =>
       Array.from(
         new Set(workspace.assets.map((a) => a.groupTag?.trim()).filter(Boolean) as string[])
+      ).sort(),
+    [workspace.assets]
+  );
+
+  const existingSubGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(workspace.assets.map((a) => a.subGroupTag?.trim()).filter(Boolean) as string[])
       ).sort(),
     [workspace.assets]
   );
@@ -152,9 +162,10 @@ export function AssetDetailDrawer({
                 {asset.hostname}
               </h2>
               <StatusBadge label={asset.connectorHealth} />
-              {asset.groupTag && (
+              {(asset.groupTag || asset.subGroupTag) && (
                 <span className="rounded border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800">
-                  {asset.groupTag}
+                  {asset.groupTag || 'Ungrouped'}
+                  {asset.subGroupTag ? ` › ${asset.subGroupTag}` : ''}
                 </span>
               )}
               {asset.internetFacing && (
@@ -183,6 +194,7 @@ export function AssetDetailDrawer({
             [
               { id: 'overview', label: 'Overview & Grouping' },
               { id: 'hardware', label: 'Hardware' },
+              { id: 'drivers', label: `Drivers (${asset.hardware?.drivers?.length ?? 0})` },
               { id: 'software', label: `Software (${software.length})` },
               { id: 'patches', label: `Installed Patches (${installedPatchCount})` },
               { id: 'updates', label: `Updates (${pairs.length})` },
@@ -327,11 +339,89 @@ export function AssetDetailDrawer({
                 </div>
               </dl>
 
+              {asset.adMetadata && (
+                <section className="rounded-lg border border-slate-200 p-4 bg-white space-y-2.5">
+                  <div className="text-xs font-semibold text-slate-900">
+                    Active Directory Organizational Details
+                  </div>
+                  <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-xs">
+                    {asset.adMetadata.ouPath && (
+                      <div>
+                        <dt className="text-slate-500">OU Hierarchy</dt>
+                        <dd className="font-mono text-slate-900 mt-0.5">{asset.adMetadata.ouPath}</dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.domain && (
+                      <div>
+                        <dt className="text-slate-500">AD Domain</dt>
+                        <dd className="font-mono text-slate-900 mt-0.5">{asset.adMetadata.domain}</dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.site && (
+                      <div>
+                        <dt className="text-slate-500">AD Location / Site</dt>
+                        <dd className="text-slate-900 mt-0.5">{asset.adMetadata.site}</dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.department && (
+                      <div>
+                        <dt className="text-slate-500">AD Department</dt>
+                        <dd className="text-slate-900 mt-0.5">{asset.adMetadata.department}</dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.managedBy && (
+                      <div>
+                        <dt className="text-slate-500">Managed By</dt>
+                        <dd className="text-slate-900 mt-0.5">{asset.adMetadata.managedBy}</dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.lastLogon && (
+                      <div>
+                        <dt className="text-slate-500">AD Last Logon</dt>
+                        <dd className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                          {formatShortDate(asset.adMetadata.lastLogon)}
+                        </dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.description && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-slate-500">AD Description</dt>
+                        <dd className="text-slate-800 mt-0.5">{asset.adMetadata.description}</dd>
+                      </div>
+                    )}
+                    {asset.adMetadata.distinguishedName && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-slate-500">Distinguished Name</dt>
+                        <dd className="font-mono text-[11px] text-slate-700 mt-0.5 break-all">
+                          {asset.adMetadata.distinguishedName}
+                        </dd>
+                      </div>
+                    )}
+                    {(asset.adMetadata.securityGroups || []).length > 0 && (
+                      <div className="sm:col-span-2">
+                        <dt className="text-slate-500 mb-1">AD Security Groups</dt>
+                        <dd className="flex flex-wrap gap-1">
+                          {(asset.adMetadata.securityGroups || []).map((grp) => (
+                            <span
+                              key={grp}
+                              className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] text-slate-700"
+                            >
+                              {grp}
+                            </span>
+                          ))}
+                        </dd>
+                      </div>
+                    )}
+                  </dl>
+                </section>
+              )}
+
               {canOperate && (
                 <AssetMetadataEditor
                   key={asset.id}
                   asset={asset}
                   existingGroups={existingGroups}
+                  existingSubGroups={existingSubGroups}
                   credentialRefs={workspace.credentialRefs}
                   onSave={(patch) => onUpdateAsset(asset.id, patch)}
                 />
@@ -339,7 +429,22 @@ export function AssetDetailDrawer({
             </>
           )}
 
-          {activeTab === 'hardware' && <AssetHardwareTab asset={asset} />}
+          {activeTab === 'hardware' && (
+            <AssetHardwareTab
+              asset={asset}
+              assetUpdates={pairs}
+              updates={workspace.updates}
+            />
+          )}
+
+          {activeTab === 'drivers' && (
+            <AssetDriversTab
+              asset={asset}
+              assetUpdates={pairs}
+              updates={workspace.updates}
+              onSelectUpdate={onSelectUpdate}
+            />
+          )}
 
           {activeTab === 'software' && (
             <AssetSoftwareTab

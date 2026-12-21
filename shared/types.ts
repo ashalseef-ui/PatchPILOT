@@ -227,6 +227,17 @@ export interface AssetBatteryInfo {
   designCapacityMwh?: number | null;
 }
 
+export interface AssetDriverInfo {
+  deviceName: string;
+  deviceClass?: string | null;
+  provider?: string | null;
+  driverVersion?: string | null;
+  driverDate?: string | null;
+  signer?: string | null;
+  infName?: string | null;
+  hardwareId?: string | null;
+}
+
 export interface AssetNetworkInterface {
   name: string;
   description?: string;
@@ -261,6 +272,7 @@ export interface AssetHardwareDetails {
   physicalDisks?: AssetPhysicalDisk[];
   disks: AssetDiskVolume[];
   gpus?: AssetGpuInfo[];
+  drivers?: AssetDriverInfo[];
   battery?: AssetBatteryInfo | null;
   networkInterfaces: AssetNetworkInterface[];
   biosVendor: string | null;
@@ -286,6 +298,18 @@ export interface AssetHardwareDetails {
 
 export type SoftwareSourceCategory = 'Registry' | 'On-Device' | 'Package Manager' | 'Runtime';
 
+export interface AssetAdMetadata {
+  distinguishedName?: string | null;
+  ouPath?: string | null;
+  domain?: string | null;
+  site?: string | null;
+  department?: string | null;
+  description?: string | null;
+  managedBy?: string | null;
+  securityGroups?: string[];
+  lastLogon?: string | null;
+}
+
 export interface Asset {
   id: string;
   hostname: string;
@@ -304,6 +328,8 @@ export interface Asset {
   ringId: string;
   maintenanceGroup: string;
   groupTag?: string;
+  subGroupTag?: string;
+  adMetadata?: AssetAdMetadata | null;
   tags?: string[];
   internetFacing?: boolean;
   hardware?: AssetHardwareDetails | null;
@@ -904,8 +930,15 @@ export interface DomainDiscoveredHost {
   osVersion: string | null;
   suggestedAssetType: AssetType;
   ouGroup: string;
+  subGroup?: string;
+  ouPath?: string | null;
   distinguishedName: string | null;
   domain: string | null;
+  adSite?: string | null;
+  adDepartment?: string | null;
+  adDescription?: string | null;
+  adManagedBy?: string | null;
+  adGroups?: string[];
   lastLogon: string | null;
   openPorts: number[];
   reachable: boolean;

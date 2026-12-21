@@ -258,6 +258,70 @@ const REASSESSABLE_STATUSES = new Set<AssetUpdate['status']>([
   'Compliant',
 ]);
 
+function extractKbCode(upd: Pick<UpdateItem, 'externalId' | 'bulletinId'>): string | null {
+  const m1 = upd.externalId?.match(/\b(KB\d{4,})\b/i);
+  if (m1?.[1]) return m1[1].toUpperCase();
+  const m2 = upd.bulletinId?.match(/\b(KB\d{4,})\b/i);
+  if (m2?.[1]) return m2[1].toUpperCase();
+  return null;
+}
+
+function findMatchingHotfixSoftware(sw: InstalledSoftware[], kbCode: string): InstalledSoftware | undefined {
+  const upperKb = kbCode.toUpperCase();
+  return sw.find(
+    (s) =>
+      s.version.trim().toUpperCase() === upperKb ||
+      s.name.toUpperCase().includes(upperKb)
+  );
+}
+
+function findMatchingBiosTarget(asset: Asset, upd: UpdateItem): string | null {
+  if (upd.updateType !== 'Firmware' || !asset.hardware?.biosVersion) return null;
+  const hwTokens = [
+    `${asset.manufacturer || ''} ${asset.model || ''}`.trim(),
+    asset.hardware.systemModel || '',
+    asset.hardware.boardProduct || '',
+    asset.hardware.biosVendor ? `${asset.hardware.biosVendor} BIOS` : '',
+  ]
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 3);
+
+  for (const prod of upd.affectedProducts) {
+    const norm = prod.trim().toLowerCase();
+    if (norm.length < 3) continue;
+    if (
+      hwTokens.some((tok) => tok.includes(norm) || norm.includes(tok)) ||
+      doesAssetMatchAffectedProduct(asset, prod)
+    ) {
+      return prod;
+    }
+  }
+  return null;
+}
+
+function findMatchingHardwareDriver(asset: Asset, upd: UpdateItem) {
+  const drivers = asset.hardware?.drivers;
+  if (upd.updateType !== 'Driver' || !drivers || drivers.length === 0) return null;
+  for (const prod of upd.affectedProducts) {
+    const norm = prod.trim().toLowerCase();
+    if (norm.length < 3) continue;
+    const hit = drivers.find((d) => {
+      const nameLower = d.deviceName.toLowerCase();
+      const hwIdLower = (d.hardwareId || '').toLowerCase();
+      const provAndName = `${d.provider || ''} ${d.deviceName}`.trim().toLowerCase();
+      return (
+        nameLower === norm ||
+        nameLower.includes(norm) ||
+        norm.includes(nameLower) ||
+        (hwIdLower && (hwIdLower.includes(norm) || norm.includes(hwIdLower))) ||
+        provAndName.includes(norm)
+      );
+    });
+    if (hit) return { driver: hit, matchedProduct: prod };
+  }
+  return null;
+}
+
 export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
   const now = new Date().toISOString();
   const staleHours = db.settings.staleAssetHours || 72;
@@ -287,27 +351,49 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
       }
 
       const matchedSw = findExactInstalledPackage(sw, upd);
-      const matchedProduct = matchedSw
-        ? null
-        : upd.affectedProducts.find((prod) => doesAssetMatchAffectedProduct(asset, prod)) ?? null;
+      const kbCode = extractKbCode(upd);
+      const matchedKbSw = !matchedSw && kbCode ? findMatchingHotfixSoftware(sw, kbCode) : undefined;
+      const matchedDriver =
+        !matchedSw && !matchedKbSw ? findMatchingHardwareDriver(asset, upd) : null;
+      const matchedBiosProduct =
+        !matchedSw && !matchedKbSw && !matchedDriver ? findMatchingBiosTarget(asset, upd) : null;
+      const matchedProduct =
+        matchedSw || matchedKbSw || matchedDriver || matchedBiosProduct
+          ? null
+          : upd.affectedProducts.find((prod) => doesAssetMatchAffectedProduct(asset, prod)) ?? null;
 
-      if (!matchedSw && !matchedProduct) {
+      if (!matchedSw && !matchedKbSw && !matchedDriver && !matchedBiosProduct && !matchedProduct) {
         continue;
       }
 
-      const detectedVersion = matchedSw
-        ? matchedSw.version
-        : extractVersionAfterProduct(asset.osOrFirmwareVersion, matchedProduct!) ??
+      let detectedVersion: string;
+      let matchLabel: string;
+      let forceKbCompliant = false;
+
+      if (matchedSw) {
+        detectedVersion = matchedSw.version;
+        matchLabel = `Exact package match: ${matchedSw.name} (${detectedVersion})`;
+      } else if (matchedKbSw && kbCode) {
+        detectedVersion = matchedKbSw.version || kbCode;
+        matchLabel = `Windows Hotfix ${kbCode} installed (${matchedKbSw.source})`;
+        forceKbCompliant = true;
+      } else if (matchedDriver) {
+        detectedVersion = matchedDriver.driver.driverVersion || 'Unknown';
+        matchLabel = `Driver match: ${matchedDriver.driver.deviceName} (${detectedVersion})`;
+      } else if (matchedBiosProduct && asset.hardware?.biosVersion) {
+        detectedVersion = asset.hardware.biosVersion;
+        matchLabel = `BIOS firmware match: ${asset.hardware.biosVendor || asset.manufacturer} BIOS (${detectedVersion})`;
+      } else {
+        detectedVersion =
+          extractVersionAfterProduct(asset.osOrFirmwareVersion, matchedProduct!) ??
           asset.osOrFirmwareVersion;
+        matchLabel = `Exact product match: ${matchedProduct} (${detectedVersion})`;
+      }
 
       const targetComparable = isComparableVersion(upd.targetVersion);
       const cmp = targetComparable
         ? compareComparableVersions(detectedVersion, upd.targetVersion)
         : null;
-
-      const matchLabel = matchedSw
-        ? `Exact package match: ${matchedSw.name} (${detectedVersion})`
-        : `Exact product match: ${matchedProduct} (${detectedVersion})`;
 
       let status: AssetUpdate['status'];
       let verifiedAt: string | null = null;
@@ -316,6 +402,10 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
       if (!isFresh) {
         status = 'Not assessed';
         evidence = `${matchLabel} for ${upd.externalId}; host is unreachable or stale awaiting fresh check-in.`;
+      } else if (forceKbCompliant) {
+        status = 'Compliant';
+        verifiedAt = now;
+        evidence = `${matchLabel} verified present on host for ${upd.externalId}.`;
       } else if (cmp !== null && cmp >= 0) {
         status = 'Compliant';
         verifiedAt = now;

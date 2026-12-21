@@ -157,6 +157,7 @@ export function createAssetsRouter(): Router {
       pageSize: Number(req.query.pageSize),
       search: String(req.query.search || ''),
       groupTag: String(req.query.groupTag || 'ALL'),
+      subGroupTag: String(req.query.subGroupTag || 'ALL'),
       site: String(req.query.site || 'ALL'),
       department: String(req.query.department || 'ALL'),
       assetType: String(req.query.assetType || 'ALL'),
@@ -319,6 +320,27 @@ export function createAssetsRouter(): Router {
             asset.discoveryError = null;
             if (outcome.collectedOsVersion) {
               asset.osOrFirmwareVersion = outcome.collectedOsVersion;
+            }
+            if (outcome.collectedManufacturer) {
+              asset.manufacturer = outcome.collectedManufacturer;
+            }
+            if (outcome.collectedModel) {
+              asset.model = outcome.collectedModel;
+            }
+            if (outcome.collectedSerial) {
+              asset.serialNumber = outcome.collectedSerial;
+            }
+            if (outcome.collectedPrimaryMac && outcome.collectedPrimaryMac !== '00:00:00:00:00:00') {
+              asset.macAddress = outcome.collectedPrimaryMac;
+            }
+            if (outcome.collectedHardware) {
+              asset.hardware = outcome.collectedHardware;
+              if (outcome.collectedHardware.domainOrWorkgroup) {
+                asset.adMetadata = {
+                  ...asset.adMetadata,
+                  domain: asset.adMetadata?.domain || outcome.collectedHardware.domainOrWorkgroup,
+                };
+              }
             }
             if (outcome.collectedSoftware && outcome.collectedSoftware.length > 0) {
               db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== asset.id);
@@ -822,11 +844,51 @@ export function createAssetsRouter(): Router {
             ? 'Corporate'
             : 'Production';
 
+        const incomingAdMeta =
+          h.distinguishedName ||
+          h.ouPath ||
+          h.adSite ||
+          h.adDepartment ||
+          h.adDescription ||
+          h.adManagedBy ||
+          (Array.isArray(h.adGroups) && h.adGroups.length > 0)
+            ? {
+                distinguishedName: h.distinguishedName ?? null,
+                ouPath: h.ouPath ?? null,
+                domain: h.domain ?? null,
+                site: h.adSite ?? null,
+                department: h.adDepartment ?? null,
+                description: h.adDescription ?? null,
+                managedBy: h.adManagedBy ?? null,
+                securityGroups: Array.isArray(h.adGroups) ? h.adGroups.slice(0, 20) : [],
+                lastLogon: h.lastLogon ?? null,
+              }
+            : null;
+
         if (existing) {
           if (cleanIp && !existing.ipAddresses.includes(cleanIp)) {
             existing.ipAddresses = [...existing.ipAddresses, cleanIp];
           }
           if (!existing.groupTag && h.ouGroup) existing.groupTag = h.ouGroup;
+          if (!existing.subGroupTag && h.subGroup) existing.subGroupTag = h.subGroup;
+          if (h.adSite && (!existing.site || existing.site === 'Primary Site')) {
+            existing.site = h.adSite;
+          }
+          if (h.adDepartment && (!existing.department || existing.department === 'IT Operations')) {
+            existing.department = h.adDepartment;
+          }
+          if (h.adManagedBy && !existing.owner) {
+            existing.owner = h.adManagedBy;
+          }
+          if (incomingAdMeta) {
+            existing.adMetadata = {
+              ...existing.adMetadata,
+              ...incomingAdMeta,
+              securityGroups: incomingAdMeta.securityGroups?.length
+                ? incomingAdMeta.securityGroups
+                : existing.adMetadata?.securityGroups,
+            };
+          }
           if (
             (!existing.osOrFirmwareVersion ||
               existing.osOrFirmwareVersion === 'Unknown' ||
@@ -860,9 +922,9 @@ export function createAssetsRouter(): Router {
               : 'Discovered Host',
           model: h.source,
           osOrFirmwareVersion: h.osVersion ? `${h.osHint} (${h.osVersion})` : h.osHint || 'Unscanned',
-          site: defaultSite?.trim() || h.domain || 'Primary Site',
-          department: defaultDepartment?.trim() || 'IT Operations',
-          owner: actor.name,
+          site: h.adSite?.trim() || defaultSite?.trim() || h.domain || 'Primary Site',
+          department: h.adDepartment?.trim() || defaultDepartment?.trim() || 'IT Operations',
+          owner: h.adManagedBy?.trim() || actor.name,
           environment: inferredEnv,
           criticality:
             h.suggestedAssetType === 'Windows Server' ||
@@ -874,6 +936,8 @@ export function createAssetsRouter(): Router {
           ringId: db.rings[0]?.id || 'ring-test',
           maintenanceGroup: 'MG-DEFAULT',
           groupTag: h.ouGroup || 'Domain Discovered',
+          subGroupTag: h.subGroup?.trim() || undefined,
+          adMetadata: incomingAdMeta,
           tags: [sourceTag, 'read-only'],
           lastDiscoveryAt: now,
           lastCheckInAt: h.reachable ? now : null,
@@ -1161,6 +1225,7 @@ export function createAssetsRouter(): Router {
       Pick<
         Asset,
         | 'groupTag'
+        | 'subGroupTag'
         | 'tags'
         | 'internetFacing'
         | 'site'
@@ -1199,8 +1264,9 @@ export function createAssetsRouter(): Router {
       res.status(400).json({ error: 'Invalid credentialRefId.' });
       return;
     }
-    const prev = `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`;
+    const prev = `${asset.groupTag || 'Ungrouped'}${asset.subGroupTag ? ` › ${asset.subGroupTag}` : ''} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`;
     if (typeof patch.groupTag === 'string') asset.groupTag = patch.groupTag.trim() || undefined;
+    if (typeof patch.subGroupTag === 'string') asset.subGroupTag = patch.subGroupTag.trim() || undefined;
     if (Array.isArray(patch.tags)) {
       asset.tags = Array.from(
         new Set(
@@ -1241,7 +1307,7 @@ export function createAssetsRouter(): Router {
       asset.id,
       asset.hostname,
       prev,
-      `${asset.groupTag || 'Ungrouped'} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`,
+      `${asset.groupTag || 'Ungrouped'}${asset.subGroupTag ? ` › ${asset.subGroupTag}` : ''} | ${asset.site} | ${asset.department} | ${asset.criticality}${asset.internetFacing ? ' | DMZ' : ''}`,
       'Asset inventory grouping/metadata updated (no device changes)'
     );
     persistDatabase();
@@ -1254,11 +1320,21 @@ export function createAssetsRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { assetIds, groupTag, site, department, environment, criticality, ringId, addTag, credentialRefId } = (
-        req.body || {}
-      ) as {
+      const {
+        assetIds,
+        groupTag,
+        subGroupTag,
+        site,
+        department,
+        environment,
+        criticality,
+        ringId,
+        addTag,
+        credentialRefId,
+      } = (req.body || {}) as {
         assetIds?: string[];
         groupTag?: string;
+        subGroupTag?: string;
         site?: string;
         department?: string;
         environment?: Asset['environment'];
@@ -1309,6 +1385,9 @@ export function createAssetsRouter(): Router {
         }
         if (typeof groupTag === 'string') {
           asset.groupTag = groupTag.trim() || undefined;
+        }
+        if (typeof subGroupTag === 'string') {
+          asset.subGroupTag = subGroupTag.trim() || undefined;
         }
         if (typeof site === 'string' && site.trim()) asset.site = site.trim();
         if (typeof department === 'string' && department.trim()) asset.department = department.trim();

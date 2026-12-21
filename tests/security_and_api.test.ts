@@ -1230,4 +1230,108 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.match(sweepJson.result.summary, /Scanned 127\.0\.0\.1\/32:/);
     assert.ok(sweepJson.settings.lastAutoDiscoveryAt);
   });
+
+  it('persists Active Directory sub-groups, OU paths, and security groups across domain-import, patch, and bulk-update', async () => {
+    const importRes = await fetch(`${baseUrl}/api/assets/domain-import`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        hosts: [
+          {
+            id: 'ad-host-1',
+            hostname: 'FIN-PC-101',
+            fqdn: 'fin-pc-101.corp.local',
+            ip: '10.40.1.101',
+            osHint: 'Windows 11 Enterprise',
+            osVersion: '10.0 (22631)',
+            suggestedAssetType: 'Windows Desktop',
+            ouGroup: 'Workstations',
+            subGroup: 'Finance',
+            ouPath: 'Workstations / Finance',
+            distinguishedName: 'CN=FIN-PC-101,OU=Finance,OU=Workstations,DC=corp,DC=local',
+            domain: 'corp.local',
+            adSite: 'HQ-Floor3',
+            adDepartment: 'Finance',
+            adDescription: 'Accounting Workstation',
+            adManagedBy: 'CFO IT Lead',
+            adGroups: ['Win11-Workstations', 'Finance-Dept'],
+            lastLogon: '2026-10-01T10:00:00.000Z',
+            openPorts: [445, 5985],
+            reachable: true,
+            source: 'AD Directory',
+            alreadyInInventory: false,
+            existingAssetId: null,
+          },
+        ],
+      }),
+    });
+    assert.equal(importRes.status, 201);
+    const importJson = (await importRes.json()) as { createdCount: number };
+    assert.equal(importJson.createdCount, 1);
+
+    const listRes = await fetch(`${baseUrl}/api/assets?search=Finance-Dept`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listJson = (await listRes.json()) as {
+      items: Array<{
+        id: string;
+        hostname: string;
+        groupTag?: string;
+        subGroupTag?: string;
+        site: string;
+        department: string;
+        owner: string;
+        adMetadata?: { ouPath?: string | null; securityGroups?: string[] } | null;
+      }>;
+    };
+    const imported = listJson.items.find((a) => a.hostname === 'FIN-PC-101');
+    assert.ok(imported);
+    assert.equal(imported.groupTag, 'Workstations');
+    assert.equal(imported.subGroupTag, 'Finance');
+    assert.equal(imported.site, 'HQ-Floor3');
+    assert.equal(imported.department, 'Finance');
+    assert.equal(imported.owner, 'CFO IT Lead');
+    assert.equal(imported.adMetadata?.ouPath, 'Workstations / Finance');
+    assert.deepEqual(imported.adMetadata?.securityGroups, ['Win11-Workstations', 'Finance-Dept']);
+
+    const patchRes = await fetch(`${baseUrl}/api/assets/${imported.id}`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ subGroupTag: 'Finance / Win11-Pilot' }),
+    });
+    assert.equal(patchRes.status, 200);
+    const patchJson = (await patchRes.json()) as { asset: { subGroupTag?: string } };
+    assert.equal(patchJson.asset.subGroupTag, 'Finance / Win11-Pilot');
+
+    const bulkRes = await fetch(`${baseUrl}/api/assets/bulk-update`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        assetIds: [imported.id],
+        subGroupTag: 'Finance / Broad',
+      }),
+    });
+    assert.equal(bulkRes.status, 200);
+
+    const listAfterBulk = await fetch(`${baseUrl}/api/assets?search=FIN-PC-101`, {
+      headers: { Authorization: `Bearer ${tenantAToken}` },
+    });
+    const listAfterJson = (await listAfterBulk.json()) as {
+      items: Array<{ id: string; subGroupTag?: string }>;
+    };
+    assert.equal(
+      listAfterJson.items.find((a) => a.id === imported.id)?.subGroupTag,
+      'Finance / Broad'
+    );
+  });
 });

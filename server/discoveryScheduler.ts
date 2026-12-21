@@ -37,6 +37,21 @@ function enrollDiscoveredHost(
     if (host.ip && !existing.ipAddresses.includes(host.ip)) {
       existing.ipAddresses = [...existing.ipAddresses, host.ip].slice(0, 6);
     }
+    if (!existing.groupTag && host.ouGroup) existing.groupTag = host.ouGroup;
+    if (!existing.subGroupTag && host.subGroup) existing.subGroupTag = host.subGroup;
+    if (host.distinguishedName || host.ouPath || host.adGroups?.length) {
+      existing.adMetadata = {
+        distinguishedName: host.distinguishedName ?? existing.adMetadata?.distinguishedName ?? null,
+        ouPath: host.ouPath ?? existing.adMetadata?.ouPath ?? null,
+        domain: host.domain ?? existing.adMetadata?.domain ?? null,
+        site: host.adSite ?? existing.adMetadata?.site ?? null,
+        department: host.adDepartment ?? existing.adMetadata?.department ?? null,
+        description: host.adDescription ?? existing.adMetadata?.description ?? null,
+        managedBy: host.adManagedBy ?? existing.adMetadata?.managedBy ?? null,
+        securityGroups: host.adGroups?.length ? host.adGroups.slice(0, 20) : existing.adMetadata?.securityGroups,
+        lastLogon: host.lastLogon ?? existing.adMetadata?.lastLogon ?? null,
+      };
+    }
     existing.lastDiscoveryAt = now;
     if (host.reachable) {
       existing.lastCheckInAt = now;
@@ -93,14 +108,29 @@ function enrollDiscoveredHost(
         : 'Discovered Endpoint',
     model: 'Auto-Discovered Endpoint',
     osOrFirmwareVersion: host.osVersion ? `${host.osHint} (${host.osVersion})` : host.osHint,
-    site: host.domain || 'Primary Site',
-    department: isEndpointWorkstation ? 'End-User Computing' : 'Infrastructure',
-    owner: actor.name,
+    site: host.adSite?.trim() || host.domain || 'Primary Site',
+    department: host.adDepartment?.trim() || (isEndpointWorkstation ? 'End-User Computing' : 'Infrastructure'),
+    owner: host.adManagedBy?.trim() || actor.name,
     environment: isEndpointWorkstation ? 'Corporate' : 'Production',
     criticality: isServerOrInfra ? 'High' : 'Medium',
     ringId: db.rings[0]?.id || 'ring-test',
     maintenanceGroup: 'MG-DEFAULT',
     groupTag: host.ouGroup || 'Auto-Discovered',
+    subGroupTag: host.subGroup?.trim() || undefined,
+    adMetadata:
+      host.distinguishedName || host.ouPath || host.adGroups?.length
+        ? {
+            distinguishedName: host.distinguishedName ?? null,
+            ouPath: host.ouPath ?? null,
+            domain: host.domain ?? null,
+            site: host.adSite ?? null,
+            department: host.adDepartment ?? null,
+            description: host.adDescription ?? null,
+            managedBy: host.adManagedBy ?? null,
+            securityGroups: host.adGroups?.slice(0, 20),
+            lastLogon: host.lastLogon ?? null,
+          }
+        : undefined,
     tags: ['auto-discovery', 'read-only'],
     lastDiscoveryAt: now,
     lastCheckInAt: host.reachable ? now : null,

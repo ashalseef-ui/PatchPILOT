@@ -284,6 +284,7 @@ export const api = {
       Pick<
         Asset,
         | 'groupTag'
+        | 'subGroupTag'
         | 'tags'
         | 'internetFacing'
         | 'site'
@@ -305,6 +306,7 @@ export const api = {
   bulkUpdateAssets: (payload: {
     assetIds: string[];
     groupTag?: string;
+    subGroupTag?: string;
     site?: string;
     department?: string;
     environment?: Asset['environment'];

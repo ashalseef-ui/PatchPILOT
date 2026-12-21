@@ -81,6 +81,7 @@ export function AssetsView({
   onBulkUpdateAssets: (payload: {
     assetIds: string[];
     groupTag?: string;
+    subGroupTag?: string;
     site?: string;
     department?: string;
     environment?: EnvironmentType;
@@ -101,6 +102,7 @@ export function AssetsView({
   const [search, setSearch] = useState(initialFilters?.search || '');
   const [typeFilter, setTypeFilter] = useState(initialFilters?.assetType || 'ALL');
   const [groupFilter, setGroupFilter] = useState(initialFilters?.groupTag || 'ALL');
+  const [subGroupFilter, setSubGroupFilter] = useState(initialFilters?.subGroupTag || 'ALL');
   const [subnetFilter, setSubnetFilter] = useState(initialFilters?.subnet || 'ALL');
   const [siteFilter, setSiteFilter] = useState(initialFilters?.site || 'ALL');
   const [departmentFilter, setDepartmentFilter] = useState(initialFilters?.department || 'ALL');
@@ -160,6 +162,7 @@ export function AssetsView({
     setSearch(initialFilters.search || '');
     setTypeFilter(initialFilters.assetType || 'ALL');
     setGroupFilter(initialFilters.groupTag || 'ALL');
+    setSubGroupFilter(initialFilters.subGroupTag || 'ALL');
     setSubnetFilter(initialFilters.subnet || 'ALL');
     setSiteFilter(initialFilters.site || 'ALL');
     setDepartmentFilter(initialFilters.department || 'ALL');
@@ -179,6 +182,13 @@ export function AssetsView({
     () =>
       Array.from(
         new Set(workspace.assets.map((a) => a.groupTag?.trim()).filter(Boolean) as string[])
+      ).sort(),
+    [workspace.assets]
+  );
+  const existingSubGroups = useMemo(
+    () =>
+      Array.from(
+        new Set(workspace.assets.map((a) => a.subGroupTag?.trim()).filter(Boolean) as string[])
       ).sort(),
     [workspace.assets]
   );
@@ -234,6 +244,7 @@ export function AssetsView({
     Boolean(search.trim()) ||
     typeFilter !== 'ALL' ||
     groupFilter !== 'ALL' ||
+    subGroupFilter !== 'ALL' ||
     subnetFilter !== 'ALL' ||
     siteFilter !== 'ALL' ||
     departmentFilter !== 'ALL' ||
@@ -246,6 +257,7 @@ export function AssetsView({
     setSearch('');
     setTypeFilter('ALL');
     setGroupFilter('ALL');
+    setSubGroupFilter('ALL');
     setSubnetFilter('ALL');
     setSiteFilter('ALL');
     setDepartmentFilter('ALL');
@@ -262,6 +274,7 @@ export function AssetsView({
         search,
         assetType: typeFilter,
         groupTag: groupFilter,
+        subGroupTag: subGroupFilter,
         subnet: subnetFilter,
         site: siteFilter,
         department: departmentFilter,
@@ -276,6 +289,7 @@ export function AssetsView({
       search,
       typeFilter,
       groupFilter,
+      subGroupFilter,
       subnetFilter,
       siteFilter,
       departmentFilter,
@@ -496,6 +510,7 @@ export function AssetsView({
                       setSearch(sf.criteria.search || '');
                       setTypeFilter(sf.criteria.assetType || 'ALL');
                       setGroupFilter(sf.criteria.groupTag || 'ALL');
+                      setSubGroupFilter(sf.criteria.subGroupTag || 'ALL');
                       setSubnetFilter(sf.criteria.subnet || 'ALL');
                       setSiteFilter(sf.criteria.site || 'ALL');
                       setDepartmentFilter(sf.criteria.department || 'ALL');
@@ -682,7 +697,9 @@ export function AssetsView({
               className="flex-1 min-w-0 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800"
             >
               <option value="none">Group: None (Flat Table)</option>
+              <option value="groupHierarchy">Group by: Group › Sub-Group (Hierarchy)</option>
               <option value="groupTag">Group by: Asset Group</option>
+              <option value="adSecurityGroup">Group by: AD Security Group</option>
               <option value="subnet24">Group by: Subnet (/24)</option>
               <option value="subnet16">Group by: Supernet (/16)</option>
               <option value="nameSeries">Group by: Name Series</option>
@@ -736,6 +753,7 @@ export function AssetsView({
                 search,
                 assetType: typeFilter,
                 groupTag: groupFilter,
+                subGroupTag: subGroupFilter,
                 subnet: subnetFilter,
                 site: siteFilter,
                 department: departmentFilter,
@@ -757,6 +775,8 @@ export function AssetsView({
           {(
             [
               { field: 'none', label: 'Flat List' },
+              { field: 'groupHierarchy', label: 'Group › Sub-Group' },
+              { field: 'adSecurityGroup', label: 'AD Security Groups' },
               { field: 'department', label: 'Department' },
               { field: 'osFamily', label: 'OS Type' },
               { field: 'criticality', label: 'Criticality' },
@@ -786,7 +806,7 @@ export function AssetsView({
           })}
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-10 gap-2">
           <select
             aria-label="Filter by asset group"
             value={groupFilter}
@@ -801,6 +821,23 @@ export function AssetsView({
             {existingGroups.map((g) => (
               <option key={g} value={g}>
                 {g}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="Filter by sub-group"
+            value={subGroupFilter}
+            onChange={(e) => {
+              setSubGroupFilter(e.target.value);
+              setPage(1);
+            }}
+            className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5"
+          >
+            <option value="ALL">All Sub-Groups</option>
+            <option value="__NONE__">No Sub-Group</option>
+            {existingSubGroups.map((sg) => (
+              <option key={sg} value={sg}>
+                {sg}
               </option>
             ))}
           </select>
@@ -936,6 +973,7 @@ export function AssetsView({
           totalFilteredCount={sorted.length}
           allFilteredSelected={allFilteredSelected}
           existingGroups={existingGroups}
+          existingSubGroups={existingSubGroups}
           rings={workspace.rings}
           credentialRefs={workspace.credentialRefs}
           busy={busy}
@@ -1150,6 +1188,11 @@ export function AssetsView({
                               <td className="px-3 py-2.5 text-slate-700">
                                 <div className="font-medium text-slate-900">
                                   {asset.groupTag || 'Ungrouped'}
+                                  {asset.subGroupTag && (
+                                    <span className="text-slate-500 font-normal">
+                                      {' '}› {asset.subGroupTag}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] text-slate-500">
                                   {asset.site} · {asset.criticality}
@@ -1247,7 +1290,8 @@ export function AssetsView({
                       <StatusBadge label={asset.connectorHealth} compact />
                     </div>
                     <div className="text-xs text-slate-600">
-                      {asset.groupTag || 'Ungrouped'} · {asset.assetType} ·{' '}
+                      {asset.groupTag || 'Ungrouped'}
+                      {asset.subGroupTag ? ` › ${asset.subGroupTag}` : ''} · {asset.assetType} ·{' '}
                       <span className="font-mono">{asset.ipAddresses[0]}</span>
                     </div>
                     <div className="text-[11px] font-mono text-slate-800 truncate">

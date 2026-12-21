@@ -7,6 +7,7 @@ export function AssetBulkBar({
   totalFilteredCount,
   allFilteredSelected,
   existingGroups,
+  existingSubGroups = [],
   rings,
   credentialRefs = [],
   busy,
@@ -21,6 +22,7 @@ export function AssetBulkBar({
   totalFilteredCount: number;
   allFilteredSelected: boolean;
   existingGroups: string[];
+  existingSubGroups?: string[];
   rings: DeploymentRing[];
   credentialRefs?: CredentialRef[];
   busy: boolean;
@@ -29,6 +31,7 @@ export function AssetBulkBar({
   onScanSelected: () => Promise<void>;
   onBulkUpdate: (patch: {
     groupTag?: string;
+    subGroupTag?: string;
     criticality?: Criticality;
     environment?: EnvironmentType;
     ringId?: string;
@@ -39,6 +42,7 @@ export function AssetBulkBar({
   onDeleteSelected: () => Promise<void>;
 }) {
   const [groupInput, setGroupInput] = useState('');
+  const [subGroupInput, setSubGroupInput] = useState('');
   const [tagInput, setTagInput] = useState('');
   const [envValue, setEnvValue] = useState<EnvironmentType | ''>('');
   const [critValue, setCritValue] = useState<Criticality | ''>('');
@@ -154,6 +158,32 @@ export function AssetBulkBar({
             className="px-2.5 py-1 rounded border border-blue-300 bg-white text-blue-900 font-medium hover:bg-blue-100 disabled:opacity-45"
           >
             Set Group
+          </button>
+        </div>
+
+        <div className="inline-flex items-center gap-1.5">
+          <input
+            list="asset-subgroup-suggestions"
+            value={subGroupInput}
+            onChange={(e) => setSubGroupInput(e.target.value)}
+            placeholder="Sub-group (e.g. Win11)"
+            className="rounded border border-blue-300 bg-white px-2 py-1 text-xs w-40"
+          />
+          <datalist id="asset-subgroup-suggestions">
+            {existingSubGroups.map((sg) => (
+              <option key={sg} value={sg} />
+            ))}
+          </datalist>
+          <button
+            type="button"
+            disabled={busy || !subGroupInput.trim()}
+            onClick={async () => {
+              await onBulkUpdate({ subGroupTag: subGroupInput.trim() });
+              setSubGroupInput('');
+            }}
+            className="px-2.5 py-1 rounded border border-blue-300 bg-white text-blue-900 font-medium hover:bg-blue-100 disabled:opacity-45"
+          >
+            Set Sub-Group
           </button>
         </div>
 

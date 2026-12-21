@@ -536,7 +536,13 @@ export function DomainScanView({
         h.hostname.toLowerCase().includes(q) ||
         (h.ip || '').toLowerCase().includes(q) ||
         h.osHint.toLowerCase().includes(q) ||
-        h.ouGroup.toLowerCase().includes(q)
+        h.ouGroup.toLowerCase().includes(q) ||
+        (h.subGroup || '').toLowerCase().includes(q) ||
+        (h.ouPath || '').toLowerCase().includes(q) ||
+        (h.adSite || '').toLowerCase().includes(q) ||
+        (h.adDepartment || '').toLowerCase().includes(q) ||
+        (h.adManagedBy || '').toLowerCase().includes(q) ||
+        (h.adGroups || []).some((g) => g.toLowerCase().includes(q))
       );
     });
   }, [result, searchTerm, filterScope]);
@@ -1525,7 +1531,9 @@ export function DomainScanView({
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     placeholder={
-                      isDomain ? 'Filter hostname, IP, OS, OU…' : 'Filter hostname, IP, OS…'
+                      isDomain
+                        ? 'Filter hostname, IP, OS, OU, AD group…'
+                        : 'Filter hostname, IP, OS…'
                     }
                     className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-56"
                   />
@@ -1629,7 +1637,12 @@ export function DomainScanView({
                       <th className="px-3 py-2.5 font-semibold">Hostname</th>
                       <th className="px-3 py-2.5 font-semibold">IPv4</th>
                       <th className="px-3 py-2.5 font-semibold">OS / Role Hint</th>
-                      {isDomain && <th className="px-3 py-2.5 font-semibold">OU / Group</th>}
+                      {isDomain && (
+                        <>
+                          <th className="px-3 py-2.5 font-semibold">Group / Sub-Group &amp; OU</th>
+                          <th className="px-3 py-2.5 font-semibold">AD Details &amp; Security Groups</th>
+                        </>
+                      )}
                       <th className="px-3 py-2.5 font-semibold">Open Ports</th>
                       <th className="px-3 py-2.5 font-semibold">Source</th>
                       <th className="px-3 py-2.5 font-semibold">Status</th>
@@ -1675,7 +1688,60 @@ export function DomainScanView({
                               </div>
                             )}
                           </td>
-                          {isDomain && <td className="px-3 py-2.5 text-slate-600">{h.ouGroup}</td>}
+                          {isDomain && (
+                            <>
+                              <td className="px-3 py-2.5 text-slate-700">
+                                <div className="font-medium text-slate-900">
+                                  {h.ouGroup}
+                                  {h.subGroup && (
+                                    <span className="font-normal text-slate-500">
+                                      {' '}› {h.subGroup}
+                                    </span>
+                                  )}
+                                </div>
+                                {h.ouPath && (
+                                  <div className="font-mono text-[10px] text-slate-400 truncate max-w-[210px]">
+                                    {h.ouPath}
+                                  </div>
+                                )}
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">
+                                {(h.adSite || h.adDepartment || h.adManagedBy) && (
+                                  <div className="text-[11px] text-slate-700">
+                                    {[h.adSite, h.adDepartment, h.adManagedBy]
+                                      .filter(Boolean)
+                                      .join(' · ')}
+                                  </div>
+                                )}
+                                {(h.adGroups || []).length > 0 && (
+                                  <div className="flex flex-wrap gap-1 mt-0.5">
+                                    {(h.adGroups || []).slice(0, 3).map((grp) => (
+                                      <span
+                                        key={grp}
+                                        className="rounded border border-slate-200 bg-slate-50 px-1 py-0 text-[10px] font-mono text-slate-600"
+                                      >
+                                        {grp}
+                                      </span>
+                                    ))}
+                                    {(h.adGroups || []).length > 3 && (
+                                      <span
+                                        title={(h.adGroups || []).join(', ')}
+                                        className="text-[10px] font-mono text-slate-400"
+                                      >
+                                        +{(h.adGroups || []).length - 3}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                                {!h.adSite &&
+                                  !h.adDepartment &&
+                                  !h.adManagedBy &&
+                                  !(h.adGroups && h.adGroups.length > 0) && (
+                                    <span className="text-slate-400">—</span>
+                                  )}
+                              </td>
+                            </>
+                          )}
                           <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
                             {h.openPorts.length > 0 ? h.openPorts.join(', ') : '—'}
                           </td>

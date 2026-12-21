@@ -684,6 +684,7 @@ export function buildPaginatedAssetsResult(
     pageSize?: number;
     search?: string;
     groupTag?: string;
+    subGroupTag?: string;
     site?: string;
     department?: string;
     assetType?: string;
@@ -705,11 +706,18 @@ export function buildPaginatedAssetsResult(
         a.site.toLowerCase().includes(q) ||
         a.department.toLowerCase().includes(q) ||
         (a.groupTag || '').toLowerCase().includes(q) ||
+        (a.subGroupTag || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.ouPath || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.managedBy || '').toLowerCase().includes(q) ||
+        (a.adMetadata?.securityGroups || []).some((g) => g.toLowerCase().includes(q)) ||
         (a.tags || []).some((t) => t.toLowerCase().includes(q));
       if (!hit) return false;
     }
     if (query.groupTag === '__UNGROUPED__' && a.groupTag?.trim()) return false;
     if (query.groupTag && query.groupTag !== 'ALL' && query.groupTag !== '__UNGROUPED__' && (a.groupTag || '') !== query.groupTag) {
+      return false;
+    }
+    if (query.subGroupTag && query.subGroupTag !== 'ALL' && (a.subGroupTag || '') !== query.subGroupTag) {
       return false;
     }
     if (query.site && query.site !== 'ALL' && a.site !== query.site) return false;

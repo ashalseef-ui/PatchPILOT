@@ -13,14 +13,26 @@ import {
   hasRequiredSecretsForProtocol,
   type VaultedSecretPayload,
 } from '../shared/credentials.ts';
-import type { Asset, CredentialRef, PatchPilotDatabase } from '../shared/types.ts';
+import type {
+  Asset,
+  AssetHardwareDetails,
+  CredentialRef,
+  PatchPilotDatabase,
+} from '../shared/types.ts';
 import { type DiscoveryResult, probeSnmpV3Udp, probeTcpPort } from './adapters.ts';
 import {
   type CollectedSoftwareItem,
+  cleanStr,
   dedupeSoftware,
   parseJsonSafe,
   runPowerShellPlain,
 } from './inventory/helpers.ts';
+import {
+  type RawWinHwPayload,
+  type RawWinSwItem,
+  buildRemoteWindowsAssetHardware,
+  normalizeWindowsSoftwareItems,
+} from './inventory/windows.ts';
 import { getVaultSecret } from './vault.ts';
 
 export interface VaultedCredentialContext {
@@ -38,6 +50,11 @@ export interface RemoteScanOutcome {
   credentialDetail?: string;
   collectedOsVersion?: string;
   collectedHostname?: string;
+  collectedManufacturer?: string;
+  collectedModel?: string;
+  collectedSerial?: string;
+  collectedPrimaryMac?: string;
+  collectedHardware?: AssetHardwareDetails;
   collectedSoftware?: CollectedSoftwareItem[];
 }
 
@@ -969,16 +986,73 @@ function probeTlsHandshake(host: string, port: number, timeoutMs = 3000): Promis
   });
 }
 
+export interface RawRemoteWindowsPayload {
+  ok?: boolean;
+  transport?: string | null;
+  os?: string | null;
+  hostname?: string | null;
+  hardware?: RawWinHwPayload | null;
+  software?: RawWinSwItem[];
+  error?: string | null;
+}
+
+export function normalizeRemoteWindowsCollectorPayload(
+  parsed: RawRemoteWindowsPayload,
+  nowIso: string,
+  sourceLabel: string
+): {
+  osOrFirmwareVersion?: string;
+  hostname?: string;
+  manufacturer?: string;
+  model?: string;
+  serialNumber?: string;
+  primaryMac?: string;
+  hardware?: AssetHardwareDetails;
+  software: CollectedSoftwareItem[];
+} {
+  const software = normalizeWindowsSoftwareItems(parsed.software || [], sourceLabel);
+  if (parsed.hardware && typeof parsed.hardware === 'object') {
+    const built = buildRemoteWindowsAssetHardware(parsed.hardware, nowIso, sourceLabel);
+    return {
+      osOrFirmwareVersion: built.osOrFirmwareVersion || cleanStr(parsed.os) || undefined,
+      hostname: cleanStr(parsed.hostname) || undefined,
+      manufacturer: built.manufacturer || undefined,
+      model: built.model || undefined,
+      serialNumber: built.serialNumber || undefined,
+      primaryMac: built.primaryMac || undefined,
+      hardware: built.hardware,
+      software,
+    };
+  }
+  return {
+    osOrFirmwareVersion: cleanStr(parsed.os) || undefined,
+    hostname: cleanStr(parsed.hostname) || undefined,
+    software,
+  };
+}
+
+function isWindowsAssetForAgentlessScan(asset: Asset): boolean {
+  return (
+    asset.assetType === 'Windows Desktop' ||
+    asset.assetType === 'Windows Laptop' ||
+    asset.assetType === 'Windows Server' ||
+    asset.assetType === 'Virtual Machine' ||
+    asset.connectionMethod === 'AD / WinRM' ||
+    asset.connectionMethod === 'WMI / CIM'
+  );
+}
+
 async function runWinRmOrWmiScan(
   host: string,
   port: number,
-  ctx: VaultedCredentialContext
+  ctx: VaultedCredentialContext | null
 ): Promise<RemoteScanOutcome> {
   const now = new Date().toISOString();
-  const { cred, secrets } = ctx;
-  const rawUsername = cred.username?.trim() || '';
+  const cred = ctx?.cred ?? null;
+  const secrets = ctx?.secrets;
+  const rawUsername = cred?.username?.trim() || '';
   const username =
-    rawUsername && cred.domain?.trim() && !/[\\@]/.test(rawUsername)
+    rawUsername && cred?.domain?.trim() && !/[\\@]/.test(rawUsername)
       ? cred.domain.includes('.')
         ? `${rawUsername}@${cred.domain.trim()}`
         : `${cred.domain.trim()}\\${rawUsername}`
@@ -986,20 +1060,23 @@ async function runWinRmOrWmiScan(
 
   if (
     os.platform() === 'win32' &&
-    !(cred.protocol === 'Domain User / Password' && port === 445)
+    !(cred?.protocol === 'Domain User / Password' && port === 445)
   ) {
-    const pass = secrets.password || secrets.rawSecret || '';
-    const authMode = cred.protocol === 'WinRM / Kerberos' ? 'Kerberos' : 'Negotiate';
-    const useSsl = Boolean(cred.useTls || port === 5986);
+    const pass = secrets?.password || secrets?.rawSecret || '';
+    const authMode = cred?.protocol === 'WinRM / Kerberos' ? 'Kerberos' : 'Negotiate';
+    const useSsl = Boolean(cred?.useTls || port === 5986);
     const stdinPayload = JSON.stringify({
       host,
       port,
       username,
       password: pass,
+      authMode,
+      useSsl,
     });
 
     const psScript = `
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $inLine = [Console]::In.ReadLine()
 $cfg = $inLine | ConvertFrom-Json
@@ -1007,89 +1084,429 @@ $targetHost = [string]$cfg.host
 $targetPort = [int]$cfg.port
 $u = [string]$cfg.username
 $p = [string]$cfg.password
+$authMode = if ($cfg.authMode) { [string]$cfg.authMode } else { 'Negotiate' }
+$useSsl = [bool]$cfg.useSsl
 $cred = $null
 if (-not [string]::IsNullOrWhiteSpace($u) -and -not [string]::IsNullOrEmpty($p)) {
   $sec = ConvertTo-SecureString -String $p -AsPlainText -Force
   $cred = New-Object System.Management.Automation.PSCredential($u, $sec)
 }
+
+$winRmError = $null
 try {
   $icArgs = @{
     ComputerName = $targetHost
     Port = $targetPort
-    Authentication = '${authMode}'
+    Authentication = $authMode
     ScriptBlock = {
-      $o = Get-CimInstance Win32_OperatingSystem
-      $apps = @()
-      foreach ($rp in @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) {
-        $apps += Get-ItemProperty $rp -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Select-Object -First 200 @{N='name';E={$_.DisplayName}},@{N='version';E={$_.DisplayVersion}},@{N='vendor';E={$_.Publisher}}
+      $ErrorActionPreference = 'SilentlyContinue'
+      $ProgressPreference = 'SilentlyContinue'
+      function SCim($cls, $flt) {
+        try {
+          if ($flt) { return @(Get-CimInstance -ClassName $cls -Filter $flt -ErrorAction Stop) }
+          return @(Get-CimInstance -ClassName $cls -ErrorAction Stop)
+        } catch {
+          try {
+            if ($flt) { return @(Get-WmiObject -Class $cls -Filter $flt -ErrorAction Stop) }
+            return @(Get-WmiObject -Class $cls -ErrorAction Stop)
+          } catch { return @() }
+        }
       }
-      [PSCustomObject]@{ os = "$($o.Caption) ($($o.Version))"; software = ($apps | Select-Object -First 250) }
+      $osObj = SCim 'Win32_OperatingSystem' $null | Select-Object -First 1
+      $cv = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion' -ErrorAction SilentlyContinue
+      $cs = SCim 'Win32_ComputerSystem' $null | Select-Object -First 1
+      $csp = SCim 'Win32_ComputerSystemProduct' $null | Select-Object -First 1
+      $enc = SCim 'Win32_SystemEnclosure' $null | Select-Object -First 1
+      $bios = SCim 'Win32_BIOS' $null | Select-Object -First 1
+      $bb = SCim 'Win32_BaseBoard' $null | Select-Object -First 1
+      $cpus = SCim 'Win32_Processor' $null
+      $mem = SCim 'Win32_PhysicalMemory' $null
+      $logDisks = SCim 'Win32_LogicalDisk' 'DriveType=3'
+      $gpus = SCim 'Win32_VideoController' $null
+      $bat = SCim 'Win32_Battery' $null | Select-Object -First 1
+
+      $physDisks = @()
+      try {
+        $physDisks = @(Get-PhysicalDisk -ErrorAction Stop | ForEach-Object {
+          [PSCustomObject]@{
+            model = [string]$_.FriendlyName; mediaType = [string]$_.MediaType; busType = [string]$_.BusType;
+            sizeGb = [math]::Round([double]$_.Size / 1GB, 2); serialNumber = [string]$_.SerialNumber;
+            healthStatus = [string]$_.HealthStatus; firmwareVersion = [string]$_.FirmwareVersion
+          }
+        })
+      } catch {}
+      if ($physDisks.Count -eq 0) {
+        $physDisks = @(SCim 'Win32_DiskDrive' $null | ForEach-Object {
+          [PSCustomObject]@{
+            model = [string]$_.Model; mediaType = [string]$_.MediaType; busType = [string]$_.InterfaceType;
+            sizeGb = [math]::Round([double]$_.Size / 1GB, 2); serialNumber = [string]$_.SerialNumber;
+            healthStatus = [string]$_.Status; firmwareVersion = [string]$_.FirmwareRevision
+          }
+        })
+      }
+
+      $netInfo = @()
+      try {
+        $nacs = @(SCim 'Win32_NetworkAdapterConfiguration' 'IPEnabled=TRUE')
+        foreach ($nac in $nacs) {
+          $ipv4 = @($nac.IPAddress | Where-Object { $_ -and $_ -notmatch ':' }) | Select-Object -First 1
+          $gw = if ($nac.DefaultIPGateway) { [string]($nac.DefaultIPGateway | Select-Object -First 1) } else { $null }
+          $dns = if ($nac.DNSServerSearchOrder) { @($nac.DNSServerSearchOrder | Where-Object { $_ } | Select-Object -First 4) } else { @() }
+          $netInfo += [PSCustomObject]@{
+            name = [string]$nac.Description; description = [string]$nac.Description;
+            ip = [string]$ipv4; mac = [string]$nac.MACAddress; status = 'Up'; gateway = $gw; dnsServers = $dns
+          }
+        }
+      } catch {}
+
+      $gpuOut = @($gpus | ForEach-Object {
+        $vramMb = if ($_.AdapterRAM -and [double]$_.AdapterRAM -gt 0) { [math]::Round([double]$_.AdapterRAM / 1MB, 0) } else { $null }
+        [PSCustomObject]@{
+          name = [string]$_.Name; vendor = [string]$_.AdapterCompatibility; vramMb = $vramMb;
+          driverVersion = [string]$_.DriverVersion; driverDate = [string]$_.DriverDate
+        }
+      })
+
+      $memOut = @($mem | ForEach-Object {
+        [PSCustomObject]@{
+          slot = [string]$(if ($_.DeviceLocator) { $_.DeviceLocator } else { $_.BankLabel });
+          capacityGb = [math]::Round([double]$_.Capacity / 1GB, 2);
+          speedMhz = if ($_.ConfiguredClockSpeed) { [int]$_.ConfiguredClockSpeed } elseif ($_.Speed) { [int]$_.Speed } else { $null };
+          smbiosMemoryType = if ($_.SMBIOSMemoryType) { [int]$_.SMBIOSMemoryType } else { $null };
+          manufacturer = [string]$_.Manufacturer; partNumber = [string]$_.PartNumber; serialNumber = [string]$_.SerialNumber
+        }
+      })
+
+      $diskOut = @($logDisks | Where-Object { $_.Size -and [double]$_.Size -gt 0 } | ForEach-Object {
+        $tot = [math]::Round([double]$_.Size / 1GB, 2)
+        $free = [math]::Round([double]$_.FreeSpace / 1GB, 2)
+        $used = [math]::Round([math]::Max(0, $tot - $free), 2)
+        $pct = if ($tot -gt 0) { [math]::Round(($used / $tot) * 100, 1) } else { 0 }
+        [PSCustomObject]@{
+          device = [string]$_.DeviceID; mount = [string]$_.DeviceID; label = [string]$_.VolumeName;
+          filesystem = [string]$_.FileSystem; totalGb = $tot; usedGb = $used; freeGb = $free; usedPercent = $pct
+        }
+      })
+
+      $driverOut = @()
+      $seenDrv = @{}
+      foreach ($d in (SCim 'Win32_PnPSignedDriver' 'DeviceName IS NOT NULL')) {
+        $dn = [string]$d.DeviceName
+        $dv = [string]$d.DriverVersion
+        if (-not $dn -or (-not $dv -and -not $d.DriverProviderName)) { continue }
+        $dk = "$($dn.ToLower())|$dv"
+        if ($seenDrv.ContainsKey($dk)) { continue }
+        $seenDrv[$dk] = $true
+        $hwId = if ($d.HardWareID -is [array]) { [string]($d.HardWareID | Select-Object -First 1) } else { [string]$d.HardWareID }
+        $driverOut += [PSCustomObject]@{
+          deviceName = $dn; deviceClass = [string]$d.DeviceClass; provider = [string]$d.DriverProviderName;
+          driverVersion = $dv; driverDate = [string]$d.DriverDate; signer = [string]$d.Signer;
+          infName = [string]$d.InfName; hardwareId = $hwId
+        }
+        if ($driverOut.Count -ge 250) { break }
+      }
+
+      $cpuFirst = $cpus | Select-Object -First 1
+      $totalCores = ($cpus | Measure-Object -Property NumberOfCores -Sum).Sum
+      $totalThreads = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+      $ubr = if ($cv -and $null -ne $cv.UBR) { [string]$cv.UBR } else { $null }
+      $bNum = if ($osObj -and $osObj.BuildNumber) { [string]$osObj.BuildNumber } elseif ($cv) { [string]$cv.CurrentBuildNumber } else { $null }
+      $fullBuild = if ($bNum -and $ubr) { "$bNum.$ubr" } else { $bNum }
+      $chassisCode = if ($enc -and $enc.ChassisTypes) { [int]($enc.ChassisTypes | Select-Object -First 1) } else { $null }
+      $batOut = if ($bat) {
+        [PSCustomObject]@{
+          chargePercent = if ($null -ne $bat.EstimatedChargeRemaining) { [int]$bat.EstimatedChargeRemaining } else { $null };
+          statusCode = if ($null -ne $bat.BatteryStatus) { [int]$bat.BatteryStatus } else { $null };
+          designCapacityMwh = if ($bat.DesignCapacity) { [int]$bat.DesignCapacity } else { $null }
+        }
+      } else { $null }
+
+      $hwObj = [PSCustomObject]@{
+        systemManufacturer = [string]$cs.Manufacturer; systemModel = [string]$cs.Model; systemFamily = [string]$cs.SystemSKUNumber;
+        domainOrWorkgroup = [string]$cs.Domain; hypervisorPresent = [bool]$cs.HypervisorPresent; chassisCode = $chassisCode;
+        productVendor = [string]$csp.Vendor; productName = [string]$csp.Name; productSerial = [string]$csp.IdentifyingNumber;
+        systemUuid = [string]$csp.UUID; biosVendor = [string]$bios.Manufacturer; biosVersion = [string]$bios.SMBIOSBIOSVersion;
+        biosReleaseDate = [string]$bios.ReleaseDate; biosSerial = [string]$bios.SerialNumber;
+        boardManufacturer = [string]$bb.Manufacturer; boardProduct = [string]$bb.Product; boardSerial = [string]$bb.SerialNumber;
+        cpuModel = [string]$cpuFirst.Name; cpuManufacturer = [string]$cpuFirst.Manufacturer; cpuSocket = [string]$cpuFirst.SocketDesignation;
+        cpuCores = if ($totalCores) { [int]$totalCores } else { $null };
+        cpuThreads = if ($totalThreads) { [int]$totalThreads } else { $null };
+        cpuSpeedMhz = if ($cpuFirst.CurrentClockSpeed) { [int]$cpuFirst.CurrentClockSpeed } else { $null };
+        cpuMaxClockMhz = if ($cpuFirst.MaxClockSpeed) { [int]$cpuFirst.MaxClockSpeed } else { $null };
+        ramTotalMb = if ($cs -and $cs.TotalPhysicalMemory) { [math]::Round([double]$cs.TotalPhysicalMemory / 1MB, 0) } else { $null };
+        ramTotalGb = if ($cs -and $cs.TotalPhysicalMemory) { [math]::Round([double]$cs.TotalPhysicalMemory / 1GB, 2) } else { $null };
+        ramAvailableGb = if ($osObj -and $osObj.FreePhysicalMemory) { [math]::Round([double]$osObj.FreePhysicalMemory / 1MB, 2) } else { $null };
+        ramModules = $memOut; physicalDisks = $physDisks; disks = $diskOut; gpus = $gpuOut; drivers = $driverOut;
+        battery = $batOut; networkInfo = $netInfo;
+        osName = [string]$(if ($osObj.Caption) { $osObj.Caption } else { $cv.ProductName });
+        osVersion = [string]$(if ($osObj.Version) { $osObj.Version } else { $cv.CurrentVersion });
+        osBuild = $fullBuild;
+        osDisplayVersion = [string]$(if ($cv.DisplayVersion) { $cv.DisplayVersion } else { $cv.ReleaseId });
+        osInstallDate = [string]$osObj.InstallDate;
+        osArchitecture = [string]$osObj.OSArchitecture
+      }
+
+      $swList = New-Object System.Collections.Generic.List[object]
+      foreach ($rp in @(
+        @{ P = 'HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; L = 'Registry (HKLM 64-bit)' },
+        @{ P = 'HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; L = 'Registry (HKLM 32-bit)' },
+        @{ P = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*'; L = 'Registry (HKCU User)' }
+      )) {
+        Get-ItemProperty -Path $rp.P -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Select-Object -First 400 | ForEach-Object {
+          $szMb = if ($_.EstimatedSize -and [double]$_.EstimatedSize -gt 0) { [math]::Round([double]$_.EstimatedSize / 1024, 2) } else { $null }
+          $swList.Add([PSCustomObject]@{
+            name = [string]$_.DisplayName; version = [string]$_.DisplayVersion; vendor = [string]$_.Publisher;
+            installPath = [string]$_.InstallLocation; sizeMb = $szMb; source = $rp.L; sourceCategory = 'Registry'
+          })
+        }
+      }
+      SCim 'Win32_QuickFixEngineering' $null | Sort-Object -Property InstalledOn -Descending | Select-Object -First 300 | ForEach-Object {
+        if ($_.HotFixID) {
+          $swList.Add([PSCustomObject]@{
+            name = "Windows Hotfix " + [string]$_.HotFixID; version = [string]$_.HotFixID;
+            vendor = 'Microsoft Corporation'; source = 'Win32_QuickFixEngineering'; sourceCategory = 'On-Device'
+          })
+        }
+      }
+
+      [PSCustomObject]@{
+        os = "$($osObj.Caption) ($($osObj.Version))"
+        hostname = [string]$cs.Name
+        hardware = $hwObj
+        software = $swList.ToArray()
+      }
     }
   }
   if ($cred) { $icArgs['Credential'] = $cred }
-  if (${useSsl ? '$true' : '$false'}) { $icArgs['UseSSL'] = $true }
+  if ($useSsl) { $icArgs['UseSSL'] = $true }
   $res = Invoke-Command @icArgs
-  [PSCustomObject]@{ ok=$true; os=[string]$res.os; software=$res.software; error=$null } | ConvertTo-Json -Depth 4 -Compress
+  [PSCustomObject]@{ ok=$true; transport='WinRM'; os=[string]$res.os; hostname=[string]$res.hostname; hardware=$res.hardware; software=$res.software; error=$null } | ConvertTo-Json -Depth 6 -Compress
+  exit 0
 } catch {
-  [PSCustomObject]@{ ok=$false; os=$null; software=@(); error=$_.Exception.Message } | ConvertTo-Json -Depth 3 -Compress
+  $winRmError = $_.Exception.Message
+}
+
+# Fallback to CIM / DCOM (works even when WinRM listener 5985 is disabled)
+$cim = $null
+$cimTransport = 'CIM / WMI'
+try {
+  $csArgs = @{ ComputerName = $targetHost; ErrorAction = 'Stop' }
+  if ($cred) { $csArgs['Credential'] = $cred }
+  try {
+    $cim = New-CimSession @csArgs
+  } catch {
+    $dcomOpt = New-CimSessionOption -Protocol Dcom
+    $csArgs['SessionOption'] = $dcomOpt
+    $cim = New-CimSession @csArgs
+    $cimTransport = 'WMI / CIM (DCOM)'
+  }
+
+  function CCim($cls, $flt) {
+    try {
+      if ($flt) { return @(Get-CimInstance -CimSession $cim -ClassName $cls -Filter $flt -ErrorAction Stop) }
+      return @(Get-CimInstance -CimSession $cim -ClassName $cls -ErrorAction Stop)
+    } catch { return @() }
+  }
+
+  $osObj = CCim 'Win32_OperatingSystem' $null | Select-Object -First 1
+  if (-not $osObj) { throw "Remote CIM returned no Win32_OperatingSystem object" }
+  $cs = CCim 'Win32_ComputerSystem' $null | Select-Object -First 1
+  $csp = CCim 'Win32_ComputerSystemProduct' $null | Select-Object -First 1
+  $enc = CCim 'Win32_SystemEnclosure' $null | Select-Object -First 1
+  $bios = CCim 'Win32_BIOS' $null | Select-Object -First 1
+  $bb = CCim 'Win32_BaseBoard' $null | Select-Object -First 1
+  $cpus = CCim 'Win32_Processor' $null
+  $mem = CCim 'Win32_PhysicalMemory' $null
+  $physDisks = @(CCim 'Win32_DiskDrive' $null | ForEach-Object {
+    [PSCustomObject]@{
+      model = [string]$_.Model; mediaType = [string]$_.MediaType; busType = [string]$_.InterfaceType;
+      sizeGb = [math]::Round([double]$_.Size / 1GB, 2); serialNumber = [string]$_.SerialNumber;
+      healthStatus = [string]$_.Status; firmwareVersion = [string]$_.FirmwareRevision
+    }
+  })
+  $diskOut = @(CCim 'Win32_LogicalDisk' 'DriveType=3' | Where-Object { $_.Size -and [double]$_.Size -gt 0 } | ForEach-Object {
+    $tot = [math]::Round([double]$_.Size / 1GB, 2)
+    $free = [math]::Round([double]$_.FreeSpace / 1GB, 2)
+    $used = [math]::Round([math]::Max(0, $tot - $free), 2)
+    $pct = if ($tot -gt 0) { [math]::Round(($used / $tot) * 100, 1) } else { 0 }
+    [PSCustomObject]@{
+      device = [string]$_.DeviceID; mount = [string]$_.DeviceID; label = [string]$_.VolumeName;
+      filesystem = [string]$_.FileSystem; totalGb = $tot; usedGb = $used; freeGb = $free; usedPercent = $pct
+    }
+  })
+  $gpus = @(CCim 'Win32_VideoController' $null | ForEach-Object {
+    $vramMb = if ($_.AdapterRAM -and [double]$_.AdapterRAM -gt 0) { [math]::Round([double]$_.AdapterRAM / 1MB, 0) } else { $null }
+    [PSCustomObject]@{
+      name = [string]$_.Name; vendor = [string]$_.AdapterCompatibility; vramMb = $vramMb;
+      driverVersion = [string]$_.DriverVersion; driverDate = [string]$_.DriverDate
+    }
+  })
+  $bat = CCim 'Win32_Battery' $null | Select-Object -First 1
+  $netInfo = @(CCim 'Win32_NetworkAdapterConfiguration' 'IPEnabled=TRUE' | ForEach-Object {
+    $ipv4 = @($_.IPAddress | Where-Object { $_ -and $_ -notmatch ':' }) | Select-Object -First 1
+    $gw = if ($_.DefaultIPGateway) { [string]($_.DefaultIPGateway | Select-Object -First 1) } else { $null }
+    $dns = if ($_.DNSServerSearchOrder) { @($_.DNSServerSearchOrder | Where-Object { $_ } | Select-Object -First 4) } else { @() }
+    [PSCustomObject]@{
+      name = [string]$_.Description; description = [string]$_.Description;
+      ip = [string]$ipv4; mac = [string]$_.MACAddress; status = 'Up'; gateway = $gw; dnsServers = $dns
+    }
+  })
+  $driverOut = @()
+  $seenDrv = @{}
+  foreach ($d in (CCim 'Win32_PnPSignedDriver' 'DeviceName IS NOT NULL')) {
+    $dn = [string]$d.DeviceName
+    $dv = [string]$d.DriverVersion
+    if (-not $dn -or (-not $dv -and -not $d.DriverProviderName)) { continue }
+    $dk = "$($dn.ToLower())|$dv"
+    if ($seenDrv.ContainsKey($dk)) { continue }
+    $seenDrv[$dk] = $true
+    $hwId = if ($d.HardWareID -is [array]) { [string]($d.HardWareID | Select-Object -First 1) } else { [string]$d.HardWareID }
+    $driverOut += [PSCustomObject]@{
+      deviceName = $dn; deviceClass = [string]$d.DeviceClass; provider = [string]$d.DriverProviderName;
+      driverVersion = $dv; driverDate = [string]$d.DriverDate; signer = [string]$d.Signer;
+      infName = [string]$d.InfName; hardwareId = $hwId
+    }
+    if ($driverOut.Count -ge 250) { break }
+  }
+
+  $cpuFirst = $cpus | Select-Object -First 1
+  $totalCores = ($cpus | Measure-Object -Property NumberOfCores -Sum).Sum
+  $totalThreads = ($cpus | Measure-Object -Property NumberOfLogicalProcessors -Sum).Sum
+  $chassisCode = if ($enc -and $enc.ChassisTypes) { [int]($enc.ChassisTypes | Select-Object -First 1) } else { $null }
+  $memOut = @($mem | ForEach-Object {
+    [PSCustomObject]@{
+      slot = [string]$(if ($_.DeviceLocator) { $_.DeviceLocator } else { $_.BankLabel });
+      capacityGb = [math]::Round([double]$_.Capacity / 1GB, 2);
+      speedMhz = if ($_.ConfiguredClockSpeed) { [int]$_.ConfiguredClockSpeed } elseif ($_.Speed) { [int]$_.Speed } else { $null };
+      smbiosMemoryType = if ($_.SMBIOSMemoryType) { [int]$_.SMBIOSMemoryType } else { $null };
+      manufacturer = [string]$_.Manufacturer; partNumber = [string]$_.PartNumber; serialNumber = [string]$_.SerialNumber
+    }
+  })
+
+  $swList = New-Object System.Collections.Generic.List[object]
+  foreach ($subPath in @('SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall', 'SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall')) {
+    try {
+      $rk = Invoke-CimMethod -CimSession $cim -Namespace 'root\\default' -ClassName 'StdRegProv' -MethodName 'EnumKey' -Arguments @{ hDefKey = [uint32]2147483650; sSubKeyName = $subPath } -ErrorAction Stop
+      if ($rk.sNames) {
+        foreach ($sk in ($rk.sNames | Select-Object -First 350)) {
+          $keyPath = "$subPath\\$sk"
+          $dnRes = Invoke-CimMethod -CimSession $cim -Namespace 'root\\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{ hDefKey = [uint32]2147483650; sSubKeyName = $keyPath; sValueName = 'DisplayName' } -ErrorAction SilentlyContinue
+          $dnVal = [string]$dnRes.sValue
+          if (-not $dnVal) { continue }
+          $dvRes = Invoke-CimMethod -CimSession $cim -Namespace 'root\\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{ hDefKey = [uint32]2147483650; sSubKeyName = $keyPath; sValueName = 'DisplayVersion' } -ErrorAction SilentlyContinue
+          $pubRes = Invoke-CimMethod -CimSession $cim -Namespace 'root\\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{ hDefKey = [uint32]2147483650; sSubKeyName = $keyPath; sValueName = 'Publisher' } -ErrorAction SilentlyContinue
+          $swList.Add([PSCustomObject]@{
+            name = $dnVal; version = [string]$dvRes.sValue; vendor = [string]$pubRes.sValue;
+            source = 'CIM StdRegProv Registry'; sourceCategory = 'Registry'
+          })
+        }
+      }
+    } catch {}
+  }
+  foreach ($qfe in (CCim 'Win32_QuickFixEngineering' $null | Sort-Object -Property InstalledOn -Descending | Select-Object -First 300)) {
+    if ($qfe.HotFixID) {
+      $swList.Add([PSCustomObject]@{
+        name = "Windows Hotfix " + [string]$qfe.HotFixID; version = [string]$qfe.HotFixID;
+        vendor = 'Microsoft Corporation'; source = 'Win32_QuickFixEngineering'; sourceCategory = 'On-Device'
+      })
+    }
+  }
+
+  $hwObj = [PSCustomObject]@{
+    systemManufacturer = [string]$cs.Manufacturer; systemModel = [string]$cs.Model; systemFamily = [string]$cs.SystemSKUNumber;
+    domainOrWorkgroup = [string]$cs.Domain; hypervisorPresent = [bool]$cs.HypervisorPresent; chassisCode = $chassisCode;
+    productVendor = [string]$csp.Vendor; productName = [string]$csp.Name; productSerial = [string]$csp.IdentifyingNumber;
+    systemUuid = [string]$csp.UUID; biosVendor = [string]$bios.Manufacturer; biosVersion = [string]$bios.SMBIOSBIOSVersion;
+    biosReleaseDate = [string]$bios.ReleaseDate; biosSerial = [string]$bios.SerialNumber;
+    boardManufacturer = [string]$bb.Manufacturer; boardProduct = [string]$bb.Product; boardSerial = [string]$bb.SerialNumber;
+    cpuModel = [string]$cpuFirst.Name; cpuManufacturer = [string]$cpuFirst.Manufacturer; cpuSocket = [string]$cpuFirst.SocketDesignation;
+    cpuCores = if ($totalCores) { [int]$totalCores } else { $null };
+    cpuThreads = if ($totalThreads) { [int]$totalThreads } else { $null };
+    cpuSpeedMhz = if ($cpuFirst.CurrentClockSpeed) { [int]$cpuFirst.CurrentClockSpeed } else { $null };
+    cpuMaxClockMhz = if ($cpuFirst.MaxClockSpeed) { [int]$cpuFirst.MaxClockSpeed } else { $null };
+    ramTotalMb = if ($cs -and $cs.TotalPhysicalMemory) { [math]::Round([double]$cs.TotalPhysicalMemory / 1MB, 0) } else { $null };
+    ramTotalGb = if ($cs -and $cs.TotalPhysicalMemory) { [math]::Round([double]$cs.TotalPhysicalMemory / 1GB, 2) } else { $null };
+    ramAvailableGb = if ($osObj -and $osObj.FreePhysicalMemory) { [math]::Round([double]$osObj.FreePhysicalMemory / 1MB, 2) } else { $null };
+    ramModules = $memOut; physicalDisks = $physDisks; disks = $diskOut; gpus = $gpus; drivers = $driverOut;
+    battery = if ($bat) { [PSCustomObject]@{ chargePercent = [int]$bat.EstimatedChargeRemaining; statusCode = [int]$bat.BatteryStatus; designCapacityMwh = $null } } else { $null };
+    networkInfo = $netInfo; osName = [string]$osObj.Caption; osVersion = [string]$osObj.Version; osBuild = [string]$osObj.BuildNumber;
+    osDisplayVersion = $null; osInstallDate = [string]$osObj.InstallDate; osArchitecture = [string]$osObj.OSArchitecture
+  }
+
+  [PSCustomObject]@{
+    ok = $true; transport = $cimTransport; os = "$($osObj.Caption) ($($osObj.Version))";
+    hostname = [string]$cs.Name; hardware = $hwObj; software = $swList.ToArray(); error = $null
+  } | ConvertTo-Json -Depth 6 -Compress
+} catch {
+  $cimErr = $_.Exception.Message
+  $combined = if ($winRmError) { "WinRM: $winRmError | CIM: $cimErr" } else { $cimErr }
+  [PSCustomObject]@{ ok = $false; transport = $null; os = $null; hostname = $null; hardware = $null; software = @(); error = $combined } | ConvertTo-Json -Depth 3 -Compress
+} finally {
+  if ($cim) { try { Remove-CimSession -CimSession $cim -ErrorAction SilentlyContinue } catch {} }
 }
 `.trim();
 
-    let psRes = await runPowerShellPlain('powershell.exe', psScript, 20_000, 16 * 1024 * 1024, undefined, stdinPayload);
-    let parsed = parseJsonSafe<{
-      ok?: boolean;
-      os?: string | null;
-      software?: Array<{ name?: string; version?: string; vendor?: string }>;
-      error?: string | null;
-    }>(psRes.stdout);
+    let psRes = await runPowerShellPlain('powershell.exe', psScript, 35_000, 24 * 1024 * 1024, undefined, stdinPayload);
+    let parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
 
     if (!parsed) {
-      psRes = await runPowerShellPlain('pwsh.exe', psScript, 20_000, 16 * 1024 * 1024, undefined, stdinPayload);
-      parsed = parseJsonSafe(psRes.stdout);
+      psRes = await runPowerShellPlain('pwsh.exe', psScript, 35_000, 24 * 1024 * 1024, undefined, stdinPayload);
+      parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
     }
 
     if (parsed?.ok) {
-      const software = dedupeSoftware(
-        (parsed.software || [])
-          .filter((s) => s.name)
-          .map((s) => ({
-            name: String(s.name).slice(0, 120),
-            version: String(s.version || '0').slice(0, 80),
-            vendor: String(s.vendor || 'Microsoft / Windows').slice(0, 120),
-            source: cred.protocol,
-            sourceCategory: 'Package Manager' as const,
-          }))
-      );
+      const transportLabel = parsed.transport || (cred ? cred.protocol : 'Windows Integrated Auth (WinRM/CIM)');
+      const normalized = normalizeRemoteWindowsCollectorPayload(parsed, now, transportLabel);
+      const drvCount = normalized.hardware?.drivers?.length ?? 0;
+      const kbCount = normalized.software.filter((s) => s.source === 'Win32_QuickFixEngineering').length;
       return {
         result: {
           reachable: true,
-          adapterName: `Credentialed ${cred.protocol}`,
-          osOrFirmwareVersion: parsed.os || undefined,
+          adapterName: cred ? `Credentialed ${transportLabel}` : transportLabel,
+          osOrFirmwareVersion: normalized.osOrFirmwareVersion,
           timestamp: now,
         },
-        credentialUsed: true,
-        credentialRefId: cred.id,
-        credentialName: cred.name,
-        credentialVerified: true,
-        credentialDetail: `${cred.protocol} authenticated on ${host}:${port} (${software.length} package(s))`,
-        collectedOsVersion: parsed.os || undefined,
-        collectedSoftware: software,
+        credentialUsed: Boolean(cred),
+        credentialRefId: cred?.id,
+        credentialName: cred?.name,
+        credentialVerified: cred ? true : undefined,
+        credentialDetail: `${transportLabel} authenticated on ${host} (${normalized.software.length} apps/KBs, ${kbCount} KBs, ${drvCount} drivers)`,
+        collectedOsVersion: normalized.osOrFirmwareVersion,
+        collectedHostname: normalized.hostname,
+        collectedManufacturer: normalized.manufacturer,
+        collectedModel: normalized.model,
+        collectedSerial: normalized.serialNumber,
+        collectedPrimaryMac: normalized.primaryMac,
+        collectedHardware: normalized.hardware,
+        collectedSoftware: normalized.software,
       };
     }
 
-    const errMsg = parsed?.error || psRes.stderr.trim() || 'Windows remote execution failed';
+    const errMsg = parsed?.error || psRes.stderr.trim() || 'Windows remote WinRM/CIM execution failed';
     return {
       result: {
         reachable: false,
-        adapterName: `Credentialed ${cred.protocol}`,
-        error: errMsg.slice(0, 220),
+        adapterName: cred ? `Credentialed ${cred.protocol}` : 'Windows WinRM / CIM',
+        error: errMsg.slice(0, 260),
         timestamp: now,
       },
-      credentialUsed: true,
-      credentialRefId: cred.id,
-      credentialName: cred.name,
-      credentialVerified: false,
-      credentialDetail: errMsg.slice(0, 200),
+      credentialUsed: Boolean(cred),
+      credentialRefId: cred?.id,
+      credentialName: cred?.name,
+      credentialVerified: cred ? false : undefined,
+      credentialDetail: errMsg.slice(0, 220),
+    };
+  }
+
+  if (!cred) {
+    return {
+      result: {
+        reachable: false,
+        adapterName: 'Windows WinRM / CIM',
+        error: 'Remote WinRM/CIM scan without endpoint agent requires running PatchPilot on a domain-joined Windows host or assigning an On-Prem Connector.',
+        timestamp: now,
+      },
+      credentialUsed: false,
     };
   }
 
@@ -1169,8 +1586,21 @@ export async function discoverRemoteAssetWithCredential(
     };
   }
 
-  // Uncredentialed asset -> default port probe
+  // Uncredentialed asset on domain-joined Windows -> try Integrated Windows Auth WinRM/CIM first
   if (!ctx) {
+    if (os.platform() === 'win32' && isWindowsAssetForAgentlessScan(asset)) {
+      const winOutcome = await runWinRmOrWmiScan(host, explicitPort ?? 5985, null);
+      if (winOutcome.result.reachable) {
+        return winOutcome;
+      }
+      const tcpRes = await fallbackDiscover(asset);
+      return {
+        result: tcpRes.reachable
+          ? tcpRes
+          : { ...tcpRes, error: winOutcome.result.error || tcpRes.error },
+        credentialUsed: false,
+      };
+    }
     const res = await fallbackDiscover(asset);
     return {
       result: res,

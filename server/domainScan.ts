@@ -177,22 +177,94 @@ export function expandIpv4Cidr(cidrInput: string, maxHosts = 0): string[] {
   return ips;
 }
 
+function splitLdapDnSegments(dn: string): string[] {
+  return dn
+    .split(/(?<!\\),/)
+    .map((part) => part.trim().replace(/\\(.)/g, '$1'))
+    .filter(Boolean);
+}
+
+export function extractCnFromDn(dn: string | null | undefined): string | null {
+  if (!dn) return null;
+  const trimmed = dn.trim();
+  if (!trimmed) return null;
+  if (!/=/.test(trimmed)) return trimmed;
+  const firstCn = splitLdapDnSegments(trimmed).find((part) => part.toUpperCase().startsWith('CN='));
+  return firstCn ? firstCn.slice(3).trim() || null : trimmed;
+}
+
+export interface AdGroupingDetails {
+  ouGroup: string;
+  subGroup: string;
+  ouPath: string;
+  adSite: string | null;
+  adDepartment: string | null;
+  adDescription: string | null;
+  adManagedBy: string | null;
+  adGroups: string[];
+}
+
+export function extractAdGroupingDetails(input: {
+  distinguishedName?: string | null;
+  location?: string | null;
+  department?: string | null;
+  company?: string | null;
+  description?: string | null;
+  managedBy?: string | null;
+  memberOf?: string[] | null;
+}): AdGroupingDetails {
+  const dn = cleanStr(input.distinguishedName);
+  const segments = dn ? splitLdapDnSegments(dn) : [];
+  const ousRootToLeaf = segments
+    .filter((p) => p.toUpperCase().startsWith('OU='))
+    .map((p) => p.slice(3).trim())
+    .filter(Boolean)
+    .reverse();
+
+  const cns = segments
+    .filter((p) => p.toUpperCase().startsWith('CN='))
+    .map((p) => p.slice(3).trim())
+    .filter(Boolean);
+  const fallbackContainer = cns.length > 1 ? cns[1] : null;
+
+  const adGroups = Array.from(
+    new Set(
+      (input.memberOf || [])
+        .map((g) => extractCnFromDn(g))
+        .filter((g): g is string => Boolean(g))
+    )
+  ).slice(0, 25);
+
+  const adSite = cleanStr(input.location);
+  const adDepartment = cleanStr(input.department) || cleanStr(input.company);
+  const adDescription = cleanStr(input.description);
+  const adManagedBy = extractCnFromDn(input.managedBy);
+
+  const ouGroup = ousRootToLeaf[0] || fallbackContainer || 'Domain Computers';
+  const ouPath =
+    ousRootToLeaf.length > 0
+      ? ousRootToLeaf.join(' / ')
+      : fallbackContainer || 'Domain Computers';
+
+  const nestedOus = ousRootToLeaf.slice(1).join(' / ');
+  const meaningfulGroupFallback =
+    adGroups.find((g) => !/^domain (?:computers|users|controllers)$/i.test(g)) || '';
+  const subGroup = nestedOus || adDepartment || adSite || meaningfulGroupFallback || '';
+
+  return {
+    ouGroup,
+    subGroup,
+    ouPath,
+    adSite,
+    adDepartment,
+    adDescription,
+    adManagedBy,
+    adGroups,
+  };
+}
+
 function extractOuGroup(distinguishedName: string | null): string {
-  if (!distinguishedName) return 'Domain Computers';
-  const parts = distinguishedName.split(',');
-  const ous = parts
-    .filter((p) => p.trim().toUpperCase().startsWith('OU='))
-    .map((p) => p.trim().slice(3))
-    .filter(Boolean);
-  if (ous.length > 0) {
-    return ous.slice(0, 2).reverse().join(' / ');
-  }
-  const cns = parts
-    .filter((p) => p.trim().toUpperCase().startsWith('CN='))
-    .map((p) => p.trim().slice(3))
-    .filter(Boolean);
-  if (cns.length > 1) return cns[1];
-  return 'Domain Computers';
+  return extractAdGroupingDetails({ distinguishedName }).ouGroup;
 }
 
 export function inferAssetType(
@@ -496,10 +568,16 @@ interface RawAdComputer {
   dnsHostName?: string;
   operatingSystem?: string;
   operatingSystemVersion?: string;
+  operatingSystemServicePack?: string | null;
   distinguishedName?: string;
   lastLogonTimestamp?: string | number | null;
   whenChanged?: string | null;
   description?: string | null;
+  location?: string | null;
+  department?: string | null;
+  company?: string | null;
+  managedBy?: string | null;
+  memberOf?: string[] | null;
   disabled?: boolean;
 }
 
@@ -530,6 +608,7 @@ export function parseLdifComputerEntries(ldifText: string, maxHosts = 0): RawAdC
     const lines = block.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
     if (lines.length === 0) continue;
     const attrs = new Map<string, string>();
+    const multiAttrs = new Map<string, string[]>();
     for (const line of lines) {
       if (line.startsWith('#') || line.startsWith('version:') || line.startsWith('search:') || line.startsWith('result:')) {
         continue;
@@ -548,21 +627,32 @@ export function parseLdifComputerEntries(ldifText: string, maxHosts = 0): RawAdC
       } else {
         val = val.trim();
       }
-      if (!attrs.has(key) && val) attrs.set(key, val);
+      if (!val) continue;
+      if (!attrs.has(key)) attrs.set(key, val);
+      const list = multiAttrs.get(key);
+      if (list) list.push(val);
+      else multiAttrs.set(key, [val]);
     }
     const name = attrs.get('name');
     const dn = attrs.get('distinguishedname') || attrs.get('dn');
     if (!name && !dn) continue;
     const uac = Number(attrs.get('useraccountcontrol') || '0');
+    const memberOfVals = multiAttrs.get('memberof') ?? [];
     computers.push({
       name: name || attrs.get('dnshostname')?.split('.')[0],
       dnsHostName: attrs.get('dnshostname'),
       operatingSystem: attrs.get('operatingsystem'),
       operatingSystemVersion: attrs.get('operatingsystemversion'),
+      operatingSystemServicePack: attrs.get('operatingsystemservicepack') || null,
       distinguishedName: dn,
       lastLogonTimestamp: parseAdFileTimeOrIso(attrs.get('lastlogontimestamp')),
       whenChanged: parseAdFileTimeOrIso(attrs.get('whenchanged')),
       description: attrs.get('description') || null,
+      location: attrs.get('location') || null,
+      department: attrs.get('department') || null,
+      company: attrs.get('company') || null,
+      managedBy: attrs.get('managedby') || null,
+      memberOf: memberOfVals.length > 0 ? memberOfVals : null,
       disabled: Number.isFinite(uac) ? (uac & 2) !== 0 : false,
     });
   }
@@ -719,10 +809,16 @@ async function queryActiveDirectoryComputers(
         'dNSHostName',
         'operatingSystem',
         'operatingSystemVersion',
+        'operatingSystemServicePack',
         'distinguishedName',
         'lastLogonTimestamp',
         'whenChanged',
         'description',
+        'location',
+        'department',
+        'company',
+        'managedBy',
+        'memberOf',
         'userAccountControl'
       );
 
@@ -882,7 +978,7 @@ try {
   $searcher.PageSize = 1000
   $searcher.SizeLimit = $limit
   $searcher.SearchScope = [System.DirectoryServices.SearchScope]::Subtree
-  foreach ($prop in @("name","dNSHostName","operatingSystem","operatingSystemVersion","distinguishedName","lastLogonTimestamp","whenChanged","description","userAccountControl")) {
+  foreach ($prop in @("name","dNSHostName","operatingSystem","operatingSystemVersion","operatingSystemServicePack","distinguishedName","lastLogonTimestamp","whenChanged","description","location","department","company","managedBy","memberOf","userAccountControl")) {
     $null = $searcher.PropertiesToLoad.Add($prop)
   }
 
@@ -901,15 +997,27 @@ try {
       if ($p["useraccountcontrol"] -and $p["useraccountcontrol"].Count -gt 0) {
         try { $uac = [int]$p["useraccountcontrol"][0] } catch {}
       }
+      $memList = @()
+      if ($p["memberof"] -and $p["memberof"].Count -gt 0) {
+        foreach ($m in $p["memberof"]) {
+          if ($m) { $memList += [string]$m }
+        }
+      }
       $items.Add([PSCustomObject]@{
         name = if ($p["name"] -and $p["name"].Count -gt 0) { [string]$p["name"][0] } else { $null }
         dnsHostName = if ($p["dnshostname"] -and $p["dnshostname"].Count -gt 0) { [string]$p["dnshostname"][0] } else { $null }
         operatingSystem = if ($p["operatingsystem"] -and $p["operatingsystem"].Count -gt 0) { [string]$p["operatingsystem"][0] } else { $null }
         operatingSystemVersion = if ($p["operatingsystemversion"] -and $p["operatingsystemversion"].Count -gt 0) { [string]$p["operatingsystemversion"][0] } else { $null }
+        operatingSystemServicePack = if ($p["operatingsystemservicepack"] -and $p["operatingsystemservicepack"].Count -gt 0) { [string]$p["operatingsystemservicepack"][0] } else { $null }
         distinguishedName = if ($p["distinguishedname"] -and $p["distinguishedname"].Count -gt 0) { [string]$p["distinguishedname"][0] } else { $null }
         lastLogonTimestamp = $lastLogonIso
         whenChanged = if ($p["whenchanged"] -and $p["whenchanged"].Count -gt 0) { ([DateTime]$p["whenchanged"][0]).ToString("yyyy-MM-dd") } else { $null }
         description = if ($p["description"] -and $p["description"].Count -gt 0) { [string]$p["description"][0] } else { $null }
+        location = if ($p["location"] -and $p["location"].Count -gt 0) { [string]$p["location"][0] } else { $null }
+        department = if ($p["department"] -and $p["department"].Count -gt 0) { [string]$p["department"][0] } else { $null }
+        company = if ($p["company"] -and $p["company"].Count -gt 0) { [string]$p["company"][0] } else { $null }
+        managedBy = if ($p["managedby"] -and $p["managedby"].Count -gt 0) { [string]$p["managedby"][0] } else { $null }
+        memberOf = $memList
         disabled = [bool](($uac -band 2) -ne 0)
       })
     }
@@ -929,7 +1037,7 @@ try {
     if (Get-Command Get-ADComputer -ErrorAction SilentlyContinue) {
       $adParams = @{
         Filter = if ('${includeDisabled ? '1' : '0'}' -eq '1') { '*' } else { 'Enabled -eq $true' }
-        Properties = @('DNSHostName','OperatingSystem','OperatingSystemVersion','DistinguishedName','LastLogonDate','WhenChanged','Description','Enabled')
+        Properties = @('DNSHostName','OperatingSystem','OperatingSystemVersion','OperatingSystemServicePack','DistinguishedName','LastLogonDate','WhenChanged','Description','Location','Department','Company','ManagedBy','MemberOf','Enabled')
       }
       if ($domainInput) { $adParams['Server'] = $domainInput }
       if ($ouInput) { $adParams['SearchBase'] = $ouInput }
@@ -945,10 +1053,16 @@ try {
           dnsHostName = [string]$c.DNSHostName
           operatingSystem = [string]$c.OperatingSystem
           operatingSystemVersion = [string]$c.OperatingSystemVersion
+          operatingSystemServicePack = [string]$c.OperatingSystemServicePack
           distinguishedName = [string]$c.DistinguishedName
           lastLogonTimestamp = if ($c.LastLogonDate) { $c.LastLogonDate.ToString('yyyy-MM-dd') } else { $null }
           whenChanged = if ($c.WhenChanged) { $c.WhenChanged.ToString('yyyy-MM-dd') } else { $null }
           description = [string]$c.Description
+          location = [string]$c.Location
+          department = [string]$c.Department
+          company = [string]$c.Company
+          managedBy = [string]$c.ManagedBy
+          memberOf = @($c.MemberOf | ForEach-Object { [string]$_ })
           disabled = (-not [bool]$c.Enabled)
         })
       }
@@ -1395,8 +1509,19 @@ export async function scanDomainAndNetwork(
           probePorts && (ip || fqdn)
             ? await probeHostPorts(ip || fqdn!, ports, timeoutMs, signal, portProbeMode)
             : [];
-        const osHint = cleanStr(comp.operatingSystem) || 'Windows / AD Computer';
+        const osHintBase = cleanStr(comp.operatingSystem) || 'Windows / AD Computer';
+        const sp = cleanStr(comp.operatingSystemServicePack);
+        const osHint = sp && !osHintBase.includes(sp) ? `${osHintBase} ${sp}` : osHintBase;
         const existing = findExistingAssetIndexed(assetIndex, shortName, fqdn, ip);
+        const adGrouping = extractAdGroupingDetails({
+          distinguishedName: cleanStr(comp.distinguishedName),
+          location: cleanStr(comp.location),
+          department: cleanStr(comp.department),
+          company: cleanStr(comp.company),
+          description: cleanStr(comp.description),
+          managedBy: cleanStr(comp.managedBy),
+          memberOf: ensureArray(comp.memberOf).filter((x): x is string => typeof x === 'string'),
+        });
 
         const entry: DomainDiscoveredHost = {
           id: `disc-${crypto
@@ -1412,11 +1537,18 @@ export async function scanDomainAndNetwork(
           suggestedAssetType: inferAssetType(
             osHint,
             openPorts,
-            `${fqdn || shortName} ${cleanStr(comp.description) || ''}`
+            `${fqdn || shortName} ${adGrouping.adDescription || ''} ${adGrouping.ouPath}`
           ),
-          ouGroup: extractOuGroup(cleanStr(comp.distinguishedName)),
+          ouGroup: adGrouping.ouGroup,
+          subGroup: adGrouping.subGroup,
+          ouPath: adGrouping.ouPath,
           distinguishedName: cleanStr(comp.distinguishedName),
           domain: domainQueried,
+          adSite: adGrouping.adSite,
+          adDepartment: adGrouping.adDepartment,
+          adDescription: adGrouping.adDescription,
+          adManagedBy: adGrouping.adManagedBy,
+          adGroups: adGrouping.adGroups,
           lastLogon: normalizeDateString(comp.lastLogonTimestamp || comp.whenChanged),
           openPorts,
           reachable: openPorts.length > 0,
