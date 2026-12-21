@@ -1526,6 +1526,137 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     const stopAllJson = (await stopAll.json()) as { ok: boolean; stoppedCount: number };
     assert.equal(stopAllJson.ok, true);
   });
+
+  it('installs MSI with SentinelOne site token and additional args while masking secrets', async () => {
+    let testAssetId = '';
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const existing = db.assets.find((a) => a.hostname === 'CSV-NO-MFG-01');
+      if (existing) {
+        testAssetId = existing.id;
+      }
+    });
+    assert.ok(testAssetId, 'Expected CSV-NO-MFG-01 to exist');
+
+    // Validation checks
+    const badExtRes = await fetch(`${baseUrl}/api/assets/${testAssetId}/install-msi`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ filename: 'not-an-msi.exe', contentBase64: 'abc' }),
+    });
+    assert.equal(badExtRes.status, 400);
+
+    const missingBodyRes = await fetch(`${baseUrl}/api/assets/${testAssetId}/install-msi`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ filename: 'installer.msi' }),
+    });
+    assert.equal(missingBodyRes.status, 400);
+
+    // Install SentinelOne MSI with token key and custom args
+    const rawSecretToken = 'eyJ1cmwiOiAiaHR0cHM6Ly91c2VhMS0wMDMuc2VudGluZWxvbmUubmV0IiwgInNpdGVfa2V5IjogIjEyMzQ1NiJ9';
+    const installRes = await fetch(`${baseUrl}/api/assets/${testAssetId}/install-msi`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        filename: 'SentinelAgent_Windows_v23_1.msi',
+        contentBase64: Buffer.from('mock-sentinel-binary').toString('base64'),
+        packageName: 'SentinelOne Agent',
+        siteToken: `SITE_TOKEN="${rawSecretToken}"`,
+        additionalArgs: 'ALLUSERS=1 REBOOT=ReallySuppress',
+      }),
+    });
+    assert.equal(installRes.status, 201);
+    const installJson = (await installRes.json()) as {
+      ok: boolean;
+      verified: boolean;
+      status: string;
+      message: string;
+      commandExecuted: string;
+      logs: string[];
+    };
+    assert.equal(installJson.ok, true);
+    assert.equal(installJson.verified, false, 'Should NOT claim verified/success until confirmed');
+    assert.ok(
+      installJson.status === 'dispatched' || installJson.status === 'pending_verification',
+      `Expected dispatched or pending_verification, got ${installJson.status}`
+    );
+    assert.ok(installJson.message.includes('Site Token applied'));
+    assert.equal(installJson.message.includes('Successfully installed'), false, 'Must not say Successfully installed until confirmed');
+
+    // Token is masked in returned command & logs
+    assert.ok(installJson.commandExecuted.includes('SITE_TOKEN="eyJ1cm...NiJ9"'));
+    assert.equal(installJson.commandExecuted.includes(rawSecretToken), false);
+    assert.ok(installJson.commandExecuted.includes('ALLUSERS=1'));
+    assert.ok(installJson.commandExecuted.includes('/qn'));
+    assert.ok(installJson.commandExecuted.includes('/norestart'));
+
+    // Check database audit entry does not leak raw secret token and specifies Awaiting Verification
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const audit = db.auditLog.find(
+        (ev) => ev.action === 'MSI_INSTALLED_ON_ASSET' && ev.targetId === testAssetId
+      );
+      assert.ok(audit, 'Audit entry should be recorded');
+      assert.ok(audit.newValue.includes('Token Provided'));
+      assert.ok(audit.newValue.includes('Awaiting Verification'));
+      assert.equal(audit.newValue.includes(rawSecretToken), false);
+    });
+
+    // Verification check before discovery/confirmation returns unverified
+    const unverifiedCheck = await fetch(`${baseUrl}/api/assets/${testAssetId}/verify-software`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ search: 'Sentinel' }),
+    });
+    assert.equal(unverifiedCheck.status, 200);
+    const unverifiedJson = (await unverifiedCheck.json()) as { ok: boolean; verified: boolean };
+    assert.equal(unverifiedJson.verified, false);
+
+    // Confirm software on the asset
+    const confirmRes = await fetch(`${baseUrl}/api/assets/${testAssetId}/confirm-software`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        name: 'Sentinel Agent',
+        version: '26.2.3.158',
+        vendor: 'SentinelOne, Inc.',
+      }),
+    });
+    assert.equal(confirmRes.status, 200);
+    const confirmJson = (await confirmRes.json()) as { ok: boolean; verified: boolean; message: string };
+    assert.equal(confirmJson.verified, true);
+    assert.ok(confirmJson.message.includes('Installation confirmed'));
+
+    // Re-verification now confirms presence
+    const verifiedCheck = await fetch(`${baseUrl}/api/assets/${testAssetId}/verify-software`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({ search: 'Sentinel' }),
+    });
+    assert.equal(verifiedCheck.status, 200);
+    const verifiedJson = (await verifiedCheck.json()) as { ok: boolean; verified: boolean; message: string };
+    assert.equal(verifiedJson.verified, true);
+    assert.ok(verifiedJson.message.includes('Installation confirmed'));
+  });
 });
 
 

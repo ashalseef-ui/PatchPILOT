@@ -877,12 +877,51 @@ export const api = {
     }),
   installAssetMsi: (
     assetId: string,
-    payload: { filename: string; contentBase64: string; packageName?: string }
+    payload: {
+      filename: string;
+      contentBase64: string;
+      packageName?: string;
+      siteToken?: string;
+      additionalArgs?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    }
   ) =>
-    apiFetch<{ ok: boolean; message: string; commandExecuted: string; logs: string[] }>(
+    apiFetch<{
+      ok: boolean;
+      verified: boolean;
+      status: 'confirmed' | 'pending_verification' | 'dispatched' | 'failed';
+      message: string;
+      commandExecuted: string;
+      logs: string[];
+      detectedSoftware?: { name: string; version?: string };
+    }>(
       `/api/assets/${encodeURIComponent(assetId)}/install-msi`,
       { method: 'POST', body: JSON.stringify(payload) }
     ),
+  verifyAssetSoftware: (assetId: string, search?: string) =>
+    apiFetch<{
+      ok: boolean;
+      verified: boolean;
+      detectedSoftware?: InstalledSoftware;
+      message: string;
+    }>(`/api/assets/${encodeURIComponent(assetId)}/verify-software`, {
+      method: 'POST',
+      body: JSON.stringify({ search }),
+    }),
+  confirmAssetSoftware: (
+    assetId: string,
+    payload: { name: string; version?: string; vendor?: string }
+  ) =>
+    apiFetch<{
+      ok: boolean;
+      verified: boolean;
+      detectedSoftware: InstalledSoftware;
+      message: string;
+    }>(`/api/assets/${encodeURIComponent(assetId)}/confirm-software`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export type { ComplianceTrendPoint };
