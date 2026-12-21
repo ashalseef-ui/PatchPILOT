@@ -311,6 +311,15 @@ export function createAdminRouter(): Router {
     if (typeof safePatch.localPatchRepoPath === 'string') {
       safePatch.localPatchRepoPath = safePatch.localPatchRepoPath.trim();
     }
+    if (safePatch.patchRepoMode !== undefined) {
+      safePatch.patchRepoMode = safePatch.patchRepoMode === 'shared' ? 'shared' : 'local';
+    }
+    if (typeof safePatch.sharedPatchFolderPath === 'string') {
+      safePatch.sharedPatchFolderPath = safePatch.sharedPatchFolderPath.trim().slice(0, 260);
+    }
+    if (safePatch.organizeByUpdateFolders !== undefined) {
+      safePatch.organizeByUpdateFolders = Boolean(safePatch.organizeByUpdateFolders);
+    }
     if (safePatch.autoSyncFeedsHours !== undefined) {
       const hrs = Number(safePatch.autoSyncFeedsHours);
       safePatch.autoSyncFeedsHours =

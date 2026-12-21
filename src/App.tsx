@@ -1,6 +1,7 @@
 import {
   Activity,
   Bell,
+  BookOpen,
   Cable,
   Check,
   CheckSquare,
@@ -32,7 +33,6 @@ import {
   setOnUnauthorized,
   type WorkspacePayload,
 } from './api.ts';
-import { ApprovalsView, MaintenanceView } from './components/ApprovalsMaintenanceViews.tsx';
 import { AssetsView } from './components/AssetsView.tsx';
 import { AuditLogView } from './components/AuditLogView.tsx';
 import { AuthGate } from './components/AuthGate.tsx';
@@ -52,8 +52,8 @@ import { ReportsView } from './components/ReportsView.tsx';
 import { SettingsView } from './components/SettingsView.tsx';
 import { SoftwareCatalogTab } from './components/SoftwareCatalogTab.tsx';
 import { formatShortDate, StatusBadge } from './components/StatusBadge.tsx';
-import { UninstallSoftwareView } from './components/UninstallSoftwareView.tsx';
 import { UpdatesView } from './components/UpdatesView.tsx';
+import { TutorialView } from './components/TutorialView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
 
 type PrimaryView =
@@ -65,7 +65,8 @@ type PrimaryView =
   | 'reports'
   | 'connectors'
   | 'credentials'
-  | 'settings';
+  | 'settings'
+  | 'tutorial';
 
 const PRIMARY_NAV: Array<{
   id: PrimaryView;
@@ -82,6 +83,7 @@ const PRIMARY_NAV: Array<{
   { id: 'connectors', label: 'Connectors', Icon: Cable, group: 'system' },
   { id: 'credentials', label: 'Credentials', Icon: KeyRound, group: 'system' },
   { id: 'settings', label: 'Settings', Icon: Settings, group: 'system' },
+  { id: 'tutorial', label: 'Tutorial', Icon: BookOpen, group: 'system' },
 ];
 
 export default function App() {
@@ -92,9 +94,6 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
   const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'domain' | 'cidr'>('inventory');
-  const [deploymentsTab, setDeploymentsTab] = useState<
-    'rollouts' | 'approvals' | 'maintenance' | 'uninstalls'
-  >('rollouts');
   const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
   const [viewFilterHint, setViewFilterHint] = useState<Record<string, string> | undefined>(
     undefined
@@ -108,9 +107,6 @@ export default function App() {
   const [schedulePreselectedUpdateId, setSchedulePreselectedUpdateId] = useState<string | null>(
     null
   );
-  const [preselectedUninstallAssetIds, setPreselectedUninstallAssetIds] = useState<
-    string[] | null
-  >(null);
 
   // Exclude Modal state
   const [excludeTarget, setExcludeTarget] = useState<{
@@ -304,18 +300,11 @@ export default function App() {
     if (view === 'domain-scan') {
       setActiveView('assets');
       setAssetsTab(filterHint?.tab === 'cidr' ? 'cidr' : 'domain');
-    } else if (view === 'approvals') {
-      setActiveView('deployments');
-      setDeploymentsTab('approvals');
-    } else if (view === 'maintenance') {
-      setActiveView('deployments');
-      setDeploymentsTab('maintenance');
     } else if (view === 'audit') {
       setActiveView('reports');
       setReportsTab('audit');
     } else {
       if (view === 'assets') setAssetsTab('inventory');
-      if (view === 'deployments') setDeploymentsTab('rollouts');
       if (view === 'reports') setReportsTab('exports');
       setActiveView(view as PrimaryView);
     }
@@ -449,9 +438,7 @@ export default function App() {
   const renderNavItem = (item: (typeof PRIMARY_NAV)[number]) => {
     const isActive = effectiveView === item.id;
     const badgeCount =
-      item.id === 'deployments'
-        ? workspace.summary.pendingApprovalsCount + workspace.summary.failedDeployments.length
-        : 0;
+      item.id === 'deployments' ? workspace.summary.failedDeployments.length : 0;
     return (
       <button
         key={item.id}
@@ -528,12 +515,8 @@ export default function App() {
           </div>
         </nav>
 
-        <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500 space-y-0.5">
+        <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500">
           <div className="font-medium text-slate-800 truncate">{workspace.tenant.name}</div>
-          <div className="tabular-nums text-[11px] text-slate-400">
-            {workspace.usage.usedAssets}/{workspace.usage.assetQuota} assets ·{' '}
-            {workspace.usage.planTier}
-          </div>
         </div>
       </aside>
 
@@ -560,7 +543,21 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-4 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => navigateTo('tutorial')}
+              aria-label="Open step-by-step tutorial"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors ${
+                effectiveView === 'tutorial'
+                  ? 'bg-blue-50 text-blue-800'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Tutorial</span>
+            </button>
+
             <button
               type="button"
               onClick={() => setAlertsOpen(true)}
@@ -803,11 +800,6 @@ export default function App() {
                     await refreshWorkspace();
                     notify(`Saved filter "${name}".`);
                   }}
-                  onUninstallSelected={(assetIds) => {
-                    setPreselectedUninstallAssetIds(assetIds);
-                    setDeploymentsTab('uninstalls');
-                    setActiveView('deployments');
-                  }}
                   onRefreshWorkspace={refreshWorkspace}
                   onNotify={notify}
                 />
@@ -862,8 +854,12 @@ export default function App() {
               onSavePatchRepoConfig={async (payload) => {
                 const res = await api.updatePatchRepoConfig(payload);
                 await refreshWorkspace();
+                const modeLabel =
+                  res.settings.patchRepoMode === 'shared'
+                    ? 'Shared folder'
+                    : 'Central repository';
                 notify(
-                  `Central repository saved & verified at ${res.resolvedPatchRepoPath} (${res.scannedCount} file(s), ${res.matchedCount} linked).`
+                  `${modeLabel} saved & verified at ${res.resolvedPatchRepoPath} (${res.scannedCount} file(s), ${res.matchedCount} linked).`
                 );
               }}
               onScanPatchRepo={async () => {
@@ -881,8 +877,12 @@ export default function App() {
                 try {
                   const res = await api.collectRequiredPatches(updateIds);
                   await refreshWorkspace();
+                  const folderPart =
+                    res.createdFoldersCount > 0
+                      ? `, ${res.createdFoldersCount} update folder(s) ready`
+                      : '';
                   notify(
-                    `Required patches: ${res.alreadyStagedCount} already staged, ${res.downloadedCount} downloaded, ${res.awaitingManualIds.length} awaiting manual/URL staging.`
+                    `Required patches: ${res.alreadyStagedCount} already staged, ${res.downloadedCount} downloaded${folderPart}, ${res.awaitingManualIds.length} awaiting file.`
                   );
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Patch collection failed', true);
@@ -941,34 +941,11 @@ export default function App() {
 
           {effectiveView === 'deployments' && (
             <div className="space-y-5">
-              <SectionTabs
-                ariaLabel="Deployments sections"
-                active={deploymentsTab}
-                onChange={setDeploymentsTab}
-                tabs={[
-                  { id: 'rollouts', label: 'Rollouts', count: workspace.deployments.length },
-                  {
-                    id: 'approvals',
-                    label: 'Approvals',
-                    count: workspace.summary.pendingApprovalsCount,
-                  },
-                  {
-                    id: 'maintenance',
-                    label: 'Maintenance',
-                    count: workspace.maintenanceWindows.length,
-                  },
-                  {
-                    id: 'uninstalls',
-                    label: 'Uninstall Software',
-                    count: (workspace.uninstallJobs ?? []).length,
-                  },
-                ]}
-              />
-              {readOnlyMode && deploymentsTab !== 'uninstalls' && (
+              {readOnlyMode && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
                   <span>
-                    <strong>Read-Only Inventory Mode is active.</strong> Rollouts, approvals, and
-                    maintenance modifications are locked until Managed Mode is enabled.
+                    <strong>Read-Only Inventory Mode is active.</strong> Rollouts are locked until
+                    Managed Mode is enabled.
                   </span>
                   {isAdmin && (
                     <button
@@ -981,126 +958,24 @@ export default function App() {
                   )}
                 </div>
               )}
-              {deploymentsTab === 'rollouts' && (
-                <DeploymentsView
-                  workspace={workspace}
-                  canOperate={canOperate && !readOnlyMode}
-                  isAdmin={isAdmin && !readOnlyMode}
-                  preselectedUpdateId={schedulePreselectedUpdateId}
-                  onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
-                  onRefresh={refreshWorkspace}
-                  onNotify={notify}
-                  onCreateDeployment={async (payload) => {
-                    try {
-                      const res = await api.createDeployment(payload);
-                      setSchedulePreselectedUpdateId(null);
-                      await refreshWorkspace();
-                      notify(
-                        `Deployment "${res.deployment.name}" queued — awaiting ${res.approval.requiredApprovals} approval(s).`
-                      );
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Schedule failed', true);
-                    }
-                  }}
-                />
-              )}
-              {deploymentsTab === 'approvals' && (
-                <ApprovalsView
-                  workspace={workspace}
-                  isAdmin={isAdmin && !readOnlyMode}
-                  canApprove={canApprove && !readOnlyMode}
-                  onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
-                  onDecide={async (id, decision, comment) => {
-                    try {
-                      const res = await api.decideApproval(id, decision, comment);
-                      await refreshWorkspace();
-                      notify(
-                        `Approval ${res.approval.status} (${res.approval.decisions.length}/${res.approval.requiredApprovals}).`
-                      );
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Decision rejected', true);
-                    }
-                  }}
-                />
-              )}
-              {deploymentsTab === 'maintenance' && (
-                <MaintenanceView
-                  workspace={workspace}
-                  canOperate={canOperate && !readOnlyMode}
-                  onCreateWindow={async (payload) => {
-                    try {
-                      await api.createMaintenanceWindow(payload);
-                      await refreshWorkspace();
-                      notify('Maintenance window created.');
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Create window failed', true);
-                    }
-                  }}
-                  onUpdateWindow={async (id, patch) => {
-                    try {
-                      await api.updateMaintenanceWindow(id, patch);
-                      await refreshWorkspace();
-                      notify('Maintenance window updated.');
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Update window failed', true);
-                    }
-                  }}
-                />
-              )}
-              {deploymentsTab === 'uninstalls' && (
-                <UninstallSoftwareView
-                  workspace={workspace}
-                  canOperate={canOperate}
-                  isAdmin={isAdmin}
-                  readOnlyMode={readOnlyMode}
-                  preselectedAssetIds={preselectedUninstallAssetIds}
-                  onClearPreselectedAssets={() => setPreselectedUninstallAssetIds(null)}
-                  onOpenSettings={() => navigateTo('settings')}
-                  onEnableManagedMode={isAdmin ? handleEnableManagedMode : undefined}
-                  onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
-                  onRollbackDeployment={handleRollbackDeployment}
-                  onCreateUninstall={async (payload) => {
-                    try {
-                      const res = await api.createUninstallJob(payload);
-                      await refreshWorkspace();
-                      const outcome = describeUninstallJobOutcome(res.uninstallJob);
-                      notify(outcome.message, outcome.isError);
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Uninstall request failed', true);
-                      throw err;
-                    }
-                  }}
-                  onApproveUninstall={async (id) => {
-                    try {
-                      const res = await api.approveUninstallJob(id);
-                      await refreshWorkspace();
-                      const outcome = describeUninstallJobOutcome(res.uninstallJob);
-                      notify(outcome.message, outcome.isError);
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Approval failed', true);
-                    }
-                  }}
-                  onExecuteUninstall={async (id) => {
-                    try {
-                      const res = await api.executeUninstallJob(id);
-                      await refreshWorkspace();
-                      const outcome = describeUninstallJobOutcome(res.uninstallJob);
-                      notify(outcome.message, outcome.isError);
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Execution failed', true);
-                    }
-                  }}
-                  onCancelUninstall={async (id) => {
-                    try {
-                      await api.cancelUninstallJob(id);
-                      await refreshWorkspace();
-                      notify('Uninstall job cancelled.');
-                    } catch (err) {
-                      notify(err instanceof Error ? err.message : 'Cancel failed', true);
-                    }
-                  }}
-                />
-              )}
+              <DeploymentsView
+                workspace={workspace}
+                canOperate={canOperate && !readOnlyMode}
+                preselectedUpdateId={schedulePreselectedUpdateId}
+                onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                onRefresh={refreshWorkspace}
+                onNotify={notify}
+                onCreateDeployment={async (payload) => {
+                  try {
+                    const res = await api.createDeployment(payload);
+                    setSchedulePreselectedUpdateId(null);
+                    await refreshWorkspace();
+                    notify(`Deployment "${res.deployment.name}" queued and ready to execute.`);
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Schedule failed', true);
+                  }
+                }}
+              />
             </div>
           )}
 
@@ -1205,7 +1080,6 @@ export default function App() {
             <SettingsView
               workspace={workspace}
               isAdmin={isAdmin}
-              onRefreshWorkspace={refreshWorkspace}
               onNotify={notify}
               onUpdateSettings={async (patch) => {
                 try {
@@ -1214,27 +1088,6 @@ export default function App() {
                   notify('Governance policy updated.');
                 } catch (err) {
                   notify(err instanceof Error ? err.message : 'Update failed', true);
-                }
-              }}
-              onOpenCredentials={() => navigateTo('credentials')}
-              onCreateUser={async (payload) => {
-                try {
-                  const res = await api.createUser(payload);
-                  await refreshWorkspace();
-                  notify(`Provisioned console account for ${res.user.name} (${res.user.role}).`);
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Account provisioning failed', true);
-                }
-              }}
-              onToggleUserActive={async (id, active) => {
-                try {
-                  const res = await api.toggleUserActive(id, active);
-                  await refreshWorkspace();
-                  notify(
-                    `Account ${res.user.name} is now ${res.user.active ? 'active' : 'inactive'}.`
-                  );
-                } catch (err) {
-                  notify(err instanceof Error ? err.message : 'Account update failed', true);
                 }
               }}
               onClearAll={async () => {
@@ -1258,6 +1111,9 @@ export default function App() {
                 );
               }}
             />
+          )}
+          {effectiveView === 'tutorial' && (
+            <TutorialView workspace={workspace} onNavigate={navigateTo} />
           )}
           </ErrorBoundary>
         </main>
@@ -1388,7 +1244,6 @@ export default function App() {
         onScheduleDeployment={(updateId) => {
           setSelectedUpdateId(null);
           setSchedulePreselectedUpdateId(updateId);
-          setDeploymentsTab('rollouts');
           setActiveView('deployments');
         }}
       />

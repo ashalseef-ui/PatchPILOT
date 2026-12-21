@@ -58,7 +58,6 @@ export function AssetsView({
   onBulkDeleteAssets,
   onAutoGroupAssets,
   onSaveFilter,
-  onUninstallSelected,
   onRefreshWorkspace,
   onNotify,
 }: {
@@ -96,7 +95,6 @@ export function AssetsView({
     strategyLabel: string;
   }) => Promise<void>;
   onSaveFilter: (view: string, name: string, criteria: Record<string, string>) => Promise<void>;
-  onUninstallSelected?: (assetIds: string[]) => void;
   onRefreshWorkspace?: () => Promise<void>;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
@@ -952,9 +950,6 @@ export function AssetsView({
               setBusy(false);
             }
           }}
-          onUninstallSelected={
-            onUninstallSelected ? () => onUninstallSelected(selectedIds) : undefined
-          }
           onBulkUpdate={async (patch) => {
             setBusy(true);
             try {

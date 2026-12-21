@@ -182,8 +182,6 @@ export function CredentialsView({
       'Linux / Unix': 0,
       'Network / SNMP': 0,
       'API & Cloud': 0,
-      'Out-of-Band / BMC': 0,
-      'Certificates & Elev.': 0,
     };
 
     for (const row of enrichedCreds) {
@@ -416,7 +414,7 @@ export function CredentialsView({
           </div>
           <div className="text-[11px] text-slate-500 mt-1 tabular-nums">
             {metrics.byCategory['Windows / AD']} Win/AD · {metrics.byCategory['Linux / Unix']} Linux ·{' '}
-            {metrics.byCategory['Network / SNMP'] + metrics.byCategory['API & Cloud'] + metrics.byCategory['Out-of-Band / BMC']} Net/API/BMC
+            {metrics.byCategory['Network / SNMP'] + metrics.byCategory['API & Cloud']} Net/API
           </div>
         </div>
 
@@ -571,7 +569,7 @@ export function CredentialsView({
                         </div>
                         <p className="text-xs text-slate-500 max-w-md mx-auto">
                           {workspace.credentialRefs.length === 0
-                            ? 'Add WinRM/Kerberos, SSH Ed25519 keys, SNMPv3 USM, Redfish BMC, or Vendor API credentials to authenticate agentless scans and patching.'
+                            ? 'Add Domain User / Password, WinRM / Kerberos, SSH Ed25519 keys, SNMPv3, or Vendor API Token credentials to authenticate scans and patching.'
                             : 'Clear the search input or switch category/health filters above.'}
                         </p>
                         {isAdmin && workspace.credentialRefs.length === 0 && (

@@ -745,7 +745,6 @@ export function DeploymentDetailDrawer({
 
   if (!deployment) return null;
   const update = workspace.updates.find((u) => u.id === deployment.updateId);
-  const approval = workspace.approvals.find((a) => a.deploymentId === deployment.id);
   const targets = workspace.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
   const events = workspace.jobEvents.filter((e) => e.deploymentId === deployment.id);
 
@@ -762,10 +761,7 @@ export function DeploymentDetailDrawer({
     ) &&
     deployment.status !== 'Cancelled';
 
-  const canRun =
-    canOperate &&
-    (deployment.status === 'Queued' || deployment.status === 'Paused') &&
-    (!approval || approval.status === 'Approved');
+  const canRun = canOperate && (deployment.status === 'Queued' || deployment.status === 'Paused');
 
   return (
     <div
@@ -806,20 +802,6 @@ export function DeploymentDetailDrawer({
             </div>
           )}
 
-          {approval && (
-            <div className="border border-slate-200 rounded-lg p-3.5 text-xs space-y-1">
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-800">
-                  Approval Gate ({approval.riskLevel})
-                </span>
-                <StatusBadge label={approval.status} compact />
-              </div>
-              <p className="text-slate-600">
-                Decisions: {approval.decisions.length}/{approval.requiredApprovals} required ·{' '}
-                {approval.maintenanceWindowSummary}
-              </p>
-            </div>
-          )}
 
           {rebootPendingTargets.length > 0 && canOperate && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs space-y-2.5">
@@ -871,15 +853,7 @@ export function DeploymentDetailDrawer({
                     className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 whitespace-nowrap"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    <span>
-                      {busy
-                        ? 'Dispatching...'
-                        : canRun
-                          ? 'Run Live Execution'
-                          : approval?.status === 'Rejected'
-                            ? 'Approval Rejected'
-                            : 'Awaiting Approval'}
-                    </span>
+                    <span>{busy ? 'Dispatching...' : 'Run Live Execution'}</span>
                   </button>
                   <button
                     disabled={busy}

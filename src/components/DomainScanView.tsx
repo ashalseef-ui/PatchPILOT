@@ -225,10 +225,10 @@ export function DomainScanView({
     () =>
       credentialRefs.filter(
         (c) =>
+          c.protocol === 'Domain User / Password' ||
           c.protocol === 'AD / LDAP Bind' ||
           c.protocol === 'WinRM / Kerberos' ||
-          c.protocol === 'WinRM / NTLM' ||
-          c.protocol === 'Windows gMSA / Local System'
+          c.protocol === 'WinRM / NTLM'
       ),
     [credentialRefs]
   );
@@ -968,7 +968,7 @@ export function DomainScanView({
               )}
               {adCredentials.length === 0 && (
                 <p className="text-[11px] text-slate-500">
-                  No AD / Windows credentials saved yet. Create an AD / LDAP Bind or WinRM profile under Credentials to run credentialed domain scans without typing secrets.
+                  No AD / Windows credentials saved yet. Create a Domain User / Password, AD / LDAP Bind, or WinRM profile under Credentials to run credentialed domain scans without typing secrets.
                 </p>
               )}
             </div>

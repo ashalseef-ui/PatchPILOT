@@ -1,6 +1,6 @@
 import { Activity, KeyRound, Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import React, { useState } from 'react';
-import type { AuthStatusResponse, TenantPlanTier, TenantRecord, UserAccount } from '../../shared/types.ts';
+import type { AuthStatusResponse, TenantRecord, UserAccount } from '../../shared/types.ts';
 import { api } from '../api.ts';
 
 type AuthMode = 'login' | 'bootstrap' | 'signup' | 'reset';
@@ -18,7 +18,6 @@ export function AuthGate({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [planTier, setPlanTier] = useState<TenantPlanTier>('Starter');
   const [resetToken, setResetToken] = useState('');
   const [resetRequested, setResetRequested] = useState(false);
   const [resetInfo, setResetInfo] = useState<string | null>(null);
@@ -46,7 +45,7 @@ export function AuthGate({
         if (password !== confirmPassword) {
           throw new Error('Passwords do not match.');
         }
-        const res = await api.signupTenant({ orgName, name, email, password, planTier });
+        const res = await api.signupTenant({ orgName, name, email, password });
         onAuthenticated(res);
       } else if (mode === 'login') {
         const res = await api.login(email, password);
@@ -155,20 +154,7 @@ export function AuthGate({
             />
           </div>
 
-          {mode === 'signup' && (
-            <div>
-              <label className="block font-medium text-slate-700 mb-1">Starting Plan (14-day Trial)</label>
-              <select
-                value={planTier}
-                onChange={(e) => setPlanTier(e.target.value as TenantPlanTier)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-              >
-                <option value="Starter">Starter — Up to 25 assets, 3 seats ($0)</option>
-                <option value="Growth">Growth — Up to 500 assets, 15 seats ($199/mo)</option>
-                <option value="Enterprise">Enterprise — 50,000 assets, 250 seats, SSO ($699/mo)</option>
-              </select>
-            </div>
-          )}
+
 
           {mode === 'reset' && resetRequested && (
             <div>

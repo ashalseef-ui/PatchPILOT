@@ -16,24 +16,18 @@ export type CredentialSecretFieldKey =
   | 'privateKeyPem'
   | 'passphrase'
   | 'apiToken'
-  | 'clientSecret'
   | 'authPassphrase'
   | 'privPassphrase'
-  | 'communityString'
-  | 'escalationPassword'
-  | 'clientCertPem';
+  | 'escalationPassword';
 
 export interface VaultedSecretPayload {
   password?: string;
   privateKeyPem?: string;
   passphrase?: string;
   apiToken?: string;
-  clientSecret?: string;
   authPassphrase?: string;
   privPassphrase?: string;
-  communityString?: string;
   escalationPassword?: string;
-  clientCertPem?: string;
   rawSecret?: string;
 }
 
@@ -49,7 +43,7 @@ export interface ProtocolDefinition {
   protocol: CredentialProtocol;
   category: CredentialCategory;
   authType: CredentialAuthType;
-  transport: 'TCP' | 'UDP' | 'HTTPS' | 'HTTP/HTTPS' | 'Internal';
+  transport: 'TCP' | 'UDP' | 'HTTPS' | 'HTTP/HTTPS';
   defaultPort: number;
   tlsPort?: number;
   supportsTls: boolean;
@@ -78,11 +72,42 @@ export const CREDENTIAL_CATEGORIES: CredentialCategory[] = [
   'Linux / Unix',
   'Network / SNMP',
   'API & Cloud',
-  'Out-of-Band / BMC',
-  'Certificates & Elev.',
 ];
 
 export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
+  {
+    protocol: 'Domain User / Password',
+    category: 'Windows / AD',
+    authType: 'Password',
+    transport: 'TCP',
+    defaultPort: 445,
+    supportsTls: false,
+    defaultTls: false,
+    supportsUsername: true,
+    usernameLabel: 'Domain Username',
+    usernamePlaceholder: 'svc-patch or CORP\\svc-patch',
+    supportsDomain: true,
+    domainLabel: 'Domain / Realm',
+    domainPlaceholder: 'corp.example.com',
+    supportsEndpointUrl: false,
+    supportsEscalation: false,
+    supportsSnmpConfig: false,
+    securityPosture: 'Standard',
+    securityNote:
+      'Basic domain account (username, domain, and password) for Active Directory queries and Windows fleet authentication; pair with least-privilege service accounts and regular password rotation.',
+    description:
+      'Standard domain user and password credential for Active Directory discovery and Windows servers, desktops, and laptops.',
+    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine', 'Hypervisor'],
+    compatibleConnectionMethods: ['AD / WinRM', 'WMI / CIM'],
+    secretFields: [
+      {
+        key: 'password',
+        label: 'Password',
+        required: true,
+        placeholder: 'Vaulted domain account password',
+      },
+    ],
+  },
   {
     protocol: 'WinRM / Kerberos',
     category: 'Windows / AD',
@@ -186,105 +211,6 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
     ],
   },
   {
-    protocol: 'WMI / DCOM',
-    category: 'Windows / AD',
-    authType: 'Password',
-    transport: 'TCP',
-    defaultPort: 135,
-    supportsTls: false,
-    defaultTls: false,
-    supportsUsername: true,
-    usernameLabel: 'Windows Admin Account',
-    usernamePlaceholder: 'CORP\\svc-wmi-patch',
-    supportsDomain: true,
-    domainLabel: 'NetBIOS / DNS Domain',
-    domainPlaceholder: 'CORP',
-    supportsEndpointUrl: false,
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Standard',
-    securityNote:
-      'Legacy Windows RPC/CIMv2 management over TCP 135 + dynamic RPC ports; restrict via host firewall or prefer WinRM over HTTPS.',
-    description:
-      'Queries Win32_QuickFixEngineering hotfixes, hardware CIM classes, and remote MSI installers on legacy Windows servers.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine'],
-    compatibleConnectionMethods: ['WMI / CIM'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'WMI Account Password',
-        required: true,
-        placeholder: 'Vaulted WMI password',
-      },
-    ],
-  },
-  {
-    protocol: 'SMB / C$ Admin Share',
-    category: 'Windows / AD',
-    authType: 'Password',
-    transport: 'TCP',
-    defaultPort: 445,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'Share Access Username',
-    usernamePlaceholder: 'CORP\\svc-patchstage',
-    supportsDomain: true,
-    domainLabel: 'Domain',
-    domainPlaceholder: 'CORP',
-    supportsEndpointUrl: false,
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Standard',
-    securityNote:
-      'SMBv3 encryption required for staging .msu/.msi installers directly into ADMIN$ without external download.',
-    description:
-      'Agentless administrative file-share push for offline Windows patch staging and log collection over TCP 445.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine', 'Storage Array'],
-    compatibleConnectionMethods: ['AD / WinRM', 'WMI / CIM'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'SMB Share Password',
-        required: true,
-        placeholder: 'Vaulted SMB password',
-      },
-    ],
-  },
-  {
-    protocol: 'Windows gMSA / Local System',
-    category: 'Windows / AD',
-    authType: 'Managed Identity / gMSA',
-    transport: 'Internal',
-    defaultPort: 5986,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'gMSA Principal (ending with $)',
-    usernamePlaceholder: 'CORP\\gmsa-patchpilot$',
-    supportsDomain: true,
-    domainLabel: 'AD Domain',
-    domainPlaceholder: 'corp.example.com',
-    supportsEndpointUrl: false,
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Recommended',
-    securityNote:
-      'Password-less Group Managed Service Account rotated automatically by Active Directory KDS every 30 days.',
-    description:
-      'Delegated identity binding for Windows on-prem connectors using a Group Managed Service Account.',
-    compatibleAssetTypes: ['Windows Server', 'Windows Desktop', 'Windows Laptop', 'Virtual Machine'],
-    compatibleConnectionMethods: ['Local Host Agent', 'AD / WinRM'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'KDS Key ID / Retrieval Token (Optional fallback)',
-        required: false,
-        placeholder: 'Optional gMSA KDS reference',
-      },
-    ],
-  },
-  {
     protocol: 'SSH Ed25519',
     category: 'Linux / Unix',
     authType: 'Private Key',
@@ -329,50 +255,6 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
     ],
   },
   {
-    protocol: 'SSH Private Key',
-    category: 'Linux / Unix',
-    authType: 'Private Key',
-    transport: 'TCP',
-    defaultPort: 22,
-    supportsTls: false,
-    defaultTls: false,
-    supportsUsername: true,
-    usernameLabel: 'SSH Username',
-    usernamePlaceholder: 'ansible-patch',
-    supportsDomain: false,
-    supportsEndpointUrl: false,
-    supportsEscalation: true,
-    supportsSnmpConfig: false,
-    securityPosture: 'Standard',
-    securityNote:
-      'RSA-4096 or ECDSA P-256 SSH private key for legacy appliances or hardened SSH daemons alongside sudo elevation.',
-    description:
-      'PEM/OpenSSH RSA or ECDSA key credential for Unix servers, hypervisors, and network OS CLI automation.',
-    compatibleAssetTypes: ['Linux Server', 'macOS Laptop', 'macOS Desktop', 'Virtual Machine', 'Hypervisor', 'Network Switch', 'Router', 'Firewall', 'Storage Array'],
-    compatibleConnectionMethods: ['SSH'],
-    secretFields: [
-      {
-        key: 'privateKeyPem',
-        label: 'SSH Private Key (PEM / OpenSSH)',
-        required: true,
-        multiline: true,
-        placeholder: '-----BEGIN OPENSSH PRIVATE KEY-----',
-      },
-      {
-        key: 'passphrase',
-        label: 'Private Key Passphrase (Optional)',
-        required: false,
-        placeholder: 'Key passphrase',
-      },
-      {
-        key: 'escalationPassword',
-        label: 'Sudo / Enable Password (Optional)',
-        required: false,
-        placeholder: 'Elevation secret if required',
-      },
-    ],
-  },
-  {
     protocol: 'SSH Password',
     category: 'Linux / Unix',
     authType: 'Password',
@@ -406,37 +288,6 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
         label: 'Sudo / Enable Secret (Optional)',
         required: false,
         placeholder: 'Different root/enable secret if applicable',
-      },
-    ],
-  },
-  {
-    protocol: 'Sudo / Privilege Escalation',
-    category: 'Certificates & Elev.',
-    authType: 'Privilege Escalation',
-    transport: 'Internal',
-    defaultPort: 22,
-    supportsTls: false,
-    defaultTls: false,
-    supportsUsername: true,
-    usernameLabel: 'Target Elevated User',
-    usernamePlaceholder: 'root',
-    supportsDomain: false,
-    supportsEndpointUrl: false,
-    supportsEscalation: true,
-    supportsSnmpConfig: false,
-    securityPosture: 'Standard',
-    securityNote:
-      'Dedicated elevation profile kept separate from login SSH keys so package install commands run with scoped privilege.',
-    description:
-      'Secondary privilege escalation credential (sudo, su, doas, pbrun) for non-root Linux patch accounts.',
-    compatibleAssetTypes: ['Linux Server', 'macOS Laptop', 'macOS Desktop', 'Virtual Machine', 'Hypervisor', 'Backup Appliance'],
-    compatibleConnectionMethods: ['SSH', 'Local Host Agent'],
-    secretFields: [
-      {
-        key: 'escalationPassword',
-        label: 'Elevation Password / Sudo Secret',
-        required: true,
-        placeholder: 'Vaulted sudo/su/enable secret',
       },
     ],
   },
@@ -478,35 +329,6 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
     ],
   },
   {
-    protocol: 'SNMPv2c / Community',
-    category: 'Network / SNMP',
-    authType: 'SNMP Community',
-    transport: 'UDP',
-    defaultPort: 161,
-    supportsTls: false,
-    defaultTls: false,
-    supportsUsername: false,
-    supportsDomain: false,
-    supportsEndpointUrl: false,
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Legacy',
-    securityNote:
-      'Community strings travel in cleartext over UDP 161. Restrict to read-only isolated management VLANs and upgrade devices to SNMPv3.',
-    description:
-      'Legacy SNMPv1/v2c read-only community credential for older UPS units, printers, and switches lacking USM support.',
-    compatibleAssetTypes: ['Network Switch', 'Router', 'Wireless AP', 'UPS'],
-    compatibleConnectionMethods: ['SNMPv3'],
-    secretFields: [
-      {
-        key: 'communityString',
-        label: 'SNMP Community String',
-        required: true,
-        placeholder: 'Vaulted read-only community string',
-      },
-    ],
-  },
-  {
     protocol: 'Vendor API Token',
     category: 'API & Cloud',
     authType: 'API Token',
@@ -537,231 +359,6 @@ export const CREDENTIAL_PROTOCOL_CATALOG: ProtocolDefinition[] = [
         label: 'Bearer / Vendor API Token',
         required: true,
         placeholder: 'Vaulted API token',
-      },
-    ],
-  },
-  {
-    protocol: 'OAuth2 Client Credentials',
-    category: 'API & Cloud',
-    authType: 'OAuth2 Client',
-    transport: 'HTTPS',
-    defaultPort: 443,
-    tlsPort: 443,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'OAuth2 Client ID',
-    usernamePlaceholder: '00000000-0000-0000-0000-000000000000',
-    supportsDomain: true,
-    domainLabel: 'OAuth Scope / Tenant',
-    domainPlaceholder: 'https://api.vendor.com/.default',
-    supportsEndpointUrl: true,
-    endpointLabel: 'Token Endpoint URL',
-    endpointPlaceholder: 'https://login.microsoftonline.com/<tenant>/oauth2/v2.0/token',
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Recommended',
-    securityNote:
-      'Short-lived OAuth2 client-credentials flow that acquires ephemeral access tokens without storing user passwords.',
-    description:
-      'M2M OAuth2 client ID + secret for cloud vendor APIs, Microsoft Graph / Intune, Meraki, and EDR telemetry correlation.',
-    compatibleAssetTypes: ['Firewall', 'Wireless AP', 'Hypervisor', 'Backup Appliance', 'Windows Desktop', 'Windows Laptop', 'macOS Laptop', 'Mobile Device'],
-    compatibleConnectionMethods: ['Vendor REST API'],
-    secretFields: [
-      {
-        key: 'clientSecret',
-        label: 'OAuth2 Client Secret',
-        required: true,
-        placeholder: 'Vaulted client secret',
-      },
-    ],
-  },
-  {
-    protocol: 'HTTP Basic / Registry Auth',
-    category: 'API & Cloud',
-    authType: 'Password',
-    transport: 'HTTPS',
-    defaultPort: 443,
-    tlsPort: 443,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'Registry / Proxy Username',
-    usernamePlaceholder: 'repo-pull-svc',
-    supportsDomain: false,
-    supportsEndpointUrl: true,
-    endpointLabel: 'Repository / Proxy URL',
-    endpointPlaceholder: 'https://repo.corp.local/artifactory',
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Standard',
-    securityNote:
-      'HTTPS-only Basic authentication for private Apt, Yum/DNF, Chocolatey, NuGet, WSUS, or Air-Gapped mirror servers.',
-    description:
-      'Credentials for authenticated package repositories, upstream patch mirrors, and outbound HTTPS corporate proxies.',
-    compatibleAssetTypes: ['Linux Server', 'Windows Server', 'Backup Appliance'],
-    compatibleConnectionMethods: ['Vendor REST API', 'SSH'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'Registry / Basic Auth Password',
-        required: true,
-        placeholder: 'Vaulted repository password',
-      },
-    ],
-  },
-  {
-    protocol: 'Redfish / BMC',
-    category: 'Out-of-Band / BMC',
-    authType: 'Password',
-    transport: 'HTTPS',
-    defaultPort: 443,
-    tlsPort: 443,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'BMC / iDRAC / iLO Username',
-    usernamePlaceholder: 'patch-bmc',
-    supportsDomain: false,
-    supportsEndpointUrl: true,
-    endpointLabel: 'Redfish Base URL (Optional)',
-    endpointPlaceholder: 'https://idrac-host.corp.local/redfish/v1',
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Recommended',
-    securityNote:
-      'Modern DMTF Redfish REST API over HTTPS (Dell iDRAC, HPE iLO, Lenovo XClarity) replacing legacy IPMI v2.0.',
-    description:
-      'Out-of-band BIOS, UEFI, NIC, and RAID controller firmware inventory & staging even while the OS is powered down.',
-    compatibleAssetTypes: ['Linux Server', 'Windows Server', 'Hypervisor', 'Storage Array', 'Backup Appliance'],
-    compatibleConnectionMethods: ['Vendor REST API'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'BMC / Redfish Password',
-        required: true,
-        placeholder: 'Vaulted BMC password',
-      },
-    ],
-  },
-  {
-    protocol: 'IPMI v2.0',
-    category: 'Out-of-Band / BMC',
-    authType: 'Password',
-    transport: 'UDP',
-    defaultPort: 623,
-    supportsTls: false,
-    defaultTls: false,
-    supportsUsername: true,
-    usernameLabel: 'IPMI Operator User',
-    usernamePlaceholder: 'ADMIN',
-    supportsDomain: false,
-    supportsEndpointUrl: false,
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Legacy',
-    securityNote:
-      'Legacy out-of-band protocol over UDP 623; isolate BMC interfaces on a dedicated OOB VLAN and prefer Redfish HTTPS.',
-    description:
-      'IPMI 2.0 RMCP+ credential for hardware power cycle recovery after failed kernel/firmware patches.',
-    compatibleAssetTypes: ['Linux Server', 'Windows Server', 'Hypervisor', 'Storage Array'],
-    compatibleConnectionMethods: ['Vendor REST API', 'Manual / CSV'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'IPMI User Password',
-        required: true,
-        placeholder: 'Vaulted IPMI password',
-      },
-      {
-        key: 'apiToken',
-        label: 'RMCP+ KG Encryption Key (Optional)',
-        required: false,
-        placeholder: '20-byte BMC KG key if configured',
-      },
-    ],
-  },
-  {
-    protocol: 'VMware vCenter / ESXi API',
-    category: 'Out-of-Band / BMC',
-    authType: 'Password',
-    transport: 'HTTPS',
-    defaultPort: 443,
-    tlsPort: 443,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'SSO / vSphere Username',
-    usernamePlaceholder: 'svc-vcenter-patch@vsphere.local',
-    supportsDomain: true,
-    domainLabel: 'vSphere SSO Domain',
-    domainPlaceholder: 'vsphere.local',
-    supportsEndpointUrl: true,
-    endpointLabel: 'vCenter / ESXi Endpoint URL',
-    endpointPlaceholder: 'https://vcenter.corp.local/rest',
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Recommended',
-    securityNote:
-      'Least-privilege vSphere Lifecycle Manager / REST session for hypervisor VIB baseline scans and maintenance-mode orchestration.',
-    description:
-      'Integrates with vCenter & ESXi HTTPS APIs for hypervisor build tracking, snapshot orchestration, and cluster patch sequencing.',
-    compatibleAssetTypes: ['Hypervisor', 'Storage Array', 'Backup Appliance'],
-    compatibleConnectionMethods: ['Vendor REST API'],
-    secretFields: [
-      {
-        key: 'password',
-        label: 'vCenter / ESXi Password',
-        required: true,
-        placeholder: 'Vaulted vSphere password',
-      },
-    ],
-  },
-  {
-    protocol: 'TLS Client Certificate (mTLS)',
-    category: 'Certificates & Elev.',
-    authType: 'Client Certificate',
-    transport: 'HTTPS',
-    defaultPort: 443,
-    tlsPort: 443,
-    supportsTls: true,
-    defaultTls: true,
-    supportsUsername: true,
-    usernameLabel: 'Certificate Subject CN',
-    usernamePlaceholder: 'patchpilot-control-plane.corp.local',
-    supportsDomain: false,
-    supportsEndpointUrl: true,
-    endpointLabel: 'mTLS Endpoint URL (Optional)',
-    endpointPlaceholder: 'https://zero-trust-repo.corp.local:8443',
-    supportsEscalation: false,
-    supportsSnmpConfig: false,
-    securityPosture: 'Recommended',
-    securityNote:
-      'Mutual TLS cryptographic identity preventing stolen bearer token replay across private patch mirrors or WinRM cert auth.',
-    description:
-      'X.509 client certificate and encrypted private key for mutual-TLS repository authentication and zero-trust endpoints.',
-    compatibleAssetTypes: ['Linux Server', 'Windows Server', 'Firewall', 'Storage Array', 'Backup Appliance'],
-    compatibleConnectionMethods: ['Vendor REST API', 'AD / WinRM'],
-    secretFields: [
-      {
-        key: 'clientCertPem',
-        label: 'Client Certificate PEM',
-        required: true,
-        multiline: true,
-        placeholder: '-----BEGIN CERTIFICATE-----',
-      },
-      {
-        key: 'privateKeyPem',
-        label: 'Client Private Key PEM',
-        required: true,
-        multiline: true,
-        placeholder: '-----BEGIN PRIVATE KEY-----',
-      },
-      {
-        key: 'passphrase',
-        label: 'Private Key Passphrase (Optional)',
-        required: false,
-        placeholder: 'Passphrase if key is encrypted',
       },
     ],
   },
@@ -886,12 +483,9 @@ export function buildVaultedSecretPayload(input: {
       'privateKeyPem',
       'passphrase',
       'apiToken',
-      'clientSecret',
       'authPassphrase',
       'privPassphrase',
-      'communityString',
       'escalationPassword',
-      'clientCertPem',
       'rawSecret',
     ];
     for (const k of keys) {

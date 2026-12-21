@@ -32,6 +32,23 @@ const FORBIDDEN_PREFIX_ROOTS = [
 ];
 
 const DEFAULT_TENANT_ID = 'tenant-default';
+const MAX_REPO_DEPTH = 5;
+const METADATA_FILENAMES = new Set([
+  'README_PATCH_INFO.txt',
+  'PATCH_INFO.txt',
+  'SHA256SUMS.txt',
+  'Thumbs.db',
+  '.DS_Store',
+]);
+
+const UPDATE_TYPE_FOLDER_MAP: Record<UpdateItem['updateType'], string> = {
+  'OS Patch': 'OS_Patches',
+  'Application Update': 'Application_Updates',
+  Driver: 'Drivers',
+  Firmware: 'Firmware',
+  'Config Backup': 'Config_Backups',
+};
+
 const sha256Cache = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
 
 function getBlockedWorkspaceDirs(): string[] {
@@ -57,10 +74,38 @@ function sanitizeTenantRepoSegment(tenantId: string): string {
   return safe;
 }
 
+export function sanitizeFolderSegment(rawSegment: string): string {
+  const trimmed = rawSegment.trim();
+  if (!trimmed || trimmed === '.' || trimmed === '..' || trimmed.includes('\0')) {
+    throw new Error('Invalid folder segment in patch repository.');
+  }
+  const safe = trimmed.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  if (!safe || safe === '.' || safe === '..') {
+    throw new Error('Invalid folder segment in patch repository.');
+  }
+  return safe.slice(0, 80);
+}
+
+export function getUpdateFolderRelativePath(update: UpdateItem | null | undefined): string {
+  if (!update) return 'General';
+  const typeSeg = sanitizeFolderSegment(UPDATE_TYPE_FOLDER_MAP[update.updateType] || update.updateType);
+  const idSeg = sanitizeFolderSegment(update.externalId || update.bulletinId || update.id);
+  return `${typeSeg}/${idSeg}`;
+}
+
+export function isUpdateFolderOrganizationEnabled(db: PatchPilotDatabase): boolean {
+  return Boolean(db.settings.organizeByUpdateFolders);
+}
+
 export function resolvePatchRepoDir(configuredPath?: string, tenantId?: string): string {
   const raw = (configuredPath || './patch-repository').trim() || './patch-repository';
   if (raw.includes('\0')) {
     throw new Error('Patch repository path cannot contain null bytes.');
+  }
+  if ((raw.startsWith('\\\\') || raw.startsWith('//')) && process.platform !== 'win32') {
+    throw new Error(
+      'Windows UNC share paths (\\\\server\\share) must be mounted locally on Linux/macOS (for example /mnt/patch-share) before setting the local folder path.'
+    );
   }
 
   const cwd = process.cwd();
@@ -178,17 +223,9 @@ export function getPatchRepoHealth(configuredPath?: string, tenantId?: string): 
         writable = false;
         error = 'Directory is not writable by the PatchPilot server process.';
       }
-      for (const entry of fs.readdirSync(resolvedPath, { withFileTypes: true })) {
-        if (!entry.isFile() || entry.name.startsWith('.')) continue;
-        try {
-          const st = fs.lstatSync(path.join(resolvedPath, entry.name));
-          if (!st.isSymbolicLink() && st.isFile()) {
-            fileCount++;
-            totalBytes += st.size;
-          }
-        } catch {
-          // Ignore unreadable entries
-        }
+      for (const item of walkRepoFiles(resolvedPath)) {
+        fileCount++;
+        totalBytes += item.size;
       }
       if (typeof fs.statfsSync === 'function') {
         try {
@@ -271,6 +308,136 @@ export function resolveSafeRepoFile(repoDir: string, filename: string): string {
   return resolved;
 }
 
+export function resolveSafeRepoSubdir(repoDir: string, folderRelativePath: string): string {
+  const rawParts = folderRelativePath
+    .trim()
+    .replace(/^[/\\]+/, '')
+    .split(/[/\\]+/)
+    .filter(Boolean);
+  if (rawParts.length === 0) {
+    return repoDir;
+  }
+  if (rawParts.length > MAX_REPO_DEPTH) {
+    throw new Error('Patch repository folder nesting exceeds maximum depth.');
+  }
+  const cleanParts = rawParts.map((seg) => sanitizeFolderSegment(seg));
+  let cur = repoDir;
+  for (const seg of cleanParts) {
+    cur = path.resolve(cur, seg);
+    if (!cur.startsWith(repoDir + path.sep)) {
+      throw new Error('Path traversal outside configured patch repository is blocked.');
+    }
+    if (fs.existsSync(cur)) {
+      const stat = fs.lstatSync(cur);
+      if (stat.isSymbolicLink() || !stat.isDirectory()) {
+        throw new Error('Symlinks or files cannot occupy a patch folder path.');
+      }
+    }
+  }
+  return cur;
+}
+
+export function ensureSafeRepoSubdir(repoDir: string, folderRelativePath: string): string {
+  const subdir = resolveSafeRepoSubdir(repoDir, folderRelativePath);
+  if (!fs.existsSync(subdir)) {
+    fs.mkdirSync(subdir, { recursive: true });
+  }
+  const stat = fs.lstatSync(subdir);
+  if (stat.isSymbolicLink() || !stat.isDirectory()) {
+    throw new Error('Patch repository subfolder is not a regular directory.');
+  }
+  return subdir;
+}
+
+export function resolveSafeRepoRelativeFile(repoDir: string, relOrFlatPath: string): string {
+  const trimmed = relOrFlatPath.trim();
+  if (!trimmed || trimmed.includes('\0')) {
+    throw new Error('Invalid patch artifact path.');
+  }
+  if (trimmed.startsWith('/') || trimmed.startsWith('\\') || /^[a-zA-Z]:/.test(trimmed)) {
+    throw new Error('Absolute patch artifact paths are blocked.');
+  }
+  const rawParts = trimmed.split(/[/\\]+/).filter((s) => s.length > 0);
+  if (rawParts.length === 0 || rawParts.length > MAX_REPO_DEPTH + 1) {
+    throw new Error('Invalid patch artifact path depth.');
+  }
+  if (rawParts.some((p) => p === '.' || p === '..')) {
+    throw new Error('Path traversal outside configured patch repository is blocked.');
+  }
+  const folderParts = rawParts.slice(0, -1).map((seg) => sanitizeFolderSegment(seg));
+  const safeFile = sanitizePatchFilename(rawParts[rawParts.length - 1]);
+  let cur = repoDir;
+  for (const seg of folderParts) {
+    cur = path.resolve(cur, seg);
+    if (!cur.startsWith(repoDir + path.sep)) {
+      throw new Error('Path traversal outside configured patch repository is blocked.');
+    }
+    if (fs.existsSync(cur)) {
+      const st = fs.lstatSync(cur);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        throw new Error('Invalid symlinked folder inside patch repository.');
+      }
+    }
+  }
+  const resolved = path.resolve(cur, safeFile);
+  if (!resolved.startsWith(repoDir + path.sep)) {
+    throw new Error('Path traversal outside configured patch repository is blocked.');
+  }
+  if (fs.existsSync(resolved)) {
+    const stat = fs.lstatSync(resolved);
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw new Error('Symlinks and directories cannot be served as patch artifacts.');
+    }
+  }
+  return resolved;
+}
+
+interface WalkedRepoFile {
+  absolutePath: string;
+  relativePath: string;
+  folderName: string;
+  filename: string;
+  size: number;
+  mtime: Date;
+}
+
+function walkRepoFiles(repoDir: string, currentRel = '', depth = 0): WalkedRepoFile[] {
+  if (depth > MAX_REPO_DEPTH) return [];
+  const dirPath = currentRel ? path.resolve(repoDir, ...currentRel.split('/')) : repoDir;
+  if (!fs.existsSync(dirPath)) return [];
+  const results: WalkedRepoFile[] = [];
+
+  for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue;
+    if (entry.isSymbolicLink()) continue;
+    const entryPath = path.join(dirPath, entry.name);
+    let stat: fs.Stats;
+    try {
+      stat = fs.lstatSync(entryPath);
+    } catch {
+      continue;
+    }
+    if (stat.isSymbolicLink()) continue;
+
+    if (stat.isDirectory()) {
+      const nextRel = currentRel ? `${currentRel}/${entry.name}` : entry.name;
+      results.push(...walkRepoFiles(repoDir, nextRel, depth + 1));
+    } else if (stat.isFile()) {
+      if (METADATA_FILENAMES.has(entry.name)) continue;
+      const relativePath = currentRel ? `${currentRel}/${entry.name}` : entry.name;
+      results.push({
+        absolutePath: entryPath,
+        relativePath,
+        folderName: currentRel,
+        filename: entry.name,
+        size: stat.size,
+        mtime: stat.mtime,
+      });
+    }
+  }
+  return results;
+}
+
 function recordSha256Cache(filePath: string, size: number, mtimeMs: number, sha256: string): void {
   if (sha256Cache.size > 2000) {
     sha256Cache.clear();
@@ -322,18 +489,20 @@ export async function computeFileSha256Async(filePath: string): Promise<string> 
 function matchUpdateForFilename(
   filename: string,
   updates: UpdateItem[],
-  priorLinks: Map<string, string | null>
+  priorLinks: Map<string, string | null>,
+  relativePath?: string
 ): UpdateItem | null {
-  const linkedId = priorLinks.get(filename);
+  const linkedId = (relativePath ? priorLinks.get(relativePath) : undefined) ?? priorLinks.get(filename);
   if (linkedId) {
     const found = updates.find((u) => u.id === linkedId);
     if (found) return found;
   }
   const lower = filename.toLowerCase();
+  const relLower = (relativePath || filename).toLowerCase();
   for (const upd of updates) {
-    if (upd.externalId && lower.includes(upd.externalId.toLowerCase())) return upd;
-    if (upd.bulletinId && lower.includes(upd.bulletinId.toLowerCase())) return upd;
-    if (upd.cves.some((c) => lower.includes(c.toLowerCase()))) return upd;
+    if (upd.externalId && (lower.includes(upd.externalId.toLowerCase()) || relLower.includes(upd.externalId.toLowerCase()))) return upd;
+    if (upd.bulletinId && (lower.includes(upd.bulletinId.toLowerCase()) || relLower.includes(upd.bulletinId.toLowerCase()))) return upd;
+    if (upd.cves.some((c) => lower.includes(c.toLowerCase()) || relLower.includes(c.toLowerCase()))) return upd;
     if (
       upd.affectedProducts.some(
         (prod) => prod.length >= 3 && lower.startsWith(`${prod.toLowerCase()}_`)
@@ -359,36 +528,46 @@ export function scanLocalPatchRepository(
   const priorLinks = new Map<string, string | null>();
   const priorMeta = new Map<string, StagedPatchFile>();
   for (const item of existingList) {
+    const relKey = item.relativePath || item.filename;
+    priorLinks.set(relKey, item.updateId);
     priorLinks.set(item.filename, item.updateId);
-    priorMeta.set(item.filename, item);
+    priorMeta.set(relKey, item);
+    if (!priorMeta.has(item.filename)) {
+      priorMeta.set(item.filename, item);
+    }
   }
 
-  const entries = fs.readdirSync(repoDir, { withFileTypes: true });
+  const walked = walkRepoFiles(repoDir);
   const nextStaged: StagedPatchFile[] = [];
 
-  for (const entry of entries) {
-    if (!entry.isFile() || entry.name.startsWith('.')) continue;
+  for (const entry of walked) {
     let filePath: string;
     try {
-      filePath = resolveSafeRepoFile(repoDir, entry.name);
+      filePath = resolveSafeRepoRelativeFile(repoDir, entry.relativePath);
     } catch {
       continue;
     }
-    const stat = fs.statSync(filePath);
     const sha256 = computeFileSha256(filePath);
-    const matchedUpdate = matchUpdateForFilename(entry.name, db.updates, priorLinks);
-    const prev = priorMeta.get(entry.name);
+    const matchedUpdate = matchUpdateForFilename(
+      entry.filename,
+      db.updates,
+      priorLinks,
+      entry.relativePath
+    );
+    const prev = priorMeta.get(entry.relativePath) ?? priorMeta.get(entry.filename);
 
     nextStaged.push({
       id: prev?.id || `pkg-${crypto.randomUUID().slice(0, 8)}`,
       updateId: matchedUpdate?.id ?? prev?.updateId ?? null,
       externalId: matchedUpdate?.externalId ?? prev?.externalId ?? 'Unlinked Local Artifact',
-      filename: entry.name,
-      sizeBytes: stat.size,
+      filename: entry.filename,
+      relativePath: entry.relativePath,
+      folderName: entry.folderName,
+      sizeBytes: entry.size,
       sha256,
       sourceType: prev?.sourceType ?? 'Manual Local File',
       sourceUrl: prev?.sourceUrl ?? null,
-      stagedAt: prev?.stagedAt ?? stat.mtime.toISOString(),
+      stagedAt: prev?.stagedAt ?? entry.mtime.toISOString(),
       verified: true,
     });
   }
@@ -407,9 +586,11 @@ export function getRequiredPatchManifest(db: PatchPilotDatabase): Array<{
   externalId: string;
   title: string;
   vendor: string;
+  updateType: UpdateItem['updateType'];
   severity: UpdateItem['severity'];
   knownExploited: boolean;
   affectedAssets: number;
+  recommendedFolder: string;
   stagedFile: StagedPatchFile | null;
 }> {
   const staged = db.stagedPatches ?? [];
@@ -432,9 +613,11 @@ export function getRequiredPatchManifest(db: PatchPilotDatabase): Array<{
     externalId: string;
     title: string;
     vendor: string;
+    updateType: UpdateItem['updateType'];
     severity: UpdateItem['severity'];
     knownExploited: boolean;
     affectedAssets: number;
+    recommendedFolder: string;
     stagedFile: StagedPatchFile | null;
   }> = [];
 
@@ -450,9 +633,11 @@ export function getRequiredPatchManifest(db: PatchPilotDatabase): Array<{
       externalId: upd.externalId,
       title: upd.title,
       vendor: upd.vendor,
+      updateType: upd.updateType,
       severity: upd.severity,
       knownExploited: upd.knownExploited,
       affectedAssets,
+      recommendedFolder: getUpdateFolderRelativePath(upd),
       stagedFile,
     });
   }
@@ -472,7 +657,20 @@ export function stagePatchBuffer(
 ): StagedPatchFile {
   const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
   const safeName = sanitizePatchFilename(rawFilename);
-  const targetPath = resolveSafeRepoFile(repoDir, safeName);
+  let linkedUpdate = updateId ? db.updates.find((u) => u.id === updateId) ?? null : null;
+  const useFolders = isUpdateFolderOrganizationEnabled(db);
+  if (!linkedUpdate && useFolders) {
+    linkedUpdate = matchUpdateForFilename(safeName, db.updates, new Map());
+  }
+
+  const folderName = useFolders ? getUpdateFolderRelativePath(linkedUpdate) : '';
+  if (folderName) {
+    ensureSafeRepoSubdir(repoDir, folderName);
+  }
+  const relativePath = folderName ? `${folderName}/${safeName}` : safeName;
+  const targetPath = folderName
+    ? resolveSafeRepoRelativeFile(repoDir, relativePath)
+    : resolveSafeRepoFile(repoDir, safeName);
 
   const actualSha = crypto.createHash('sha256').update(buffer).digest('hex');
   if (expectedSha256?.trim()) {
@@ -488,15 +686,15 @@ export function stagePatchBuffer(
   const stat = fs.statSync(targetPath);
   recordSha256Cache(targetPath, stat.size, stat.mtimeMs, actualSha);
 
-  const linkedUpdate = updateId ? db.updates.find((u) => u.id === updateId) ?? null : null;
-
   const list = db.stagedPatches ?? [];
-  const filtered = list.filter((s) => s.filename !== safeName);
+  const filtered = list.filter((s) => (s.relativePath || s.filename) !== relativePath);
   const staged: StagedPatchFile = {
     id: `pkg-${crypto.randomUUID().slice(0, 8)}`,
     updateId: linkedUpdate?.id ?? null,
     externalId: linkedUpdate?.externalId ?? 'Unlinked Local Artifact',
     filename: safeName,
+    relativePath,
+    folderName,
     sizeBytes: buffer.byteLength,
     sha256: actualSha,
     sourceType,
@@ -551,6 +749,35 @@ export async function downloadPatchFromVerifiedUrl(
   );
 }
 
+function writeUpdateFolderManifest(
+  targetDir: string,
+  upd: UpdateItem,
+  folderRel: string,
+  sharedUncPath?: string
+): void {
+  const infoPath = path.join(targetDir, 'README_PATCH_INFO.txt');
+  const lines = [
+    `PatchPilot Offline Shared Folder Entry`,
+    `======================================`,
+    `Update ID:      ${upd.externalId}`,
+    `Title:          ${upd.title}`,
+    `Type:           ${upd.updateType}`,
+    `Vendor:         ${upd.vendor}`,
+    `Severity:       ${upd.severity} (CVSS ${upd.cvssScore.toFixed(1)})`,
+    `CVEs:           ${upd.cves.length > 0 ? upd.cves.join(', ') : 'None'}`,
+    `Target Version: ${upd.targetVersion || 'See advisory'}`,
+    `Folder:         ${folderRel}`,
+    sharedUncPath?.trim()
+      ? `Shared Path:    ${sharedUncPath.trim().replace(/[\\/]+$/, '')}/${folderRel}`
+      : '',
+    ``,
+    `Instructions:`,
+    `Place the official vendor installer (.msu, .msi, .exe, .deb, .rpm, .bin) inside this folder`,
+    `and click "Scan Local Folder" in PatchPilot -> Updates -> Central Repo Storage.`,
+  ].filter((l) => l !== '');
+  fs.writeFileSync(infoPath, `${lines.join('\n')}\n`, 'utf8');
+}
+
 export async function collectRequiredPatchesToRepo(
   db: PatchPilotDatabase,
   updateIds?: string[],
@@ -560,6 +787,8 @@ export async function collectRequiredPatchesToRepo(
   requiredCount: number;
   alreadyStagedCount: number;
   downloadedCount: number;
+  createdFoldersCount: number;
+  folderPaths: string[];
   awaitingManualIds: string[];
   notes: string[];
 }> {
@@ -569,20 +798,54 @@ export async function collectRequiredPatchesToRepo(
   const manifest = getRequiredPatchManifest(db).filter(
     (m) => !updateIds || updateIds.length === 0 || updateIds.includes(m.updateId)
   );
+  const useFolders = isUpdateFolderOrganizationEnabled(db);
 
   let alreadyStagedCount = 0;
   let downloadedCount = 0;
+  let createdFoldersCount = 0;
+  const folderPaths: string[] = [];
   const awaitingManualIds: string[] = [];
   const notes: string[] = [];
 
   for (const item of manifest) {
+    const upd = db.updates.find((u) => u.id === item.updateId);
+    if (!upd) continue;
+
+    let targetDir = repoDir;
+    let folderRel = '';
+    if (useFolders) {
+      folderRel = getUpdateFolderRelativePath(upd);
+      const plannedDir = resolveSafeRepoSubdir(repoDir, folderRel);
+      const existed = fs.existsSync(plannedDir);
+      targetDir = ensureSafeRepoSubdir(repoDir, folderRel);
+      if (!existed) createdFoldersCount++;
+      if (!folderPaths.includes(folderRel)) folderPaths.push(folderRel);
+      writeUpdateFolderManifest(targetDir, upd, folderRel, db.settings.sharedPatchFolderPath);
+    }
+
     if (item.stagedFile) {
+      if (useFolders && item.stagedFile.folderName !== folderRel) {
+        try {
+          const oldPath = resolveSafeRepoRelativeFile(
+            repoDir,
+            item.stagedFile.relativePath || item.stagedFile.filename
+          );
+          const nextRel = `${folderRel}/${item.stagedFile.filename}`;
+          const newPath = resolveSafeRepoRelativeFile(repoDir, nextRel);
+          if (fs.existsSync(oldPath) && oldPath !== newPath) {
+            fs.renameSync(oldPath, newPath);
+            sha256Cache.delete(oldPath);
+            item.stagedFile.relativePath = nextRel;
+            item.stagedFile.folderName = folderRel;
+            notes.push(`Organized ${item.stagedFile.filename} into ${folderRel}/`);
+          }
+        } catch {
+          // Keep existing staged location if move cannot be performed
+        }
+      }
       alreadyStagedCount++;
       continue;
     }
-
-    const upd = db.updates.find((u) => u.id === item.updateId);
-    if (!upd) continue;
 
     // Try real apt-get download only for exact, validated Debian package matches
     const matchingPkg = findExactInstalledPackage(db.installedSoftware, upd);
@@ -590,23 +853,28 @@ export async function collectRequiredPatchesToRepo(
     if (matchingPkg && isValidDebianPackageName(matchingPkg.name)) {
       try {
         await execFileAsync('apt-get', ['download', '--', matchingPkg.name], {
-          cwd: repoDir,
+          cwd: targetDir,
           timeout: 15000,
         });
         const files = fs
-          .readdirSync(repoDir)
+          .readdirSync(targetDir)
           .filter((f) => f.startsWith(`${matchingPkg.name}_`) && f.endsWith('.deb'));
         if (files.length > 0) {
           const newest = files[files.length - 1];
-          const safePath = resolveSafeRepoFile(repoDir, newest);
+          const relPath = folderRel ? `${folderRel}/${newest}` : newest;
+          const safePath = resolveSafeRepoRelativeFile(repoDir, relPath);
           const stat = await fs.promises.stat(safePath);
           const sha256 = await computeFileSha256Async(safePath);
-          db.stagedPatches = (db.stagedPatches ?? []).filter((s) => s.filename !== newest);
+          db.stagedPatches = (db.stagedPatches ?? []).filter(
+            (s) => (s.relativePath || s.filename) !== relPath
+          );
           db.stagedPatches.unshift({
             id: `pkg-${crypto.randomUUID().slice(0, 8)}`,
             updateId: upd.id,
             externalId: upd.externalId,
             filename: newest,
+            relativePath: relPath,
+            folderName: folderRel,
             sizeBytes: stat.size,
             sha256,
             sourceType: 'APT Collect',
@@ -615,7 +883,9 @@ export async function collectRequiredPatchesToRepo(
             verified: true,
           });
           downloadedCount++;
-          notes.push(`Collected ${newest} for ${upd.externalId} via apt-get download`);
+          notes.push(
+            `Collected ${newest} for ${upd.externalId} into ${folderRel || 'repository root'} via apt-get download`
+          );
           continue;
         }
       } catch (err) {
@@ -635,6 +905,8 @@ export async function collectRequiredPatchesToRepo(
     requiredCount: manifest.length,
     alreadyStagedCount,
     downloadedCount,
+    createdFoldersCount,
+    folderPaths,
     awaitingManualIds,
     notes,
   };
@@ -651,7 +923,7 @@ export function deleteStagedPatchFile(
 
   const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
   try {
-    const safePath = resolveSafeRepoFile(repoDir, target.filename);
+    const safePath = resolveSafeRepoRelativeFile(repoDir, target.relativePath || target.filename);
     sha256Cache.delete(safePath);
     if (fs.existsSync(safePath)) {
       fs.unlinkSync(safePath);
@@ -675,7 +947,10 @@ export function findVerifiedStagedPatchForUpdate(
   if (!staged) return null;
   try {
     const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
-    const absolutePath = resolveSafeRepoFile(repoDir, staged.filename);
+    const absolutePath = resolveSafeRepoRelativeFile(
+      repoDir,
+      staged.relativePath || staged.filename
+    );
     if (!fs.existsSync(absolutePath)) return null;
     const actualSha = computeFileSha256(absolutePath);
     if (db.settings.requireStagedPackageChecksum && actualSha !== staged.sha256) {

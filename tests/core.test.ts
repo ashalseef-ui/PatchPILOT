@@ -80,8 +80,13 @@ import {
   doesRuleMatchAsset,
 } from '../server/groupRules.ts';
 import {
+  collectRequiredPatchesToRepo,
+  findVerifiedStagedPatchForUpdate,
   getPatchRepoHealth,
+  getUpdateFolderRelativePath,
   resolvePatchRepoDir,
+  resolveSafeRepoRelativeFile,
+  scanLocalPatchRepository,
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
 } from '../server/patchRepo.ts';
@@ -1556,6 +1561,163 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       assert.equal(unassessedGate.eligibleAssetCount, 0);
       assert.equal(unassessedGate.unreachableOrFailedAssets.length, 1);
       assert.match(unassessedGate.unreachableOrFailedAssets[0].reason, /Not assessed/);
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('organizes patches into per-update folders for local shared folder mode and blocks relative path traversal', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'patchpilot-shared-folder-'));
+    try {
+      const nowIso = new Date().toISOString();
+      const db = createLiveDatabase();
+      db.settings.localPatchRepoPath = tmpBase;
+      db.settings.patchRepoMode = 'shared';
+      db.settings.sharedPatchFolderPath = '\\\\FILESERVER\\PatchShare';
+      db.settings.organizeByUpdateFolders = true;
+
+      const winAsset = makeAsset({
+        id: 'a-win-1',
+        hostname: 'WS-FIN-01',
+        assetType: 'Windows Desktop',
+        lastCheckInAt: nowIso,
+        lastScanAt: nowIso,
+      });
+      const kbUpdate: UpdateItem = {
+        id: 'u-kb5034763',
+        externalId: 'KB5034763',
+        title: '2026-02 Cumulative Update for Windows 11',
+        updateType: 'OS Patch',
+        vendor: 'Microsoft',
+        category: 'Security',
+        bulletinId: 'KB5034763',
+        cves: ['CVE-2026-21410'],
+        severity: 'Critical',
+        cvssScore: 9.1,
+        knownExploited: true,
+        affectedProducts: ['Windows 11'],
+        targetVersion: '10.0.22631',
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        releaseDate: nowIso,
+        downloadSizeMb: 420,
+        source: 'Microsoft MSRC Live',
+        supersededBy: null,
+        prerequisites: [],
+        rebootRequired: true,
+        serviceDisruption: false,
+        upgradePathNotes: '',
+        supportStatus: 'Supported',
+        eolDate: null,
+      };
+      const appUpdate: UpdateItem = {
+        id: 'u-7zip',
+        externalId: 'CVE-2026-7ZIP',
+        title: '7-Zip Security Update 24.09',
+        updateType: 'Application Update',
+        vendor: 'Igor Pavlov',
+        category: 'Security',
+        bulletinId: '7ZIP-2409',
+        cves: ['CVE-2026-7ZIP'],
+        severity: 'Important',
+        cvssScore: 7.8,
+        knownExploited: false,
+        affectedProducts: ['7-Zip'],
+        targetVersion: '24.09',
+        minRequiredVersion: null,
+        intermediateReleases: [],
+        releaseDate: nowIso,
+        downloadSizeMb: 2,
+        source: 'Manual Import',
+        supersededBy: null,
+        prerequisites: [],
+        rebootRequired: false,
+        serviceDisruption: false,
+        upgradePathNotes: '',
+        supportStatus: 'Supported',
+        eolDate: null,
+      };
+
+      db.assets = [winAsset];
+      db.updates = [kbUpdate, appUpdate];
+      db.assetUpdates = [
+        {
+          id: 'au-kb',
+          assetId: winAsset.id,
+          updateId: kbUpdate.id,
+          status: 'Pending',
+          evidence: 'Missing KB5034763',
+          detectedVersion: '10.0.22621',
+          targetVersion: '10.0.22631',
+          assessedAt: nowIso,
+          updatedAt: nowIso,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+        {
+          id: 'au-app',
+          assetId: winAsset.id,
+          updateId: appUpdate.id,
+          status: 'Pending',
+          evidence: '7-Zip 23.01 installed',
+          detectedVersion: '23.01',
+          targetVersion: '24.09',
+          assessedAt: nowIso,
+          updatedAt: nowIso,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+      ];
+
+      assert.equal(getUpdateFolderRelativePath(kbUpdate), 'OS_Patches/KB5034763');
+      assert.equal(getUpdateFolderRelativePath(appUpdate), 'Application_Updates/CVE-2026-7ZIP');
+
+      // Stage KB installer — saved directly into OS_Patches/KB5034763/
+      const stagedKb = stagePatchBuffer(
+        db,
+        'windows11.0-kb5034763-x64.msu',
+        Buffer.from('msu-payload-bytes'),
+        kbUpdate.id,
+        'Uploaded'
+      );
+      assert.equal(stagedKb.folderName, 'OS_Patches/KB5034763');
+      assert.equal(stagedKb.relativePath, 'OS_Patches/KB5034763/windows11.0-kb5034763-x64.msu');
+      assert.equal(
+        fs.existsSync(path.join(tmpBase, 'OS_Patches', 'KB5034763', 'windows11.0-kb5034763-x64.msu')),
+        true
+      );
+
+      // Collect required patches scaffolds missing Application_Updates/CVE-2026-7ZIP folder + README_PATCH_INFO.txt
+      const collectRes = await collectRequiredPatchesToRepo(db);
+      assert.equal(collectRes.alreadyStagedCount, 1);
+      assert.equal(collectRes.createdFoldersCount, 1);
+      assert.deepEqual(collectRes.folderPaths, [
+        'OS_Patches/KB5034763',
+        'Application_Updates/CVE-2026-7ZIP',
+      ]);
+      const appFolder = path.join(tmpBase, 'Application_Updates', 'CVE-2026-7ZIP');
+      assert.equal(fs.existsSync(path.join(appFolder, 'README_PATCH_INFO.txt')), true);
+
+      // Drop an installer directly into the shared folder's update directory and rescan
+      fs.writeFileSync(path.join(appFolder, 'installer-x64.msi'), Buffer.from('7zip-msi-bytes'));
+      const scanRes = scanLocalPatchRepository(db);
+      assert.equal(scanRes.scannedCount, 2); // README_PATCH_INFO.txt is ignored
+      assert.equal(scanRes.matchedCount, 2);
+      const verifiedApp = findVerifiedStagedPatchForUpdate(db, appUpdate.id);
+      assert.ok(verifiedApp);
+      assert.equal(
+        verifiedApp.record.relativePath,
+        'Application_Updates/CVE-2026-7ZIP/installer-x64.msi'
+      );
+
+      // Traversal confinement on relative path resolution
+      assert.equal(
+        resolveSafeRepoRelativeFile(tmpBase, 'Application_Updates/CVE-2026-7ZIP/installer-x64.msi'),
+        path.join(appFolder, 'installer-x64.msi')
+      );
+      assert.throws(() => resolveSafeRepoRelativeFile(tmpBase, '../outside.exe'));
+      assert.throws(() => resolveSafeRepoRelativeFile(tmpBase, '/etc/passwd'));
+      assert.throws(() => resolveSafeRepoRelativeFile(tmpBase, 'OS_Patches/../../secret'));
     } finally {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }
@@ -3502,28 +3664,36 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
 });
 
 describe('Enterprise Credential Manager protocols & helpers (shared/credentials.ts)', () => {
-  it('exposes full 19-protocol catalog across all 6 infrastructure categories', () => {
-    assert.equal(CREDENTIAL_PROTOCOL_CATALOG.length, 19);
+  it('exposes streamlined 8-protocol catalog across 4 infrastructure categories', () => {
+    assert.equal(CREDENTIAL_PROTOCOL_CATALOG.length, 8);
     const categories = new Set(CREDENTIAL_PROTOCOL_CATALOG.map((p) => p.category));
     assert.deepEqual(
       Array.from(categories).sort(),
       [
         'API & Cloud',
-        'Certificates & Elev.',
         'Linux / Unix',
         'Network / SNMP',
-        'Out-of-Band / BMC',
         'Windows / AD',
       ].sort()
     );
+    const domainCredDef = getProtocolDefinition('Domain User / Password');
+    assert.equal(domainCredDef.category, 'Windows / AD');
+    assert.equal(domainCredDef.authType, 'Password');
+    assert.equal(domainCredDef.defaultPort, 445);
+    assert.equal(domainCredDef.supportsDomain, true);
     assert.equal(getProtocolDefinition('SSH Ed25519').defaultPort, 22);
     assert.equal(getProtocolDefinition('WinRM / Kerberos').tlsPort, 5986);
     assert.equal(getProtocolDefinition('SNMPv3').transport, 'UDP');
-    assert.equal(getProtocolDefinition('Redfish / BMC').defaultPort, 443);
-    assert.equal(getProtocolDefinition('IPMI v2.0').defaultPort, 623);
+    assert.equal(getProtocolDefinition('Vendor API Token').defaultPort, 443);
   });
 
-  it('validates structured protocol secrets, SNMPv3 security levels, mTLS pairs, and legacy strings', () => {
+  it('validates structured protocol secrets, SNMPv3 security levels, API tokens, and legacy strings', () => {
+    assert.equal(hasRequiredSecretsForProtocol('Domain User / Password', {}).ok, false);
+    assert.equal(
+      hasRequiredSecretsForProtocol('Domain User / Password', { password: 'DomainPass#123' }).ok,
+      true
+    );
+
     const sshMissing = hasRequiredSecretsForProtocol('SSH Ed25519', { passphrase: 'p' });
     assert.equal(sshMissing.ok, false);
     assert.match(sshMissing.missingLabels[0], /Ed25519 Private Key/);
@@ -3549,10 +3719,8 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     );
     assert.equal(authNoPrivOk.ok, true);
 
-    const mtlsMissingKey = hasRequiredSecretsForProtocol('TLS Client Certificate (mTLS)', {
-      clientCertPem: '-----BEGIN CERTIFICATE-----\nCERT\n-----END CERTIFICATE-----',
-    });
-    assert.equal(mtlsMissingKey.ok, false);
+    const apiMissingToken = hasRequiredSecretsForProtocol('Vendor API Token', {});
+    assert.equal(apiMissingToken.ok, false);
 
     // Backward-compatible legacy secret mapping
     const legacyMapped = buildVaultedSecretPayload({

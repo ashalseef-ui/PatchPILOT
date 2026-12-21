@@ -8,7 +8,6 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { validateMaintenanceWindowEligibility } from '../../shared/maintenance.ts';
 import type { Deployment, PromotionGateReport } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { api } from '../api.ts';
@@ -17,7 +16,6 @@ import { formatShortDate, StatusBadge } from './StatusBadge.tsx';
 export function DeploymentsView({
   workspace,
   canOperate,
-  isAdmin,
   preselectedUpdateId,
   onSelectDeployment,
   onCreateDeployment,
@@ -26,16 +24,12 @@ export function DeploymentsView({
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
-  isAdmin: boolean;
   preselectedUpdateId?: string | null;
   onSelectDeployment: (dep: Deployment) => void;
   onCreateDeployment: (payload: {
     name?: string;
     updateId: string;
     ringId: string;
-    maintenanceWindowId?: string | null;
-    outsideWindowOverride?: boolean;
-    overrideReason?: string;
     rollbackPlan?: string;
   }) => Promise<void>;
   onRefresh: () => Promise<void>;
@@ -53,30 +47,9 @@ export function DeploymentsView({
     preselectedUpdateId || workspace.updates[0]?.id || ''
   );
   const [schedRingId, setSchedRingId] = useState('ring-pilot');
-  const [schedWindowId, setSchedWindowId] = useState(workspace.maintenanceWindows[0]?.id || '');
-  const [outsideOverride, setOutsideOverride] = useState(false);
-  const [overrideReason, setOverrideReason] = useState('');
   const [rollbackPlan, setRollbackPlan] = useState('');
   const [depStatusFilter, setDepStatusFilter] = useState('ALL');
   const [busy, setBusy] = useState(false);
-
-  const selectedWindow = workspace.maintenanceWindows.find((m) => m.id === schedWindowId);
-  const selectedWindowCheck = selectedWindow
-    ? validateMaintenanceWindowEligibility(selectedWindow, outsideOverride, undefined, {
-        checkTimeWindow: false,
-      })
-    : null;
-  const selectedWindowBlockedReason =
-    !outsideOverride && selectedWindowCheck && !selectedWindowCheck.valid
-      ? selectedWindowCheck.reason || `Maintenance window "${selectedWindow?.name}" is ineligible.`
-      : null;
-  const selectedWindowSlotNotice =
-    !outsideOverride &&
-    selectedWindowCheck &&
-    selectedWindowCheck.valid &&
-    !selectedWindowCheck.inActiveSlot
-      ? selectedWindowCheck.slotNotice || null
-      : null;
 
   const schedRing = workspace.rings.find((r) => r.id === schedRingId);
   const schedPriorRingFailures = (() => {
@@ -122,11 +95,11 @@ export function DeploymentsView({
     return failures;
   })();
   const priorRingBlockedReason =
-    !outsideOverride && schedPriorRingFailures.length > 0
+    schedPriorRingFailures.length > 0
       ? `Prior ring failure gate: ${schedPriorRingFailures
           .slice(0, 4)
           .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
-          .join(', ')}${schedPriorRingFailures.length > 4 ? ` (+${schedPriorRingFailures.length - 4} more)` : ''}. Remediate prior ring or use an Administrator override.`
+          .join(', ')}${schedPriorRingFailures.length > 4 ? ` (+${schedPriorRingFailures.length - 4} more)` : ''}. Remediate prior ring first.`
       : null;
 
   const filteredDeployments = workspace.deployments.filter(
@@ -496,9 +469,6 @@ export function DeploymentsView({
                         <span className="font-mono text-[11px] text-slate-500">
                           {dep.adapterMode}
                         </span>
-                        {dep.outsideWindowOverride && (
-                          <StatusBadge label="Window Override" toneOverride="warning" compact />
-                        )}
                       </div>
                     </td>
                     <td className="px-3 py-2.5">
@@ -634,87 +604,24 @@ export function DeploymentsView({
                   );
                 })()}
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">Target Ring</label>
-                  <select
-                    value={schedRingId}
-                    onChange={(e) => setSchedRingId(e.target.value)}
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-                  >
-                    {workspace.rings.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name} Ring
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-medium text-slate-700 mb-1">
-                    Maintenance Window
-                  </label>
-                  <select
-                    value={schedWindowId}
-                    onChange={(e) => setSchedWindowId(e.target.value)}
-                    disabled={outsideOverride}
-                    className="w-full rounded-lg border border-slate-300 px-2.5 py-2 disabled:bg-slate-100"
-                  >
-                    <option value="">Immediate upon approval</option>
-                    {workspace.maintenanceWindows.map((mw) => {
-                      const winStatus = validateMaintenanceWindowEligibility(mw, false, undefined, {
-                        checkTimeWindow: false,
-                      });
-                      const tags: string[] = [];
-                      if (!mw.active) tags.push('Paused');
-                      if (mw.blackoutDates.includes(winStatus.localDate)) tags.push('Blackout');
-                      else if (mw.active && !winStatus.inActiveSlot) tags.push('Scheduled Slot');
-                      return (
-                        <option key={mw.id} value={mw.id}>
-                          {mw.name}
-                          {tags.length > 0 ? ` (${tags.join(', ')})` : ''}
-                        </option>
-                      );
-                    })}
-                  </select>
-                </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Target Ring</label>
+                <select
+                  value={schedRingId}
+                  onChange={(e) => setSchedRingId(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
+                >
+                  {workspace.rings.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name} Ring
+                    </option>
+                  ))}
+                </select>
               </div>
-
-              {selectedWindowBlockedReason && (
-                <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
-                  {selectedWindowBlockedReason}
-                </div>
-              )}
-
-              {selectedWindowSlotNotice && (
-                <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-900">
-                  {selectedWindowSlotNotice}
-                </div>
-              )}
 
               {priorRingBlockedReason && (
                 <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
                   {priorRingBlockedReason}
-                </div>
-              )}
-
-              {isAdmin && (
-                <div className="rounded border border-amber-200 bg-amber-50 p-3 space-y-2">
-                  <label className="flex items-center gap-2 font-medium text-amber-950">
-                    <input
-                      type="checkbox"
-                      checked={outsideOverride}
-                      onChange={(e) => setOutsideOverride(e.target.checked)}
-                    />
-                    <span>Administrator Outside-Window Emergency Override</span>
-                  </label>
-                  {outsideOverride && (
-                    <input
-                      value={overrideReason}
-                      onChange={(e) => setOverrideReason(e.target.value)}
-                      placeholder="Mandatory audit reason (e.g. Emergency KEV remediation)"
-                      className="w-full rounded border border-amber-300 bg-white px-2.5 py-1.5"
-                    />
-                  )}
                 </div>
               )}
 
@@ -738,22 +645,13 @@ export function DeploymentsView({
                 Cancel
               </button>
               <button
-                disabled={
-                  busy ||
-                  !schedUpdateId ||
-                  Boolean(selectedWindowBlockedReason) ||
-                  Boolean(priorRingBlockedReason) ||
-                  (outsideOverride && !overrideReason.trim())
-                }
+                disabled={busy || !schedUpdateId || Boolean(priorRingBlockedReason)}
                 onClick={async () => {
                   setBusy(true);
                   try {
                     await onCreateDeployment({
                       updateId: schedUpdateId,
                       ringId: schedRingId,
-                      maintenanceWindowId: outsideOverride ? null : schedWindowId,
-                      outsideWindowOverride: outsideOverride,
-                      overrideReason: outsideOverride ? overrideReason.trim() : undefined,
                       rollbackPlan: rollbackPlan || undefined,
                     });
                     setShowSchedule(false);
@@ -763,7 +661,7 @@ export function DeploymentsView({
                 }}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
               >
-                Submit for Approval &amp; Queue
+                Queue Deployment Wave
               </button>
             </div>
           </div>

@@ -669,14 +669,19 @@ async function queryActiveDirectoryComputers(
   if (os.platform() !== 'win32') {
     const hasBindCreds = Boolean(ephemeralAuth?.username?.trim() && ephemeralAuth?.password);
     if (hasBindCreds && safeDomain) {
-      const bindUser = ephemeralAuth!.username!.trim();
-      if (/[\0\r\n]/.test(bindUser) || bindUser.startsWith('-')) {
+      const rawBindUser = ephemeralAuth!.username!.trim();
+      if (/[\0\r\n]/.test(rawBindUser) || rawBindUser.startsWith('-')) {
         ephemeralAuth?.onAuthOutcome?.({
           verified: false,
           detail: 'Rejected invalid LDAP bind username format.',
         });
         throw new Error('Invalid LDAP bind username format.');
       }
+      const bindUser = !/[\\@=]/.test(rawBindUser)
+        ? ephemeralAuth?.domain && !ephemeralAuth.domain.includes('.')
+          ? `${ephemeralAuth.domain.trim()}\\${rawBindUser}`
+          : `${rawBindUser}@${safeDomain}`
+        : rawBindUser;
       const defaultNc = safeDomain
         .split('.')
         .filter(Boolean)

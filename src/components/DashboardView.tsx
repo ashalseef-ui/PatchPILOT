@@ -48,13 +48,12 @@ export type NavView =
   | 'updates'
   | 'compliance'
   | 'deployments'
-  | 'approvals'
-  | 'maintenance'
   | 'reports'
   | 'audit'
   | 'connectors'
   | 'credentials'
-  | 'settings';
+  | 'settings'
+  | 'tutorial';
 
 const PALETTE = ['#1d4ed8', '#0284c7', '#0d9488', '#4f46e5', '#d97706', '#64748b'];
 
@@ -363,9 +362,7 @@ export function DashboardView({
     totalStorageTb ? `${(gb / 1024).toFixed(1)} TB` : `${Math.round(gb)} GB`;
 
   const rolloutActionCount = !readOnlyMode
-    ? analytics.pendingApprovals.length +
-      analytics.jobQueue.failedRollouts.length +
-      analytics.deploymentStats.active
+    ? analytics.jobQueue.failedRollouts.length + analytics.deploymentStats.active
     : 0;
   const endpointsAttentionTotal =
     analytics.rebootRequiredHosts.length + analytics.attentionAssets.length;
@@ -740,9 +737,18 @@ export function DashboardView({
                 </button>
               </>
             )}
-            <span className="text-xs text-slate-400 ml-auto tabular-nums">
-              {updates.length > 0 ? `${updates.length} advisories loaded` : 'No advisories synced yet'}
-            </span>
+            <div className="flex items-center gap-3 ml-auto">
+              <button
+                type="button"
+                onClick={() => onNavigate('tutorial')}
+                className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+              >
+                Open step-by-step tutorial
+              </button>
+              <span className="text-xs text-slate-400 tabular-nums">
+                {updates.length > 0 ? `${updates.length} advisories loaded` : 'No advisories synced yet'}
+              </span>
+            </div>
           </div>
         </section>
       )}
@@ -879,31 +885,28 @@ export function DashboardView({
         <button
           type="button"
           onClick={() => {
-            if (!readOnlyMode && analytics.pendingApprovals.length > 0) {
-              onNavigate('approvals');
-            } else {
-              setQueueTab(analytics.rebootRequiredHosts.length > 0 ? 'endpoints' : 'rollouts');
-            }
+            setQueueTab(analytics.rebootRequiredHosts.length > 0 ? 'endpoints' : 'rollouts');
           }}
           className="p-4 text-left hover:bg-slate-50/70 transition-colors"
         >
           <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-            Reboots & approvals
+            Pending reboots
           </div>
           <div
             className={`mt-1.5 font-display text-2xl font-bold tabular-nums ${
               analytics.jobQueue.failedRollouts.length > 0
                 ? 'text-red-700'
-                : analytics.rebootRequiredHosts.length > 0 || analytics.pendingApprovals.length > 0
+                : analytics.rebootRequiredHosts.length > 0
                   ? 'text-amber-700'
                   : 'text-slate-900'
             }`}
           >
-            {analytics.rebootRequiredHosts.length + (!readOnlyMode ? analytics.pendingApprovals.length : 0)}
+            {analytics.rebootRequiredHosts.length}
           </div>
           <div className="mt-1 text-[11px] text-slate-500 tabular-nums truncate">
-            {analytics.rebootRequiredHosts.length} reboots ·{' '}
-            {readOnlyMode ? 'Read-only' : `${analytics.pendingApprovals.length} approvals`}
+            {readOnlyMode
+              ? 'Read-only inventory mode'
+              : `${analytics.deploymentStats.active} active · ${analytics.jobQueue.failedRollouts.length} failed`}
           </div>
         </button>
 
@@ -1361,7 +1364,7 @@ export function DashboardView({
               },
               {
                 id: 'rollouts',
-                label: 'Approvals & rollouts',
+                label: 'Rollouts',
                 count: rolloutActionCount,
               },
               {
@@ -1468,37 +1471,14 @@ export function DashboardView({
             <div className="divide-y divide-slate-100 text-xs max-h-[340px] overflow-y-auto">
               {readOnlyMode ? (
                 <div className="py-10 text-center text-slate-500">
-                  Read-only Audit Mode is enabled. Patch deployments and approvals are suspended.
+                  Read-only Audit Mode is enabled. Patch deployments are suspended.
                 </div>
-              ) : analytics.pendingApprovals.length === 0 &&
-                filteredDeploymentsForQueue.length === 0 ? (
+              ) : filteredDeploymentsForQueue.length === 0 ? (
                 <div className="py-10 text-center text-slate-500">
-                  No pending approvals or patch deployments recorded yet.
+                  No patch deployments recorded yet.
                 </div>
               ) : (
                 <>
-                  {analytics.pendingApprovals.map((apr) => {
-                    const dep = deployments.find((d) => d.id === apr.deploymentId);
-                    return (
-                      <button
-                        key={apr.id}
-                        type="button"
-                        onClick={() => onNavigate('approvals')}
-                        className="w-full py-2.5 flex items-center justify-between gap-3 text-left hover:bg-slate-50 px-1.5 rounded transition-colors"
-                      >
-                        <div className="min-w-0">
-                          <div className="font-medium text-slate-900 truncate">
-                            {dep?.name || apr.deploymentId}
-                          </div>
-                          <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                            Approval gate · {apr.riskLevel} · Requested by {apr.requestedByName} (
-                            {apr.targetCount} targets)
-                          </div>
-                        </div>
-                        <StatusBadge label="Pending approval" compact />
-                      </button>
-                    );
-                  })}
                   {filteredDeploymentsForQueue.slice(0, 8).map((dep) => (
                     <button
                       key={dep.id}
@@ -1629,51 +1609,22 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Right: Patch Pipeline, Maintenance, Connectors & Network Health */}
+        {/* Right: Patch Pipeline, Connectors & Network Health */}
         <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
-          {/* Maintenance Window & Live Job Queue */}
+          {/* Live Execution Queue */}
           <div className="p-5 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-slate-900">
-                Maintenance & execution queue
+                Execution queue
               </h3>
               <button
                 type="button"
-                onClick={() => onNavigate('maintenance')}
+                onClick={() => onNavigate('deployments')}
                 className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
               >
-                Windows ({analytics.activeMaintenanceWindowsCount})
+                Rollouts ({deployments.length})
               </button>
             </div>
-            {analytics.nextMaintenanceWindow ? (
-              <div className="flex items-center justify-between gap-3 text-xs">
-                <div className="min-w-0">
-                  <div className="font-medium text-slate-900 truncate">
-                    {analytics.nextMaintenanceWindow.window.name}
-                  </div>
-                  <div className="text-[11px] text-slate-500 truncate tabular-nums">
-                    {analytics.nextMaintenanceWindow.window.assetGroup} ·{' '}
-                    {analytics.nextMaintenanceWindow.window.recurrence} (
-                    {analytics.nextMaintenanceWindow.window.startTime}–
-                    {analytics.nextMaintenanceWindow.window.endTime})
-                  </div>
-                </div>
-                <span
-                  className={`inline-flex items-center gap-1 font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
-                    analytics.nextMaintenanceWindow.isPastDue
-                      ? 'text-amber-700'
-                      : 'text-blue-700'
-                  }`}
-                >
-                  <Clock className="w-3 h-3" />
-                  <span>{analytics.nextMaintenanceWindow.countdownLabel}</span>
-                </span>
-              </div>
-            ) : (
-              <div className="text-xs text-slate-500">
-                No active maintenance window scheduled.
-              </div>
-            )}
             <div className="pt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 tabular-nums">
               <span>{analytics.jobQueue.running} running</span>
               <span>{analytics.jobQueue.queued} queued</span>

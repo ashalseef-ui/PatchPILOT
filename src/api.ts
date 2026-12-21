@@ -36,12 +36,9 @@ import type {
   SavedFilter,
   SnmpV3Config,
   SoftwareSourceCategory,
-  SsoConfig,
   StagedPatchFile,
   StorageHealthInfo,
-  TenantPlanTier,
   TenantRecord,
-  TenantUsageSummary,
   UninstallJob,
   UpdateItem,
   UserAccount,
@@ -56,17 +53,18 @@ export interface RequiredPatchManifestRow {
   updateId: string;
   externalId: string;
   title: string;
+  updateType?: UpdateItem['updateType'];
   vendor: string;
   severity: UpdateItem['severity'];
   knownExploited: boolean;
   affectedAssets: number;
+  recommendedFolder?: string;
   stagedFile: StagedPatchFile | null;
 }
 
 export interface WorkspacePayload {
   summary: DashboardSummary;
   tenant: TenantRecord;
-  usage: TenantUsageSummary;
   storageHealth: StorageHealthInfo;
   users: UserAccount[];
   assets: Asset[];
@@ -153,7 +151,6 @@ export const api = {
     name: string;
     email: string;
     password: string;
-    planTier?: TenantPlanTier;
   }) =>
     apiFetch<{ token: string; user: UserAccount; tenant: TenantRecord }>(
       '/api/auth/signup-tenant',
@@ -206,41 +203,6 @@ export const api = {
     ).toString();
     return apiFetch<{ items: AuditEvent[]; pagination: PaginationMeta }>(`/api/audit?${qs}`);
   },
-  getTenantBilling: () =>
-    apiFetch<{
-      tenant: TenantRecord;
-      usage: TenantUsageSummary;
-      plans: Record<
-        TenantPlanTier,
-        { monthlyUsd: number; assetQuota: number; seatQuota: number; description: string }
-      >;
-    }>('/api/tenant/billing'),
-  updateTenantBilling: (payload: {
-    planTier?: TenantPlanTier;
-    billingEmail?: string;
-    orgName?: string;
-  }) =>
-    apiFetch<{ tenant: TenantRecord; usage: TenantUsageSummary }>('/api/tenant/billing', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-  getTenantSso: () => apiFetch<{ ssoConfig: SsoConfig }>('/api/tenant/sso'),
-  updateTenantSso: (payload: Partial<SsoConfig> & { clientSecret?: string }) =>
-    apiFetch<{ ssoConfig: SsoConfig }>('/api/tenant/sso', {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    }),
-  testTenantSso: (issuerUrl?: string) =>
-    apiFetch<{
-      ok: boolean;
-      issuer: string;
-      authorizationEndpoint: string;
-      tokenEndpoint: string;
-      jwksUri: string;
-    }>('/api/tenant/sso/test', {
-      method: 'POST',
-      body: JSON.stringify({ issuerUrl }),
-    }),
   getStorageHealth: () => apiFetch<StorageHealthInfo>('/api/storage/health'),
   discoverLocalHost: () =>
     apiFetch<{ asset: Asset; softwareCount: number; created: boolean; matchedPairs: number }>(
@@ -415,6 +377,9 @@ export const api = {
     apiFetch<{
       patchRepoHealth: PatchRepoHealth;
       localPatchRepoPath: string;
+      patchRepoMode: 'local' | 'shared';
+      sharedPatchFolderPath: string;
+      organizeByUpdateFolders: boolean;
       preferLocalPatchRepo: boolean;
       requireCentralRepoOnly: boolean;
       requireStagedPackageChecksum: boolean;
@@ -423,6 +388,9 @@ export const api = {
     }>('/api/patch-repo/status'),
   updatePatchRepoConfig: (payload: {
     localPatchRepoPath?: string;
+    patchRepoMode?: 'local' | 'shared';
+    sharedPatchFolderPath?: string;
+    organizeByUpdateFolders?: boolean;
     preferLocalPatchRepo?: boolean;
     requireCentralRepoOnly?: boolean;
     requireStagedPackageChecksum?: boolean;
@@ -452,6 +420,8 @@ export const api = {
       requiredCount: number;
       alreadyStagedCount: number;
       downloadedCount: number;
+      createdFoldersCount: number;
+      folderPaths: string[];
       awaitingManualIds: string[];
       notes: string[];
     }>('/api/patch-repo/collect', {
@@ -509,35 +479,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ assetIds }),
     }),
-  createMaintenanceWindow: (payload: Partial<MaintenanceWindow>) =>
-    apiFetch<{ maintenanceWindow: MaintenanceWindow }>('/api/maintenance-windows', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    }),
-  updateMaintenanceWindow: (id: string, payload: Partial<MaintenanceWindow>) =>
-    apiFetch<{ maintenanceWindow: MaintenanceWindow }>(`/api/maintenance-windows/${id}`, {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
   createDeployment: (payload: {
     name?: string;
     updateId: string;
     ringId: string;
     targetAssetIds?: string[];
-    maintenanceWindowId?: string | null;
-    outsideWindowOverride?: boolean;
-    overrideReason?: string;
     rollbackPlan?: string;
   }) =>
     apiFetch<{ deployment: Deployment; approval: ApprovalRequest }>('/api/deployments', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  decideApproval: (id: string, decision: 'Approved' | 'Rejected', comment: string) =>
-    apiFetch<{ approval: ApprovalRequest; deployment?: Deployment }>(
-      `/api/approvals/${id}/decide`,
-      { method: 'POST', body: JSON.stringify({ decision, comment }) }
-    ),
   executeDeployment: (id: string) =>
     apiFetch<{ deployment: Deployment; pausedDueToThreshold: boolean }>(
       `/api/deployments/${id}/execute`,

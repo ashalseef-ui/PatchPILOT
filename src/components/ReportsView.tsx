@@ -15,7 +15,6 @@ const REPORT_TYPES = [
   { id: 'missing-updates', label: 'Missing-Update Report' },
   { id: 'deployments', label: 'Deployment Results' },
   { id: 'failed-unreachable', label: 'Failed & Unreachable Assets' },
-  { id: 'approvals', label: 'Approval History' },
   { id: 'exclusions', label: 'Exclusion Report' },
   { id: 'eol-inventory', label: 'End-of-Life Inventory' },
 ];
@@ -258,20 +257,6 @@ export function ReportsView({
     });
   }, [filteredAssets, workspace.updates, workspace.exclusions, severity, updateType, dateFrom, dateTo]);
 
-  const filteredApprovals = useMemo(() => {
-    const updateMap = new Map(workspace.updates.map((u) => [u.id, u]));
-    const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
-    const toTs = dateTo ? new Date(`${dateTo}T23:59:59Z`).getTime() : null;
-    return workspace.approvals.filter((ap) => {
-      const upd = updateMap.get(ap.updateId);
-      if (severity !== 'ALL' && upd?.severity !== severity) return false;
-      if (updateType !== 'ALL' && upd?.updateType !== updateType) return false;
-      const ts = new Date(ap.requestedAt).getTime();
-      if (fromTs && ts < fromTs) return false;
-      if (toTs && ts > toTs) return false;
-      return true;
-    });
-  }, [workspace.approvals, workspace.updates, severity, updateType, dateFrom, dateTo]);
 
   const activeFilterPayload = {
     site,
@@ -682,48 +667,6 @@ export function ReportsView({
           </div>
         )}
 
-        {reportType === 'approvals' && (
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs text-left border border-slate-200">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-                <tr>
-                  <th className="px-3 py-2 font-medium">Deployment</th>
-                  <th className="px-3 py-2 font-medium">Risk Level</th>
-                  <th className="px-3 py-2 font-medium">Requester</th>
-                  <th className="px-3 py-2 font-medium">Decisions</th>
-                  <th className="px-3 py-2 font-medium">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {filteredApprovals.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
-                      No approvals match the selected filters.
-                    </td>
-                  </tr>
-                ) : (
-                  filteredApprovals.map((ap) => {
-                    const dep = workspace.deployments.find((d) => d.id === ap.deploymentId);
-                    return (
-                      <tr key={ap.id}>
-                        <td className="px-3 py-2 font-medium">{dep?.name || ap.id}</td>
-                        <td className="px-3 py-2">{ap.riskLevel}</td>
-                        <td className="px-3 py-2">{ap.requestedByName}</td>
-                        <td className="px-3 py-2">
-                          {ap.decisions.map((d) => `${d.approverName} (${d.decision})`).join(', ') ||
-                            'Awaiting sign-off'}
-                        </td>
-                        <td className="px-3 py-2">
-                          <StatusBadge label={ap.status} compact />
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
 
         {reportType === 'eol-inventory' && (() => {
           const rows = filteredAssets.filter((a) => a.supportStatus !== 'Supported');

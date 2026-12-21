@@ -98,7 +98,7 @@ function buildAdAuthForDomainScan(
     if (!ctx) {
       return { error: 'Selected vaulted AD credential profile was not found.' };
     }
-    if (!ctx.hasSecret && ctx.cred.protocol !== 'Windows gMSA / Local System') {
+    if (!ctx.hasSecret) {
       return {
         error: `Vaulted credential "${ctx.cred.name}" has no secret stored. Rotate or update it in Credentials.`,
       };
@@ -106,6 +106,10 @@ function buildAdAuthForDomainScan(
     const vaultedPass = ctx.secrets.password || ctx.secrets.rawSecret;
     const effectivePass = manualPass ?? vaultedPass;
     const effectiveUser = manualUser ?? ctx.cred.username;
+    const isLdapPort =
+      typeof ctx.cred.port === 'number' && [389, 636, 3268, 3269].includes(ctx.cred.port);
+    const effectivePort =
+      ctx.cred.protocol === 'AD / LDAP Bind' || isLdapPort ? ctx.cred.port : undefined;
     return {
       auth: {
         username: effectiveUser,
@@ -114,7 +118,7 @@ function buildAdAuthForDomainScan(
           (typeof body.domain === 'string' && body.domain.trim()) ||
           ctx.cred.domain ||
           undefined,
-        port: ctx.cred.port,
+        port: effectivePort,
         useTls: ctx.cred.useTls,
         credentialRefId: ctx.cred.id,
         credentialName: ctx.cred.name,

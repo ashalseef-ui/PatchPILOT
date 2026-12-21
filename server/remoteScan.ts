@@ -603,12 +603,7 @@ async function runHttpApiOrBmcScan(
   const now = new Date().toISOString();
   const { cred, secrets } = ctx;
   const scheme = cred.useTls === false ? 'http' : 'https';
-  const defaultPath =
-    cred.protocol === 'Redfish / BMC'
-      ? '/redfish/v1/Systems'
-      : cred.protocol === 'VMware vCenter / ESXi API'
-        ? '/rest/com/vmware/cis/session'
-        : '/';
+  const defaultPath = '/';
 
   const explicitUrl = cred.endpointUrl ? parseEndpointUrlSafe(cred.endpointUrl) : null;
   if (cred.endpointUrl && !explicitUrl) {
@@ -643,75 +638,22 @@ async function runHttpApiOrBmcScan(
     Accept: 'application/json',
     'User-Agent': 'PatchPilot-Discovery/1.0',
   };
-  let method: 'GET' | 'POST' = 'GET';
-  let body: string | undefined;
-  let cert: string | undefined;
-  let key: string | undefined;
-  let passphrase: string | undefined;
-
-  if (cred.protocol === 'Vendor API Token') {
-    const token = secrets.apiToken || secrets.rawSecret || '';
-    if (cred.username?.toLowerCase().includes('x-api-key')) {
-      headers['X-API-Key'] = token;
-    } else {
-      headers.Authorization = `Bearer ${token}`;
-    }
-  } else if (cred.protocol === 'OAuth2 Client Credentials') {
-    method = 'POST';
-    const form = new URLSearchParams({
-      grant_type: 'client_credentials',
-      client_id: cred.username || '',
-      client_secret: secrets.clientSecret || secrets.rawSecret || '',
-    });
-    if (cred.domain?.trim()) form.set('scope', cred.domain.trim());
-    headers['Content-Type'] = 'application/x-www-form-urlencoded';
-    body = form.toString();
-  } else if (cred.protocol === 'TLS Client Certificate (mTLS)') {
-    cert = secrets.clientCertPem;
-    key = secrets.privateKeyPem;
-    passphrase = secrets.passphrase;
+  const token = secrets.apiToken || secrets.rawSecret || '';
+  if (cred.username?.toLowerCase().includes('x-api-key')) {
+    headers['X-API-Key'] = token;
   } else {
-    // Redfish / BMC, HTTP Basic / Registry Auth, VMware vCenter / ESXi API
-    const user = cred.username?.trim() || '';
-    const pass = secrets.password || secrets.rawSecret || '';
-    const basicToken = Buffer.from(`${user}:${pass}`, 'utf8').toString('base64');
-    headers.Authorization = `Basic ${basicToken}`;
-    if (
-      cred.protocol === 'VMware vCenter / ESXi API' &&
-      targetUrl.pathname.endsWith('/rest/com/vmware/cis/session')
-    ) {
-      method = 'POST';
-    }
+    headers.Authorization = `Bearer ${token}`;
   }
 
   try {
     const response = await performHttpRequest({
       url: targetUrl,
-      method,
+      method: 'GET',
       headers,
-      body,
-      cert,
-      key,
-      passphrase,
       timeoutMs: 6000,
     });
 
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      if (cred.protocol === 'OAuth2 Client Credentials') {
-        const tokenJson = parseJsonSafe<{ access_token?: string }>(response.body);
-        if (!tokenJson?.access_token) {
-          const msg = `OAuth2 endpoint ${targetUrl.origin} returned HTTP ${response.statusCode} without access_token.`;
-          return {
-            result: { reachable: false, adapterName: cred.protocol, error: msg, timestamp: now },
-            credentialUsed: true,
-            credentialRefId: cred.id,
-            credentialName: cred.name,
-            credentialVerified: false,
-            credentialDetail: msg,
-          };
-        }
-      }
-
       const jsonBody = parseJsonSafe<Record<string, unknown>>(response.body);
       const firmwareHint =
         (typeof jsonBody?.BiosVersion === 'string' &&
@@ -897,61 +839,6 @@ async function runSnmpInventoryScan(
   const now = new Date().toISOString();
   const { cred, secrets } = ctx;
 
-  if (cred.protocol === 'SNMPv2c / Community') {
-    const community = secrets.communityString || secrets.rawSecret || '';
-    try {
-      const reqPkt = buildSnmpV2cSysDescrPacket(community);
-      const reply = await sendUdpPacket(host, port, reqPkt, 2500);
-      const parsed = parseSnmpV2cSysDescrResponse(reply);
-      if (parsed.ok) {
-        return {
-          result: {
-            reachable: true,
-            adapterName: 'Credentialed SNMPv2c Scan',
-            osOrFirmwareVersion: parsed.sysDescr,
-            timestamp: now,
-          },
-          credentialUsed: true,
-          credentialRefId: cred.id,
-          credentialName: cred.name,
-          credentialVerified: true,
-          credentialDetail: parsed.sysDescr
-            ? `SNMPv2c authenticated (${parsed.sysDescr.slice(0, 80)})`
-            : `SNMPv2c GetResponse verified on UDP/${port}`,
-          collectedOsVersion: parsed.sysDescr,
-        };
-      }
-      return {
-        result: {
-          reachable: false,
-          adapterName: 'Credentialed SNMPv2c Scan',
-          error: `SNMPv2c agent on ${host}:${port} rejected community or returned SNMP error.`,
-          timestamp: now,
-        },
-        credentialUsed: true,
-        credentialRefId: cred.id,
-        credentialName: cred.name,
-        credentialVerified: false,
-        credentialDetail: `SNMPv2c response error on UDP/${port}`,
-      };
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'SNMPv2c UDP probe failed';
-      return {
-        result: {
-          reachable: false,
-          adapterName: 'Credentialed SNMPv2c Scan',
-          error: msg,
-          timestamp: now,
-        },
-        credentialUsed: true,
-        credentialRefId: cred.id,
-        credentialName: cred.name,
-        credentialVerified: false,
-        credentialDetail: msg.slice(0, 200),
-      };
-    }
-  }
-
   // SNMPv3: try ephemeral SNMPCONFPATH with snmpget if installed (no secrets on argv!), else UDP USM probe
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-snmp-'));
   try {
@@ -1089,16 +976,19 @@ async function runWinRmOrWmiScan(
 ): Promise<RemoteScanOutcome> {
   const now = new Date().toISOString();
   const { cred, secrets } = ctx;
-  const username = cred.username?.trim() || '';
+  const rawUsername = cred.username?.trim() || '';
+  const username =
+    rawUsername && cred.domain?.trim() && !/[\\@]/.test(rawUsername)
+      ? cred.domain.includes('.')
+        ? `${rawUsername}@${cred.domain.trim()}`
+        : `${cred.domain.trim()}\\${rawUsername}`
+      : rawUsername;
 
   if (
     os.platform() === 'win32' &&
-    cred.protocol !== 'SMB / C$ Admin Share' &&
-    cred.protocol !== 'IPMI v2.0'
+    !(cred.protocol === 'Domain User / Password' && port === 445)
   ) {
     const pass = secrets.password || secrets.rawSecret || '';
-    const isGmsa = cred.protocol === 'Windows gMSA / Local System';
-    const isWmi = cred.protocol === 'WMI / DCOM';
     const authMode = cred.protocol === 'WinRM / Kerberos' ? 'Kerberos' : 'Negotiate';
     const useSsl = Boolean(cred.useTls || port === 5986);
     const stdinPayload = JSON.stringify({
@@ -1118,39 +1008,28 @@ $targetPort = [int]$cfg.port
 $u = [string]$cfg.username
 $p = [string]$cfg.password
 $cred = $null
-if (-not [string]::IsNullOrWhiteSpace($u) -and -not [string]::IsNullOrEmpty($p) -and ${isGmsa ? '$false' : '$true'}) {
+if (-not [string]::IsNullOrWhiteSpace($u) -and -not [string]::IsNullOrEmpty($p)) {
   $sec = ConvertTo-SecureString -String $p -AsPlainText -Force
   $cred = New-Object System.Management.Automation.PSCredential($u, $sec)
 }
 try {
-  if (${isWmi ? '$true' : '$false'}) {
-    $cimOpt = New-CimSessionOption -Protocol Dcom
-    $cimArgs = @{ ComputerName = $targetHost; SessionOption = $cimOpt }
-    if ($cred) { $cimArgs['Credential'] = $cred }
-    $cs = New-CimSession @cimArgs
-    $osInfo = Get-CimInstance -CimSession $cs -ClassName Win32_OperatingSystem
-    $sw = @(Get-CimInstance -CimSession $cs -ClassName Win32_Product -ErrorAction SilentlyContinue | Select-Object -First 200 @{N='name';E={$_.Name}},@{N='version';E={$_.Version}},@{N='vendor';E={$_.Vendor}})
-    Remove-CimSession -CimSession $cs -ErrorAction SilentlyContinue
-    [PSCustomObject]@{ ok=$true; os=[string]$osInfo.Caption + ' (' + [string]$osInfo.Version + ')'; software=$sw; error=$null } | ConvertTo-Json -Depth 4 -Compress
-  } else {
-    $icArgs = @{
-      ComputerName = $targetHost
-      Port = $targetPort
-      Authentication = '${authMode}'
-      ScriptBlock = {
-        $o = Get-CimInstance Win32_OperatingSystem
-        $apps = @()
-        foreach ($rp in @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) {
-          $apps += Get-ItemProperty $rp -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Select-Object -First 200 @{N='name';E={$_.DisplayName}},@{N='version';E={$_.DisplayVersion}},@{N='vendor';E={$_.Publisher}}
-        }
-        [PSCustomObject]@{ os = "$($o.Caption) ($($o.Version))"; software = ($apps | Select-Object -First 250) }
+  $icArgs = @{
+    ComputerName = $targetHost
+    Port = $targetPort
+    Authentication = '${authMode}'
+    ScriptBlock = {
+      $o = Get-CimInstance Win32_OperatingSystem
+      $apps = @()
+      foreach ($rp in @('HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*')) {
+        $apps += Get-ItemProperty $rp -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName } | Select-Object -First 200 @{N='name';E={$_.DisplayName}},@{N='version';E={$_.DisplayVersion}},@{N='vendor';E={$_.Publisher}}
       }
+      [PSCustomObject]@{ os = "$($o.Caption) ($($o.Version))"; software = ($apps | Select-Object -First 250) }
     }
-    if ($cred) { $icArgs['Credential'] = $cred }
-    if (${useSsl ? '$true' : '$false'}) { $icArgs['UseSSL'] = $true }
-    $res = Invoke-Command @icArgs
-    [PSCustomObject]@{ ok=$true; os=[string]$res.os; software=$res.software; error=$null } | ConvertTo-Json -Depth 4 -Compress
   }
+  if ($cred) { $icArgs['Credential'] = $cred }
+  if (${useSsl ? '$true' : '$false'}) { $icArgs['UseSSL'] = $true }
+  $res = Invoke-Command @icArgs
+  [PSCustomObject]@{ ok=$true; os=[string]$res.os; software=$res.software; error=$null } | ConvertTo-Json -Depth 4 -Compress
 } catch {
   [PSCustomObject]@{ ok=$false; os=$null; software=@(); error=$_.Exception.Message } | ConvertTo-Json -Depth 3 -Compress
 }
@@ -1303,7 +1182,7 @@ export async function discoverRemoteAssetWithCredential(
   const def = getProtocolDefinition(cred.protocol);
   const port = explicitPort ?? cred.port ?? (cred.useTls && def.tlsPort ? def.tlsPort : def.defaultPort);
 
-  if (!hasSecret && cred.protocol !== 'Windows gMSA / Local System') {
+  if (!hasSecret) {
     const msg = `Bound vaulted credential "${cred.name}" (${cred.protocol}) is missing required secret material.`;
     return {
       result: {
@@ -1322,85 +1201,20 @@ export async function discoverRemoteAssetWithCredential(
 
   switch (cred.protocol) {
     case 'SSH Ed25519':
-    case 'SSH Private Key':
     case 'SSH Password':
       return runSshInventoryScan(host, port, ctx);
 
-    case 'Sudo / Privilege Escalation': {
-      const tcp = await probeTcpPort(host, port, 2500);
-      return {
-        result: {
-          reachable: tcp.reachable,
-          adapterName: 'Elevation Profile + SSH Port Probe',
-          error: tcp.reachable ? undefined : tcp.error,
-          timestamp: now,
-        },
-        credentialUsed: true,
-        credentialRefId: cred.id,
-        credentialName: cred.name,
-        credentialVerified: tcp.reachable,
-        credentialDetail: tcp.reachable
-          ? `TCP/${port} reachable (${tcp.latencyMs}ms); elevation secret ready in vault`
-          : tcp.error,
-      };
-    }
-
-    case 'Redfish / BMC':
     case 'Vendor API Token':
-    case 'OAuth2 Client Credentials':
-    case 'HTTP Basic / Registry Auth':
-    case 'VMware vCenter / ESXi API':
-    case 'TLS Client Certificate (mTLS)':
       return runHttpApiOrBmcScan(host, port, ctx);
 
     case 'SNMPv3':
-    case 'SNMPv2c / Community':
       return runSnmpInventoryScan(host, port, ctx);
 
+    case 'Domain User / Password':
     case 'WinRM / Kerberos':
     case 'WinRM / NTLM':
     case 'AD / LDAP Bind':
-    case 'WMI / DCOM':
-    case 'SMB / C$ Admin Share':
-    case 'Windows gMSA / Local System':
       return runWinRmOrWmiScan(host, port, ctx);
-
-    case 'IPMI v2.0': {
-      // RMCP+ ASF Presence Ping UDP/623 (header: ver 06, reserved 00, seq ff, class 06, RMCP+ ASF ping)
-      const rmcpPing = Buffer.from([
-        0x06, 0x00, 0xff, 0x06, 0x00, 0x00, 0x11, 0xbe, 0x80, 0x00, 0x00, 0x00,
-      ]);
-      try {
-        await sendUdpPacket(host, port, rmcpPing, 2500);
-        return {
-          result: {
-            reachable: true,
-            adapterName: 'IPMI v2.0 RMCP+ Discovery',
-            timestamp: now,
-          },
-          credentialUsed: true,
-          credentialRefId: cred.id,
-          credentialName: cred.name,
-          credentialVerified: true,
-          credentialDetail: `IPMI RMCP+ responded on UDP/${port} with vaulted credentials ready`,
-        };
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : `UDP/${port} unreachable`;
-        return {
-          result: {
-            reachable: false,
-            adapterName: 'IPMI v2.0 RMCP+ Discovery',
-            error: msg,
-            timestamp: now,
-          },
-          credentialUsed: true,
-          credentialRefId: cred.id,
-          credentialName: cred.name,
-          credentialVerified: false,
-          credentialDetail: msg.slice(0, 200),
-        };
-      }
-    }
 
     default: {
       const res = await fallbackDiscover(asset);

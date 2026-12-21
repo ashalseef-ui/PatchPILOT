@@ -19,7 +19,7 @@ import {
   ensurePatchRepoDir,
   getPatchRepoHealth,
   getRequiredPatchManifest,
-  resolveSafeRepoFile,
+  resolveSafeRepoRelativeFile,
   scanLocalPatchRepository,
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
@@ -39,7 +39,7 @@ export function createPatchRepoRouter(): Router {
   const router = Router();
 
   // Dual-auth download endpoint (accepts active On-Premises Connector OR active console session)
-  router.get('/files/:filename', (req: Request, res: Response) => {
+  router.get('/files/*', (req: Request, res: Response) => {
     const connToken = req.headers['x-connector-token'];
     const authHeader = req.headers.authorization;
     let resolvedTenantId: string | null = null;
@@ -78,15 +78,33 @@ export function createPatchRepoRouter(): Router {
         try {
           const db = getDatabase();
           const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, activeTenantId);
-          const safePath = resolveSafeRepoFile(repoDir, String(req.params.filename || ''));
+          const rawRequested = decodeURIComponent(String(req.params[0] || ''));
+          let safePath = '';
+          try {
+            safePath = resolveSafeRepoRelativeFile(repoDir, rawRequested);
+          } catch (err) {
+            res.status(400).json({
+              error: err instanceof Error ? err.message : 'Invalid staged patch request.',
+            });
+            return;
+          }
+          if (!fs.existsSync(safePath) && !rawRequested.includes('/') && !rawRequested.includes('\\')) {
+            const indexedByName = (db.stagedPatches ?? []).find(
+              (s) => s.filename === rawRequested && s.relativePath
+            );
+            if (indexedByName?.relativePath) {
+              safePath = resolveSafeRepoRelativeFile(repoDir, indexedByName.relativePath);
+            }
+          }
           if (!fs.existsSync(safePath)) {
             res.status(404).json({ error: 'Staged patch file not found in local repository.' });
             return;
           }
           const sha256 = await computeFileSha256Async(safePath);
           if (db.settings.requireStagedPackageChecksum) {
+            const relFromRepo = path.relative(repoDir, safePath).split(path.sep).join('/');
             const indexed = (db.stagedPatches ?? []).find(
-              (s) => s.filename === path.basename(safePath)
+              (s) => (s.relativePath || s.filename) === relFromRepo || s.filename === path.basename(safePath)
             );
             if (indexed && indexed.sha256 !== sha256) {
               res.status(409).json({
@@ -122,6 +140,9 @@ export function createPatchRepoRouter(): Router {
     res.json({
       patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId),
       localPatchRepoPath: db.settings.localPatchRepoPath,
+      patchRepoMode: db.settings.patchRepoMode ?? 'local',
+      sharedPatchFolderPath: db.settings.sharedPatchFolderPath ?? '',
+      organizeByUpdateFolders: Boolean(db.settings.organizeByUpdateFolders),
       preferLocalPatchRepo: db.settings.preferLocalPatchRepo,
       requireCentralRepoOnly: Boolean(db.settings.requireCentralRepoOnly),
       requireStagedPackageChecksum: db.settings.requireStagedPackageChecksum,
@@ -139,8 +160,9 @@ export function createPatchRepoRouter(): Router {
         let exists = false;
         let integrityOk = false;
         let actualSha256: string | null = null;
+        const relPath = s.relativePath || s.filename;
         try {
-          const safePath = resolveSafeRepoFile(repoDir, s.filename);
+          const safePath = resolveSafeRepoRelativeFile(repoDir, relPath);
           exists = fs.existsSync(safePath);
           if (exists) {
             actualSha256 = await computeFileSha256Async(safePath);
@@ -150,8 +172,14 @@ export function createPatchRepoRouter(): Router {
           exists = false;
           integrityOk = false;
         }
+        const encodedDownloadPath = relPath
+          .split('/')
+          .map((seg) => encodeURIComponent(seg))
+          .join('/');
         return {
           filename: s.filename,
+          relativePath: relPath,
+          folderName: s.folderName || '',
           updateId: s.updateId,
           externalId: s.externalId,
           sha256: s.sha256,
@@ -160,13 +188,13 @@ export function createPatchRepoRouter(): Router {
           integrityOk,
           sizeBytes: s.sizeBytes,
           stagedAt: s.stagedAt,
-          downloadPath: `/api/patch-repo/files/${encodeURIComponent(s.filename)}`,
+          downloadPath: `/api/patch-repo/files/${encodedDownloadPath}`,
         };
       })
     );
 
     if (String(req.query.format || '').toLowerCase() === 'text') {
-      const lines = entries.map((e) => `${e.sha256}  ${e.filename}`);
+      const lines = entries.map((e) => `${e.sha256}  ${e.relativePath}`);
       res.type('text/plain; charset=utf-8').send(lines.join('\n') + (lines.length ? '\n' : ''));
       return;
     }
@@ -185,6 +213,9 @@ export function createPatchRepoRouter(): Router {
     const tenantId = req.tenantId!;
     const body = (req.body || {}) as {
       localPatchRepoPath?: string;
+      patchRepoMode?: 'local' | 'shared';
+      sharedPatchFolderPath?: string;
+      organizeByUpdateFolders?: boolean;
       preferLocalPatchRepo?: boolean;
       requireCentralRepoOnly?: boolean;
       requireStagedPackageChecksum?: boolean;
@@ -195,6 +226,18 @@ export function createPatchRepoRouter(): Router {
     let matchedCount = (db.stagedPatches ?? []).filter((s) => Boolean(s.updateId)).length;
 
     try {
+      if (body.patchRepoMode === 'local' || body.patchRepoMode === 'shared') {
+        db.settings.patchRepoMode = body.patchRepoMode;
+        if (body.patchRepoMode === 'shared' && body.organizeByUpdateFolders === undefined) {
+          db.settings.organizeByUpdateFolders = true;
+        }
+      }
+      if (typeof body.sharedPatchFolderPath === 'string') {
+        db.settings.sharedPatchFolderPath = body.sharedPatchFolderPath.trim().slice(0, 260);
+      }
+      if (typeof body.organizeByUpdateFolders === 'boolean') {
+        db.settings.organizeByUpdateFolders = body.organizeByUpdateFolders;
+      }
       if (typeof body.localPatchRepoPath === 'string') {
         const result = validateAndConfigurePatchRepoPath(db, body.localPatchRepoPath, tenantId);
         health = result.health;
@@ -294,7 +337,7 @@ export function createPatchRepoRouter(): Router {
         'local-repo',
         result.repoPath,
         'Pending collection',
-        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.awaitingManualIds.length} awaiting file`,
+        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.createdFoldersCount} update folders ready, ${result.awaitingManualIds.length} awaiting file`,
         'Collected required patch artifacts into central local storage'
       );
       persistDatabase();

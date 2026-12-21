@@ -57,6 +57,9 @@ export function UpdatesView({
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
   onSavePatchRepoConfig: (payload: {
     localPatchRepoPath?: string;
+    patchRepoMode?: 'local' | 'shared';
+    sharedPatchFolderPath?: string;
+    organizeByUpdateFolders?: boolean;
     preferLocalPatchRepo?: boolean;
     requireCentralRepoOnly?: boolean;
     requireStagedPackageChecksum?: boolean;
@@ -146,7 +149,18 @@ export function UpdatesView({
 
   // Local Patch Storage state
   const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | 'config' | null>(null);
+  const [repoModeDraft, setRepoModeDraft] = useState<'local' | 'shared'>(
+    workspace.settings.patchRepoMode === 'shared' ? 'shared' : 'local'
+  );
   const [repoPathDraft, setRepoPathDraft] = useState(workspace.settings.localPatchRepoPath);
+  const [sharedUncDraft, setSharedUncDraft] = useState(
+    workspace.settings.sharedPatchFolderPath || ''
+  );
+  const [organizeFoldersDraft, setOrganizeFoldersDraft] = useState(
+    Boolean(
+      workspace.settings.organizeByUpdateFolders || workspace.settings.patchRepoMode === 'shared'
+    )
+  );
   const [preferRepoDraft, setPreferRepoDraft] = useState(workspace.settings.preferLocalPatchRepo);
   const [requireRepoOnlyDraft, setRequireRepoOnlyDraft] = useState(
     Boolean(workspace.settings.requireCentralRepoOnly)
@@ -165,14 +179,27 @@ export function UpdatesView({
   const [stageFormError, setStageFormError] = useState<string | null>(null);
   const isReadOnly = Boolean(workspace.settings.readOnlyMode);
   const canMutateRepo = canOperate && !isReadOnly;
+  const folderOrgActive = Boolean(
+    workspace.settings.organizeByUpdateFolders || workspace.settings.patchRepoMode === 'shared'
+  );
 
   useEffect(() => {
+    setRepoModeDraft(workspace.settings.patchRepoMode === 'shared' ? 'shared' : 'local');
     setRepoPathDraft(workspace.settings.localPatchRepoPath);
+    setSharedUncDraft(workspace.settings.sharedPatchFolderPath || '');
+    setOrganizeFoldersDraft(
+      Boolean(
+        workspace.settings.organizeByUpdateFolders || workspace.settings.patchRepoMode === 'shared'
+      )
+    );
     setPreferRepoDraft(workspace.settings.preferLocalPatchRepo);
     setRequireRepoOnlyDraft(Boolean(workspace.settings.requireCentralRepoOnly));
     setRequireShaDraft(workspace.settings.requireStagedPackageChecksum);
   }, [
+    workspace.settings.patchRepoMode,
     workspace.settings.localPatchRepoPath,
+    workspace.settings.sharedPatchFolderPath,
+    workspace.settings.organizeByUpdateFolders,
     workspace.settings.preferLocalPatchRepo,
     workspace.settings.requireCentralRepoOnly,
     workspace.settings.requireStagedPackageChecksum,
@@ -619,17 +646,18 @@ export function UpdatesView({
         />
       ) : (
         <div className="space-y-4">
-          {/* Central Repository Folder Path Configuration */}
+          {/* Central Repository & Local Shared Folder Configuration */}
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
               <div className="space-y-0.5">
                 <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-blue-700" />
-                  <span>Central Repository Folder Path</span>
+                  <span>Central Repository &amp; Local Shared Folder</span>
                 </div>
                 <p className="text-xs text-slate-500">
-                  All updates are saved once into this folder (local path, NAS/NFS mount, or shared
-                  storage path) and delivered from here to every managed device and site connector.
+                  Download and organize required patches into dedicated folders on server storage or
+                  a mounted local shared folder so domain-blocked devices do not need direct update
+                  access.
                 </p>
               </div>
               {workspace.patchRepoHealth && (
@@ -665,7 +693,10 @@ export function UpdatesView({
                 setRepoBusy('config');
                 try {
                   await onSavePatchRepoConfig({
+                    patchRepoMode: repoModeDraft,
                     localPatchRepoPath: repoPathDraft,
+                    sharedPatchFolderPath: repoModeDraft === 'shared' ? sharedUncDraft : '',
+                    organizeByUpdateFolders: organizeFoldersDraft,
                     preferLocalPatchRepo: requireRepoOnlyDraft ? true : preferRepoDraft,
                     requireCentralRepoOnly: requireRepoOnlyDraft,
                     requireStagedPackageChecksum: requireShaDraft,
@@ -680,30 +711,118 @@ export function UpdatesView({
               }}
               className="space-y-3"
             >
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  disabled={!isAdmin || repoBusy !== null}
-                  aria-label="Central repository folder path"
-                  value={repoPathDraft}
-                  onChange={(e) => setRepoPathDraft(e.target.value)}
-                  placeholder="./patch-repository or /srv/patchpilot-repo or /mnt/nas/patches"
-                  className="flex-1 font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-50"
-                />
-                {isAdmin && (
+              {/* Storage Mode Switch */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-slate-700">Storage Mode</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <button
-                    type="submit"
-                    disabled={repoBusy !== null || !repoPathDraft.trim()}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    type="button"
+                    disabled={!isAdmin || repoBusy !== null}
+                    onClick={() => setRepoModeDraft('local')}
+                    className={`text-left px-3 py-2 rounded-md border text-xs transition-colors ${
+                      repoModeDraft === 'local'
+                        ? 'border-blue-600 bg-blue-50 text-blue-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
                   >
-                    <CheckCircle2 className="w-3.5 h-3.5" />
-                    <span>{repoBusy === 'config' ? 'Verifying…' : 'Save & Verify Folder'}</span>
+                    <div className="font-semibold">Server Local Folder</div>
+                    <div className="text-[11px] text-slate-500">
+                      Store packages on this server&apos;s local disk or attached volume
+                    </div>
                   </button>
+                  <button
+                    type="button"
+                    disabled={!isAdmin || repoBusy !== null}
+                    onClick={() => {
+                      setRepoModeDraft('shared');
+                      setOrganizeFoldersDraft(true);
+                    }}
+                    className={`text-left px-3 py-2 rounded-md border text-xs transition-colors ${
+                      repoModeDraft === 'shared'
+                        ? 'border-blue-600 bg-blue-50 text-blue-900'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="font-semibold">Local Shared Folder (SMB / UNC / NFS)</div>
+                    <div className="text-[11px] text-slate-500">
+                      Organize patches into per-update folders on a shared network drive
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="block text-[11px] font-medium text-slate-700">
+                  {repoModeDraft === 'shared'
+                    ? 'Server Local / Mounted Share Path'
+                    : 'Central Repository Folder Path'}
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    disabled={!isAdmin || repoBusy !== null}
+                    aria-label="Central repository folder path"
+                    value={repoPathDraft}
+                    onChange={(e) => setRepoPathDraft(e.target.value)}
+                    placeholder={
+                      repoModeDraft === 'shared'
+                        ? '/mnt/patch-share or \\\\FILESERVER\\PatchShare (Windows server)'
+                        : './patch-repository or /srv/patchpilot-repo or /mnt/nas/patches'
+                    }
+                    className="flex-1 font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-50"
+                  />
+                  {isAdmin && (
+                    <button
+                      type="submit"
+                      disabled={repoBusy !== null || !repoPathDraft.trim()}
+                      className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>{repoBusy === 'config' ? 'Verifying…' : 'Save & Verify Folder'}</span>
+                    </button>
+                  )}
+                </div>
+                {repoModeDraft === 'shared' && (
+                  <p className="text-[11px] text-slate-500">
+                    On Linux/macOS servers, enter the mounted SMB/NFS folder path (for example{' '}
+                    <span className="font-mono">/mnt/patch-share</span>). On Windows servers, you
+                    can enter a local drive or UNC path directly.
+                  </p>
                 )}
               </div>
 
+              {repoModeDraft === 'shared' && (
+                <div className="space-y-1">
+                  <label className="block text-[11px] font-medium text-slate-700">
+                    Network Share Path for Domain Endpoints (Optional UNC Display Path)
+                  </label>
+                  <input
+                    type="text"
+                    disabled={!isAdmin || repoBusy !== null}
+                    aria-label="Network share path UNC"
+                    value={sharedUncDraft}
+                    onChange={(e) => setSharedUncDraft(e.target.value)}
+                    placeholder="\\\\FILESERVER\\PatchShare"
+                    className="w-full font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-50"
+                  />
+                  <p className="text-[11px] text-slate-500">
+                    Shown alongside each update&apos;s subfolder so admins and scripts know the
+                    exact share path (e.g.{' '}
+                    <span className="font-mono">
+                      {(sharedUncDraft || '\\\\FILESERVER\\PatchShare').replace(/[\\/]+$/, '')}
+                      \OS_Patches\KB5034763
+                    </span>
+                    ).
+                  </p>
+                </div>
+              )}
+
               <div className="text-[11px] font-mono text-slate-500 break-all">
-                Resolved path: {workspace.resolvedPatchRepoPath}
+                Resolved server path: {workspace.resolvedPatchRepoPath}
+                {workspace.settings.patchRepoMode === 'shared' &&
+                workspace.settings.sharedPatchFolderPath
+                  ? ` · Network share: ${workspace.settings.sharedPatchFolderPath}`
+                  : ''}
               </div>
 
               {(repoConfigError || workspace.patchRepoHealth?.error) && (
@@ -712,7 +831,25 @@ export function UpdatesView({
                 </div>
               )}
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={organizeFoldersDraft}
+                    onChange={(e) => setOrganizeFoldersDraft(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Organize into per-update folders
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Save into OS_Patches/&lt;ID&gt;/, Application_Updates/&lt;ID&gt;/, etc.
+                    </span>
+                  </span>
+                </label>
+
                 <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
                   <input
                     type="checkbox"
@@ -823,7 +960,13 @@ export function UpdatesView({
                     >
                       <HardDriveDownload className="w-3.5 h-3.5" />
                       <span>
-                        {repoBusy === 'collect' ? 'Collecting...' : 'Collect Required Patches'}
+                        {repoBusy === 'collect'
+                          ? folderOrgActive
+                            ? 'Downloading & Organizing...'
+                            : 'Collecting...'
+                          : folderOrgActive
+                            ? 'Download Required to Folders'
+                            : 'Collect Required Patches'}
                       </span>
                     </button>
                     <button
@@ -860,6 +1003,7 @@ export function UpdatesView({
                     <th className="px-3 py-2 font-medium">Update ID &amp; Title</th>
                     <th className="px-3 py-2 font-medium">Severity</th>
                     <th className="px-3 py-2 font-medium">Affected Assets</th>
+                    <th className="px-3 py-2 font-medium">Target Folder</th>
                     <th className="px-3 py-2 font-medium">Local Storage Status</th>
                     <th className="px-3 py-2 font-medium text-right">Action</th>
                   </tr>
@@ -867,7 +1011,7 @@ export function UpdatesView({
                 <tbody className="divide-y divide-slate-200">
                   {workspace.requiredPatchManifest.length === 0 ? (
                     <tr>
-                      <td colSpan={5} className="px-4 py-6 text-center text-slate-500">
+                      <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
                         No pending updates currently require staging. Sync live feeds and discover
                         hosts to populate the manifest.
                       </td>
@@ -880,7 +1024,10 @@ export function UpdatesView({
                             {row.externalId}
                           </div>
                           <div className="text-slate-700">{row.title}</div>
-                          <div className="text-[11px] text-slate-500">{row.vendor}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {row.updateType ? `${row.updateType} · ` : ''}
+                            {row.vendor}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5 align-top">
                           <div className="flex items-center gap-1.5 flex-wrap">
@@ -893,12 +1040,25 @@ export function UpdatesView({
                         <td className="px-3 py-2.5 align-top font-mono tabular-nums text-slate-800">
                           {row.affectedAssets} endpoint(s)
                         </td>
+                        <td className="px-3 py-2.5 align-top font-mono text-[11px] text-slate-700">
+                          <div>{row.recommendedFolder || 'Root'}</div>
+                          {workspace.settings.patchRepoMode === 'shared' &&
+                            workspace.settings.sharedPatchFolderPath &&
+                            row.recommendedFolder && (
+                              <div className="text-[10px] text-slate-500 break-all">
+                                {workspace.settings.sharedPatchFolderPath.replace(/[\\/]+$/, '')}\
+                                {row.recommendedFolder.replace(/\//g, '\\')}
+                              </div>
+                            )}
+                        </td>
                         <td className="px-3 py-2.5 align-top">
                           {row.stagedFile ? (
                             <div className="space-y-0.5">
                               <div className="inline-flex items-center gap-1 text-emerald-800 font-medium">
-                                <CheckCircle2 className="w-3.5 h-3.5" />
-                                <span className="font-mono">{row.stagedFile.filename}</span>
+                                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                                <span className="font-mono">
+                                  {row.stagedFile.relativePath || row.stagedFile.filename}
+                                </span>
                               </div>
                               <div className="font-mono text-[11px] text-slate-500">
                                 SHA-256 {row.stagedFile.sha256.slice(0, 12)}… ·{' '}
@@ -939,15 +1099,15 @@ export function UpdatesView({
               </h3>
               <p className="text-[11px] text-slate-500">
                 Every file in <span className="font-mono">{workspace.resolvedPatchRepoPath}</span>{' '}
-                is indexed with a live SHA-256 digest and served strictly to authenticated
-                operators and site connectors.
+                (including update subfolders) is indexed with a live SHA-256 digest and served
+                strictly to authenticated operators and site connectors.
               </p>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
-                    <th className="px-3 py-2 font-medium">Filename</th>
+                    <th className="px-3 py-2 font-medium">Folder / Filename</th>
                     <th className="px-3 py-2 font-medium">Linked Update</th>
                     <th className="px-3 py-2 font-medium">Size</th>
                     <th className="px-3 py-2 font-medium">SHA-256</th>
@@ -959,16 +1119,19 @@ export function UpdatesView({
                   {workspace.stagedPatches.length === 0 ? (
                     <tr>
                       <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                        No patch packages staged yet. Click Collect Required Patches, Stage File /
-                        URL, or drop packages into {workspace.resolvedPatchRepoPath} and Scan Local
-                        Folder.
+                        No patch packages staged yet. Click Download Required to Folders, Stage
+                        File / URL, or drop packages into {workspace.resolvedPatchRepoPath} and Scan
+                        Local Folder.
                       </td>
                     </tr>
                   ) : (
                     workspace.stagedPatches.map((file) => (
                       <tr key={file.id} className="hover:bg-slate-50">
-                        <td className="px-3 py-2.5 align-top font-mono font-semibold text-slate-900">
-                          {file.filename}
+                        <td className="px-3 py-2.5 align-top font-mono text-slate-900">
+                          {file.folderName && (
+                            <div className="text-[11px] text-blue-700">{file.folderName}/</div>
+                          )}
+                          <div className="font-semibold">{file.filename}</div>
                         </td>
                         <td className="px-3 py-2.5 align-top font-mono text-slate-700">
                           {file.externalId || 'Unlinked'}

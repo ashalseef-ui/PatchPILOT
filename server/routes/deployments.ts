@@ -476,6 +476,7 @@ export function createDeploymentsRouter(): Router {
         ? 'On-Premises Connector'
         : 'Direct Network Probe';
 
+    const nowIso = new Date().toISOString();
     const depName = name?.trim() || `${update.externalId} → ${ring.name} Ring`;
     const deployment = {
       id: depId,
@@ -490,12 +491,12 @@ export function createDeploymentsRouter(): Router {
       overrideReason: effectiveOverrideReason,
       requirePreBackup: isFirmware,
       adapterMode,
-      createdAt: new Date().toISOString(),
+      createdAt: nowIso,
       startedAt: null,
       completedAt: null,
       failureCount: 0,
       successCount: 0,
-      pausedReason: `Awaiting ${requiredApprovals} approval(s) (${riskLevel})`,
+      pausedReason: null,
       rollbackPlan:
         rollbackPlan?.trim() ||
         (isFirmware
@@ -526,7 +527,7 @@ export function createDeploymentsRouter(): Router {
       const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === updateId);
       if (au && au.status === 'Pending') {
         au.status = 'Scheduled';
-        au.updatedAt = new Date().toISOString();
+        au.updatedAt = nowIso;
       }
     }
 
@@ -536,22 +537,27 @@ export function createDeploymentsRouter(): Router {
       updateId,
       targetCount: candidateAssets.length,
       riskLevel,
-      requiredApprovals,
-      status: 'Pending',
+      requiredApprovals: 1,
+      status: 'Approved',
       requestedByUserId: actor.id,
       requestedByName: actor.name,
-      requestedAt: new Date().toISOString(),
+      requestedAt: nowIso,
       proposedTargetsSummary: candidateAssets.map((a) => a.hostname).join(', '),
-      maintenanceWindowSummary: outsideWindowOverride
-        ? `OUTSIDE-WINDOW OVERRIDE (${effectiveOverrideReason})`
-        : mw
-          ? `${mw.name} (${mw.dayOfWeek} ${mw.startTime}-${mw.endTime} ${mw.timezone})`
-          : 'Immediate upon approval',
+      maintenanceWindowSummary: 'Direct rollout (immediate)',
       rollbackPlan: deployment.rollbackPlan,
-      validationResults: `Risk: ${riskLevel} · ${dualControlNote} · Unreachable targets in batch: ${
+      validationResults: `Risk: ${riskLevel} · Direct rollout queued · Unreachable targets in batch: ${
         candidateAssets.filter((a) => a.connectorHealth !== 'Healthy').length
-      }${priorOverrideNote}${slotNote}`,
-      decisions: [],
+      }${priorOverrideNote}`,
+      decisions: [
+        {
+          approverUserId: actor.id,
+          approverName: actor.name,
+          approverRole: actor.role,
+          decision: 'Approved',
+          comment: 'Direct rollout queued',
+          decidedAt: nowIso,
+        },
+      ],
     };
     db.approvals.unshift(approval);
 
@@ -563,7 +569,7 @@ export function createDeploymentsRouter(): Router {
       depId,
       depName,
       'None',
-      `Queued (${riskLevel}, ${requiredApprovals} approvals required)`,
+      `Queued (${riskLevel})`,
       outsideWindowOverride ? effectiveOverrideReason! : `Scheduled for ${ring.name} ring`
     );
     persistDatabase();

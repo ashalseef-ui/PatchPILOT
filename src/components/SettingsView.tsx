@@ -1,68 +1,34 @@
 import {
   AlertTriangle,
-  ArrowRight,
   Download,
-  Edit3,
-  KeyRound,
-  Plus,
   Send,
   Settings as SettingsIcon,
   Trash2,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { computeCredentialRotationHealth, CREDENTIAL_PROTOCOL_CATALOG } from "../../shared/credentials.ts";
 import { DEFAULT_RISK_SLA_DAYS, type RiskTier } from "../../shared/risk.ts";
-import type {
-  GovernanceSettings,
-  UserAccount,
-  UserRole,
-} from "../../shared/types.ts";
+import type { GovernanceSettings } from "../../shared/types.ts";
 import { api, type WorkspacePayload } from "../api.ts";
-import { formatShortDate, StatusBadge } from "./StatusBadge.tsx";
-import { TenantSaasSettings } from "./TenantSaasSettings.tsx";
+import { formatShortDate } from "./StatusBadge.tsx";
 import { SectionTabs } from "./ui/SectionTabs.tsx";
 
 export function SettingsView({
   workspace,
   isAdmin,
-  onRefreshWorkspace,
   onNotify,
   onUpdateSettings,
-  onOpenCredentials,
-  onCreateUser,
-  onToggleUserActive,
   onClearAll,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
-  onRefreshWorkspace: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
   onUpdateSettings: (patch: Partial<GovernanceSettings>) => Promise<void>;
-  onOpenCredentials: () => void;
-  onCreateUser: (payload: {
-    name: string;
-    email: string;
-    role: UserRole;
-    department: string;
-    password: string;
-  }) => Promise<void>;
-  onToggleUserActive: (id: string, active: boolean) => Promise<void>;
   onClearAll: () => Promise<void>;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
   useEffect(() => {
     setSettings(workspace.settings);
   }, [workspace.settings]);
-
-  const [userName, setUserName] = useState('');
-  const [userEmail, setUserEmail] = useState('');
-  const [userRole, setUserRole] = useState<UserRole>('Operator');
-  const [userDept, setUserDept] = useState('Operations');
-  const [userPassword, setUserPassword] = useState('');
-  const [editingUserId, setEditingUserId] = useState<string | null>(null);
-  const [editUserName, setEditUserName] = useState('');
-  const [editUserDept, setEditUserDept] = useState('');
-  const [editUserRole, setEditUserRole] = useState<UserRole>('Operator');
 
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [clearConfirmInput, setClearConfirmInput] = useState('');
@@ -71,7 +37,7 @@ export function SettingsView({
 
   const [managedModalOpen, setManagedModalOpen] = useState(false);
   const [managedAck, setManagedAck] = useState(false);
-  const [activeTab, setActiveTab] = useState<'general' | 'alerts' | 'access' | 'vault' | 'workspace'>('general');
+  const [activeTab, setActiveTab] = useState<'general' | 'alerts'>('general');
   const [webhookBusy, setWebhookBusy] = useState(false);
   const [webhookFeedback, setWebhookFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
 
@@ -84,20 +50,8 @@ export function SettingsView({
         tabs={[
           { id: 'general', label: 'General' },
           { id: 'alerts', label: 'Alerts' },
-          { id: 'access', label: 'Access', count: workspace.users.length },
-          { id: 'vault', label: 'Vault', count: workspace.credentialRefs.length },
-          { id: 'workspace', label: 'Workspace' },
         ]}
       />
-
-      {activeTab === 'workspace' && (
-        <TenantSaasSettings
-          workspace={workspace}
-          isAdmin={isAdmin}
-          onUpdated={onRefreshWorkspace}
-          onNotify={onNotify}
-        />
-      )}
 
       {/* Governance Policies */}
       {activeTab === 'general' && (
@@ -108,7 +62,7 @@ export function SettingsView({
             <span>Governance &amp; Safety Policy</span>
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            Enforced server-side across approvals, backups, failure auto-pause, and asset freshness.
+            Enforced server-side across backups, failure auto-pause, and asset freshness.
           </p>
         </div>
 
@@ -164,28 +118,7 @@ export function SettingsView({
               </span>
             </span>
           </label>
-          <label className="flex items-center gap-2.5 p-3 rounded border border-slate-200">
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={settings.requireSecondApproverForCritical}
-              onChange={(e) =>
-                setSettings({ ...settings, requireSecondApproverForCritical: e.target.checked })
-              }
-            />
-            <span>Require 2 independent approvers for Critical updates</span>
-          </label>
-          <label className="flex items-center gap-2.5 p-3 rounded border border-slate-200">
-            <input
-              type="checkbox"
-              disabled={!isAdmin}
-              checked={settings.requireSecondApproverForProdInfra}
-              onChange={(e) =>
-                setSettings({ ...settings, requireSecondApproverForProdInfra: e.target.checked })
-              }
-            />
-            <span>Require 2 approvers for production network &amp; storage firmware</span>
-          </label>
+
           <label className="flex items-center gap-2.5 p-3 rounded border border-slate-200">
             <input
               type="checkbox"
@@ -404,7 +337,7 @@ export function SettingsView({
             <div>
               <h2 className="text-sm font-semibold text-slate-900">Alerting &amp; Notifications</h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                Configure outbound email digests and HTTPS webhooks for security and rollout events.
+                Configure HTTPS webhooks for security and rollout events.
               </p>
             </div>
             {settings.alertLastDispatchStatus && (
@@ -417,25 +350,7 @@ export function SettingsView({
             )}
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[11px] text-slate-500 mb-1">
-                Alert Digest Email Recipients
-              </label>
-              <input
-                type="text"
-                disabled={!isAdmin}
-                value={settings.alertEmailRecipients}
-                placeholder="secops@yourdomain.com"
-                onChange={(e) =>
-                  setSettings({ ...settings, alertEmailRecipients: e.target.value })
-                }
-                className="w-full font-mono text-xs border border-slate-300 rounded px-2.5 py-1.5"
-              />
-              <div className="mt-1 text-[11px] text-amber-700">
-                Outbound SMTP email delivery is not enabled in this build; recipient addresses are saved for audit/reference only. Use the HTTPS webhook below for live alert delivery.
-              </div>
-            </div>
-            <div>
+            <div className="md:col-span-2">
               <label className="block text-[11px] text-slate-500 mb-1">
                 SIEM / Slack / Teams Webhook URL (HTTPS)
               </label>
@@ -549,292 +464,6 @@ export function SettingsView({
       </section>
       )}
 
-      {/* Server-Side Vault Overview (managed via Credential Manager module) */}
-      {activeTab === 'vault' && (
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-blue-700" />
-              <span>Enterprise Credential Vault (AES-256-GCM)</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5 max-w-2xl">
-              Multi-protocol credential profiles (WinRM/Kerberos, SSH keys &amp; sudo elevation,
-              SNMPv3 USM, Active Directory LDAP, Redfish/IPMI, and API/OAuth2/mTLS tokens) are
-              encrypted per tenant and managed in the Credential Manager module.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenCredentials}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 whitespace-nowrap"
-          >
-            <span>Open Credential Manager</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <div className="text-slate-500">Vaulted Profiles</div>
-            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
-              {workspace.credentialRefs.length}
-            </div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <div className="text-slate-500">Bound Fleet Assets</div>
-            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
-              {workspace.assets.filter((a) => Boolean(a.credentialRefId)).length}
-            </div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <div className="text-slate-500">Rotation Attention</div>
-            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
-              {
-                workspace.credentialRefs.filter((cr) => {
-                  const health = computeCredentialRotationHealth(cr);
-                  return (
-                    health.status === 'Overdue' ||
-                    health.status === 'Due Soon' ||
-                    health.status === 'Missing Secret'
-                  );
-                }).length
-              }
-            </div>
-          </div>
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
-            <div className="text-slate-500">Supported Protocols</div>
-            <div className="text-lg font-semibold text-slate-900 mt-0.5 tabular-nums">
-              {CREDENTIAL_PROTOCOL_CATALOG.length}
-            </div>
-          </div>
-        </div>
-      </section>
-      )}
-
-      {/* Role-Based Access Directory */}
-      {activeTab === 'access' && (
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">
-            Authorized Accounts &amp; RBAC Matrix
-          </h3>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Provision independent Operator, Approver, Auditor, and Administrator accounts to enforce
-            dual-approval segregation of duties.
-          </p>
-        </div>
-
-        {isAdmin && (
-          <div className="grid grid-cols-1 sm:grid-cols-6 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
-            <input
-              value={userName}
-              onChange={(e) => setUserName(e.target.value)}
-              placeholder="Full name"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <input
-              type="email"
-              value={userEmail}
-              onChange={(e) => setUserEmail(e.target.value)}
-              placeholder="Email address"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <select
-              value={userRole}
-              onChange={(e) => setUserRole(e.target.value as UserRole)}
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            >
-              <option value="Administrator">Administrator</option>
-              <option value="Operator">Operator</option>
-              <option value="Approver">Approver</option>
-              <option value="Auditor">Auditor</option>
-              <option value="Read-only user">Read-only user</option>
-            </select>
-            <input
-              value={userDept}
-              onChange={(e) => setUserDept(e.target.value)}
-              placeholder="Department"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <input
-              type="password"
-              value={userPassword}
-              onChange={(e) => setUserPassword(e.target.value)}
-              placeholder="Initial password (8+)"
-              className="rounded border border-slate-300 bg-white px-2.5 py-1.5"
-            />
-            <button
-              disabled={!userName.trim() || !userEmail.trim() || userPassword.length < 8}
-              onClick={async () => {
-                if (!userName.trim() || !userEmail.trim() || userPassword.length < 8) return;
-                await onCreateUser({
-                  name: userName.trim(),
-                  email: userEmail.trim(),
-                  role: userRole,
-                  department: userDept.trim() || 'Operations',
-                  password: userPassword,
-                });
-                setUserName('');
-                setUserEmail('');
-                setUserPassword('');
-              }}
-              className="inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-45"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Add Account</span>
-            </button>
-          </div>
-        )}
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-xs text-left border border-slate-200">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-              <tr>
-                <th className="px-3 py-2 font-medium">User</th>
-                <th className="px-3 py-2 font-medium">Email</th>
-                <th className="px-3 py-2 font-medium">Role</th>
-                <th className="px-3 py-2 font-medium">Department</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                {isAdmin && <th className="px-3 py-2 font-medium text-right">Action</th>}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {workspace.users.map((u: UserAccount) => (
-                <tr key={u.id}>
-                  <td className="px-3 py-2 font-medium text-slate-900">
-                    {editingUserId === u.id ? (
-                      <input
-                        value={editUserName}
-                        onChange={(e) => setEditUserName(e.target.value)}
-                        className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                      />
-                    ) : (
-                      u.name
-                    )}
-                  </td>
-                  <td className="px-3 py-2 font-mono text-[11px] text-slate-600">{u.email}</td>
-                  <td className="px-3 py-2 font-semibold text-blue-800">
-                    {editingUserId === u.id ? (
-                      <select
-                        value={editUserRole}
-                        onChange={(e) => setEditUserRole(e.target.value as UserRole)}
-                        className="rounded border border-slate-300 px-2 py-1 text-xs bg-white font-normal text-slate-800"
-                      >
-                        <option value="Administrator">Administrator</option>
-                        <option value="Operator">Operator</option>
-                        <option value="Approver">Approver</option>
-                        <option value="Auditor">Auditor</option>
-                        <option value="Read-only user">Read-only user</option>
-                      </select>
-                    ) : (
-                      u.role
-                    )}
-                  </td>
-                  <td className="px-3 py-2 text-slate-600">
-                    {editingUserId === u.id ? (
-                      <input
-                        value={editUserDept}
-                        onChange={(e) => setEditUserDept(e.target.value)}
-                        className="w-full rounded border border-slate-300 px-2 py-1 text-xs"
-                      />
-                    ) : (
-                      u.department
-                    )}
-                  </td>
-                  <td className="px-3 py-2">
-                    <StatusBadge label={u.active ? 'Online' : 'Offline'} compact />
-                  </td>
-                  {isAdmin && (
-                    <td className="px-3 py-2 text-right">
-                      {editingUserId === u.id ? (
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            onClick={async () => {
-                              try {
-                                await api.updateUser(u.id, {
-                                  name: editUserName,
-                                  department: editUserDept,
-                                  role: editUserRole,
-                                });
-                                setEditingUserId(null);
-                                await onRefreshWorkspace();
-                                onNotify(`Updated account for ${editUserName}.`);
-                              } catch (err) {
-                                onNotify(
-                                  err instanceof Error ? err.message : 'Update failed',
-                                  true
-                                );
-                              }
-                            }}
-                            className="px-2 py-1 rounded bg-blue-700 text-white text-[11px]"
-                          >
-                            Save
-                          </button>
-                          <button
-                            onClick={() => setEditingUserId(null)}
-                            className="px-2 py-1 rounded border border-slate-300 text-slate-600 text-[11px]"
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            onClick={() => {
-                              setEditingUserId(u.id);
-                              setEditUserName(u.name);
-                              setEditUserDept(u.department);
-                              setEditUserRole(u.role);
-                            }}
-                            title="Edit user profile & role"
-                            className="p-1.5 rounded border border-slate-300 text-slate-600 hover:bg-slate-50"
-                          >
-                            <Edit3 className="w-3 h-3" />
-                          </button>
-                          <button
-                            disabled={u.id === workspace.currentUser.id && u.active}
-                            title={
-                              u.id === workspace.currentUser.id && u.active
-                                ? 'Cannot deactivate your own active session'
-                                : undefined
-                            }
-                            onClick={() => onToggleUserActive(u.id, !u.active)}
-                            className="px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed"
-                          >
-                            {u.active ? 'Deactivate' : 'Activate'}
-                          </button>
-                          {u.id !== workspace.currentUser.id && (
-                            <button
-                              onClick={async () => {
-                                try {
-                                  await api.deleteUser(u.id);
-                                  await onRefreshWorkspace();
-                                  onNotify(`Deleted account ${u.email}.`);
-                                } catch (err) {
-                                  onNotify(
-                                    err instanceof Error ? err.message : 'Delete failed',
-                                    true
-                                  );
-                                }
-                              }}
-                              title="Delete account"
-                              className="p-1.5 rounded border border-red-200 text-red-700 hover:bg-red-50"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                  )}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-      )}
 
       {/* Database Backup & Clear All */}
       {activeTab === 'general' && isAdmin && (
@@ -963,23 +592,11 @@ export function SettingsView({
             </h3>
             <p className="text-slate-600 leading-relaxed">
               Disabling Read-Only Inventory Mode unlocks <strong>Managed Mode</strong>, enabling
-              Deployments, Approvals, Maintenance Windows, Configuration Backups, and Local Patch
-              Storage modifications (collecting, uploading, replacing, and deleting staged files).
+              Deployments, Configuration Backups, and Local Patch Storage modifications
+              (collecting, uploading, replacing, and deleting staged files).
             </p>
             <div className="rounded border border-slate-200 bg-slate-50 p-3 space-y-1.5">
               <div className="font-semibold text-slate-800">Prerequisite Checklist</div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-600">Dual-approver gate for Critical updates</span>
-                <span
-                  className={
-                    settings.requireSecondApproverForCritical
-                      ? 'text-emerald-700 font-medium'
-                      : 'text-amber-700 font-medium'
-                  }
-                >
-                  {settings.requireSecondApproverForCritical ? 'Enabled' : 'Disabled (Warning)'}
-                </span>
-              </div>
               <div className="flex items-center justify-between">
                 <span className="text-slate-600">Vaulted credential references</span>
                 <span

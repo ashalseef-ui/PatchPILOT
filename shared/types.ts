@@ -378,6 +378,8 @@ export interface StagedPatchFile {
   updateId: string | null;
   externalId: string;
   filename: string;
+  relativePath?: string;
+  folderName?: string;
   sizeBytes: number;
   sha256: string;
   sourceType: 'APT Collect' | 'HTTPS Fetch' | 'Uploaded' | 'Manual Local File';
@@ -588,45 +590,27 @@ export interface AuditEvent {
 }
 
 export type CredentialProtocol =
+  | 'Domain User / Password'
   | 'WinRM / Kerberos'
   | 'WinRM / NTLM'
   | 'AD / LDAP Bind'
-  | 'WMI / DCOM'
-  | 'SMB / C$ Admin Share'
-  | 'Windows gMSA / Local System'
   | 'SSH Ed25519'
-  | 'SSH Private Key'
   | 'SSH Password'
-  | 'Sudo / Privilege Escalation'
   | 'SNMPv3'
-  | 'SNMPv2c / Community'
-  | 'Vendor API Token'
-  | 'OAuth2 Client Credentials'
-  | 'HTTP Basic / Registry Auth'
-  | 'Redfish / BMC'
-  | 'IPMI v2.0'
-  | 'VMware vCenter / ESXi API'
-  | 'TLS Client Certificate (mTLS)';
+  | 'Vendor API Token';
 
 export type CredentialCategory =
   | 'Windows / AD'
   | 'Linux / Unix'
   | 'Network / SNMP'
-  | 'API & Cloud'
-  | 'Out-of-Band / BMC'
-  | 'Certificates & Elev.';
+  | 'API & Cloud';
 
 export type CredentialAuthType =
   | 'Password'
   | 'Kerberos'
   | 'Private Key'
   | 'API Token'
-  | 'OAuth2 Client'
-  | 'SNMPv3 USM'
-  | 'SNMP Community'
-  | 'Client Certificate'
-  | 'Managed Identity / gMSA'
-  | 'Privilege Escalation';
+  | 'SNMPv3 USM';
 
 export type PrivilegeEscalationMethod =
   | 'None'
@@ -712,6 +696,9 @@ export interface GovernanceSettings {
   alertOnDeploymentFailure: boolean;
   alertOnStaleConnector: boolean;
   localPatchRepoPath: string;
+  patchRepoMode?: 'local' | 'shared';
+  sharedPatchFolderPath?: string;
+  organizeByUpdateFolders?: boolean;
   preferLocalPatchRepo: boolean;
   requireCentralRepoOnly?: boolean;
   requireStagedPackageChecksum: boolean;

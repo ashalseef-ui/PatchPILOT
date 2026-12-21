@@ -249,6 +249,82 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.match(okDownload.headers.get('content-disposition') || '', /^attachment; filename="/);
     const downloadedBuf = Buffer.from(await okDownload.arrayBuffer());
     assert.deepEqual(downloadedBuf, samplePayload);
+
+    // Enable Local Shared Folder mode (auto-enables per-update folder organization)
+    const sharedCfgRes = await fetch(`${baseUrl}/api/patch-repo/config`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        patchRepoMode: 'shared',
+        sharedPatchFolderPath: '\\\\FILESERVER\\PatchShare',
+        localPatchRepoPath: tenantARepo,
+      }),
+    });
+    assert.equal(sharedCfgRes.status, 200);
+    const sharedCfgJson = (await sharedCfgRes.json()) as {
+      settings: { patchRepoMode: string; sharedPatchFolderPath: string; organizeByUpdateFolders: boolean };
+    };
+    assert.equal(sharedCfgJson.settings.patchRepoMode, 'shared');
+    assert.equal(sharedCfgJson.settings.organizeByUpdateFolders, true);
+    assert.equal(sharedCfgJson.settings.sharedPatchFolderPath, '\\\\FILESERVER\\PatchShare');
+
+    // Import an update and stage a file for it -> stored under Application_Updates/CVE-2026-SHARED/
+    const impRes = await fetch(`${baseUrl}/api/updates/import`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        externalId: 'CVE-2026-SHARED',
+        title: 'Shared Folder App Update',
+        updateType: 'Application Update',
+        vendor: 'VendorX',
+        severity: 'Important',
+      }),
+    });
+    assert.equal(impRes.status, 201);
+    const impJson = (await impRes.json()) as { update: { id: string } };
+
+    const nestedPayload = Buffer.from('shared-folder-installer-bytes');
+    const nestedStageRes = await fetch(`${baseUrl}/api/patch-repo/stage-file`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${tenantAToken}`,
+      },
+      body: JSON.stringify({
+        filename: 'vendorx-patch.msi',
+        updateId: impJson.update.id,
+        contentBase64: nestedPayload.toString('base64'),
+      }),
+    });
+    assert.equal(nestedStageRes.status, 201);
+    const nestedStageJson = (await nestedStageRes.json()) as {
+      staged: { relativePath?: string; folderName?: string };
+    };
+    assert.equal(nestedStageJson.staged.folderName, 'Application_Updates/CVE-2026-SHARED');
+    assert.equal(
+      nestedStageJson.staged.relativePath,
+      'Application_Updates/CVE-2026-SHARED/vendorx-patch.msi'
+    );
+
+    const nestedDownload = await fetch(
+      `${baseUrl}/api/patch-repo/files/Application_Updates/CVE-2026-SHARED/vendorx-patch.msi`,
+      { headers: { Authorization: `Bearer ${tenantAToken}` } }
+    );
+    assert.equal(nestedDownload.status, 200);
+    assert.deepEqual(Buffer.from(await nestedDownload.arrayBuffer()), nestedPayload);
+
+    // Path traversal via encoded dot-dot must be rejected
+    const traversalDownload = await fetch(
+      `${baseUrl}/api/patch-repo/files/..%2F..%2Fetc%2Fpasswd`,
+      { headers: { Authorization: `Bearer ${tenantAToken}` } }
+    );
+    assert.equal(traversalDownload.status, 400);
   });
 
   it('uses dedicated derived HMAC key (not raw connector bearer token) for connector job results', async () => {
@@ -610,13 +686,14 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
   });
 
   it('manages multi-protocol vaulted credentials, blocks secret disclosure, probes endpoints safely, and unlinks on delete', async () => {
-    // Catalog endpoint returns all 19 supported protocols
+    // Catalog endpoint returns all 8 supported protocols
     const protoRes = await fetch(`${baseUrl}/api/credentials/protocols`, {
       headers: { Authorization: `Bearer ${tenantAToken}` },
     });
     assert.equal(protoRes.status, 200);
     const protoJson = (await protoRes.json()) as { protocols: Array<{ protocol: string }> };
-    assert.equal(protoJson.protocols.length, 19);
+    assert.equal(protoJson.protocols.length, 8);
+    assert.ok(protoJson.protocols.some((p) => p.protocol === 'Domain User / Password'));
 
     const secretPrivateKey = '-----BEGIN OPENSSH PRIVATE KEY-----\nTOP_SECRET_SSH_KEY_MATERIAL_987\n-----END OPENSSH PRIVATE KEY-----';
     const secretSudoPass = 'TOP_SECRET_SUDO_PASS_654';

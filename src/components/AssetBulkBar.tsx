@@ -13,7 +13,6 @@ export function AssetBulkBar({
   onSelectAllFiltered,
   onClearSelection,
   onScanSelected,
-  onUninstallSelected,
   onBulkUpdate,
   onExportSelected,
   onDeleteSelected,
@@ -28,7 +27,6 @@ export function AssetBulkBar({
   onSelectAllFiltered: () => void;
   onClearSelection: () => void;
   onScanSelected: () => Promise<void>;
-  onUninstallSelected?: () => void;
   onBulkUpdate: (patch: {
     groupTag?: string;
     criticality?: Criticality;
@@ -77,17 +75,6 @@ export function AssetBulkBar({
             <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
             <span>{busy ? 'Scanning...' : 'Manual Scan Selected'}</span>
           </button>
-          {onUninstallSelected && (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={onUninstallSelected}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 bg-white text-red-700 font-medium hover:bg-red-50 disabled:opacity-50"
-            >
-              <Trash2 className="w-3 h-3" />
-              <span>Uninstall Software</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={onExportSelected}
