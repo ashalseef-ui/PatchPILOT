@@ -55,6 +55,8 @@ export function SoftwareCatalogTab({
   const [page, setPage] = useState(1);
   const pageSize = 25;
 
+  const [searchOp, setSearchOp] = useState<'has' | 'missing'>('has');
+
   const assetById = useMemo(
     () => new Map(workspace.assets.map((a) => [a.id, a])),
     [workspace.assets]
@@ -167,23 +169,45 @@ export function SoftwareCatalogTab({
   }, [workspace.installedSoftware, assetById, platformFilter, sourceFilter, assetFilter, search]);
 
   const filteredPlatformAssets = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const rawSearch = search.trim();
+    const isMissing = searchOp === 'missing' || rawSearch.startsWith('!') || rawSearch.toLowerCase().startsWith('not:');
+    const q = rawSearch.replace(/^(!|not:\s*)/i, '').trim().toLowerCase();
+
+    const assetIdsWithMatch = new Set<string>();
+    if (q) {
+      for (const sw of workspace.installedSoftware) {
+        if (
+          sw.name.toLowerCase().includes(q) ||
+          sw.vendor.toLowerCase().includes(q) ||
+          sw.version.toLowerCase().includes(q)
+        ) {
+          assetIdsWithMatch.add(sw.assetId);
+        }
+      }
+    }
+
     return workspace.assets
       .filter((a) => {
         if (platformFilter !== 'ALL' && extractOsPlatform(a) !== platformFilter) return false;
         if (assetFilter !== 'ALL' && a.id !== assetFilter) return false;
         if (!q) return true;
-        return (
-          a.hostname.toLowerCase().includes(q) ||
-          a.osOrFirmwareVersion.toLowerCase().includes(q) ||
-          a.assetType.toLowerCase().includes(q) ||
-          a.department.toLowerCase().includes(q) ||
-          (a.groupTag || '').toLowerCase().includes(q) ||
-          a.manufacturer.toLowerCase().includes(q)
-        );
+
+        const hasMatch = assetIdsWithMatch.has(a.id);
+        if (isMissing) {
+          return !hasMatch;
+        } else {
+          return (
+            hasMatch ||
+            a.hostname.toLowerCase().includes(q) ||
+            a.osOrFirmwareVersion.toLowerCase().includes(q) ||
+            a.assetType.toLowerCase().includes(q) ||
+            a.department.toLowerCase().includes(q) ||
+            (a.groupTag || '').toLowerCase().includes(q)
+          );
+        }
       })
       .sort((a, b) => a.hostname.localeCompare(b.hostname));
-  }, [workspace.assets, platformFilter, assetFilter, search]);
+  }, [workspace.assets, workspace.installedSoftware, platformFilter, assetFilter, search, searchOp]);
 
   const filteredPerMachineRows = useMemo<Array<{ sw: InstalledSoftware; host?: Asset; platform: OsPlatformBucket }>>(() => {
     const q = search.trim().toLowerCase();
@@ -349,18 +373,32 @@ export function SoftwareCatalogTab({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-          <div className="lg:col-span-2 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input
-              type="text"
-              value={search}
+          <div className="lg:col-span-2 flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search app or vendor (e.g. Adobe)..."
+                className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600"
+              />
+            </div>
+            <select
+              aria-label="Filter match operator"
+              value={searchOp}
               onChange={(e) => {
-                setSearch(e.target.value);
+                setSearchOp(e.target.value as 'has' | 'missing');
                 setPage(1);
               }}
-              placeholder="Search application, vendor, version, OS build, or hostname..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600"
-            />
+              className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-700 whitespace-nowrap"
+            >
+              <option value="has">Has Software</option>
+              <option value="missing">Missing (!= Does Not Have)</option>
+            </select>
           </div>
 
           <select
