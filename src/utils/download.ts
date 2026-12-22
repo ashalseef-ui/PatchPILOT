@@ -1,4 +1,4 @@
-export function escapeCsvCell(value: unknown, alwaysQuote = false): string {
+function escapeCsvCell(value: unknown, alwaysQuote = false): string {
   const s = String(value ?? '');
   const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
   if (alwaysQuote || /[",\n\r]/.test(neutralized)) {

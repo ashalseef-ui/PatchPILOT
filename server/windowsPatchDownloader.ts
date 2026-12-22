@@ -6,11 +6,12 @@ import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Asset, InstalledSoftware, UpdateItem } from '../shared/types.ts';
+import { computeFileSha256Async } from './patchRepo/paths.ts';
 import { pinnedHttpsFetch, validateSafeHttpsUrl } from './sso.ts';
 
 const execFileAsync = promisify(execFile);
 
-export const MAX_AUTO_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+const MAX_AUTO_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
 const MAX_REDIRECT_HOPS = 4;
 const ALLOWED_WINDOWS_INSTALLER_EXTS = new Set([
   '.msu', '.cab', '.msi', '.msp', '.exe', '.msix', '.msixbundle', '.zip', '.bin', '.rom', '.cap',
@@ -72,7 +73,7 @@ export function isLinuxOnlyUpdate(upd: UpdateItem): boolean {
   return false;
 }
 
-export function isAllowedInstallerExtension(filename: string): boolean {
+function isAllowedInstallerExtension(filename: string): boolean {
   return ALLOWED_WINDOWS_INSTALLER_EXTS.has(path.extname(filename).toLowerCase());
 }
 
@@ -471,7 +472,7 @@ export function getDriverCatalogQueries(upd: UpdateItem, affectedAssets: Asset[]
   return Array.from(queries).slice(0, 2);
 }
 
-export function buildWingetExactQuery(upd: UpdateItem, installedSoftware: InstalledSoftware[]): string | null {
+function buildWingetExactQuery(upd: UpdateItem, installedSoftware: InstalledSoftware[]): string | null {
   const candidates = [
     ...upd.affectedProducts,
     ...installedSoftware.filter((s) => upd.affectedProducts.some((p) => p.length >= 3 && s.name.toLowerCase().includes(p.toLowerCase()))).map((s) => s.name),
@@ -510,13 +511,7 @@ export async function tryWingetDownload(
   const filePath = path.resolve(destDir, filename);
   if (!filePath.startsWith(path.resolve(destDir) + path.sep)) return { ok: false, reason: 'winget output path escaped repository directory.' };
   const stat = await fs.promises.stat(filePath);
-  const sha256 = await new Promise<string>((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath, { highWaterMark: 64 * 1024 });
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', reject);
-  });
+  const sha256 = await computeFileSha256Async(filePath);
 
   return { ok: true, filename, filePath, sizeBytes: stat.size, sha256 };
 }

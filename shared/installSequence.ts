@@ -17,7 +17,7 @@ export interface InstallPhaseMeta {
   rationale: string;
 }
 
-export const INSTALL_PHASES: Record<InstallPhaseKey, InstallPhaseMeta> = {
+const INSTALL_PHASES: Record<InstallPhaseKey, InstallPhaseMeta> = {
   prerequisites: {
     key: 'prerequisites',
     order: 1,
@@ -126,7 +126,7 @@ function isWindowsAsset(asset: Asset): boolean {
   return txt.includes('windows');
 }
 
-export function filterAssetsByScope(assets: Asset[], scope: EndpointScope): Asset[] {
+function filterAssetsByScope(assets: Asset[], scope: EndpointScope): Asset[] {
   if (scope.startsWith('asset:')) {
     const targetId = scope.slice('asset:'.length);
     return assets.filter((a) => a.id === targetId);
@@ -151,7 +151,7 @@ function isServicingStackOrPrereqTitle(upd: UpdateItem): boolean {
   );
 }
 
-export function classifyInstallPhase(
+function classifyInstallPhase(
   upd: UpdateItem,
   isReferencedAsPrereq: boolean
 ): InstallPhaseKey {

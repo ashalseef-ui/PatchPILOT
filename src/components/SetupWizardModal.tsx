@@ -8,7 +8,7 @@ import {
   ShieldOff,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { GovernanceSettings } from '../../shared/types.ts';
 import { api, type WorkspacePayload } from '../api.ts';
 import type { NavView } from './DashboardView.tsx';
@@ -69,6 +69,12 @@ export function SetupWizardModal({
   const matchedPairsCount = workspace.summary.applicableNonExcludedPairs;
   const kevGapCount = workspace.summary.missingKevCount;
   const progressPct = Math.round((completedCount / steps.length) * 100);
+
+  const contentScrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    contentScrollRef.current?.scrollTo({ top: 0 });
+  }, [stepId]);
 
   const goToIndex = (nextIdx: number) => {
     setInlineError(null);
@@ -137,11 +143,11 @@ export function SetupWizardModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-6 overflow-y-auto"
     >
-      <div className="w-full max-w-4xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col md:flex-row max-h-[92vh]">
+      <div className="w-full max-w-4xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-y-auto md:overflow-hidden flex flex-col md:flex-row max-h-[92vh] my-auto">
         {/* Left Stepper Rail */}
-        <aside className="w-full md:w-64 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 p-5 flex flex-col justify-between shrink-0">
+        <aside className="w-full md:w-64 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 p-4 md:p-5 flex flex-col justify-between shrink-0 md:overflow-y-auto">
           <div className="space-y-5">
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -212,7 +218,7 @@ export function SetupWizardModal({
         </aside>
 
         {/* Right Content Pane */}
-        <div className="flex-1 flex flex-col min-w-0 bg-white">
+        <div className="flex-1 flex flex-col min-w-0 md:min-h-0 bg-white">
           <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 shrink-0">
             <div className="min-w-0">
               <div className="text-[11px] text-slate-500 tabular-nums">
@@ -234,7 +240,10 @@ export function SetupWizardModal({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-6 space-y-5 text-xs">
+          <div
+            ref={contentScrollRef}
+            className="md:flex-1 md:min-h-0 md:overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5 text-xs"
+          >
             {inlineError && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-red-900">
                 {inlineError}

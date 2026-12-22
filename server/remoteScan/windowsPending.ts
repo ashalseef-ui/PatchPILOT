@@ -1,5 +1,4 @@
 import os from 'node:os';
-import { getProtocolDefinition } from '../../shared/credentials.ts';
 import type {
   Asset,
   AssetPendingUpdate,
@@ -8,6 +7,7 @@ import type {
 import { extractKbId } from '../../shared/uninstall.ts';
 import { cleanStr, parseJsonSafe, runPowerShellPlain } from '../inventory/helpers.ts';
 import {
+  buildWinRmConnectionConfig,
   extractPrimaryTargetHost,
   formatFriendlyWindowsScanError,
   isSafeRemoteHost,
@@ -385,44 +385,10 @@ export async function runWindowsPendingUpdatesScan(
     if (!isSafeRemoteHost(host)) {
       return { items: [], scannedAt, note: `Skipped live update check for invalid host "${host}".` };
     }
-    const cred = ctx?.cred ?? null;
-    const secrets = ctx?.secrets;
-    const rawUsername = cred?.username?.trim() || '';
-    const username =
-      rawUsername && cred?.domain?.trim() && !/[\\@]/.test(rawUsername)
-        ? cred.domain.includes('.')
-          ? `${rawUsername}@${cred.domain.trim()}`
-          : `${cred.domain.trim()}\\${rawUsername}`
-        : rawUsername;
-    const pass = secrets?.password || secrets?.rawSecret || '';
-    const def = cred ? getProtocolDefinition(cred.protocol) : null;
-    const port =
-      explicitPort ??
-      (cred?.protocol === 'Domain User / Password' && cred.port === 445 ? 5985 : cred?.port) ??
-      (cred?.useTls && def?.tlsPort ? def.tlsPort : def?.defaultPort === 445 ? 5985 : def?.defaultPort) ??
-      5985;
-    const authMode = !cred
-      ? 'Default'
-      : cred.protocol === 'WinRM / Kerberos'
-        ? 'Kerberos'
-        : cred.protocol === 'WinRM / NTLM'
-          ? 'Negotiate'
-          : 'Default';
-    const useSsl = Boolean(cred?.useTls || port === 5986);
-    const safeFallbackIp =
-      fallbackIp && isSafeRemoteHost(fallbackIp) && fallbackIp.toLowerCase() !== host.toLowerCase()
-        ? fallbackIp
-        : '';
-
+    const winRmCfg = buildWinRmConnectionConfig({ host, explicitPort, fallbackIp, ctx });
     stdinPayload = JSON.stringify({
       local: false,
-      host,
-      fallbackIp: safeFallbackIp,
-      port,
-      username,
-      password: pass,
-      authMode,
-      useSsl,
+      ...winRmCfg,
     });
   }
 

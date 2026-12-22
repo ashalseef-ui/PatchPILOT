@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process';
 import {
+  getProtocolDefinition,
   hasRequiredSecretsForProtocol,
   type VaultedSecretPayload,
 } from '../../shared/credentials.ts';
@@ -186,6 +187,81 @@ export function extractPrimaryTargetHost(
     if (p >= 1 && p <= 65535) return { host: match[1], explicitPort: p, fallbackIp };
   }
   return { host: raw, fallbackIp };
+}
+
+export interface WinRmConnectionConfig {
+  host: string;
+  fallbackIp: string;
+  port: number;
+  username: string;
+  password: string;
+  authMode: 'Kerberos' | 'Negotiate' | 'Default';
+  useSsl: boolean;
+}
+
+export function buildWinRmConnectionConfig(params: {
+  host: string;
+  explicitPort?: number;
+  fallbackIp?: string;
+  ctx: VaultedCredentialContext | null;
+}): WinRmConnectionConfig {
+  const { host, explicitPort, fallbackIp, ctx } = params;
+  const cred = ctx?.cred ?? null;
+  const secrets = ctx?.secrets;
+  const rawUsername = cred?.username?.trim() || '';
+  const username =
+    rawUsername && cred?.domain?.trim() && !/[\\@]/.test(rawUsername)
+      ? cred.domain.includes('.')
+        ? `${rawUsername}@${cred.domain.trim()}`
+        : `${cred.domain.trim()}\\${rawUsername}`
+      : rawUsername;
+  const password = secrets?.password || secrets?.rawSecret || '';
+  const def = cred ? getProtocolDefinition(cred.protocol) : null;
+  const port =
+    explicitPort ??
+    (cred?.protocol === 'Domain User / Password' && cred.port === 445 ? 5985 : cred?.port) ??
+    (cred?.useTls && def?.tlsPort ? def.tlsPort : def?.defaultPort === 445 ? 5985 : def?.defaultPort) ??
+    5985;
+  const authMode: WinRmConnectionConfig['authMode'] = !cred
+    ? 'Default'
+    : cred.protocol === 'WinRM / Kerberos'
+      ? 'Kerberos'
+      : cred.protocol === 'WinRM / NTLM'
+        ? 'Negotiate'
+        : 'Default';
+  const useSsl = Boolean(cred?.useTls || port === 5986);
+  const safeFallbackIp =
+    fallbackIp && isSafeRemoteHost(fallbackIp) && fallbackIp.toLowerCase() !== host.toLowerCase()
+      ? fallbackIp
+      : '';
+  return { host, fallbackIp: safeFallbackIp, port, username, password, authMode, useSsl };
+}
+
+export const WINRM_PS_CONFIG_PRELUDE = String.raw`
+$ErrorActionPreference='Stop'
+$ProgressPreference='SilentlyContinue'
+[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
+$cfg=([Console]::In.ReadLine()|ConvertFrom-Json)
+$targets=@([string]$cfg.host)
+if($cfg.fallbackIp -and [string]$cfg.fallbackIp -ne [string]$cfg.host){$targets+=[string]$cfg.fallbackIp}
+$tPort=[int]$cfg.port
+$u=[string]$cfg.username
+$p=[string]$cfg.password
+$auth=if($cfg.authMode){[string]$cfg.authMode}else{'Default'}
+$ssl=[bool]$cfg.useSsl
+$cred=$null
+if(-not [string]::IsNullOrWhiteSpace($u) -and -not [string]::IsNullOrEmpty($p)){
+  $sec=ConvertTo-SecureString -String $p -AsPlainText -Force
+  $cred=New-Object System.Management.Automation.PSCredential($u,$sec)
+}`;
+
+export function buildWinRmShortErrPs(maxLen = 200): string {
+  return String.raw`function Short-Err($m){
+  if(-not $m){return 'unknown error'}
+  $x=([string]$m -replace '[\r\n]+',' ' -replace '\s*For more information, see the about_Remote_Troubleshooting.*$','' -replace '\s*Verify that the service on the destination is running.*$','' -replace '\s*Consult the logs and documentation.*$','').Trim()
+  if($x.Length -gt ${maxLen}){return $x.Substring(0,${maxLen})}
+  return $x
+}`;
 }
 
 export function spawnWithEnv(

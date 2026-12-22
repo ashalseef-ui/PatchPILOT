@@ -95,7 +95,7 @@ function severityFallbackCvss(severity: UpdateItem['severity']): number {
   return 3.0;
 }
 
-export function getRiskTier(score: number): RiskTier {
+function getRiskTier(score: number): RiskTier {
   if (score >= 80) return 'Critical';
   if (score >= 58) return 'High';
   if (score >= 35) return 'Medium';

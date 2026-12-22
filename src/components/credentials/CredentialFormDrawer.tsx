@@ -14,7 +14,7 @@ import type {
 import { StatusBadge } from '../StatusBadge.tsx';
 import { ModalShell } from '../ui/ModalShell.tsx';
 
-export const ALL_ASSET_TYPES: AssetType[] = [
+const ALL_ASSET_TYPES: AssetType[] = [
   'Windows Server',
   'Windows Desktop',
   'Windows Laptop',
@@ -33,7 +33,7 @@ export const ALL_ASSET_TYPES: AssetType[] = [
   'Backup Appliance',
 ];
 
-export const ROTATION_INTERVAL_OPTIONS = [
+const ROTATION_INTERVAL_OPTIONS = [
   { value: 30, label: '30 days (High-privilege PAM)' },
   { value: 60, label: '60 days' },
   { value: 90, label: '90 days (Enterprise default)' },

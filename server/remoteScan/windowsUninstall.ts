@@ -1,5 +1,4 @@
 import os from 'node:os';
-import { getProtocolDefinition } from '../../shared/credentials.ts';
 import type { Asset, SoftwareSourceCategory } from '../../shared/types.ts';
 import {
   extractKbId,
@@ -8,9 +7,12 @@ import {
 } from '../../shared/uninstall.ts';
 import { parseJsonSafe, runPowerShellPlain } from '../inventory/helpers.ts';
 import {
+  buildWinRmConnectionConfig,
+  buildWinRmShortErrPs,
   extractPrimaryTargetHost,
   isSafeRemoteHost,
   type VaultedCredentialContext,
+  WINRM_PS_CONFIG_PRELUDE,
 } from './context.ts';
 
 export interface RemoteWindowsUninstallOutcome {
@@ -85,44 +87,11 @@ export async function runRemoteWindowsUninstall(
     };
   }
 
-  const cred = ctx?.cred ?? null;
-  const secrets = ctx?.secrets;
-  const rawUsername = cred?.username?.trim() || '';
-  const username =
-    rawUsername && cred?.domain?.trim() && !/[\\@]/.test(rawUsername)
-      ? cred.domain.includes('.')
-        ? `${rawUsername}@${cred.domain.trim()}`
-        : `${cred.domain.trim()}\\${rawUsername}`
-      : rawUsername;
-  const pass = secrets?.password || secrets?.rawSecret || '';
-  const def = cred ? getProtocolDefinition(cred.protocol) : null;
-  const port =
-    explicitPort ??
-    (cred?.protocol === 'Domain User / Password' && cred.port === 445 ? 5985 : cred?.port) ??
-    (cred?.useTls && def?.tlsPort ? def.tlsPort : def?.defaultPort === 445 ? 5985 : def?.defaultPort) ??
-    5985;
-  const authMode = !cred
-    ? 'Default'
-    : cred.protocol === 'WinRM / Kerberos'
-      ? 'Kerberos'
-      : cred.protocol === 'WinRM / NTLM'
-        ? 'Negotiate'
-        : 'Default';
-  const useSsl = Boolean(cred?.useTls || port === 5986);
-  const safeFallbackIp =
-    fallbackIp && isSafeRemoteHost(fallbackIp) && fallbackIp.toLowerCase() !== host.toLowerCase()
-      ? fallbackIp
-      : '';
+  const winRmCfg = buildWinRmConnectionConfig({ host, explicitPort, fallbackIp, ctx });
   const kbId = extractKbId(cleanName) || '';
 
   const stdinPayload = JSON.stringify({
-    host,
-    fallbackIp: safeFallbackIp,
-    port,
-    username,
-    password: pass,
-    authMode,
-    useSsl,
+    ...winRmCfg,
     packageName: cleanName,
     kbId,
   });
@@ -168,31 +137,14 @@ export async function runRemoteWindowsUninstall(
  * and never stripped by JS template-literal escaping.
  */
 export function buildRemoteUninstallPowerShellScript(): string {
-  return String.raw`
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-$cfg=([Console]::In.ReadLine()|ConvertFrom-Json)
-$targets=@([string]$cfg.host)
-if($cfg.fallbackIp -and [string]$cfg.fallbackIp -ne [string]$cfg.host){$targets+=[string]$cfg.fallbackIp}
-$tPort=[int]$cfg.port
-$u=[string]$cfg.username
-$p=[string]$cfg.password
-$auth=if($cfg.authMode){[string]$cfg.authMode}else{'Default'}
-$ssl=[bool]$cfg.useSsl
+  return (
+    WINRM_PS_CONFIG_PRELUDE +
+    String.raw`
 $pkg=[string]$cfg.packageName
 $kb=[string]$cfg.kbId
-$cred=$null
-if(-not [string]::IsNullOrWhiteSpace($u) -and -not [string]::IsNullOrEmpty($p)){
-  $sec=ConvertTo-SecureString -String $p -AsPlainText -Force
-  $cred=New-Object System.Management.Automation.PSCredential($u,$sec)
-}
-function Short-Err($m){
-  if(-not $m){return 'unknown error'}
-  $x=([string]$m -replace '[\r\n]+',' ' -replace '\s*For more information, see the about_Remote_Troubleshooting.*$','' -replace '\s*Verify that the service on the destination is running.*$','' -replace '\s*Consult the logs and documentation.*$','').Trim()
-  if($x.Length -gt 200){return $x.Substring(0,200)}
-  return $x
-}
+` +
+    buildWinRmShortErrPs(200) +
+    String.raw`
 function Split-Cmd($raw){
   $s=([string]$raw).Trim()
   if(-not $s){return $null}
@@ -495,5 +447,6 @@ foreach($t in $targets){
   }
 }
 [PSCustomObject]@{ok=$false;transport=$null;commandExecuted='WinRM/CIM remote uninstall';verifiedRemoved=$false;rebootRequired=$false;error=($errs -join ' | ')}|ConvertTo-Json -Compress
-`.trim();
+`
+  ).trim();
 }

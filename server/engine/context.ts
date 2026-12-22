@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import type { Asset, AuditEvent, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
-import { isAssetReachableAndFresh as sharedIsAssetReachableAndFresh } from '../../shared/compliance.ts';
+import type { AuditEvent, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
+export { isAssetReachableAndFresh } from '../../shared/compliance.ts';
 import { getCurrentTenantId, getTenantDatabase, persistTenantDatabase } from '../storage.ts';
 
 export function getDatabase(): PatchPilotDatabase {
@@ -40,8 +40,4 @@ export function appendAudit(
   };
   db.auditLog.unshift(evt);
   return evt;
-}
-
-export function isAssetReachableAndFresh(asset: Asset, staleHours: number): boolean {
-  return sharedIsAssetReachableAndFresh(asset, staleHours);
 }

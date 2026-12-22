@@ -1,24 +1,14 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Router } from 'express';
-import { resolveRiskSlaTargets } from '../../shared/risk.ts';
-import type { Asset, UserAccount, UserRole } from '../../shared/types.ts';
 import { dispatchAlertWebhook, validateAlertWebhookUrl } from '../alerts.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
-import {
-  computeAlerts,
-  computeDashboardSummary,
-  resetDatabase,
-  sanitizeForExport,
-} from '../engine/reporting.ts';
+import { computeAlerts, resetDatabase, sanitizeForExport } from '../engine/reporting.ts';
 import { buildFullDatabaseExcelBuffer } from '../exportExcel.ts';
 import { diffGovernanceSettings } from '../groupRules.ts';
 import {
   type AuthedRequest,
-  EMAIL_PATTERN,
-  VALID_USER_ROLES,
   abortTenantDomainScans,
-  activeDomainScanControllers,
   exportReceipts,
   pruneExportReceipts,
   requireAuth,
@@ -29,21 +19,17 @@ import {
   resolveSafeRepoFile,
   validateAndConfigurePatchRepoPath,
 } from '../patchRepo.ts';
-import {
-  bumpUserTokenVersion,
-  getCurrentTenant,
-  getPlatformState,
-  persistPlatformState,
-  sanitizeUserForClient,
-  setUserCredential,
-} from '../storage.ts';
-import { hashPassword } from '../vault.ts';
+import { getCurrentTenant, persistPlatformState } from '../storage.ts';
+import { buildReportCsvData } from './admin/reportExport.ts';
+import { normalizeSettingsPatch } from './admin/settingsHelpers.ts';
+import { registerAdminUserRoutes } from './admin/userRoutes.ts';
 
 export function createAdminRouter(): Router {
   const router = Router();
   router.use(requireAuth);
 
-  // Alerts & Reports
+  const requireAdmin = requireRole(['Administrator']);
+
   router.post(
     '/alerts/:id/acknowledge',
     requireRole(['Administrator', 'Operator', 'Approver', 'Auditor']),
@@ -52,8 +38,10 @@ export function createAdminRouter(): Router {
       const actor = req.user!;
       const alertId = req.params.id;
       db.acknowledgedAlerts = db.acknowledgedAlerts ?? {};
-      const now = new Date().toISOString();
-      db.acknowledgedAlerts[alertId] = { by: `${actor.name} (${actor.role})`, at: now };
+      db.acknowledgedAlerts[alertId] = {
+        by: `${actor.name} (${actor.role})`,
+        at: new Date().toISOString(),
+      };
       appendAudit(
         db,
         actor,
@@ -80,159 +68,11 @@ export function createAdminRouter(): Router {
         reportType: string;
         filters?: Record<string, string>;
       };
-
-      let headers: string[] = [];
-      let rows: Array<Array<string | number>> = [];
-
-      const filterSite = filters?.site && filters.site !== 'ALL' ? filters.site : null;
-      const filterDept = filters?.department && filters.department !== 'ALL' ? filters.department : null;
-      const filterType = filters?.assetType && filters.assetType !== 'ALL' ? filters.assetType : null;
-      const filterSeverity = filters?.severity && filters.severity !== 'ALL' ? filters.severity : null;
-      const filterUpdateType = filters?.updateType && filters.updateType !== 'ALL' ? filters.updateType : null;
-      const filterRing = filters?.ringId && filters.ringId !== 'ALL' ? filters.ringId : null;
-      const filterStatus = filters?.status && filters.status !== 'ALL' ? filters.status : null;
-      const filterFrom = filters?.dateFrom ? new Date(filters.dateFrom).getTime() : null;
-      const filterTo = filters?.dateTo ? new Date(`${filters.dateTo}T23:59:59Z`).getTime() : null;
-
-      const matchesDateRange = (iso: string | null | undefined) => {
-        if (!iso) return true;
-        const ts = new Date(iso).getTime();
-        if (filterFrom && ts < filterFrom) return false;
-        if (filterTo && ts > filterTo) return false;
-        return true;
-      };
-
-      const matchesAssetFilter = (a: Asset) => {
-        if (filterSite && a.site !== filterSite) return false;
-        if (filterDept && a.department !== filterDept) return false;
-        if (filterType && a.assetType !== filterType) return false;
-        if (filterRing && a.ringId !== filterRing) return false;
-        return true;
-      };
-
-      const assetById = new Map(db.assets.map((x) => [x.id, x]));
-      const updateById = new Map(db.updates.map((x) => [x.id, x]));
-      const ringById = new Map(db.rings.map((r) => [r.id, r]));
-      const deploymentById = new Map(db.deployments.map((d) => [d.id, d]));
-
-      if (reportType === 'missing-updates') {
-        headers = ['Hostname', 'Site', 'Department', 'Asset Type', 'Ring', 'Update ID', 'Type', 'Severity', 'KEV', 'Status', 'Evidence'];
-        for (const au of db.assetUpdates) {
-          if (au.status === 'Compliant' || au.status === 'Not applicable') continue;
-          const a = assetById.get(au.assetId);
-          const u = updateById.get(au.updateId);
-          if (!a || !u || !matchesAssetFilter(a)) continue;
-          if (filterSeverity && u.severity !== filterSeverity) continue;
-          if (filterUpdateType && u.updateType !== filterUpdateType) continue;
-          if (filterStatus && au.status !== filterStatus) continue;
-          if (!matchesDateRange(au.updatedAt)) continue;
-          const ringName = ringById.get(a.ringId)?.name ?? a.ringId;
-          rows.push([
-            a.hostname,
-            a.site,
-            a.department,
-            a.assetType,
-            ringName,
-            u.externalId,
-            u.updateType,
-            u.severity,
-            u.knownExploited ? 'Yes' : 'No',
-            au.status,
-            au.evidence,
-          ]);
-        }
-      } else if (reportType === 'failed-unreachable') {
-        headers = ['Hostname', 'IP Address', 'Site', 'Asset Type', 'Health', 'Last Check-in', 'Discovery Error'];
-        for (const a of db.assets) {
-          if (!matchesAssetFilter(a)) continue;
-          if (a.connectorHealth === 'Healthy') continue;
-          rows.push([
-            a.hostname,
-            a.ipAddresses[0] || '',
-            a.site,
-            a.assetType,
-            a.connectorHealth,
-            a.lastCheckInAt || 'Never',
-            a.discoveryError || 'Unhealthy connector',
-          ]);
-        }
-      } else if (reportType === 'exclusions') {
-        headers = ['Exclusion ID', 'Hostname', 'Update', 'Reason', 'Owner', 'Approved By', 'Expires At', 'Active'];
-        for (const e of db.exclusions) {
-          const a = assetById.get(e.assetId);
-          const u = updateById.get(e.updateId);
-          if (a && !matchesAssetFilter(a)) continue;
-          rows.push([
-            e.id,
-            a?.hostname || e.assetId,
-            u?.externalId || e.updateId,
-            e.reason,
-            e.owner,
-            e.approvedBy,
-            e.expiresAt.slice(0, 10),
-            e.active ? 'Active' : 'Revoked',
-          ]);
-        }
-      } else if (reportType === 'approvals') {
-        headers = ['Approval ID', 'Deployment', 'Risk Level', 'Status', 'Requester', 'Decisions', 'Maintenance Window'];
-        for (const ap of db.approvals) {
-          const dep = deploymentById.get(ap.deploymentId);
-          rows.push([
-            ap.id,
-            dep?.name || ap.deploymentId,
-            ap.riskLevel,
-            ap.status,
-            ap.requestedByName,
-            ap.decisions.map((d) => `${d.approverName}:${d.decision}`).join(' | '),
-            ap.maintenanceWindowSummary,
-          ]);
-        }
-      } else if (reportType === 'eol-inventory') {
-        headers = ['Hostname', 'Asset Type', 'Model', 'OS / Firmware', 'Site', 'Support Status', 'EOL Date'];
-        for (const a of db.assets) {
-          if (!matchesAssetFilter(a)) continue;
-          if (a.supportStatus === 'Supported') continue;
-          rows.push([
-            a.hostname,
-            a.assetType,
-            a.model,
-            a.osOrFirmwareVersion,
-            a.site,
-            a.supportStatus,
-            a.eolDate || 'Unknown',
-          ]);
-        }
-      } else if (reportType === 'deployments') {
-        headers = ['Deployment ID', 'Name', 'Status', 'Mode', 'Verified Targets', 'Failed Targets', 'Requester', 'Summary'];
-        for (const d of db.deployments) {
-          rows.push([
-            d.id,
-            d.name,
-            d.status,
-            d.adapterMode,
-            d.successCount,
-            d.failureCount,
-            d.requestedByName,
-            d.pausedReason || d.validationSummary,
-          ]);
-        }
-      } else {
-        const summary = computeDashboardSummary(db);
-        headers = ['Metric', 'Value', 'Context'];
-        rows = [
-          ['Organization', db.settings.orgName, 'PatchPilot Enterprise'],
-          ['Total Assets', summary.totalAssets, `${summary.reachableAssets} reachable, ${summary.unreachableAssets} unreachable, ${summary.staleAssets} stale`],
-          ['Overall Compliance %', `${summary.overallCompliancePercent}%`, `${summary.compliantPairs}/${summary.applicableNonExcludedPairs} verified pairs (excludes ${summary.excludedPairs} exclusions)`],
-          ['Missing Critical Pairs', summary.missingCriticalCount, `${summary.missingKevCount} known-exploited`],
-          ['EOL / Support Ending Soon', summary.eolAssets, 'Assets requiring lifecycle replacement'],
-        ];
-      }
-
-      const csvLines = [
+      const { headers, rows } = buildReportCsvData(db, reportType, filters);
+      const csvContent = [
         headers.map(sanitizeForExport).join(','),
         ...rows.map((r) => r.map(sanitizeForExport).join(',')),
-      ];
-      const csvContent = csvLines.join('\n');
+      ].join('\n');
 
       appendAudit(
         db,
@@ -255,13 +95,11 @@ export function createAdminRouter(): Router {
     }
   );
 
-  // Administrator-only endpoints
-  const requireAdmin = requireRole(['Administrator']);
-
   router.put('/settings', requireAdmin, async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const patch = (req.body || {}) as Partial<typeof db.settings>;
+
     if (typeof patch.localPatchRepoPath === 'string') {
       try {
         validateAndConfigurePatchRepoPath(db, patch.localPatchRepoPath, req.tenantId);
@@ -291,56 +129,13 @@ export function createAdminRouter(): Router {
       });
       return;
     }
-    const prevSettings = { ...db.settings };
     if (typeof patch.orgName === 'string' && !patch.orgName.trim()) {
       res.status(400).json({ error: 'Organization name cannot be blank.' });
       return;
     }
-    const {
-      alertLastDispatchAt: _a,
-      alertLastDispatchStatus: _b,
-      lastFeedSyncAt: _c,
-      lastAutoDiscoveryAt: _d,
-      lastAutoDiscoverySummary: _e,
-      ...safePatch
-    } = patch;
-    if (typeof safePatch.orgName === 'string') {
-      safePatch.orgName = safePatch.orgName.trim().slice(0, 120);
-    }
-    if (typeof safePatch.localPatchRepoPath === 'string') {
-      safePatch.localPatchRepoPath = safePatch.localPatchRepoPath.trim();
-    }
-    if (safePatch.patchRepoMode !== undefined) {
-      safePatch.patchRepoMode = safePatch.patchRepoMode === 'shared' ? 'shared' : 'local';
-    }
-    if (typeof safePatch.sharedPatchFolderPath === 'string') {
-      safePatch.sharedPatchFolderPath = safePatch.sharedPatchFolderPath.trim().slice(0, 260);
-    }
-    if (safePatch.organizeByUpdateFolders !== undefined) {
-      safePatch.organizeByUpdateFolders = Boolean(safePatch.organizeByUpdateFolders);
-    }
-    if (safePatch.autoSyncFeedsHours !== undefined) {
-      const hrs = Number(safePatch.autoSyncFeedsHours);
-      safePatch.autoSyncFeedsHours =
-        Number.isFinite(hrs) && hrs > 0 ? Math.min(168, Math.round(hrs)) : 0;
-    }
-    if (safePatch.autoDiscoveryIntervalHours !== undefined) {
-      const hrs = Number(safePatch.autoDiscoveryIntervalHours);
-      safePatch.autoDiscoveryIntervalHours =
-        Number.isFinite(hrs) && hrs > 0 ? Math.min(168, Math.round(hrs)) : 0;
-    }
-    if (typeof safePatch.autoDiscoveryCidrs === 'string') {
-      safePatch.autoDiscoveryCidrs = safePatch.autoDiscoveryCidrs.trim().slice(0, 240);
-    }
-    if (safePatch.autoImportDiscoveredHosts !== undefined) {
-      safePatch.autoImportDiscoveredHosts = Boolean(safePatch.autoImportDiscoveredHosts);
-    }
-    if (safePatch.riskSlaDays !== undefined) {
-      safePatch.riskSlaDays = resolveRiskSlaTargets({
-        ...db.settings.riskSlaDays,
-        ...safePatch.riskSlaDays,
-      });
-    }
+
+    const prevSettings = { ...db.settings };
+    const safePatch = normalizeSettingsPatch(patch, db.settings);
     db.settings = { ...db.settings, ...safePatch };
     if (db.settings.requireCentralRepoOnly) {
       db.settings.preferLocalPatchRepo = true;
@@ -353,6 +148,7 @@ export function createAdminRouter(): Router {
         persistPlatformState();
       }
     }
+
     const diff = diffGovernanceSettings(prevSettings, db.settings);
     appendAudit(
       db,
@@ -465,7 +261,6 @@ export function createAdminRouter(): Router {
     }
     exportReceipts.delete(receiptToken);
     abortTenantDomainScans(tenantId);
-    void activeDomainScanControllers;
 
     const existingDb = getDatabase();
     let cleanedPatchFiles = 0;
@@ -508,166 +303,7 @@ export function createAdminRouter(): Router {
     });
   });
 
-  // RBAC Users
-  router.post('/users', requireAdmin, (req: AuthedRequest, res) => {
-    const db = getDatabase();
-    const actor = req.user!;
-    const tenantId = req.tenantId!;
-    const { name, email, role, department, password } = (req.body || {}) as Partial<UserAccount> & {
-      password?: string;
-    };
-    if (!name?.trim() || !email?.trim() || !role) {
-      res.status(400).json({ error: 'name, email, and role are required.' });
-      return;
-    }
-    if (!VALID_USER_ROLES.includes(role)) {
-      res.status(400).json({ error: 'Invalid user role.' });
-      return;
-    }
-    if (!EMAIL_PATTERN.test(email.trim())) {
-      res.status(400).json({ error: 'Provide a valid email address.' });
-      return;
-    }
-    if (!password || password.length < 8) {
-      res.status(400).json({ error: 'Initial password must be at least 8 characters.' });
-      return;
-    }
-    const cleanEmail = email.trim().toLowerCase();
-    const p = getPlatformState();
-    if (db.users.some((u) => u.email.toLowerCase() === cleanEmail) || p.emailIndex[cleanEmail]) {
-      res.status(409).json({ error: 'An account with this email already exists.' });
-      return;
-    }
-    const user: UserAccount = {
-      id: `usr-${crypto.randomUUID().slice(0, 8)}`,
-      tenantId,
-      name: name.trim(),
-      email: cleanEmail,
-      role,
-      department: department?.trim() || 'Operations',
-      active: true,
-      passwordSet: true,
-      lastLoginAt: null,
-    };
-    db.users.push(user);
-    setUserCredential(tenantId, user, hashPassword(password), false);
-    appendAudit(
-      db,
-      actor,
-      'USER_CREATED',
-      'User',
-      user.id,
-      `${user.name} (${user.role})`,
-      'None',
-      `${user.email} (${user.role})`,
-      'Administrator provisioned authorized console account with password'
-    );
-    persistDatabase();
-    res.status(201).json({ user: sanitizeUserForClient(user, tenantId) });
-  });
-
-  router.patch('/users/:id', requireAdmin, (req: AuthedRequest, res) => {
-    const db = getDatabase();
-    const actor = req.user!;
-    const tenantId = req.tenantId!;
-    const target = db.users.find((u) => u.id === req.params.id);
-    if (!target) {
-      res.status(404).json({ error: 'User not found.' });
-      return;
-    }
-    const { active, role, name, department } = (req.body || {}) as {
-      active?: boolean;
-      role?: UserRole;
-      name?: string;
-      department?: string;
-    };
-    if (typeof role !== 'undefined' && !VALID_USER_ROLES.includes(role)) {
-      res.status(400).json({ error: 'Invalid user role.' });
-      return;
-    }
-    if (
-      (active === false || (role && role !== 'Administrator')) &&
-      target.role === 'Administrator'
-    ) {
-      const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator').length;
-      if (activeAdmins <= 1) {
-        res
-          .status(400)
-          .json({ error: 'Cannot deactivate or demote the last active Administrator account.' });
-        return;
-      }
-    }
-    const prev = `${target.name} (${target.department}) · ${target.role}, active=${target.active}`;
-    if (typeof name === 'string' && name.trim()) target.name = name.trim().slice(0, 80);
-    if (typeof department === 'string' && department.trim()) {
-      target.department = department.trim().slice(0, 80);
-    }
-    const securityChanged =
-      (typeof active === 'boolean' && active !== target.active) ||
-      Boolean(role && role !== target.role);
-    if (typeof active === 'boolean') target.active = active;
-    if (role) target.role = role;
-    if (securityChanged) {
-      bumpUserTokenVersion(tenantId, target.id);
-    }
-    appendAudit(
-      db,
-      actor,
-      'USER_UPDATED',
-      'User',
-      target.id,
-      target.name,
-      prev,
-      `${target.name} (${target.department}) · ${target.role}, active=${target.active}`,
-      securityChanged
-        ? 'Administrator updated user role/status (active sessions revoked)'
-        : 'Administrator updated user profile'
-    );
-    persistDatabase();
-    res.json({ user: sanitizeUserForClient(target, tenantId) });
-  });
-
-  router.delete('/users/:id', requireAdmin, (req: AuthedRequest, res) => {
-    const db = getDatabase();
-    const actor = req.user!;
-    const tenantId = req.tenantId!;
-    if (req.params.id === actor.id) {
-      res.status(400).json({ error: 'Cannot delete your own active Administrator account.' });
-      return;
-    }
-    const idx = db.users.findIndex((u) => u.id === req.params.id);
-    if (idx === -1) {
-      res.status(404).json({ error: 'User not found.' });
-      return;
-    }
-    const target = db.users[idx];
-    if (target.role === 'Administrator' && target.active) {
-      const activeAdmins = db.users.filter((u) => u.active && u.role === 'Administrator').length;
-      if (activeAdmins <= 1) {
-        res.status(400).json({ error: 'Cannot delete the last active Administrator account.' });
-        return;
-      }
-    }
-    db.users.splice(idx, 1);
-    bumpUserTokenVersion(tenantId, target.id);
-    const p = getPlatformState();
-    delete p.emailIndex[target.email.trim().toLowerCase()];
-    delete p.userCredentials[`${tenantId}:${target.id}`];
-    persistPlatformState();
-    appendAudit(
-      db,
-      actor,
-      'USER_DELETED',
-      'User',
-      target.id,
-      target.email,
-      `${target.name} (${target.role})`,
-      'Deleted',
-      'Administrator permanently deleted console account'
-    );
-    persistDatabase();
-    res.json({ ok: true });
-  });
+  registerAdminUserRoutes(router, requireAdmin);
 
   return router;
 }

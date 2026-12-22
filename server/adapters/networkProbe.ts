@@ -86,23 +86,39 @@ export async function probeSnmpV3Udp(
 export async function probeTcpPort(
   host: string,
   port: number,
-  timeoutMs = 2500
+  timeoutMs = 2500,
+  signal?: AbortSignal
 ): Promise<{ reachable: boolean; latencyMs: number; transport: 'TCP'; error?: string }> {
   const start = Date.now();
+  if (signal?.aborted) {
+    return { reachable: false, latencyMs: 0, transport: 'TCP', error: 'Probe aborted' };
+  }
   const cleanHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
   return new Promise((resolve) => {
-    const socket = net.createConnection({ host: cleanHost, port });
+    let socket: net.Socket | null = null;
     let settled = false;
+    const onAbort = () => finish(false, 'Probe aborted');
     const finish = (reachable: boolean, error?: string) => {
       if (settled) return;
       settled = true;
-      socket.destroy();
+      signal?.removeEventListener('abort', onAbort);
+      if (socket) {
+        socket.removeAllListeners();
+        socket.destroy();
+      }
       resolve({ reachable, latencyMs: Date.now() - start, transport: 'TCP', error });
     };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    try {
+      socket = net.createConnection({ host: cleanHost, port });
+    } catch (err) {
+      finish(false, `TCP/${port} ${err instanceof Error ? err.message : 'ERROR'}`);
+      return;
+    }
     socket.setTimeout(timeoutMs);
-    socket.on('connect', () => finish(true));
-    socket.on('timeout', () => finish(false, `TCP/${port} connection timed out after ${timeoutMs}ms`));
-    socket.on('error', (err: NodeJS.ErrnoException) => finish(false, `TCP/${port} ${err.code || 'ERROR'}: ${err.message}`));
+    socket.once('connect', () => finish(true));
+    socket.once('timeout', () => finish(false, `TCP/${port} connection timed out after ${timeoutMs}ms`));
+    socket.once('error', (err: NodeJS.ErrnoException) => finish(false, `TCP/${port} ${err.code || 'ERROR'}: ${err.message}`));
   });
 }
 

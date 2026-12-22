@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import type { PatchPilotDatabase, PatchRepoHealth, UpdateItem } from '../../shared/types.ts';
 
 const FORBIDDEN_EXACT_ROOTS = new Set(['/', '/var']);
@@ -244,13 +245,9 @@ export async function computeFileSha256Async(filePath: string): Promise<string> 
   const stat = await fs.promises.stat(filePath);
   const cached = sha256Cache.get(filePath);
   if (cached && cached.size === stat.size && cached.mtimeMs === stat.mtimeMs) return cached.sha256;
-  const digest = await new Promise<string>((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    const stream = fs.createReadStream(filePath, { highWaterMark: 64 * 1024 });
-    stream.on('data', (chunk) => hash.update(chunk));
-    stream.on('end', () => resolve(hash.digest('hex')));
-    stream.on('error', reject);
-  });
+  const hash = crypto.createHash('sha256');
+  await pipeline(fs.createReadStream(filePath, { highWaterMark: 64 * 1024 }), hash);
+  const digest = hash.digest('hex');
   recordSha256Cache(filePath, stat.size, stat.mtimeMs, digest);
   return digest;
 }

@@ -1,0 +1,388 @@
+import type {
+  Asset,
+  AutoGroupRule,
+  AutoGroupUndoSnapshot,
+  DiscoveryProfile,
+  DomainScanJobRecord,
+  InstalledSoftware,
+  SoftwareSourceCategory,
+} from './assets.ts';
+import type {
+  AssetType,
+  AssetUpdateStatus,
+  DeploymentStatus,
+  UserAccount,
+  UserRole,
+} from './auth.ts';
+import type {
+  ApprovalRequest,
+  AssetUpdate,
+  Deployment,
+  DeploymentRing,
+  DeploymentTarget,
+  Exclusion,
+  MaintenanceWindow,
+  RingMember,
+  StagedPatchFile,
+  UninstallJob,
+  UpdateItem,
+} from './updates.ts';
+
+export interface Connector {
+  id: string;
+  name: string;
+  site: string;
+  hostname: string;
+  version: string;
+  status: 'Online' | 'Degraded' | 'Offline';
+  authMode: string;
+  tokenExpiresAt: string;
+  lastHeartbeatAt: string;
+  capabilities: string[];
+  managedAssetCount: number;
+}
+
+export interface Job {
+  id: string;
+  deploymentId: string | null;
+  connectorId: string;
+  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification' | 'Uninstall';
+  state: DeploymentStatus;
+  idempotencyKey: string;
+  attempts: number;
+  maxRetries: number;
+  timeoutSeconds: number;
+  targetAssetIds?: string[];
+  credentialRefId?: string | null;
+  stagedPatch?: {
+    filename: string;
+    sha256: string;
+    downloadPath: string;
+  } | null;
+  uninstallPayload?: {
+    uninstallJobId: string;
+    packageName: string;
+    sourceCategory?: SoftwareSourceCategory;
+  } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface JobEvent {
+  id: string;
+  jobId: string;
+  deploymentId: string | null;
+  assetId: string | null;
+  timestamp: string;
+  level: 'INFO' | 'WARN' | 'ERROR';
+  message: string;
+}
+
+export interface ConfigurationBackup {
+  id: string;
+  assetId: string;
+  createdAt: string;
+  sizeKb: number;
+  checksumSha256: string;
+  configSummary: string;
+  triggeredBy: string;
+  status: 'Verified' | 'Expired' | 'Failed';
+}
+
+export interface AuditEvent {
+  id: string;
+  timestamp: string;
+  actorUserId: string;
+  actorName: string;
+  actorRole: UserRole;
+  action: string;
+  targetType: string;
+  targetId: string;
+  targetLabel: string;
+  previousValue: string;
+  newValue: string;
+  reason: string;
+  correlationId: string;
+}
+
+export type CredentialProtocol =
+  | 'Domain User / Password'
+  | 'WinRM / Kerberos'
+  | 'WinRM / NTLM'
+  | 'AD / LDAP Bind'
+  | 'SSH Ed25519'
+  | 'SSH Password'
+  | 'SNMPv3'
+  | 'Vendor API Token';
+
+export type CredentialCategory =
+  | 'Windows / AD'
+  | 'Linux / Unix'
+  | 'Network / SNMP'
+  | 'API & Cloud';
+
+export type CredentialAuthType =
+  | 'Password'
+  | 'Kerberos'
+  | 'Private Key'
+  | 'API Token'
+  | 'SNMPv3 USM';
+
+export type PrivilegeEscalationMethod =
+  | 'None'
+  | 'sudo'
+  | 'su'
+  | 'doas'
+  | 'pbrun'
+  | 'dzdo'
+  | 'RunAs Administrator';
+
+export type CredentialRotationHealth =
+  | 'Current'
+  | 'Due Soon'
+  | 'Overdue'
+  | 'Missing Secret'
+  | 'Manual';
+
+export interface SnmpV3Config {
+  securityLevel: 'authPriv' | 'authNoPriv' | 'noAuthNoPriv';
+  authProtocol: 'SHA-256' | 'SHA-512' | 'SHA-1' | 'MD5';
+  privProtocol: 'AES-128' | 'AES-256' | 'DES' | 'None';
+  contextName?: string;
+}
+
+export interface CredentialRef {
+  id: string;
+  name: string;
+  description?: string;
+  protocol: CredentialProtocol;
+  category?: CredentialCategory;
+  authType?: CredentialAuthType;
+  username?: string;
+  domain?: string;
+  port?: number;
+  useTls?: boolean;
+  privilegeEscalation?: PrivilegeEscalationMethod;
+  snmpConfig?: SnmpV3Config;
+  endpointUrl?: string;
+  scope: string;
+  targetAssetTypes?: AssetType[];
+  targetSites?: string[];
+  rotationIntervalDays?: number;
+  expiresAt?: string | null;
+  rotatedAt: string;
+  vaultKeyId: string;
+  secretPresent?: boolean;
+  keyVersion?: number;
+  fingerprint?: string | null;
+  lastVerifiedAt?: string | null;
+  lastVerifiedStatus?: 'Verified' | 'Failed' | 'Untested';
+  lastVerifiedDetail?: string | null;
+  createdAt?: string;
+}
+
+export interface SavedFilter {
+  id: string;
+  view: string;
+  name: string;
+  criteria: Record<string, string>;
+}
+
+export interface RiskSlaTargets {
+  Critical: number;
+  High: number;
+  Medium: number;
+  Low: number;
+}
+
+export interface GovernanceSettings {
+  orgName: string;
+  requireSecondApproverForCritical: boolean;
+  requireSecondApproverForProdInfra: boolean;
+  requireBackupBeforeFirmware: boolean;
+  defaultFailureThresholdPercent: number;
+  staleAssetHours: number;
+  connectorTokenTtlMinutes: number;
+  alertEmailRecipients: string;
+  alertWebhookEnabled: boolean;
+  alertWebhookUrl?: string;
+  alertLastDispatchAt?: string | null;
+  alertLastDispatchStatus?: string | null;
+  alertOnKevMissing: boolean;
+  alertOnDeploymentFailure: boolean;
+  alertOnStaleConnector: boolean;
+  localPatchRepoPath: string;
+  patchRepoMode?: 'local' | 'shared';
+  sharedPatchFolderPath?: string;
+  organizeByUpdateFolders?: boolean;
+  preferLocalPatchRepo: boolean;
+  requireCentralRepoOnly?: boolean;
+  requireStagedPackageChecksum: boolean;
+  readOnlyMode: boolean;
+  manualScanOnly: boolean;
+  auditRetentionDays?: number;
+  riskSlaDays?: RiskSlaTargets;
+  autoSyncFeedsHours?: number;
+  lastFeedSyncAt?: string | null;
+  autoDiscoveryIntervalHours?: number;
+  autoDiscoveryCidrs?: string;
+  autoImportDiscoveredHosts?: boolean;
+  lastAutoDiscoveryAt?: string | null;
+  lastAutoDiscoverySummary?: string | null;
+}
+
+export interface PatchRepoHealth {
+  configuredPath: string;
+  resolvedPath: string;
+  exists: boolean;
+  writable: boolean;
+  fileCount: number;
+  totalBytes: number;
+  freeBytes: number | null;
+  error: string | null;
+}
+
+export interface AlertNotification {
+  id: string;
+  severity: 'Critical' | 'Warning' | 'Info';
+  category: 'Deployment' | 'Vulnerability' | 'Connector' | 'Approval' | 'Exclusion';
+  title: string;
+  detail: string;
+  timestamp: string;
+  targetView: string;
+  targetId?: string;
+  acknowledged: boolean;
+  acknowledgedBy?: string;
+  acknowledgedAt?: string;
+}
+
+export interface ComplianceTrendPoint {
+  date: string;
+  compliancePercent: number;
+  compliantPairs: number;
+  nonCompliantPairs: number;
+  excludedPairs: number;
+}
+
+export interface PromotionGateReport {
+  updateId: string;
+  fromRingId: string;
+  toRingId: string;
+  targetAssetCount: number;
+  eligibleAssetCount: number;
+  blocked: boolean;
+  pendingPrerequisites: string[];
+  unsupportedUpgradePaths: string[];
+  unreachableOrFailedAssets: Array<{ assetId: string; hostname: string; reason: string }>;
+  rebootRequiredCount: number;
+  missingBackupAssets: Array<{ assetId: string; hostname: string }>;
+  previousRingFailures: Array<{ assetId: string; hostname: string; status: AssetUpdateStatus }>;
+  missingStagedRepoArtifact?: string | null;
+}
+
+export interface DashboardSummary {
+  totalAssets: number;
+  reachableAssets: number;
+  unreachableAssets: number;
+  staleAssets: number;
+  eolAssets: number;
+  overallCompliancePercent: number;
+  applicableNonExcludedPairs: number;
+  compliantPairs: number;
+  excludedPairs: number;
+  unverifiedOrMissingPairs: number;
+  missingCriticalCount: number;
+  missingKevCount: number;
+  failedDeployments: Deployment[];
+  activeDeployments: Deployment[];
+  pendingApprovalsCount: number;
+  upcomingWindowsCount: number;
+  complianceBySeverity: Array<{ label: string; compliant: number; nonCompliant: number; excluded: number; percent: number }>;
+  complianceBySite: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  complianceByDepartment: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  complianceByAssetType: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  complianceByOs: Array<{ label: string; compliant: number; total: number; percent: number }>;
+  oldestUnpatchedCritical: Array<{
+    assetUpdateId: string;
+    assetId: string;
+    hostname: string;
+    site: string;
+    updateId: string;
+    externalId: string;
+    title: string;
+    knownExploited: boolean;
+    cvssScore: number;
+    releaseDate: string;
+    ageDays: number;
+    status: AssetUpdateStatus;
+  }>;
+  trend30Days: ComplianceTrendPoint[];
+}
+
+export interface PatchPilotDatabase {
+  users: UserAccount[];
+  assets: Asset[];
+  installedSoftware: InstalledSoftware[];
+  updates: UpdateItem[];
+  stagedPatches?: StagedPatchFile[];
+  assetUpdates: AssetUpdate[];
+  rings: DeploymentRing[];
+  ringMembers: RingMember[];
+  maintenanceWindows: MaintenanceWindow[];
+  deployments: Deployment[];
+  deploymentTargets: DeploymentTarget[];
+  approvals: ApprovalRequest[];
+  exclusions: Exclusion[];
+  connectors: Connector[];
+  jobs: Job[];
+  jobEvents: JobEvent[];
+  configurationBackups: ConfigurationBackup[];
+  auditLog: AuditEvent[];
+  credentialRefs: CredentialRef[];
+  savedFilters: SavedFilter[];
+  settings: GovernanceSettings;
+  trendHistory: ComplianceTrendPoint[];
+  acknowledgedAlerts?: Record<string, { by: string; at: string }>;
+  autoGroupRules?: AutoGroupRule[];
+  lastAutoGroupUndo?: AutoGroupUndoSnapshot | null;
+  discoveryProfiles?: DiscoveryProfile[];
+  domainScanJobs?: DomainScanJobRecord[];
+  uninstallJobs?: UninstallJob[];
+}
+
+export type ActivityStatus = 'running' | 'completed' | 'warning' | 'failed';
+
+export type ActivityKind = 'manual-scan' | 'local-scan' | 'domain-scan' | 'uninstall';
+
+export interface ActivityStep {
+  id: string;
+  label: string;
+  command?: string | null;
+  status: ActivityStatus;
+  startedAt: string;
+  finishedAt?: string | null;
+  detail?: string | null;
+}
+
+export interface ActivityTask {
+  id: string;
+  kind: ActivityKind;
+  title: string;
+  targetLabel: string;
+  status: ActivityStatus;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string | null;
+  currentStep: string;
+  currentCommand?: string | null;
+  completedCount?: number;
+  totalCount?: number;
+  summary?: string | null;
+  steps: ActivityStep[];
+}
+
+export interface ActivitySnapshot {
+  active: ActivityTask[];
+  recent: ActivityTask[];
+  serverTime: string;
+}

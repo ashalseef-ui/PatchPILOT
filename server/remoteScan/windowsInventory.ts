@@ -15,11 +15,14 @@ import {
   normalizeWindowsSoftwareItems,
 } from '../inventory/windows.ts';
 import {
+  buildWinRmConnectionConfig,
+  buildWinRmShortErrPs,
   extractPrimaryTargetHost,
   formatFriendlyWindowsScanError,
   isSafeRemoteHost,
   type RemoteScanOutcome,
   type VaultedCredentialContext,
+  WINRM_PS_CONFIG_PRELUDE,
 } from './context.ts';
 import {
   probeTlsHandshake,
@@ -92,59 +95,22 @@ async function runWinRmOrWmiScan(
 ): Promise<RemoteScanOutcome> {
   const now = new Date().toISOString();
   const cred = ctx?.cred ?? null;
-  const secrets = ctx?.secrets;
-  const rawUsername = cred?.username?.trim() || '';
-  const username =
-    rawUsername && cred?.domain?.trim() && !/[\\@]/.test(rawUsername)
-      ? cred.domain.includes('.')
-        ? `${rawUsername}@${cred.domain.trim()}`
-        : `${cred.domain.trim()}\\${rawUsername}`
-      : rawUsername;
+  const winRmCfg = buildWinRmConnectionConfig({
+    host,
+    explicitPort: port,
+    fallbackIp,
+    ctx,
+  });
 
   if (
     os.platform() === 'win32' &&
     !(cred?.protocol === 'Domain User / Password' && port === 445)
   ) {
-    const pass = secrets?.password || secrets?.rawSecret || '';
-    const authMode = !cred
-      ? 'Default'
-      : cred.protocol === 'WinRM / Kerberos'
-        ? 'Kerberos'
-        : cred.protocol === 'WinRM / NTLM'
-          ? 'Negotiate'
-          : 'Default';
-    const useSsl = Boolean(cred?.useTls || port === 5986);
-    const safeFallbackIp =
-      fallbackIp && isSafeRemoteHost(fallbackIp) && fallbackIp.toLowerCase() !== host.toLowerCase()
-        ? fallbackIp
-        : '';
-    const stdinPayload = JSON.stringify({
-      host,
-      fallbackIp: safeFallbackIp,
-      port,
-      username,
-      password: pass,
-      authMode,
-      useSsl,
-    });
+    const stdinPayload = JSON.stringify(winRmCfg);
 
-    const psScript = String.raw`
-$ErrorActionPreference='Stop'
-$ProgressPreference='SilentlyContinue'
-[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
-$cfg=([Console]::In.ReadLine()|ConvertFrom-Json)
-$targets=@([string]$cfg.host)
-if($cfg.fallbackIp -and [string]$cfg.fallbackIp -ne [string]$cfg.host){$targets+=[string]$cfg.fallbackIp}
-$tPort=[int]$cfg.port
-$u=[string]$cfg.username
-$p=[string]$cfg.password
-$auth=if($cfg.authMode){[string]$cfg.authMode}else{'Default'}
-$ssl=[bool]$cfg.useSsl
-$cred=$null
-if(-not [string]::IsNullOrWhiteSpace($u) -and -not [string]::IsNullOrEmpty($p)){
-  $sec=ConvertTo-SecureString -String $p -AsPlainText -Force
-  $cred=New-Object System.Management.Automation.PSCredential($u,$sec)
-}
+    const psScript =
+      WINRM_PS_CONFIG_PRELUDE +
+      String.raw`
 function Collect-Win($s,$targetName){
   $ErrorActionPreference='SilentlyContinue'
   function Q($c,$f){
@@ -252,12 +218,9 @@ function Collect-Win($s,$targetName){
   }
   [PSCustomObject]@{os="$($os.Caption) ($($os.Version))";hostname=[string]$cs.Name;hardware=$hw;software=$sw.ToArray()}
 }
-function Short-Err($m){
-  if(-not $m){return 'unknown error'}
-  $x=([string]$m -replace '[\r\n]+',' ' -replace '\s*For more information, see the about_Remote_Troubleshooting.*$','' -replace '\s*Verify that the service on the destination is running.*$','' -replace '\s*Consult the logs and documentation.*$','').Trim()
-  if($x.Length -gt 180){return $x.Substring(0,180)}
-  return $x
-}
+` +
+      buildWinRmShortErrPs(180) +
+      String.raw`
 $errs=@()
 foreach($t in $targets){
   $wsManDown=$false

@@ -1,6 +1,5 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
-import net from 'node:net';
 import os from 'node:os';
 import type {
   Asset,
@@ -11,7 +10,7 @@ import type {
   DomainScanResult,
 } from '../../shared/types.ts';
 import { cleanStr, ensureArray, normalizeDateString } from '../inventory/helpers.ts';
-import { probeSnmpV3Udp } from '../adapters.ts';
+import { probeSnmpV3Udp, probeTcpPort } from '../adapters.ts';
 import { queryActiveDirectoryComputers, type EphemeralAdAuth } from './adLdap.ts';
 import { extractAdGroupingDetails, inferAssetType } from './adParser.ts';
 import {
@@ -39,38 +38,6 @@ function sanitizePorts(ports?: number[]): number[] {
   return unique.size > 0 ? Array.from(unique) : [...DEFAULT_READ_ONLY_PORTS];
 }
 
-function probeTcpPort(
-  host: string,
-  port: number,
-  timeoutMs: number,
-  signal?: AbortSignal
-): Promise<boolean> {
-  if (signal?.aborted) return Promise.resolve(false);
-  return new Promise((resolve) => {
-    const socket = new net.Socket();
-    let settled = false;
-    const onAbort = () => finish(false);
-    const finish = (open: boolean) => {
-      if (settled) return;
-      settled = true;
-      signal?.removeEventListener('abort', onAbort);
-      socket.removeAllListeners();
-      socket.destroy();
-      resolve(open);
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-    socket.setTimeout(timeoutMs);
-    socket.once('connect', () => finish(true));
-    socket.once('timeout', () => finish(false));
-    socket.once('error', () => finish(false));
-    try {
-      socket.connect(port, host);
-    } catch {
-      finish(false);
-    }
-  });
-}
-
 async function probeDiscoveryPort(
   host: string,
   port: number,
@@ -79,13 +46,14 @@ async function probeDiscoveryPort(
 ): Promise<boolean> {
   if (signal?.aborted) return false;
   if (port === 161) {
-    const [udpRes, tcpOk] = await Promise.all([
+    const [udpRes, tcpRes] = await Promise.all([
       probeSnmpV3Udp(host, 161, timeoutMs),
       probeTcpPort(host, 161, timeoutMs, signal),
     ]);
-    return !signal?.aborted && (udpRes.reachable || tcpOk);
+    return !signal?.aborted && (udpRes.reachable || tcpRes.reachable);
   }
-  return probeTcpPort(host, port, timeoutMs, signal);
+  const tcpRes = await probeTcpPort(host, port, timeoutMs, signal);
+  return tcpRes.reachable;
 }
 
 async function probeHostPorts(

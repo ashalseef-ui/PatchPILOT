@@ -13,6 +13,14 @@ import type {
   UserAccount,
 } from '../shared/types.ts';
 import { createLiveDatabase } from './seed.ts';
+import {
+  getSqliteDatabasePath,
+  getSqliteFileSizeBytes,
+  loadPlatformFromSqlite,
+  loadTenantFromSqlite,
+  savePlatformToSqlite,
+  saveTenantToSqlite,
+} from './sqliteDb.ts';
 import { getVaultDiagnostics, hashOpaqueToken } from './vault.ts';
 
 export const DEFAULT_TENANT_ID = 'tenant-default';
@@ -51,19 +59,10 @@ let platformState: PlatformState | null = null;
 let lastPersistAt: string | null = null;
 let lastPersistError: string | null = null;
 
-// Serialized synchronous write lock per process (prevents interleaved tmp rename races)
-function atomicWriteJson(filePath: string, data: unknown, compact = true): number {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
-  }
-  const serialized = compact ? JSON.stringify(data) : JSON.stringify(data, null, 2);
-  const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpFile, serialized, 'utf8');
-  fs.renameSync(tmpFile, filePath);
+function writePlatformRecord(state: PlatformState): void {
+  savePlatformToSqlite(DATA_DIR, state);
   lastPersistAt = new Date().toISOString();
   lastPersistError = null;
-  return Buffer.byteLength(serialized, 'utf8');
 }
 
 function tenantDirPath(tenantId: string): string {
@@ -150,14 +149,18 @@ function createDefaultTenantRecord(id: string, name: string, billingEmail = ''):
 }
 
 function writeTenantShards(tenantId: string, db: PatchPilotDatabase): void {
-  const dir = tenantDirPath(tenantId);
-  const { installedSoftware, auditLog, ...core } = db;
-  atomicWriteJson(path.join(dir, 'core.json'), core, true);
-  atomicWriteJson(path.join(dir, 'inventory.json'), installedSoftware, true);
-  atomicWriteJson(path.join(dir, 'audit.json'), auditLog, true);
+  saveTenantToSqlite(DATA_DIR, tenantId, db);
+  lastPersistAt = new Date().toISOString();
+  lastPersistError = null;
 }
 
 function readTenantShards(tenantId: string): PatchPilotDatabase | null {
+  const fromSqlite = loadTenantFromSqlite(DATA_DIR, tenantId);
+  if (fromSqlite) return normalizeDbSettings(fromSqlite);
+  return readLegacyTenantJsonShards(tenantId);
+}
+
+function readLegacyTenantJsonShards(tenantId: string): PatchPilotDatabase | null {
   const dir = tenantDirPath(tenantId);
   const coreFile = path.join(dir, 'core.json');
   if (!fs.existsSync(coreFile)) return null;
@@ -181,17 +184,36 @@ function bootstrapPlatformAndMigrate(): PlatformState {
     fs.mkdirSync(DATA_DIR, { recursive: true });
   }
 
+  // 1. Primary portable SQLite database
+  const existingSqlitePlatform = loadPlatformFromSqlite(DATA_DIR);
+  if (existingSqlitePlatform) {
+    platformState = existingSqlitePlatform;
+    return platformState;
+  }
+
+  // 2. One-time automatic migration from sharded JSON files (leaves originals untouched as backups)
   if (fs.existsSync(PLATFORM_FILE)) {
     const raw = JSON.parse(fs.readFileSync(PLATFORM_FILE, 'utf8')) as PlatformState;
     raw.userCredentials = raw.userCredentials || {};
     raw.emailIndex = raw.emailIndex || {};
     raw.revokedSessionJtis = raw.revokedSessionJtis || {};
     raw.connectorRegistry = raw.connectorRegistry || {};
+    raw.schemaVersion = 3;
+
+    for (const tenant of raw.tenants) {
+      const legacyTenantDb = readLegacyTenantJsonShards(tenant.id);
+      if (legacyTenantDb) {
+        writeTenantShards(tenant.id, legacyTenantDb);
+        tenantDbCache.set(tenant.id, legacyTenantDb);
+      }
+    }
+    writePlatformRecord(raw);
     platformState = raw;
+    console.info(`[storage] Migrated existing JSON workspace into portable SQLite: ${getSqliteDatabasePath(DATA_DIR)}`);
     return platformState;
   }
 
-  // First boot on sharded multi-tenant engine: migrate legacy patchpilot-db.json if present.
+  // 3. Legacy single-file patchpilot-db.json migration
   let migratedDb: PatchPilotDatabase | null = null;
   if (fs.existsSync(LEGACY_DB_FILE)) {
     try {
@@ -242,7 +264,7 @@ function bootstrapPlatformAndMigrate(): PlatformState {
   tenantDbCache.set(DEFAULT_TENANT_ID, db);
 
   const state: PlatformState = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     bootstrapClaimed: false, // Requires one-time admin password claim on first run!
     tenants: [defaultTenant],
     userCredentials: {},
@@ -250,7 +272,7 @@ function bootstrapPlatformAndMigrate(): PlatformState {
     revokedSessionJtis: {},
     connectorRegistry,
   };
-  atomicWriteJson(PLATFORM_FILE, state, false);
+  writePlatformRecord(state);
   platformState = state;
   return state;
 }
@@ -270,10 +292,10 @@ export function persistPlatformState(): void {
     }
   }
   try {
-    atomicWriteJson(PLATFORM_FILE, platformState, false);
+    writePlatformRecord(platformState);
   } catch (err) {
     lastPersistError = err instanceof Error ? err.message : 'Failed writing platform state';
-    console.error('[storage] CRITICAL: Failed writing platform.json:', err);
+    console.error('[storage] CRITICAL: Failed writing SQLite platform tables:', err);
     throw new Error(`Storage persistence error: ${lastPersistError}`);
   }
 }
@@ -531,25 +553,14 @@ export function cleanupTenantPlatformEntries(
   }
 }
 
-export function getTenantStorageBytes(tenantId: string): number {
-  try {
-    const dir = tenantDirPath(tenantId);
-    if (!fs.existsSync(dir)) return 0;
-    let total = 0;
-    for (const file of fs.readdirSync(dir)) {
-      const st = fs.statSync(path.join(dir, file));
-      if (st.isFile()) total += st.size;
-    }
-    return total;
-  } catch {
-    return 0;
-  }
+function getTenantStorageBytes(_tenantId: string): number {
+  return getSqliteFileSizeBytes(DATA_DIR);
 }
 
 export function getStorageHealth(tenantId = getCurrentTenantId()): StorageHealthInfo {
   const vaultDiag = getVaultDiagnostics();
   return {
-    mode: 'sharded-tenant-fs',
+    mode: 'sqlite',
     lastPersistAt,
     lastPersistError,
     tenantBytes: getTenantStorageBytes(tenantId),

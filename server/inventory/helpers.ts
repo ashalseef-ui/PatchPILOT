@@ -341,7 +341,7 @@ export async function runPowerShellWithFallback(
   return second;
 }
 
-export function normalizeMac(mac: string | undefined | null): string {
+function normalizeMac(mac: string | undefined | null): string {
   if (!mac) return '';
   return mac.toLowerCase().replace(/-/g, ':').trim();
 }
