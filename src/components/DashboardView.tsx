@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, ShieldCheck } from 'lucide-react';
 import type { Asset, Deployment, UpdateItem } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { getSetupSteps, type WizardStepId } from './SetupWizardModal.tsx';
@@ -439,6 +440,61 @@ export function DashboardView({
         onOpenSetupWizard={onOpenSetupWizard}
         onDismissChecklist={onDismissChecklist}
       />
+
+      {/* Action1 / SanerNow Style Executive Action Center Banner */}
+      {(() => {
+        const urgentCount =
+          analytics.missingCriticalCount +
+          analytics.slaMetrics.breachedCount +
+          analytics.rebootRequiredHosts.length;
+        if (urgentCount > 0) {
+          return (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950 shadow-sm no-print">
+              <div className="flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  <strong className="font-semibold">Action Center Alert:</strong> {analytics.missingCriticalCount} critical updates missing · {analytics.slaMetrics.breachedCount} SLA breaches · {analytics.rebootRequiredHosts.length} endpoints pending reboot.
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('updates')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800 transition-colors"
+                >
+                  <span>Resolve in Updates</span>
+                  <ArrowRight className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('compliance')}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 transition-colors"
+                >
+                  <span>View CVE Risk</span>
+                </button>
+              </div>
+            </div>
+          );
+        }
+        return (
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs text-emerald-950 shadow-sm no-print">
+            <div className="flex items-center gap-2">
+              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+              <span>
+                <strong className="font-semibold">Enterprise Posture Secure:</strong> All scoped endpoints are fully compliant with patch baselines and remediation SLAs.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('compliance')}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-300 bg-white text-emerald-900 font-medium hover:bg-emerald-100 transition-colors shrink-0"
+            >
+              <span>View Posture Report</span>
+              <ArrowRight className="w-3 h-3" />
+            </button>
+          </div>
+        );
+      })()}
 
       <DashboardKpiStrip
         analytics={analytics}

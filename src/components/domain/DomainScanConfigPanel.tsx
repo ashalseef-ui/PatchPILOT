@@ -145,7 +145,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               value={p.maxHostsInput}
               onChange={(e) => p.onMaxHostsInputChange(e.target.value)}
               placeholder="Unlimited"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
             />
           </div>
           <div className="md:col-span-2 lg:col-span-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
@@ -249,7 +249,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               value={p.maxHostsInput}
               onChange={(e) => p.onMaxHostsInputChange(e.target.value)}
               placeholder="Unlimited"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
             />
           </div>
 
@@ -357,7 +357,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               onChange={(e) =>
                 p.onTimeoutMsChange(Math.max(100, Math.min(10000, Number(e.target.value) || (p.isDomain ? 800 : 300))))
               }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
             />
           </div>
           <div className={p.isDomain ? 'md:col-span-2' : 'md:col-span-3'}>
@@ -370,7 +370,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               onChange={(e) =>
                 p.onConcurrencyChange(Math.max(1, Math.min(256, Number(e.target.value) || (p.isDomain ? 8 : 32))))
               }
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
             />
           </div>
           <div className="md:col-span-3">
@@ -382,7 +382,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               step={10}
               value={p.delayMs}
               onChange={(e) => p.onDelayMsChange(Math.max(0, Math.min(5000, Number(e.target.value) || 0)))}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
+              className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
             />
           </div>
           {!p.isDomain && (
