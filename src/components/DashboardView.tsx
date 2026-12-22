@@ -29,6 +29,7 @@ export type NavView =
   | 'assets'
   | 'domain-scan'
   | 'updates'
+  | 'update-sources'
   | 'compliance'
   | 'deployments'
   | 'reports'

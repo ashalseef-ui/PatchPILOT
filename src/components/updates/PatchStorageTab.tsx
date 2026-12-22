@@ -28,6 +28,7 @@ export function PatchStorageTab({
   onCollectRequiredPatches,
   onOpenStageModal,
   onDeleteStagedPatch,
+  onOpenUpdateSources,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
@@ -48,6 +49,7 @@ export function PatchStorageTab({
   onCollectRequiredPatches: (updateIds?: string[]) => Promise<void>;
   onOpenStageModal: (preselectedUpdateId?: string) => void;
   onDeleteStagedPatch: (id: string) => Promise<void>;
+  onOpenUpdateSources?: () => void;
 }) {
   const [repoModeDraft, setRepoModeDraft] = useState<'local' | 'shared'>(
     workspace.settings.patchRepoMode === 'shared' ? 'shared' : 'local'
@@ -111,6 +113,18 @@ export function PatchStorageTab({
               Download and organize required patches into dedicated folders on server storage or
               a mounted local shared folder so domain-blocked devices do not need direct update
               access.
+              {onOpenUpdateSources && (
+                <>
+                  {' '}
+                  <button
+                    type="button"
+                    onClick={onOpenUpdateSources}
+                    className="font-medium text-blue-700 hover:underline"
+                  >
+                    Manage Update Sources &amp; Firewall Allowlist →
+                  </button>
+                </>
+              )}
             </p>
           </div>
           {workspace.patchRepoHealth && (

@@ -8,6 +8,7 @@ import type {
   StagedPatchFile,
   UpdateItem,
 } from '../shared/types.ts';
+import { PATCH_FEED_URLS } from '../shared/updateSources.ts';
 import { validateSafeHttpsUrl } from './sso.ts';
 import {
   extractKbNumber,
@@ -290,7 +291,7 @@ function writeUpdateFolderManifest(targetDir: string, upd: UpdateItem, folderRel
     `CVEs:           ${upd.cves.length > 0 ? upd.cves.join(', ') : 'None'}`,
     `Target Version: ${upd.targetVersion || 'See advisory'}`,
     upd.downloadUrl?.trim() ? `Direct URL:     ${upd.downloadUrl.trim()}` : '',
-    kb ? `MS Catalog:     https://www.catalog.update.microsoft.com/Search.aspx?q=${encodeURIComponent(kb)}` : '',
+    kb ? `MS Catalog:     ${PATCH_FEED_URLS.msCatalogSearchUrl(kb)}` : '',
     `Folder:         ${folderRel}`,
     sharedUncPath?.trim() ? `Shared Path:    ${sharedUncPath.trim().replace(/[\\/]+$/, '')}/${folderRel}` : '',
     ``,

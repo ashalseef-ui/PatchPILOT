@@ -184,7 +184,7 @@ export function WorkflowFlowchartDiagram() {
         {[
           { x: 48, title: 'Overview', line1: 'Executive KPIs & risk summary', line2: 'Live Setup Checklist bar' },
           { x: 256, title: 'Endpoints', line1: 'Inventory · Software · AD · CIDR', line2: 'Device drawer shows bound cred' },
-          { x: 464, title: 'Patches', line1: 'Risk · Install Sequence', line2: 'Windows Repo & Compliance' },
+          { x: 464, title: 'Patches', line1: 'Risk · Sequence · Compliance', line2: 'Patch Storage & Update Sources' },
           { x: 672, title: 'Deployments', line1: 'Test → Pilot → Broad → All', line2: '1-click ring rollout & rollback' },
           { x: 880, title: 'Settings', line1: 'General · Alerts · Connectors', line2: 'Credentials · Audit & Reports' },
         ].map((v) => (

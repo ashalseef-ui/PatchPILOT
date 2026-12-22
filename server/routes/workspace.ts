@@ -125,6 +125,7 @@ export function createWorkspaceRouter(): Router {
       totalSoftwareCount: db.installedSoftware.length,
       updates: db.updates,
       stagedPatches: db.stagedPatches ?? [],
+      customUpdateSources: db.customUpdateSources ?? [],
       requiredPatchManifest: getRequiredPatchManifest(db),
       resolvedPatchRepoPath: (() => {
         try {

@@ -6,8 +6,14 @@ import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { Asset, InstalledSoftware, UpdateItem } from '../shared/types.ts';
+import {
+  isAllowedMicrosoftDownloadHost,
+  PATCH_FEED_URLS,
+} from '../shared/updateSources.ts';
 import { computeFileSha256Async } from './patchRepo/paths.ts';
 import { pinnedHttpsFetch, validateSafeHttpsUrl } from './sso.ts';
+
+export { isAllowedMicrosoftDownloadHost };
 
 const execFileAsync = promisify(execFile);
 
@@ -16,9 +22,6 @@ const MAX_REDIRECT_HOPS = 4;
 const ALLOWED_WINDOWS_INSTALLER_EXTS = new Set([
   '.msu', '.cab', '.msi', '.msp', '.exe', '.msix', '.msixbundle', '.zip', '.bin', '.rom', '.cap',
 ]);
-const ALLOWED_MICROSOFT_HOST_SUFFIXES = [
-  'catalog.update.microsoft.com', '.microsoft.com', '.windowsupdate.com', '.mp.microsoft.com', '.delivery.mp.microsoft.com', '.azureedge.net',
-];
 const LINUX_OS_TOKENS = [
   'ubuntu', 'debian', 'rhel', 'red hat', 'centos', 'rocky linux', 'almalinux', 'suse', 'opensuse',
   'sles', 'fedora', 'alpine linux', 'arch linux', 'amazon linux', 'oracle linux', 'linux kernel',
@@ -48,11 +51,6 @@ export interface CatalogDownloadOutcome {
   matchedTitle?: string;
   downloaded?: StreamedDownloadResult;
   reason?: string;
-}
-
-export function isAllowedMicrosoftDownloadHost(rawHostname: string): boolean {
-  const host = rawHostname.trim().toLowerCase().replace(/\.$/, '');
-  return Boolean(host) && ALLOWED_MICROSOFT_HOST_SUFFIXES.some((s) => (s.startsWith('.') ? host.endsWith(s) : host === s));
 }
 
 export function extractKbNumber(upd: Pick<UpdateItem, 'externalId' | 'bulletinId' | 'title'>): string | null {
@@ -382,7 +380,7 @@ export async function resolveAndDownloadFromMsCatalog(
   let searchHtml = '';
   try {
     const searchRes = await pinnedHttpsFetch(
-      `https://www.catalog.update.microsoft.com/Search.aspx?q=${encodeURIComponent(trimmedQuery)}`,
+      PATCH_FEED_URLS.msCatalogSearchUrl(trimmedQuery),
       { method: 'GET', headers: { 'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0', Accept: 'text/html' }, timeoutMs: options?.timeoutMs ?? 10000, maxBytes: 2 * 1024 * 1024 },
       'Microsoft Update Catalog'
     );
@@ -405,7 +403,7 @@ export async function resolveAndDownloadFromMsCatalog(
   let dialogHtml = '';
   try {
     const dialogRes = await pinnedHttpsFetch(
-      'https://www.catalog.update.microsoft.com/DownloadDialog.aspx',
+      PATCH_FEED_URLS.msCatalogDownloadDialogUrl,
       {
         method: 'POST',
         headers: {

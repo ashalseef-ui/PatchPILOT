@@ -33,7 +33,7 @@ export default function App() {
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
   const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'domain' | 'cidr'>('inventory');
-  const [updatesInitialTab, setUpdatesInitialTab] = useState<'risk' | 'catalog' | 'installed' | 'repo' | 'compliance'>('risk');
+  const [updatesInitialTab, setUpdatesInitialTab] = useState<'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources'>('risk');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
   const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
@@ -227,6 +227,9 @@ export default function App() {
     if (view === 'domain-scan') {
       setActiveView('assets');
       setAssetsTab(filterHint?.tab === 'cidr' ? 'cidr' : 'domain');
+    } else if (view === 'update-sources') {
+      setActiveView('updates');
+      setUpdatesInitialTab('sources');
     } else if (view === 'compliance') {
       setActiveView('updates');
       setUpdatesInitialTab('compliance');
@@ -451,6 +454,7 @@ export default function App() {
                 onEnableManagedMode={isAdmin ? h.handleEnableManagedMode : undefined}
                 onUninstallPatches={(patches, reason) => h.handleUninstallPatches(patches, reason)}
                 onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
+                onNotify={notify}
               />
             )}
 

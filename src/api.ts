@@ -1,4 +1,10 @@
 import type {
+  CustomUpdateSource,
+  UpdateSourceCategoryMeta,
+  UpdateSourceCheckResult,
+  UpdateSourceEntry,
+} from '../shared/updateSources.ts';
+import type {
   ActivitySnapshot,
   AlertNotification,
   ApprovalRequest,
@@ -99,6 +105,7 @@ export interface WorkspacePayload {
   discoveryProfiles?: DiscoveryProfile[];
   domainScanJobSummaries?: Array<Omit<DomainScanJobRecord, 'result'>>;
   uninstallJobs?: UninstallJob[];
+  customUpdateSources?: CustomUpdateSource[];
   currentUser: UserAccount;
 }
 
@@ -248,6 +255,32 @@ export const api = {
     ),
   getRiskPrioritization: () => apiFetch<{ rows: RankedVulnerabilityRow[]; summary: RiskPrioritizationSummary }>('/api/risk/prioritization'),
   importUpdateMetadata: (payload: Partial<UpdateItem>) => sendJson<{ update: UpdateItem }>('POST', '/api/updates/import', payload),
+
+  getUpdateSources: () =>
+    apiFetch<{
+      categories: UpdateSourceCategoryMeta[];
+      sources: UpdateSourceEntry[];
+      customSources: CustomUpdateSource[];
+      feedUrls: Record<string, string>;
+      lastFeedSyncAt: string | null;
+    }>('/api/update-sources'),
+  checkUpdateSources: (sourceIds?: string[]) =>
+    sendJson<{ checkedAt: string; results: UpdateSourceCheckResult[] }>('POST', '/api/update-sources/check', {
+      ...(sourceIds?.length ? { sourceIds } : {}),
+    }),
+  createCustomUpdateSource: (payload: {
+    label: string;
+    category: CustomUpdateSource['category'];
+    hostPattern?: string;
+    url?: string;
+    protocol?: CustomUpdateSource['protocol'];
+    description?: string;
+    allowBinaryDownload?: boolean;
+  }) => sendJson<CustomUpdateSource>('POST', '/api/update-sources/custom', payload),
+  updateCustomUpdateSource: (id: string, payload: Partial<CustomUpdateSource>) =>
+    sendJson<CustomUpdateSource>('PATCH', `/api/update-sources/custom/${encodeURIComponent(id)}`, payload),
+  deleteCustomUpdateSource: (id: string) =>
+    sendJson<{ ok: boolean; id: string }>('DELETE', `/api/update-sources/custom/${encodeURIComponent(id)}`),
 
   getPatchRepoStatus: () =>
     apiFetch<{

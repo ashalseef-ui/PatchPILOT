@@ -348,6 +348,7 @@ export interface PatchPilotDatabase {
   discoveryProfiles?: DiscoveryProfile[];
   domainScanJobs?: DomainScanJobRecord[];
   uninstallJobs?: UninstallJob[];
+  customUpdateSources?: import('../updateSources.ts').CustomUpdateSource[];
 }
 
 export type ActivityStatus = 'running' | 'completed' | 'warning' | 'failed';

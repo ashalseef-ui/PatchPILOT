@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { Asset, InstalledSoftware, PatchPilotDatabase, UpdateItem } from '../../shared/types.ts';
+import { PATCH_FEED_URLS } from '../../shared/updateSources.ts';
 import { extractFixedVersionFromText, UNSPECIFIED_TARGET_VERSION } from '../adapters.ts';
 
 export interface CisaKevEntry {
@@ -83,7 +84,7 @@ export async function enrichUpdatesWithEpss(db: PatchPilotDatabase): Promise<{ e
   let lastError: string | null = null;
   for (let i = 0; i < cves.length; i += 80) {
     try {
-      const res = await fetch(`https://api.first.org/data/v1/epss?cve=${encodeURIComponent(cves.slice(i, i + 80).join(','))}`, { signal: AbortSignal.timeout(8000) });
+      const res = await fetch(PATCH_FEED_URLS.firstEpssUrl(cves.slice(i, i + 80)), { signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { data?: Array<{ cve: string; epss: string; percentile: string }> };
       for (const row of json.data ?? []) {
@@ -128,7 +129,7 @@ export async function enrichUpdatesWithNvdCvss(
   const scoresByCve = new Map<string, number>();
   for (const cve of uniqueCves) {
     try {
-      const res = await fetch(`https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cve)}`, { headers, signal: AbortSignal.timeout(3500) });
+      const res = await fetch(PATCH_FEED_URLS.nvdCveUrl(cve), { headers, signal: AbortSignal.timeout(3500) });
       if (!res.ok) break;
       const json = (await res.json()) as {
         vulnerabilities?: Array<{ cve?: { metrics?: { cvssMetricV31?: Array<{ cvssData?: { baseScore?: number } }>; cvssMetricV30?: Array<{ cvssData?: { baseScore?: number } }> } } }>;
@@ -157,7 +158,7 @@ export async function enrichUpdatesWithNvdCvss(
 
 async function fetchMsrcBulletinCves(releaseId: string): Promise<string[]> {
   try {
-    const res = await fetch(`https://api.msrc.microsoft.com/cvrf/v3.0/cvrf/${encodeURIComponent(releaseId)}`, {
+    const res = await fetch(PATCH_FEED_URLS.msrcCvrfDocUrl(releaseId), {
       headers: { Accept: 'application/json' },
       signal: AbortSignal.timeout(4000),
     });
@@ -187,7 +188,7 @@ export async function syncThreatIntelFeeds(
   const errors: string[] = [];
 
   try {
-    const res = await fetch('https://api.msrc.microsoft.com/cvrf/v3.0/updates', { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
+    const res = await fetch(PATCH_FEED_URLS.msrcUpdatesUrl, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = (await res.json()) as { value?: Array<{ ID: string; DocumentTitle: string; Severity: string | null; InitialReleaseDate: string; CurrentReleaseDate: string }> };
     const recentMsrc = (data.value ?? []).slice().sort((a, b) => (b.CurrentReleaseDate || '').localeCompare(a.CurrentReleaseDate || '')).slice(0, 10);
@@ -241,7 +242,7 @@ export async function syncThreatIntelFeeds(
   }
 
   try {
-    const res = await fetch('https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json', { signal: AbortSignal.timeout(10000) });
+    const res = await fetch(PATCH_FEED_URLS.cisaKevUrl, { signal: AbortSignal.timeout(10000) });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const allKevs = ((await res.json()) as { vulnerabilities?: CisaKevEntry[] }).vulnerabilities ?? [];
     const kevByCve = new Map<string, CisaKevEntry>();

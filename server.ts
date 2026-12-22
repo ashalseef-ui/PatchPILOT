@@ -19,6 +19,7 @@ import { createPatchRepoRouter } from './server/routes/patchRepo.ts';
 import { createTenantRouter } from './server/routes/tenant.ts';
 import { createUninstallsRouter } from './server/routes/uninstalls.ts';
 import { createUpdatesRouter } from './server/routes/updates.ts';
+import { createUpdateSourcesRouter } from './server/routes/updateSources.ts';
 import { createWorkspaceRouter } from './server/routes/workspace.ts';
 import { getPlatformState, runInTenantContext } from './server/storage.ts';
 
@@ -60,6 +61,7 @@ export function createApiApp(): express.Express {
   app.use('/api', createWorkspaceRouter());
   app.use('/api', createAssetsRouter());
   app.use('/api', createUpdatesRouter());
+  app.use('/api', createUpdateSourcesRouter());
   app.use('/api', createDeploymentsRouter());
   app.use('/api', createCredentialsRouter());
   app.use('/api', createAdminRouter());

@@ -67,6 +67,12 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     details: 'CISA KEV flags vulnerabilities actively exploited in the wild; MSRC provides Microsoft security bulletins and KB IDs; NVD CVSS scores technical severity (0–10); FIRST EPSS estimates the 30-day probability of real-world exploitation.',
   },
   {
+    term: 'Update Sources & Firewall Allowlist',
+    category: 'Updates & Threat Intel',
+    summary: 'Central registry of every threat feed, Microsoft Update Catalog, Windows, M365, Edge, Defender, and CRL endpoint.',
+    details: 'Located under Patches → Update Sources. Lets you verify live HTTPS links, export TXT/CSV/JSON domain allowlists for proxy/firewall teams, and add custom approved vendor update hosts.',
+  },
+  {
     term: 'Asset-Update Assessment',
     category: 'Updates & Threat Intel',
     summary: 'Automatic matching between an asset’s collected OS/software and known update advisories.',
@@ -192,7 +198,10 @@ export function buildTutorialSteps(
       ],
       completed: workspace.updates.length > 0,
       statusSummary: workspace.updates.length > 0 ? `${workspace.updates.length} advisories · ${applicablePairsCount} applicable matches` : 'No vulnerability feeds synced yet',
-      actions: [{ label: 'Go to Updates Catalog', view: 'updates', primary: true }],
+      actions: [
+        { label: 'Go to Updates Catalog', view: 'updates', primary: true },
+        { label: 'View Update Sources & Allowlist', view: 'update-sources' },
+      ],
     },
     {
       id: 'check-needed',

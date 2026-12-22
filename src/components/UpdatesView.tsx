@@ -7,6 +7,7 @@ import {
   type FleetInstalledPatchGroup,
   type UninstallBatchOutcome,
 } from '../../shared/uninstall.ts';
+import { UPDATE_SOURCE_ENTRIES } from '../../shared/updateSources.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { ComplianceView } from './ComplianceView.tsx';
 import { InstalledPatchesTab } from './InstalledPatchesTab.tsx';
@@ -17,6 +18,7 @@ import { AdvisoryCatalogTab } from './updates/AdvisoryCatalogTab.tsx';
 import { ImportUpdateModal } from './updates/ImportUpdateModal.tsx';
 import { PatchStorageTab } from './updates/PatchStorageTab.tsx';
 import { StagePatchModal } from './updates/StagePatchModal.tsx';
+import { UpdateSourcesTab } from './updates/UpdateSourcesTab.tsx';
 
 export function UpdatesView({
   workspace,
@@ -42,11 +44,12 @@ export function UpdatesView({
   onEnableManagedMode,
   onUninstallPatches,
   onRollbackDeployment,
+  onNotify,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
   isAdmin?: boolean;
-  initialTab?: 'risk' | 'sequence' | 'compliance' | 'catalog' | 'installed' | 'repo';
+  initialTab?: 'risk' | 'sequence' | 'compliance' | 'catalog' | 'installed' | 'repo' | 'sources';
   canManageExclusions?: boolean;
   canRevokeExclusions?: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
@@ -87,9 +90,10 @@ export function UpdatesView({
     reason: string
   ) => Promise<UninstallBatchOutcome | void>;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [activeTab, setActiveTab] = useState<
-    'risk' | 'sequence' | 'compliance' | 'catalog' | 'installed' | 'repo'
+    'risk' | 'sequence' | 'compliance' | 'catalog' | 'installed' | 'repo' | 'sources'
   >(initialTab || 'risk');
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
@@ -175,6 +179,11 @@ export function UpdatesView({
             { id: 'catalog', label: 'Advisory Catalog', count: workspace.updates.length },
             { id: 'installed', label: 'Installed Patches', count: installedPatchCount },
             { id: 'repo', label: 'Patch Storage', count: workspace.stagedPatches.length },
+            {
+              id: 'sources',
+              label: 'Update Sources',
+              count: UPDATE_SOURCE_ENTRIES.length + (workspace.customUpdateSources?.length ?? 0),
+            },
           ]}
         />
         <div className="text-[11px] text-slate-500 font-mono truncate max-w-full pb-2">
@@ -236,6 +245,13 @@ export function UpdatesView({
           onBulkUninstallPatches={onUninstallPatches}
           onRollbackDeployment={onRollbackDeployment}
         />
+      ) : activeTab === 'sources' ? (
+        <UpdateSourcesTab
+          canOperate={canOperate}
+          isAdmin={isAdmin}
+          lastFeedSyncAt={workspace.settings.lastFeedSyncAt}
+          onNotify={onNotify}
+        />
       ) : (
         <PatchStorageTab
           workspace={workspace}
@@ -252,6 +268,7 @@ export function UpdatesView({
             setShowStageModal(true);
           }}
           onDeleteStagedPatch={onDeleteStagedPatch}
+          onOpenUpdateSources={() => setActiveTab('sources')}
         />
       )}
 

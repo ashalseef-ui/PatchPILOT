@@ -320,7 +320,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
   const views = [
     { title: 'Overview', l1: 'Executive KPIs & risk mix', l2: 'Live Setup Checklist bar' },
     { title: 'Endpoints', l1: 'Inventory · Software · AD · CIDR', l2: 'Device drawer shows bound cred' },
-    { title: 'Patches', l1: 'Risk · Install Sequence', l2: 'Windows Repo & Compliance' },
+    { title: 'Patches', l1: 'Risk · Sequence · Compliance', l2: 'Patch Storage & Update Sources' },
     { title: 'Deployments', l1: 'Test -> Pilot -> Broad -> All', l2: '1-click ring rollout & rollback' },
     { title: 'Settings', l1: 'General · Alerts · Connectors', l2: 'Credentials · Audit & Reports' },
   ];
