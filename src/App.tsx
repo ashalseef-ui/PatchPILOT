@@ -14,6 +14,7 @@ import { ConsoleHeader } from './components/layout/ConsoleHeader.tsx';
 import { ConsoleSidebar, PRIMARY_NAV, type PrimaryView } from './components/layout/ConsoleSidebar.tsx';
 import { AlertsDrawer } from './components/modals/AlertsDrawer.tsx';
 import { ExcludeAssetModal } from './components/modals/ExcludeAssetModal.tsx';
+import { GlobalSearchModal } from './components/modals/GlobalSearchModal.tsx';
 import { SettingsView, type SettingsTab } from './components/SettingsView.tsx';
 import { SetupWizardModal, type WizardStepId } from './components/SetupWizardModal.tsx';
 import { SoftwareCatalogTab } from './components/SoftwareCatalogTab.tsx';
@@ -45,6 +46,7 @@ export default function App() {
   const [viewFilterHint, setViewFilterHint] = useState<Record<string, string> | undefined>(undefined);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
+  const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [selectedUpdateId, setSelectedUpdateId] = useState<string | null>(null);
@@ -166,8 +168,14 @@ export default function App() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setGlobalSearchOpen((v) => !v);
+        return;
+      }
       if (e.key !== 'Escape') return;
-      if (setupWizardOpen) setSetupWizardOpen(false);
+      if (globalSearchOpen) setGlobalSearchOpen(false);
+      else if (setupWizardOpen) setSetupWizardOpen(false);
       else if (tutorialModalOpen) setTutorialModalOpen(false);
       else if (excludeTarget) setExcludeTarget(null);
       else if (alertsOpen) setAlertsOpen(false);
@@ -178,7 +186,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [setupWizardOpen, tutorialModalOpen, excludeTarget, alertsOpen, selectedDeploymentId, selectedUpdateId, selectedAssetId, mobileNavOpen]);
+  }, [globalSearchOpen, setupWizardOpen, tutorialModalOpen, excludeTarget, alertsOpen, selectedDeploymentId, selectedUpdateId, selectedAssetId, mobileNavOpen]);
 
   if (loading) {
     return (
@@ -291,6 +299,7 @@ export default function App() {
           unackedAlertsCount={unackedAlertsCount}
           authDisabled={Boolean(authStatus?.authDisabled)}
           onOpenMobileNav={() => setMobileNavOpen(true)}
+          onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
           onOpenSetupWizard={(step) => { setSetupWizardStep(step); setSetupWizardOpen(true); }}
           onOpenTutorial={() => setTutorialModalOpen(true)}
           onOpenAlerts={() => setAlertsOpen(true)}
@@ -317,7 +326,9 @@ export default function App() {
                 onNavigate={navigateTo}
                 onRefreshWorkspace={refreshWorkspace}
                 onDiscoverLocal={() => h.handleDiscoverLocal('Discovered')}
+                onDiscoverAll={async () => { await h.handleDiscover(); }}
                 onRunAutoDiscovery={() => h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed')}
+                onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
                 onSyncFeeds={h.handleSyncFeeds}
                 onSelectAsset={(a) => setSelectedAssetId(a.id)}
                 onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
@@ -475,6 +486,7 @@ export default function App() {
                   canOperate={canOperate && !readOnlyMode}
                   preselectedUpdateId={schedulePreselectedUpdateId}
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                  onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
                   onRefresh={refreshWorkspace}
                   onNotify={notify}
                   onCreateDeployment={(payload) =>
@@ -568,6 +580,11 @@ export default function App() {
             actionLabel: 'Install Software',
             title: `Install ${payload.packageName || payload.filename}`,
             targetLabel: targetAsset?.hostname || assetId,
+            summaryLines: [
+              `Installs ${payload.packageName || payload.filename} silently on ${targetAsset?.hostname || 'selected device'}`,
+              'Verifies installation after running',
+              'Action is recorded in the audit log',
+            ],
             preferredCredentialRefId: targetAsset?.credentialRefId || null,
             confirmLabel: 'Authorize & Install',
             tone: 'primary',
@@ -592,16 +609,7 @@ export default function App() {
         workspace={workspace}
         canOperate={canOperate}
         onClose={() => setSelectedDeploymentId(null)}
-        onExecute={async (depId) => {
-          if (!(await h.authorizeDeploymentAction(depId, 'execute'))) return;
-          await h.runAndRefresh(async () => {
-            const res = await api.executeDeployment(depId);
-            return {
-              msg: res.pausedDueToThreshold ? `Deployment automatically PAUSED: ${res.deployment.pausedReason}` : `Deployment state updated: ${res.deployment.status}`,
-              err: res.pausedDueToThreshold || res.deployment.status === 'Failed',
-            };
-          }, 'Execution blocked');
-        }}
+        onExecute={(depId) => h.handleExecuteDeployment(depId)}
         onRebootVerify={(depId) => h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed')}
         onRollback={(depId, reason) => h.handleRollbackDeployment(depId, reason)}
         onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
@@ -669,6 +677,16 @@ export default function App() {
         credentialRefs={workspace.credentialRefs}
         isAdmin={isAdmin}
         onResolve={resolveCredPrompt}
+      />
+
+      <GlobalSearchModal
+        open={globalSearchOpen}
+        workspace={workspace}
+        onClose={() => setGlobalSearchOpen(false)}
+        onNavigate={navigateTo}
+        onSelectAsset={(a) => setSelectedAssetId(a.id)}
+        onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+        onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
       />
     </div>
   );

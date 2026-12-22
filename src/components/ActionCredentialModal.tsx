@@ -20,6 +20,7 @@ export interface ActionCredentialPromptRequest {
   actionLabel: string;
   targetLabel: string;
   detail?: string;
+  summaryLines?: string[];
   preferredCredentialRefId?: string | null;
   confirmLabel?: string;
   tone?: 'primary' | 'danger';
@@ -168,6 +169,21 @@ export function ActionCredentialModal({
           }}
           className="p-5 space-y-3.5"
         >
+          {request.summaryLines && request.summaryLines.length > 0 && (
+            <div className={`rounded-lg border px-3 py-2.5 space-y-1 text-[11px] ${
+              isDanger
+                ? 'border-red-200 bg-red-50/70 text-red-950'
+                : 'border-blue-200 bg-blue-50/60 text-blue-950'
+            }`}>
+              <div className="font-semibold">Before you continue</div>
+              <ul className="space-y-0.5 list-disc list-inside opacity-90">
+                {request.summaryLines.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+
           <p className="text-[11px] text-slate-600 leading-relaxed">
             {request.detail ||
               'Authorize this change before execution. One-time credentials stay in memory for this action only and are never saved or logged.'}

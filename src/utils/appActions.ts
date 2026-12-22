@@ -1,4 +1,5 @@
 import type { ActionCredentialChoice, ActionCredentialPromptRequest } from '../components/ActionCredentialModal.tsx';
+import { formatFriendlyError } from '../../shared/errorHints.ts';
 import type { FleetInstalledPatchGroup, UninstallBatchOutcome } from '../../shared/uninstall.ts';
 import { api, type WorkspacePayload } from '../api.ts';
 import { downloadBlob } from './download.ts';
@@ -26,7 +27,7 @@ export function buildAppHandlers(ctx: {
     try {
       await fn();
     } catch (err) {
-      notify(err instanceof Error ? err.message : fallbackError, true);
+      notify(formatFriendlyError(err instanceof Error ? err.message : fallbackError, fallbackError), true);
       if (rethrow) throw err;
     }
   };
@@ -114,6 +115,11 @@ export function buildAppHandlers(ctx: {
         actionLabel: opts.kind === 'patch' ? 'Uninstall Patch' : 'Uninstall Software',
         title: opts.title,
         targetLabel: singleAsset?.hostname || (uniqueAssetIds.length === 1 ? uniqueAssetIds[0] : `${uniqueAssetIds.length} endpoint(s)`),
+        summaryLines: [
+          `Removes ${opts.items.length} ${opts.kind === 'patch' ? 'update(s)' : 'app(s)'} from ${uniqueAssetIds.length} device${uniqueAssetIds.length === 1 ? '' : 's'}`,
+          'A restart may be needed to finish removal',
+          'Action is recorded in the audit log',
+        ],
         preferredCredentialRefId: singleAsset?.credentialRefId || null,
         confirmLabel: 'Authorize & Uninstall',
         tone: 'danger',
@@ -179,20 +185,53 @@ export function buildAppHandlers(ctx: {
 
   const authorizeDeploymentAction = async (deploymentId: string, action: 'execute' | 'rollback'): Promise<boolean> => {
     const dep = workspace.deployments.find((d) => d.id === deploymentId);
-    const depAssetIds = workspace.deploymentTargets.filter((t) => t.deploymentId === deploymentId).map((t) => t.assetId);
+    const depTargets = workspace.deploymentTargets.filter((t) => t.deploymentId === deploymentId);
+    const depAssetIds = depTargets.map((t) => t.assetId);
+    const failedCount = depTargets.filter((t) => t.status === 'Failed' && t.attempts < 3).length;
     const singleAsset = depAssetIds.length === 1 ? workspace.assets.find((a) => a.id === depAssetIds[0]) : undefined;
     const isRollback = action === 'rollback';
+    const isRetry = !isRollback && (dep?.status === 'Failed' || dep?.status === 'Partially Completed') && failedCount > 0;
     const choice = await promptForActionCredentials({
-      actionLabel: isRollback ? 'Rollback Deployment' : 'Execute Update Deployment',
-      title: dep ? (isRollback ? `Rollback ${dep.name}` : dep.name) : `${isRollback ? 'Rollback' : 'Deployment'} ${deploymentId}`,
-      targetLabel: depAssetIds.length === 1 ? singleAsset?.hostname || '1 endpoint' : `${depAssetIds.length} endpoint(s)`,
+      actionLabel: isRollback ? 'Rollback Deployment' : isRetry ? 'Retry Failed Targets' : 'Execute Update Deployment',
+      title: dep ? (isRollback ? `Rollback ${dep.name}` : isRetry ? `Retry ${dep.name}` : dep.name) : `${isRollback ? 'Rollback' : 'Deployment'} ${deploymentId}`,
+      targetLabel: depAssetIds.length === 1 ? singleAsset?.hostname || '1 device' : `${isRetry ? failedCount : depAssetIds.length} device(s)`,
+      summaryLines: isRollback
+        ? [
+            `Reverts this rollout across ${depAssetIds.length} device${depAssetIds.length === 1 ? '' : 's'}`,
+            'Cancels any queued jobs and clears verified status',
+            'Backup reference is attached when available',
+          ]
+        : isRetry
+          ? [
+              `Re-runs only the ${failedCount} failed device${failedCount === 1 ? '' : 's'}`,
+              'Already succeeded devices are skipped',
+              'A restart may be needed after installation',
+            ]
+          : [
+              `Installs update on ${depAssetIds.length} device${depAssetIds.length === 1 ? '' : 's'}`,
+              'Verifies completion automatically after install',
+              'A restart may be required to finish',
+            ],
       preferredCredentialRefId: singleAsset?.credentialRefId || null,
-      confirmLabel: isRollback ? 'Authorize & Rollback' : 'Authorize & Run',
+      confirmLabel: isRollback ? 'Authorize & Rollback' : isRetry ? 'Retry Failed Only' : 'Authorize & Run',
       tone: isRollback ? 'danger' : 'primary',
     });
     if (!choice) return false;
     if (choice.mode === 'ephemeral' && choice.saveToVault) await resolveActionCredPayload(choice, depAssetIds);
     return true;
+  };
+
+  const handleExecuteDeployment = async (deploymentId: string) => {
+    if (!(await authorizeDeploymentAction(deploymentId, 'execute'))) return;
+    await runAndRefresh(async () => {
+      const res = await api.executeDeployment(deploymentId);
+      return {
+        msg: res.pausedDueToThreshold
+          ? `Rollout paused automatically: ${res.deployment.pausedReason}`
+          : `Rollout finished with status: ${res.deployment.status} (${res.deployment.successCount} ok, ${res.deployment.failureCount} failed)`,
+        err: res.pausedDueToThreshold || res.deployment.status === 'Failed',
+      };
+    }, 'Execution blocked');
   };
 
   const handleRollbackDeployment = async (deploymentId: string, reason = 'Rollback initiated from Installed Patches & Updates') => {
@@ -261,6 +300,7 @@ export function buildAppHandlers(ctx: {
     runUninstallBatch,
     handleUninstallPatches,
     authorizeDeploymentAction,
+    handleExecuteDeployment,
     handleRollbackDeployment,
     handleEnableManagedMode,
     handleDiscoverLocal,

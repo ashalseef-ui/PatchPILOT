@@ -25,6 +25,9 @@ export function AssetsTable({
   onSelectAsset,
   onResetFilters,
   onPageChange,
+  canOperate = false,
+  onScanLocalHost,
+  onAddAsset,
 }: {
   totalAssetCount: number;
   visibleAssets: Asset[];
@@ -46,6 +49,9 @@ export function AssetsTable({
   onSelectAsset: (asset: Asset) => void;
   onResetFilters: () => void;
   onPageChange: (nextPage: number) => void;
+  canOperate?: boolean;
+  onScanLocalHost?: () => void;
+  onAddAsset?: () => void;
 }) {
   const SortHeader = ({ field, label }: { field: AssetSortField; label: string }) => (
     <button
@@ -59,8 +65,8 @@ export function AssetsTable({
 
   const emptyMessage =
     totalAssetCount === 0
-      ? 'No devices scanned yet. Click Manual Scan Local Host or run the read-only connector agent.'
-      : 'No assets match your active filters.';
+      ? 'No devices added yet. Scan this computer or add your first device to get started.'
+      : 'No devices match your active filters.';
 
   return (
     <>
@@ -92,13 +98,37 @@ export function AssetsTable({
             <tbody className="divide-y divide-slate-200">
               {visibleAssets.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                  <td colSpan={10} className="px-4 py-10 text-center text-slate-500 space-y-2.5">
                     <div>{emptyMessage}</div>
-                    {hasActiveFilters && (
-                      <button onClick={onResetFilters} className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50">
-                        Reset Filters
-                      </button>
-                    )}
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {totalAssetCount === 0 && canOperate && onScanLocalHost && (
+                        <button
+                          type="button"
+                          onClick={onScanLocalHost}
+                          className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
+                        >
+                          Scan This PC
+                        </button>
+                      )}
+                      {totalAssetCount === 0 && canOperate && onAddAsset && (
+                        <button
+                          type="button"
+                          onClick={onAddAsset}
+                          className="px-3.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Add Device
+                        </button>
+                      )}
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={onResetFilters}
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -188,13 +218,37 @@ export function AssetsTable({
       {/* Mobile Card Stack */}
       <div className="md:hidden space-y-2.5">
         {visibleAssets.length === 0 ? (
-          <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 space-y-1.5">
-            <div>No assets match your active filters.</div>
-            {hasActiveFilters && (
-              <button onClick={onResetFilters} className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium">
-                Reset Filters
-              </button>
-            )}
+          <div className="rounded-lg border border-slate-200 bg-white p-4 text-center text-xs text-slate-500 space-y-2">
+            <div>{emptyMessage}</div>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {totalAssetCount === 0 && canOperate && onScanLocalHost && (
+                <button
+                  type="button"
+                  onClick={onScanLocalHost}
+                  className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-medium"
+                >
+                  Scan This PC
+                </button>
+              )}
+              {totalAssetCount === 0 && canOperate && onAddAsset && (
+                <button
+                  type="button"
+                  onClick={onAddAsset}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
+                >
+                  Add Device
+                </button>
+              )}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={onResetFilters}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 font-medium"
+                >
+                  Reset Filters
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           groupedBuckets.map((bucket) => (

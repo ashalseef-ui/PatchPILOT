@@ -11,6 +11,7 @@ export function DeploymentsView({
   canOperate,
   preselectedUpdateId,
   onSelectDeployment,
+  onRetryFailedDeployment,
   onCreateDeployment,
   onRefresh,
   onNotify,
@@ -19,6 +20,7 @@ export function DeploymentsView({
   canOperate: boolean;
   preselectedUpdateId?: string | null;
   onSelectDeployment: (dep: Deployment) => void;
+  onRetryFailedDeployment?: (dep: Deployment) => void;
   onCreateDeployment: (payload: {
     name?: string;
     updateId: string;
@@ -143,8 +145,11 @@ export function DeploymentsView({
         updates={workspace.updates}
         rings={workspace.rings}
         statusFilter={depStatusFilter}
+        canOperate={canOperate}
         onStatusFilterChange={setDepStatusFilter}
         onSelectDeployment={onSelectDeployment}
+        onRetryFailed={onRetryFailedDeployment}
+        onOpenSchedule={() => setShowSchedule(true)}
       />
 
       {showSchedule && (

@@ -150,7 +150,7 @@ export function AssetDriversTab({
       {drivers.length === 0 ? (
         <div className="rounded-lg border border-slate-200 bg-slate-50 p-6 text-center text-slate-600 space-y-1">
           <div className="font-semibold text-slate-800">No signed device drivers collected yet</div>
-          <p>Run a Manual Read-Only Scan on this Windows workstation or server to collect signed PnP drivers (`Win32_PnPSignedDriver`), versions, signers, and INF files.</p>
+          <p>Run Scan Device on this Windows workstation or server to collect signed PnP drivers (`Win32_PnPSignedDriver`), versions, signers, and INF files.</p>
         </div>
       ) : (
         <div className="border border-slate-200 rounded-lg overflow-hidden">

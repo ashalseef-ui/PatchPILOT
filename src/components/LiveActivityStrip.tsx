@@ -47,6 +47,7 @@ function barTone(status: ActivityStatus): string {
 export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
   const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null);
   const [expanded, setExpanded] = useState(false);
+  const [showTechLog, setShowTechLog] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
   const [stoppingIds, setStoppingIds] = useState<Set<string>>(() => new Set());
@@ -298,11 +299,11 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
               </div>
             )}
 
-            {/* Active command banner */}
-            {runningCmd && (
+            {/* Active command banner (technical log only) */}
+            {showTechLog && runningCmd && (
               <div className="rounded-lg bg-slate-950 text-slate-100 px-3 py-2 font-mono text-[11px] space-y-1">
                 <div className="text-[10px] uppercase tracking-wider text-slate-400">
-                  Running Process / Command
+                  Running Command
                 </div>
                 <div className="text-emerald-300 break-words whitespace-pre-wrap">
                   $ {runningCmd}
@@ -310,13 +311,17 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
               </div>
             )}
 
-            {/* Full step-by-step execution details */}
+            {/* Step-by-step progress details */}
             <div className="rounded-lg border border-slate-200 overflow-hidden">
-              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex items-center justify-between text-[11px] font-medium text-slate-600">
-                <span>Process Steps &amp; Commands ({primaryTask.steps.length})</span>
-                <span className="font-mono tabular-nums">
-                  Started {new Date(primaryTask.startedAt).toLocaleTimeString()} · Duration {elapsed}
-                </span>
+              <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-600">
+                <span>Steps ({primaryTask.steps.length}) · Duration {elapsed}</span>
+                <button
+                  type="button"
+                  onClick={() => setShowTechLog((v) => !v)}
+                  className="text-blue-700 hover:underline font-medium"
+                >
+                  {showTechLog ? 'Hide technical log' : 'Show technical log'}
+                </button>
               </div>
               {primaryTask.steps.length === 0 ? (
                 <div className="px-3 py-2.5 text-[11px] text-slate-500">
@@ -331,11 +336,10 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-medium text-slate-900">{step.label}</span>
                           <span className="font-mono text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
-                            {new Date(step.startedAt).toLocaleTimeString()} ·{' '}
                             {formatElapsed(step.startedAt, step.finishedAt, nowMs)}
                           </span>
                         </div>
-                        {step.command && (
+                        {showTechLog && step.command && (
                           <div className="font-mono text-[10px] text-slate-700 bg-slate-50 border border-slate-200 rounded px-2 py-1 break-words whitespace-pre-wrap">
                             {step.command}
                           </div>

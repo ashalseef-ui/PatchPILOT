@@ -130,7 +130,7 @@ export function RiskPriorityTab({
             {summary.ransomwareOpenCount}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
-            CISA KEV confirmed
+            Confirmed exploited (CISA KEV)
           </div>
         </button>
         <button
@@ -140,7 +140,7 @@ export function RiskPriorityTab({
             kevOnly ? 'bg-amber-50/70' : 'hover:bg-slate-50/70'
           }`}
         >
-          <div className="text-xs font-medium text-slate-500">Active Exploitation</div>
+          <div className="text-xs font-medium text-slate-500">Actively Exploited</div>
           <div
             className={`mt-1 font-display text-2xl font-bold tabular-nums ${
               summary.kevOpenCount > 0 ? 'text-amber-700' : 'text-slate-900'
@@ -149,29 +149,29 @@ export function RiskPriorityTab({
             {summary.kevOpenCount}
           </div>
           <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-            {summary.overdueKevCount} overdue past CISA due date
+            {summary.overdueKevCount} past due date
           </div>
         </button>
-        <div className="p-4">
-          <div className="text-xs font-medium text-slate-500">High EPSS (≥50%)</div>
+        <div className="p-4" title="Estimated likelihood an attacker exploits this flaw within 30 days (EPSS ≥50%)">
+          <div className="text-xs font-medium text-slate-500">Likely Attacked (≥50%)</div>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900">
             {summary.highEpssCount}
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
-            FIRST.org exploit probability
+            30-day risk score (EPSS)
           </div>
         </div>
         <div className="p-4">
-          <div className="text-xs font-medium text-slate-500">Fleet Exposure</div>
+          <div className="text-xs font-medium text-slate-500">Open Device Fixes</div>
           <div className="mt-1 font-display text-2xl font-bold tabular-nums text-slate-900">
             {summary.totalExposedPairs}
           </div>
           <div className="text-[11px] text-slate-500 tabular-nums mt-0.5">
             {summary.slaBreachedCount > 0
-              ? `${summary.slaBreachedCount} SLA breached`
+              ? `${summary.slaBreachedCount} overdue`
               : summary.avgOpenRiskScore !== null
-                ? `Avg open score ${summary.avgOpenRiskScore}/100`
-                : 'No unpatched exposure'}
+                ? `Avg risk ${summary.avgOpenRiskScore}/100`
+                : 'No missing fixes'}
           </div>
         </div>
       </div>
@@ -215,7 +215,7 @@ export function RiskPriorityTab({
               checked={kevOnly}
               onChange={(e) => setKevOnly(e.target.checked)}
             />
-            <span>KEV Only</span>
+            <span title="Confirmed actively exploited in real attacks (CISA KEV)">Exploited Only</span>
           </label>
           <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
             <input
@@ -223,7 +223,7 @@ export function RiskPriorityTab({
               checked={exposedOnly}
               onChange={(e) => setExposedOnly(e.target.checked)}
             />
-            <span>Exposed Hosts Only</span>
+            <span>Affected PCs Only</span>
           </label>
         </div>
 
@@ -235,7 +235,7 @@ export function RiskPriorityTab({
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <DownloadCloud className="w-3.5 h-3.5" />
-            <span>{syncing ? 'Syncing Intel...' : 'Refresh KEV & EPSS Intel'}</span>
+            <span>{syncing ? 'Refreshing…' : 'Check Latest Threats'}</span>
           </button>
         )}
       </div>
@@ -269,8 +269,38 @@ export function RiskPriorityTab({
             <tbody className="divide-y divide-slate-200">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500">
-                    No advisories match your active risk filters.
+                  <td colSpan={6} className="px-4 py-8 text-center text-slate-500 space-y-2.5">
+                    <div>
+                      {rows.length === 0
+                        ? 'No security advisories loaded yet.'
+                        : 'No advisories match your active filters.'}
+                    </div>
+                    <div className="flex items-center justify-center gap-2">
+                      {rows.length === 0 && canOperate && (
+                        <button
+                          type="button"
+                          disabled={syncing}
+                          onClick={onSyncFeeds}
+                          className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                        >
+                          {syncing ? 'Checking…' : 'Check Latest Threats'}
+                        </button>
+                      )}
+                      {(search || tierFilter !== 'ALL' || ransomwareOnly || kevOnly) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearch('');
+                            setTierFilter('ALL');
+                            setRansomwareOnly(false);
+                            setKevOnly(false);
+                          }}
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               ) : (

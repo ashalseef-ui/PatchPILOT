@@ -70,13 +70,13 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     term: 'Update Sources & Firewall Allowlist',
     category: 'Updates & Threat Intel',
     summary: 'Central registry of every threat feed, Microsoft Update Catalog, Windows, M365, Edge, Defender, and CRL endpoint.',
-    details: 'Located under Patches → Update Sources. Lets you verify live HTTPS links, export TXT/CSV/JSON domain allowlists for proxy/firewall teams, and add custom approved vendor update hosts.',
+    details: 'Located under Patches → Storage & Sources → Update Sources. Lets you verify live HTTPS links, export TXT/CSV/JSON domain allowlists for proxy/firewall teams, and add custom approved vendor update hosts.',
   },
   {
     term: 'Asset-Update Assessment',
     category: 'Updates & Threat Intel',
     summary: 'Automatic matching between an asset’s collected OS/software and known update advisories.',
-    details: 'Whenever you scan devices or sync feeds, PatchPilot compares each asset’s installed software and OS version against the Update Catalog to compute whether an update is Pending, Compliant, or Not applicable.',
+    details: 'Whenever you scan devices or sync feeds, PatchPilot compares each asset’s installed software and OS version against the Advisory Catalog to compute whether an update is Pending, Compliant, or Not applicable.',
   },
   {
     term: 'Assessment Statuses (Pending, Compliant, Reboot required, Excluded)',
@@ -85,16 +85,16 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     details: 'Pending = update is missing and needed; Approved / Scheduled = queued for rollout; Reboot required = staged/installed awaiting restart; Compliant = verified patched; Failed = rollout error; Excluded = time-bound risk exception with owner and expiry.',
   },
   {
-    term: 'Risk Priority',
+    term: 'Priority Risk & Install Sequence',
     category: 'Compliance & Statuses',
-    summary: 'Prioritized remediation queue under Updates ranked by exploit risk and SLA.',
-    details: 'Combines CISA KEV status, EPSS probability, CVSS score, asset criticality, and days overdue against your SLA targets so you fix the highest-risk missing patches first.',
+    summary: 'Prioritized remediation queue under Patches → Missing & Priority ranked by exploit risk, SLA, and safe install order.',
+    details: 'Combines CISA KEV status, EPSS probability, CVSS score, asset criticality, and days overdue against your SLA targets, alongside a phased Install Sequence switcher for safe Windows rollout order.',
   },
   {
-    term: 'Central Repo Storage',
+    term: 'Patch Storage',
     category: 'Deployment & Governance',
     summary: 'Local SHA-256 verified repository for staging offline .msu, .msi, .deb, .rpm, or firmware files.',
-    details: 'Allows pre-collecting or uploading verified patch binaries so Managed Mode deployments push checksum-verified installers without relying on external internet access on target machines.',
+    details: 'Located under Patches → Storage & Sources. Allows pre-collecting or uploading verified patch binaries so Managed Mode deployments push checksum-verified installers without relying on external internet access on target machines.',
   },
   {
     term: 'Read-Only Mode vs. Managed Mode',
@@ -125,7 +125,7 @@ export function buildTutorialSteps(
       definition: 'A Credential Profile stores encrypted access details (such as Domain User / Password, WinRM, SSH keys, or SNMPv3) inside PatchPilot’s server-side AES-256-GCM vault so scans can query devices securely.',
       whyItMatters: 'Without a credential bound to an asset or AD scan, PatchPilot can only check basic TCP port reachability. Credentials let it authenticate to read OS build numbers, installed applications, and patch history.',
       steps: [
-        { action: 'Open Credentials → New Credential Profile', detail: 'Choose a protocol — for example, "Domain User / Password" for standard Windows/AD accounts, "AD / LDAP Bind" for directory-only queries, or "SSH Ed25519" for Linux/macOS.' },
+        { action: 'Open Settings → Credentials → New Credential Profile', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. Click "View Supported Protocols" anytime for the full matrix.' },
         { action: 'Enter identity details & secret', detail: 'Provide Username, Domain / Realm (if applicable), and Password or private key, then click "Encrypt & Store Profile".' },
         { action: 'Bind to compatible assets (or select in Domain Scan)', detail: 'Click "Bind" on the credential row (or enable "Auto-bind unassigned compatible fleet assets") to attach the profile to your Windows, Linux, or network assets.' },
       ],
@@ -148,15 +148,15 @@ export function buildTutorialSteps(
       steps: [
         { action: 'Open Assets → Domain Scan or CIDR Scan', detail: 'Use Domain Scan to query Active Directory computer objects (optionally selecting your vaulted Domain User / Password or AD / LDAP Bind profile), or CIDR Scan to sweep IPv4 ranges like 192.168.1.0/24.' },
         { action: 'Run the scan and review discovered hosts', detail: 'PatchPilot lists discovered computers, open ports, OS hints, and whether each host is already in inventory.' },
-        { action: 'Import selected hosts into Assets', detail: 'Select the devices you want to manage and click "Import Selected to Assets" (or use "Add Asset" / "CSV Import" / "Manual Scan Local Host" under Assets → Inventory).' },
+        { action: 'Import selected hosts into Endpoints', detail: 'Select the devices you want to manage and click "Import Selected to Assets", or use "Add Asset" and the "More" menu ("Import CSV" / "Scan Local Host") under Endpoints.' },
       ],
       keyOutputs: [
-        'Devices appear in Assets → Inventory with site, environment, and criticality tags',
+        'Devices appear in Endpoints with site, environment, and criticality tags',
         'Newly imported devices are ready for credential binding and software inventory scanning',
       ],
       completed: workspace.assets.length > 0,
       statusSummary: workspace.assets.length > 0 ? `${workspace.assets.length} asset(s) in inventory` : 'No assets added yet',
-      actions: [{ label: 'Open Domain / CIDR Scan', view: 'domain-scan', primary: true }, { label: 'Open Asset Inventory', view: 'assets' }],
+      actions: [{ label: 'Open Domain / CIDR Scan', view: 'domain-scan', primary: true }, { label: 'Open Endpoints', view: 'assets' }],
     },
     {
       id: 'inventory',
@@ -168,8 +168,8 @@ export function buildTutorialSteps(
       whyItMatters: 'Adding a device via CIDR/AD only gives its name and IP. PatchPilot needs the device’s actual installed packages and OS build to determine which security patches are missing or already applied.',
       steps: [
         { action: 'Verify credentials or connector assignment', detail: 'Ensure remote devices have a matching credential bound (or an Online On-Premises Connector for private LAN segments).' },
-        { action: 'Run a Read-Only Inventory Scan', detail: 'In Assets → Inventory, click "Manual Scan All" to scan the fleet, select specific rows and scan them, or click a hostname to open its drawer and click "Manual Read-Only Scan".' },
-        { action: 'Inspect collected software & patches', detail: 'Inside any asset’s detail drawer, check the "Hardware", "Software", and "Installed Patches" tabs to confirm inventory data is populated.' },
+        { action: 'Run a Read-Only Inventory Scan', detail: 'In Endpoints, click "Scan All" to scan the fleet, select specific rows to scan, or click a hostname to open its 5-tab drawer and click "Scan Device".' },
+        { action: 'Inspect collected software & patches', detail: 'Inside any device drawer, open "Hardware & Drivers" (toggle Hardware/Firmware or Drivers), "Software" (with the Install MSI button inside), and "Installed Patches".' },
       ],
       keyOutputs: [
         'Updated OS/firmware version and reachability health on each asset',
@@ -177,7 +177,7 @@ export function buildTutorialSteps(
       ],
       completed: scannedAssetsCount > 0 || workspace.installedSoftware.length > 0,
       statusSummary: scannedAssetsCount > 0 ? `${scannedAssetsCount}/${workspace.assets.length} scanned · ${workspace.installedSoftware.length} software items` : 'Devices have not been scanned for software yet',
-      actions: [{ label: 'Go to Asset Inventory', view: 'assets', primary: true }],
+      actions: [{ label: 'Go to Endpoints', view: 'assets', primary: true }],
     },
     {
       id: 'feeds',
@@ -188,18 +188,17 @@ export function buildTutorialSteps(
       definition: 'Feed Synchronization fetches live vulnerability advisories from CISA KEV, Microsoft MSRC, FIRST EPSS, and NVD CVSS, then automatically correlates them against every asset’s collected software and OS versions.',
       whyItMatters: 'This is the step that turns raw software lists into actionable patch intelligence—telling you which CVEs, KBs, or package upgrades apply to which specific devices.',
       steps: [
-        { action: 'Open Updates → Update Catalog', detail: 'Review currently loaded advisories or start with a fresh sync.' },
-        { action: 'Click "Sync Live CISA/MSRC Feeds"', detail: 'PatchPilot downloads the latest KEV, MSRC, EPSS, and CVSS data and runs the assessment engine across all assets.' },
+        { action: 'Run Full Check from Overview (or sync in Patches)', detail: 'Click "Run Full Check" on Overview to scan devices and sync CISA KEV, MSRC, EPSS, and CVSS feeds in one click, or open Patches → Compliance & Catalog → Advisory Catalog and click "Sync Live CISA/MSRC Feeds".' },
         { action: 'Optionally import custom vendor advisories', detail: 'Use "Import Advisory" for internal applications, network appliance firmware, or vendor-specific bulletins not covered by public feeds.' },
       ],
       keyOutputs: [
-        'Update Catalog populated with CVEs, severity, KEV flags, and target versions',
+        'Advisory Catalog populated with CVEs, severity, KEV flags, and target versions',
         'Asset-Update compliance pairs automatically generated for matching devices',
       ],
       completed: workspace.updates.length > 0,
       statusSummary: workspace.updates.length > 0 ? `${workspace.updates.length} advisories · ${applicablePairsCount} applicable matches` : 'No vulnerability feeds synced yet',
       actions: [
-        { label: 'Go to Updates Catalog', view: 'updates', primary: true },
+        { label: 'Go to Patches', view: 'updates', primary: true },
         { label: 'View Update Sources & Allowlist', view: 'update-sources' },
       ],
     },
@@ -212,9 +211,10 @@ export function buildTutorialSteps(
       definition: 'Checking needed patches means reviewing Asset-Update Assessments—every device-to-update pair marked Pending, Approved, Scheduled, Reboot required, or Failed shows exactly what a device still needs.',
       whyItMatters: 'Instead of guessing what a machine is missing, you can inspect gaps at three levels: single-device view, risk-prioritized queue, or full compliance matrix.',
       steps: [
-        { action: 'Option A — Check a single device (Assets → click hostname → Updates tab)', detail: 'Opens that device’s dedicated drawer showing every applicable update, its status (e.g. Pending vs. Compliant), detected version vs. target version, and evidence.' },
-        { action: 'Option B — Check highest-risk gaps first (Updates → Risk Priority)', detail: 'Lists needed updates ranked by CISA KEV active exploitation, EPSS score, CVSS severity, and SLA days remaining, with affected device counts.' },
-        { action: 'Option C — Filter the full fleet matrix (Compliance → Assessment Matrix)', detail: 'Set the status filter to "Pending" (or "Reboot required" / "Failed") and search by hostname, KB, or CVE to export or review every outstanding patch across all devices.' },
+        { action: 'Quick jump with Ctrl+K (or Cmd+K) anywhere', detail: 'Press Ctrl+K (or click Search in the top bar) to jump straight to any device, update, installed app, rollout, or page.' },
+        { action: 'Option A — Overview queue ("By Update" or "By Device")', detail: 'In Overview → What needs attention, switch between "By Update" and "By Device". Empty secondary tabs hide automatically until they have items.' },
+        { action: 'Option B — Single device or priority queue', detail: 'Open a device drawer (Updates tab) for one PC, or go to Patches → Missing & Priority to switch between "Priority Risk" and phased "Install Sequence".' },
+        { action: 'Option C — Filter the full fleet matrix (Patches → Compliance & Catalog)', detail: 'Use the "Compliance Matrix" switcher, filter by "Pending" (or "Reboot required" / "Failed"), and search by hostname, KB, or CVE to review or export gaps.' },
       ],
       keyOutputs: [
         'Clear list of Pending patches and version gaps for every scanned device',
@@ -223,9 +223,9 @@ export function buildTutorialSteps(
       completed: applicablePairsCount > 0,
       statusSummary: applicablePairsCount > 0 ? `${pendingPairsCount} action needed · ${workspace.summary.overallCompliancePercent}% compliant` : 'Sync feeds and scan devices to generate assessments',
       actions: [
-        { label: 'Open Pending Compliance Matrix', view: 'compliance', filterHint: { status: 'Pending' }, primary: true },
-        { label: 'View Updates & Risk Priority', view: 'updates' },
-        { label: 'Inspect Devices in Assets', view: 'assets' },
+        { label: 'Open Compliance Matrix', view: 'compliance', filterHint: { status: 'Pending' }, primary: true },
+        { label: 'View Missing & Priority', view: 'updates' },
+        { label: 'Inspect Endpoints', view: 'assets' },
       ],
     },
     {
@@ -234,12 +234,12 @@ export function buildTutorialSteps(
       title: 'Stage & Roll Out Updates (Optional)',
       shortTitle: 'Deploy Updates',
       Icon: GitBranch,
-      definition: 'Managed Mode lets you stage SHA-256 verified installers in Central Repo Storage and promote updates safely across Deployment Rings (Test → Pilot → Broad).',
+      definition: 'Managed Mode lets you stage SHA-256 verified installers under Patches → Storage & Sources and promote updates safely across Deployment Rings (Test → Pilot → Broad).',
       whyItMatters: 'Separating Read-Only auditing from Managed Mode ensures accidental changes never occur while giving ops teams controlled, auditable rollouts and rollback tracking when ready.',
       steps: [
-        { action: 'Switch from Read-Only Mode to Managed Mode (Settings)', detail: 'By default, PatchPilot starts in Read-Only Inventory Mode. Administrators can disable Read-Only Mode in Settings when ready to execute rollouts.' },
-        { action: 'Stage patch binaries (Updates → Central Repo Storage)', detail: 'Collect, upload, or fetch HTTPS patch files with SHA-256 checksum verification.' },
-        { action: 'Queue & run rollout (Deployments)', detail: 'Select an update and target Deployment Ring under Deployments, run live execution when ready, and re-scan afterward to confirm Compliant status.' },
+        { action: 'Switch from Read-Only Mode to Managed Mode (Settings → Policy & Safety)', detail: 'By default, PatchPilot starts in Read-Only Inventory Mode. Expand "Advanced policy, automation & SLA thresholds" only when you need custom pause, stale, sync, or SLA settings.' },
+        { action: 'Stage patch binaries (Patches → Storage & Sources → Patch Storage)', detail: 'Collect, upload, or fetch HTTPS patch files with SHA-256 checksum verification. Optional repo rules live under "Advanced repository options".' },
+        { action: 'Queue, review summary & run rollout (Deployments)', detail: 'Select an update and target Deployment Ring, review the plain-English "Summary before queuing" card, run live execution, and use "Retry failed only" if any targets fail. Re-scan to confirm Compliant status.' },
       ],
       keyOutputs: [
         'Change-controlled rollouts with pre-update backups and audit trail',

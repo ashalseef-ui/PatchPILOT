@@ -7,6 +7,7 @@ import {
   Filter,
   FolderKanban,
   Layers,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -17,14 +18,12 @@ import {
   Undo2,
   Upload,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset, AssetType, Criticality, EnvironmentType } from '../../shared/types.ts';
 import { api, type WorkspacePayload } from '../api.ts';
 import {
   buildSoftwareCountMap,
   downloadAssetsCsv,
-  extractDomainName,
-  extractSubnetCidr,
   filterAssets,
   groupAssets,
   sortAssets,
@@ -133,8 +132,10 @@ export function AssetsView({
   const [showAutoGroupModal, setShowAutoGroupModal] = useState(false);
   const [showManageGroupsModal, setShowManageGroupsModal] = useState(false);
   const [showMoreFilters, setShowMoreFilters] = useState(false);
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [editingFilterId, setEditingFilterId] = useState<string | null>(null);
   const [editingFilterName, setEditingFilterName] = useState('');
+  const menuRef = useRef<HTMLDivElement | null>(null);
 
   const updateFilter = <K extends keyof FilterState>(key: K, value: FilterState[K]) => {
     setFilters((prev) => ({ ...prev, [key]: value }));
@@ -155,10 +156,34 @@ export function AssetsView({
     setPage(1);
   }, [initialFilters]);
 
+  useEffect(() => {
+    if (!moreMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMoreMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMoreMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [moreMenuOpen]);
+
   const softwareCountMap = useMemo(() => buildSoftwareCountMap(workspace.installedSoftware), [workspace.installedSoftware]);
   const existingGroups = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.groupTag?.trim()).filter(Boolean) as string[])).sort(), [workspace.assets]);
   const existingSubGroups = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.subGroupTag?.trim()).filter(Boolean) as string[])).sort(), [workspace.assets]);
-  const subnets = useMemo(() => Array.from(new Set(workspace.assets.map((a) => extractSubnetCidr(a, 24)))).sort(), [workspace.assets]);
+  const subnets = useMemo(() => {
+    const set = new Set<string>();
+    for (const a of workspace.assets) {
+      const ip = a.ipAddresses[0];
+      if (!ip || !/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) set.add('No IPv4');
+      else set.add(`${ip.split('.').slice(0, 3).join('.')}.0/24`);
+    }
+    return Array.from(set).sort();
+  }, [workspace.assets]);
   const sites = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.site))).sort(), [workspace.assets]);
   const departments = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.department))).sort(), [workspace.assets]);
   const assetTypes = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.assetType))).sort(), [workspace.assets]);
@@ -166,18 +191,12 @@ export function AssetsView({
   const summary = useMemo(() => {
     let grouped = 0;
     let attention = 0;
-    const subnetSet = new Set<string>();
-    const domainSet = new Set<string>();
     for (const a of workspace.assets) {
       if (a.groupTag?.trim()) grouped++;
       if (a.connectorHealth === 'Unreachable' || a.connectorHealth === 'Stale') attention++;
-      const s = extractSubnetCidr(a, 24);
-      if (s !== 'No IPv4') subnetSet.add(s);
-      const d = extractDomainName(a);
-      if (d !== 'Standalone / Unknown') domainSet.add(d);
     }
     const total = workspace.assets.length;
-    return { total, grouped, ungrouped: total - grouped, groupedPct: total > 0 ? Math.round((grouped / total) * 100) : 0, uniqueSubnets: subnetSet.size, uniqueDomains: domainSet.size, attention };
+    return { total, ungrouped: total - grouped, attention };
   }, [workspace.assets]);
 
   const activeSecondaryCount = SECONDARY_KEYS.filter((k) => filters[k] !== 'ALL').length;
@@ -234,49 +253,168 @@ export function AssetsView({
 
   return (
     <div className="space-y-3">
-      {/* Compact Fleet Summary & Quick Filters */}
-      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-600 px-1">
-        <button type="button" onClick={resetAllFilters} className="hover:text-slate-900 tabular-nums transition-colors">
-          <span className="font-semibold text-slate-900">{summary.total}</span> total
-          {sorted.length !== summary.total && <span className="text-slate-400"> ({sorted.length} shown)</span>}
-        </button>
-        <span aria-hidden="true" className="text-slate-200">·</span>
-        <button type="button" onClick={() => { setGroupBy('groupTag'); updateFilter('groupTag', 'ALL'); setCollapsedGroups(new Set()); }} className="hover:text-slate-900 tabular-nums transition-colors">
-          <span className="font-semibold text-slate-900">{summary.groupedPct}%</span> grouped ({existingGroups.length})
-        </button>
-        <span aria-hidden="true" className="text-slate-200">·</span>
-        <button
-          type="button"
-          onClick={() => updateFilter('groupTag', filters.groupTag === '__UNGROUPED__' ? 'ALL' : '__UNGROUPED__')}
-          className={`tabular-nums transition-colors ${filters.groupTag === '__UNGROUPED__' ? 'text-amber-700 font-semibold underline underline-offset-4' : summary.ungrouped > 0 ? 'text-amber-700 hover:underline' : 'hover:text-slate-900'}`}
-        >
-          <span className="font-semibold">{summary.ungrouped}</span> ungrouped
-        </button>
-        <span aria-hidden="true" className="text-slate-200">·</span>
-        <button type="button" onClick={() => { setGroupBy('subnet24'); setCollapsedGroups(new Set()); }} className={`tabular-nums transition-colors ${groupBy === 'subnet24' ? 'text-blue-700 font-semibold underline underline-offset-4' : 'hover:text-slate-900'}`}>
-          <span className="font-semibold text-slate-900">{summary.uniqueSubnets}</span> subnets
-        </button>
-        <span aria-hidden="true" className="text-slate-200">·</span>
-        <button type="button" onClick={() => { setGroupBy('domain'); setCollapsedGroups(new Set()); }} className={`tabular-nums transition-colors ${groupBy === 'domain' ? 'text-blue-700 font-semibold underline underline-offset-4' : 'hover:text-slate-900'}`}>
-          <span className="font-semibold text-slate-900">{summary.uniqueDomains}</span> domains
-        </button>
-        <span aria-hidden="true" className="text-slate-200">·</span>
-        <button
-          type="button"
-          onClick={() => updateFilter('health', filters.health === 'UnreachableOrStale' ? 'ALL' : 'UnreachableOrStale')}
-          className={`tabular-nums transition-colors ${filters.health === 'UnreachableOrStale' ? 'text-red-700 font-semibold underline underline-offset-4' : summary.attention > 0 ? 'text-red-700 hover:underline' : 'text-emerald-700 hover:underline'}`}
-        >
-          <span className="font-semibold">{summary.attention}</span> need attention
-        </button>
+      {/* Compact Header & Primary Actions */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600 tabular-nums">
+          <span>
+            <strong className="font-semibold text-slate-900">{summary.total}</strong> endpoint{summary.total === 1 ? '' : 's'}
+            {sorted.length !== summary.total && <span className="text-slate-400"> ({sorted.length} shown)</span>}
+          </span>
+          {summary.ungrouped > 0 && (
+            <>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => updateFilter('groupTag', filters.groupTag === '__UNGROUPED__' ? 'ALL' : '__UNGROUPED__')}
+                className={`hover:underline ${filters.groupTag === '__UNGROUPED__' ? 'font-semibold text-amber-800' : 'text-amber-700'}`}
+              >
+                {summary.ungrouped} ungrouped
+              </button>
+            </>
+          )}
+          {summary.attention > 0 && (
+            <>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <button
+                type="button"
+                onClick={() => updateFilter('health', filters.health === 'UnreachableOrStale' ? 'ALL' : 'UnreachableOrStale')}
+                className={`hover:underline ${filters.health === 'UnreachableOrStale' ? 'font-semibold text-red-800' : 'text-red-700'}`}
+              >
+                {summary.attention} need attention
+              </button>
+            </>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {canOperate && (
+            <>
+              <button
+                type="button"
+                disabled={busy || workspace.assets.length === 0}
+                onClick={() => runBusy(async () => { await onDiscover(undefined); })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
+                <span>{busy ? 'Scanning...' : 'Scan All'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAddModal(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Asset</span>
+              </button>
+            </>
+          )}
+
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              aria-label="More endpoint actions"
+              aria-expanded={moreMenuOpen}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <MoreHorizontal className="w-3.5 h-3.5" />
+              <span>More</span>
+            </button>
+
+            {moreMenuOpen && (
+              <div className="absolute right-0 mt-1.5 w-52 rounded-lg border border-slate-200 bg-white shadow-lg py-1 z-30 text-xs">
+                {canOperate && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => { setMoreMenuOpen(false); void runBusy(onDiscoverLocal); }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <Server className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Scan Local Host</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={workspace.assets.length === 0}
+                      onClick={() => { setMoreMenuOpen(false); setShowAutoGroupModal(true); }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Auto-Group Assets</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); setShowManageGroupsModal(true); }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50"
+                    >
+                      <FolderKanban className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Manage Groups</span>
+                    </button>
+                    {workspace.lastAutoGroupUndo && (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setMoreMenuOpen(false);
+                          void runBusy(async () => {
+                            try {
+                              const res = await api.undoLastAutoGroup();
+                              await onRefreshWorkspace?.();
+                              onNotify?.(`Rolled back auto-grouping across ${res.restoredCount} asset(s).`);
+                            } catch (err) {
+                              onNotify?.(err instanceof Error ? err.message : 'Undo failed', true);
+                            }
+                          });
+                        }}
+                        className="w-full px-3 py-2 text-left flex items-center gap-2 text-amber-800 hover:bg-amber-50"
+                      >
+                        <Undo2 className="w-3.5 h-3.5" />
+                        <span>Undo Last Group ({workspace.lastAutoGroupUndo.entries.length})</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => { setMoreMenuOpen(false); setShowCsvModal(true); }}
+                      className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50"
+                    >
+                      <Upload className="w-3.5 h-3.5 text-slate-500" />
+                      <span>Import CSV</span>
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                  </>
+                )}
+                <button
+                  type="button"
+                  disabled={sorted.length === 0}
+                  onClick={() => { setMoreMenuOpen(false); downloadAssetsCsv(sorted, softwareCountMap); }}
+                  className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                >
+                  <Download className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    const scopeLabel = filters.subnet !== 'ALL' ? filters.subnet : filters.groupTag !== 'ALL' ? filters.groupTag : filters.site === 'ALL' ? 'All Sites' : filters.site;
+                    void onSaveFilter('assets', `${scopeLabel} / ${filters.assetType === 'ALL' ? 'All Types' : filters.assetType}`, { ...filters });
+                  }}
+                  className="w-full px-3 py-2 text-left flex items-center gap-2 text-slate-700 hover:bg-slate-50"
+                >
+                  <Bookmark className="w-3.5 h-3.5 text-slate-500" />
+                  <span>Save Current Filter</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       </div>
 
-      {/* Toolbar: Saved Views + Manual Actions */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-white border border-slate-200 rounded-lg p-3.5">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-slate-600">Views:</span>
-          <button onClick={resetAllFilters} className="px-2.5 py-1 text-xs rounded border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800">
-            All ({workspace.assets.length})
-          </button>
+      {/* Saved Filter Views (only shown when saved views or active filters exist) */}
+      {(savedAssetFilters.length > 0 || hasActiveFilters) && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {savedAssetFilters.length > 0 && <span className="text-slate-500 mr-1">Saved:</span>}
           {savedAssetFilters.map((sf) => (
             <div key={sf.id} className="inline-flex items-center rounded border border-slate-200 bg-white overflow-hidden">
               {editingFilterId === sf.id ? (
@@ -301,7 +439,7 @@ export function AssetsView({
                 </form>
               ) : (
                 <>
-                  <button onClick={() => { setFilters(criteriaToFilterState(sf.criteria)); setPage(1); }} className="px-2.5 py-1 text-xs hover:bg-slate-50 text-slate-700">
+                  <button onClick={() => { setFilters(criteriaToFilterState(sf.criteria)); setPage(1); }} className="px-2.5 py-1 hover:bg-slate-50 text-slate-700">
                     {sf.name}
                   </button>
                   <button type="button" title="Rename saved filter" aria-label={`Rename filter ${sf.name}`} onClick={() => { setEditingFilterId(sf.id); setEditingFilterName(sf.name); }} className="px-1.5 py-1 text-slate-400 hover:text-blue-700 hover:bg-slate-50 border-l border-slate-100">
@@ -329,158 +467,82 @@ export function AssetsView({
             </div>
           ))}
           {hasActiveFilters && (
-            <button onClick={resetAllFilters} className="px-2.5 py-1 text-xs rounded border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 font-medium">
-              Reset Filters
+            <button onClick={resetAllFilters} className="px-2 py-1 text-xs font-medium text-blue-700 hover:underline">
+              Reset filters
             </button>
           )}
         </div>
+      )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button onClick={() => downloadAssetsCsv(sorted, softwareCountMap)} disabled={sorted.length === 0} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap">
-            <Download className="w-3.5 h-3.5" /><span>Export CSV</span>
-          </button>
-          {canOperate && (
-            <>
-              <button onClick={() => setShowAutoGroupModal(true)} disabled={workspace.assets.length === 0} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-900 bg-slate-900 text-white hover:bg-slate-800 disabled:opacity-45 whitespace-nowrap">
-                <Sparkles className="w-3.5 h-3.5" /><span>Auto-Group</span>
-              </button>
-              <button type="button" onClick={() => setShowManageGroupsModal(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 whitespace-nowrap">
-                <FolderKanban className="w-3.5 h-3.5" /><span>Manage Groups</span>
-              </button>
-              {workspace.lastAutoGroupUndo && (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => runBusy(async () => {
-                    try {
-                      const res = await api.undoLastAutoGroup();
-                      await onRefreshWorkspace?.();
-                      onNotify?.(`Rolled back auto-grouping across ${res.restoredCount} asset(s).`);
-                    } catch (err) {
-                      onNotify?.(err instanceof Error ? err.message : 'Undo failed', true);
-                    }
-                  })}
-                  title={`Undo "${workspace.lastAutoGroupUndo.strategyLabel}"`}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <Undo2 className="w-3.5 h-3.5" /><span>Undo Group ({workspace.lastAutoGroupUndo.entries.length})</span>
-                </button>
-              )}
-              <button disabled={busy} onClick={() => runBusy(onDiscoverLocal)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap">
-                <Server className="w-3.5 h-3.5" /><span>Manual Scan Local Host</span>
-              </button>
-              <button disabled={busy || workspace.assets.length === 0} onClick={() => runBusy(async () => { await onDiscover(undefined); })} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap">
-                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} /><span>{busy ? 'Scanning...' : 'Manual Scan All'}</span>
-              </button>
-              <button onClick={() => setShowAddModal(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap">
-                <Plus className="w-3.5 h-3.5" /><span>Add Asset</span>
-              </button>
-              <button onClick={() => setShowCsvModal(true)} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 whitespace-nowrap">
-                <Upload className="w-3.5 h-3.5" /><span>CSV Import</span>
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {/* Filters + Grouping Controls */}
-      <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-2.5">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <div className="lg:col-span-2 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-            <input type="text" value={filters.search} onChange={(e) => updateFilter('search', e.target.value)} placeholder="Search host, IP, MAC, CPU, BIOS, OS, software/version, group, tag..." className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600" />
+      {/* Clean Search + Group + Primary Filters Bar */}
+      <div className="bg-white border border-slate-200 rounded-lg p-3 space-y-2.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2">
+          <div className="lg:col-span-4 relative">
+            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+            <input type="text" value={filters.search} onChange={(e) => updateFilter('search', e.target.value)} placeholder="Search hostname, IP, OS, software, group..." className="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-300 bg-white focus:outline-none focus:border-blue-600" />
           </div>
-          <div className="flex items-center gap-1.5">
-            <Layers className="w-4 h-4 text-slate-500 shrink-0" />
-            <select aria-label="Group assets by" value={groupBy} onChange={(e) => { setGroupBy(e.target.value as AssetGroupByField); setCollapsedGroups(new Set()); }} className="flex-1 min-w-0 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium text-slate-800">
-              <option value="none">Group: None (Flat Table)</option>
-              <option value="groupHierarchy">Group by: Group › Sub-Group (Hierarchy)</option>
-              <option value="groupTag">Group by: Asset Group</option>
-              <option value="subnet24">Group by: Subnet (/24)</option>
-              <option value="subnet16">Group by: Supernet (/16)</option>
-              <option value="nameSeries">Group by: Name Series</option>
-              <option value="domain">Group by: Domain / Workgroup</option>
-              <option value="osFamily">Group by: OS Family</option>
-              <option value="chassis">Group by: Chassis / Form Factor</option>
-              <option value="site">Group by: Site</option>
-              <option value="department">Group by: Department</option>
-              <option value="assetType">Group by: Asset Type</option>
-              <option value="environment">Group by: Environment</option>
-              <option value="criticality">Group by: Criticality</option>
-              <option value="connectorHealth">Group by: Health</option>
-              <option value="ringId">Group by: Ring</option>
+          <select aria-label="Filter by asset group" value={filters.groupTag} onChange={(e) => updateFilter('groupTag', e.target.value)} className="lg:col-span-2 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+            <option value="ALL">All Groups</option>
+            <option value="__UNGROUPED__">Ungrouped ({summary.ungrouped})</option>
+            {existingGroups.map((g) => <option key={g} value={g}>{g}</option>)}
+          </select>
+          <select aria-label="Filter by connector health" value={filters.health} onChange={(e) => updateFilter('health', e.target.value)} className="lg:col-span-2 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
+            <option value="ALL">All Health</option>
+            <option value="Healthy">Healthy</option>
+            <option value="UnreachableOrStale">Unreachable / Stale</option>
+            <option value="Unreachable">Unreachable</option>
+            <option value="Stale">Stale Check-in</option>
+          </select>
+          <div className="lg:col-span-2 flex items-center gap-1.5">
+            <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <select aria-label="Group assets by" value={groupBy} onChange={(e) => { setGroupBy(e.target.value as AssetGroupByField); setCollapsedGroups(new Set()); }} className="flex-1 min-w-0 text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-slate-800">
+              <optgroup label="Common">
+                <option value="none">Flat Table</option>
+                <option value="groupTag">Asset Group</option>
+                <option value="osFamily">OS Family</option>
+                <option value="department">Department</option>
+                <option value="criticality">Criticality</option>
+                <option value="connectorHealth">Health</option>
+              </optgroup>
+              <optgroup label="Advanced">
+                <option value="groupHierarchy">Group › Sub-Group</option>
+                <option value="subnet24">Subnet (/24)</option>
+                <option value="subnet16">Supernet (/16)</option>
+                <option value="nameSeries">Name Series</option>
+                <option value="domain">Domain / Workgroup</option>
+                <option value="chassis">Chassis / Form Factor</option>
+                <option value="site">Site</option>
+                <option value="assetType">Asset Type</option>
+                <option value="environment">Environment</option>
+                <option value="ringId">Deployment Ring</option>
+              </optgroup>
             </select>
             {groupBy !== 'none' && groupedBuckets.length > 0 && (
               <div className="flex items-center gap-1 shrink-0">
-                <button type="button" title="Expand all groups" aria-label="Expand all groups" onClick={() => setCollapsedGroups(new Set())} className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"><ChevronsUpDown className="w-3.5 h-3.5" /></button>
-                <button type="button" title="Collapse all groups" aria-label="Collapse all groups" onClick={() => setCollapsedGroups(new Set(groupedBuckets.map((b) => b.key)))} className="p-1.5 rounded-lg border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"><ChevronsDownUp className="w-3.5 h-3.5" /></button>
+                <button type="button" title="Expand all" aria-label="Expand all groups" onClick={() => setCollapsedGroups(new Set())} className="p-1.5 rounded border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"><ChevronsUpDown className="w-3 h-3" /></button>
+                <button type="button" title="Collapse all" aria-label="Collapse all groups" onClick={() => setCollapsedGroups(new Set(groupedBuckets.map((b) => b.key)))} className="p-1.5 rounded border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"><ChevronsDownUp className="w-3 h-3" /></button>
               </div>
             )}
           </div>
           <button
-            onClick={() => {
-              const scopeLabel = filters.subnet !== 'ALL' ? filters.subnet : filters.groupTag !== 'ALL' ? filters.groupTag : filters.site === 'ALL' ? 'All Sites' : filters.site;
-              onSaveFilter('assets', `${scopeLabel} / ${filters.assetType === 'ALL' ? 'All Types' : filters.assetType}`, { ...filters });
-            }}
-            className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700 whitespace-nowrap"
-          >
-            <Bookmark className="w-3.5 h-3.5" /><span>Save Filter View</span>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-0.5">
-          <span className="text-slate-500 font-medium mr-1">Quick categorize:</span>
-          {([
-            ['none', 'Flat List'], ['groupHierarchy', 'Group › Sub-Group'], ['department', 'Department'],
-            ['osFamily', 'OS Type'], ['criticality', 'Criticality'], ['environment', 'Prod vs Test / Lab'], ['groupTag', 'Saved Groups'],
-          ] as Array<[AssetGroupByField, string]>).map(([field, label]) => (
-            <button
-              key={field}
-              type="button"
-              onClick={() => { setGroupBy(field); setCollapsedGroups(new Set()); setPage(1); }}
-              className={`px-2 py-0.5 rounded border font-medium transition-colors whitespace-nowrap shrink-0 ${groupBy === field ? 'border-blue-600 bg-blue-50 text-blue-800' : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900'}`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        {/* Primary Filter Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-          <select aria-label="Filter by asset group" value={filters.groupTag} onChange={(e) => updateFilter('groupTag', e.target.value)} className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium">
-            <option value="ALL">All Groups ({workspace.assets.length})</option>
-            <option value="__UNGROUPED__">Ungrouped ({summary.ungrouped})</option>
-            {existingGroups.map((g) => <option key={g} value={g}>{g} ({workspace.assets.filter((a) => a.groupTag === g).length})</option>)}
-          </select>
-
-          <select aria-label="Filter by asset type" value={filters.assetType} onChange={(e) => updateFilter('assetType', e.target.value)} className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-            <option value="ALL">All Asset Types</option>
-            {assetTypes.map((t) => <option key={t} value={t}>{t}</option>)}
-          </select>
-
-          <select aria-label="Filter by connector health" value={filters.health} onChange={(e) => updateFilter('health', e.target.value)} className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5">
-            <option value="ALL">All Health &amp; Reachability</option>
-            <option value="Healthy">Healthy ({workspace.assets.filter((a) => a.connectorHealth === 'Healthy').length})</option>
-            <option value="UnreachableOrStale">Unreachable / Stale ({summary.attention})</option>
-            <option value="Unreachable">Unreachable</option>
-            <option value="Stale">Stale Check-in</option>
-          </select>
-
-          <button
             type="button"
             onClick={() => setShowMoreFilters((prev) => !prev)}
-            className={`inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${showMoreFilters || activeSecondaryCount > 0 ? 'border-blue-300 bg-blue-50/60 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+            className={`lg:col-span-2 inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${showMoreFilters || activeSecondaryCount > 0 ? 'border-blue-300 bg-blue-50/60 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
           >
             <span className="flex items-center gap-1.5"><Filter className="w-3.5 h-3.5" /><span>More Filters</span></span>
-            <div className="flex items-center gap-1">
-              {activeSecondaryCount > 0 && <span className="px-1.5 py-0.2 rounded-full bg-blue-700 text-white font-mono text-[10px] tabular-nums">{activeSecondaryCount}</span>}
+            <span className="flex items-center gap-1">
+              {activeSecondaryCount > 0 && <span className="font-mono text-[10px] font-semibold tabular-nums">{activeSecondaryCount}</span>}
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreFilters ? 'rotate-180' : ''}`} />
-            </div>
+            </span>
           </button>
         </div>
 
         {(showMoreFilters || activeSecondaryCount > 0) && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 gap-2 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 pt-2 border-t border-slate-100">
+            <select aria-label="Filter by asset type" value={filters.assetType} onChange={(e) => updateFilter('assetType', e.target.value)} className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5">
+              <option value="ALL">All Types</option>
+              {assetTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+            </select>
             {secondarySelectConfigs.map((cfg) => (
               <select
                 key={cfg.key}
@@ -538,6 +600,9 @@ export function AssetsView({
         onSelectAsset={onSelectAsset}
         onResetFilters={resetAllFilters}
         onPageChange={setPage}
+        canOperate={canOperate}
+        onScanLocalHost={() => void runBusy(onDiscoverLocal)}
+        onAddAsset={() => setShowAddModal(true)}
       />
 
       {showAddModal && <RegisterAssetModal existingGroups={existingGroups} onClose={() => setShowAddModal(false)} onCreateAsset={onCreateAsset} onNotify={onNotify} />}

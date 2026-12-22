@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, ShieldCheck } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import type { Asset, Deployment, UpdateItem } from '../../shared/types.ts';
 import type { WorkspacePayload } from '../api.ts';
 import { getSetupSteps, type WizardStepId } from './SetupWizardModal.tsx';
@@ -9,8 +9,6 @@ import {
   countActiveFilters,
   EMPTY_DASHBOARD_FILTERS,
   extractFilterOptions,
-  formatAgeFromHours,
-  formatCapacityGb,
   type DashboardScopeFilters,
   type FleetMatrixRow,
 } from '../utils/dashboardAnalytics.ts';
@@ -21,7 +19,7 @@ import {
   DashboardPostureMatrix,
   type MatrixSortField,
 } from './dashboard/DashboardPostureMatrix.tsx';
-import { DashboardRemediationBand } from './dashboard/DashboardRemediationBand.tsx';
+import { DashboardRemediationBand, type DeviceMissingRow } from './dashboard/DashboardRemediationBand.tsx';
 import type { AreaPoint, ChartDatum } from './ui/DashboardCharts.tsx';
 
 export type NavView =
@@ -48,22 +46,16 @@ const LIFECYCLE_COLORS: Record<string, string> = {
   'End of Life': '#dc2626',
 };
 
-function formatIsoAge(iso: string | null | undefined): string {
-  if (!iso) return 'Never';
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return 'Never';
-  const hours = Math.max(0, (Date.now() - ts) / 3_600_000);
-  return formatAgeFromHours(hours);
-}
-
 export function DashboardView({
   workspace,
   canOperate,
   onNavigate,
   onDiscoverLocal,
+  onDiscoverAll,
   onSyncFeeds,
   onRefreshWorkspace,
   onRunAutoDiscovery,
+  onRetryFailedDeployment,
   onSelectAsset,
   onSelectUpdate,
   onSelectDeployment,
@@ -76,9 +68,11 @@ export function DashboardView({
   canOperate: boolean;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
   onDiscoverLocal: () => Promise<void>;
+  onDiscoverAll?: () => Promise<void>;
   onSyncFeeds: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
   onRunAutoDiscovery?: () => Promise<void>;
+  onRetryFailedDeployment?: (dep: Deployment) => void;
   onSelectAsset: (asset: Asset) => void;
   onSelectUpdate: (update: UpdateItem) => void;
   onSelectDeployment: (dep: Deployment) => void;
@@ -109,14 +103,12 @@ export function DashboardView({
   const readOnlyMode = Boolean(settings.readOnlyMode);
 
   const [scopeFilters, setScopeFilters] = useState<DashboardScopeFilters>(EMPTY_DASHBOARD_FILTERS);
-  const [scanningLocal, setScanningLocal] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const [runningFullCheck, setRunningFullCheck] = useState(false);
+  const [fullCheckSummary, setFullCheckSummary] = useState<string | null>(null);
   const [discoveringNet, setDiscoveringNet] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [autoRefreshSec, setAutoRefreshSec] = useState<0 | 30 | 60>(0);
-  const formatNowClock = () =>
-    new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-  const [lastRefreshedAt, setLastRefreshedAt] = useState<string>(formatNowClock);
+  const [showMoreInsights, setShowMoreInsights] = useState(false);
+
   const setupSteps = useMemo(() => getSetupSteps(workspace, policyConfirmed), [workspace, policyConfirmed]);
   const setupCompletedCount = setupSteps.filter((s) => s.complete).length;
   const setupRequiredIncomplete = setupSteps.some((s) => !s.optional && !s.complete);
@@ -133,14 +125,6 @@ export function DashboardView({
   const [matrixSortField, setMatrixSortField] = useState<MatrixSortField>('risk');
   const [matrixSortDir, setMatrixSortDir] = useState<'asc' | 'desc'>('desc');
   const [showAllMatrix, setShowAllMatrix] = useState(false);
-
-  useEffect(() => {
-    if (!onRefreshWorkspace || autoRefreshSec === 0) return;
-    const timer = window.setInterval(() => {
-      onRefreshWorkspace().then(() => setLastRefreshedAt(formatNowClock())).catch(() => {});
-    }, autoRefreshSec * 1000);
-    return () => window.clearInterval(timer);
-  }, [autoRefreshSec, onRefreshWorkspace]);
 
   const filterOptions = useMemo(() => extractFilterOptions(assets), [assets]);
   const scopedAssets = useMemo(
@@ -216,7 +200,7 @@ export function DashboardView({
           key: r.asset.id,
           label: r.asset.hostname,
           value: r.worstVolumePct || 0,
-          secondary: `${r.worstVolumeMount || '/'} · ${formatCapacityGb(r.diskTotalGb)}`,
+          secondary: `${r.worstVolumeMount || '/'}`,
           color:
             (r.worstVolumePct || 0) >= 85
               ? '#dc2626'
@@ -261,7 +245,6 @@ export function DashboardView({
     [summary.trend30Days]
   );
 
-  // Compute compliance delta over recorded trend window
   const complianceTrendDelta = useMemo(() => {
     if (summary.trend30Days.length < 2) return null;
     const latest = summary.trend30Days[summary.trend30Days.length - 1];
@@ -278,13 +261,22 @@ export function DashboardView({
     setBusy(true);
     try {
       await fn();
-      setLastRefreshedAt(formatNowClock());
     } finally {
       setBusy(false);
     }
   };
-  const handleLocalScan = () => runBusyAction(setScanningLocal, onDiscoverLocal);
-  const handleSync = () => runBusyAction(setSyncing, onSyncFeeds);
+  const handleRunFullCheck = () =>
+    runBusyAction(setRunningFullCheck, async () => {
+      if (assets.length > 0 && onDiscoverAll) {
+        await onDiscoverAll();
+      } else {
+        await onDiscoverLocal();
+      }
+      await onSyncFeeds();
+      setFullCheckSummary(
+        `Check finished across ${Math.max(assets.length, 1)} device${assets.length === 1 ? '' : 's'}. Review any missing fixes below.`
+      );
+    });
   const handleNetDiscovery = () =>
     onRunAutoDiscovery ? runBusyAction(setDiscoveringNet, onRunAutoDiscovery) : onNavigate('domain-scan');
   const handleManualRefresh = () => (onRefreshWorkspace ? runBusyAction(setRefreshing, onRefreshWorkspace) : Promise.resolve());
@@ -312,6 +304,50 @@ export function DashboardView({
     );
   }, [analytics.topRiskPriorities, q]);
 
+  const deviceMissingRows = useMemo<DeviceMissingRow[]>(() => {
+    const byId = new Map<string, DeviceMissingRow>();
+    const updateMap = new Map(updates.map((u) => [u.id, u]));
+    const scopedIdSet = new Set(scopedAssets.map((a) => a.id));
+    const assetMap = new Map(scopedAssets.map((a) => [a.id, a]));
+    const OPEN = new Set(['Pending', 'Approved', 'Scheduled', 'Reboot required', 'Failed']);
+
+    for (const au of assetUpdates) {
+      if (!scopedIdSet.has(au.assetId) || !OPEN.has(au.status)) continue;
+      const asset = assetMap.get(au.assetId);
+      const upd = updateMap.get(au.updateId);
+      if (!asset || !upd) continue;
+      const existing = byId.get(asset.id) ?? {
+        asset,
+        openCount: 0,
+        criticalCount: 0,
+        exploitedCount: 0,
+        topFixLabels: [],
+      };
+      existing.openCount++;
+      if (upd.severity === 'Critical') existing.criticalCount++;
+      if (upd.knownExploited || upd.knownRansomwareCampaign) existing.exploitedCount++;
+      if (existing.topFixLabels.length < 4 && !existing.topFixLabels.includes(upd.externalId)) {
+        existing.topFixLabels.push(upd.externalId);
+      }
+      byId.set(asset.id, existing);
+    }
+
+    const list = Array.from(byId.values()).sort(
+      (a, b) =>
+        b.exploitedCount - a.exploitedCount ||
+        b.criticalCount - a.criticalCount ||
+        b.openCount - a.openCount ||
+        a.asset.hostname.localeCompare(b.asset.hostname)
+    );
+    if (!q) return list;
+    return list.filter(
+      (r) =>
+        r.asset.hostname.toLowerCase().includes(q) ||
+        r.asset.site.toLowerCase().includes(q) ||
+        r.topFixLabels.some((lbl) => lbl.toLowerCase().includes(q))
+    );
+  }, [scopedAssets, assetUpdates, updates, q]);
+
   const filteredDeploymentsForQueue = useMemo(() => {
     const ordered = deployments
       .slice()
@@ -335,7 +371,6 @@ export function DashboardView({
     );
   }, [deployments, q]);
 
-  // Scoped fleet posture matrix filtering & sorting
   const filteredMatrixRows = useMemo<FleetMatrixRow[]>(() => {
     let list = analytics.matrixRows;
     if (matrixFilter === 'exposed') {
@@ -361,31 +396,12 @@ export function DashboardView({
 
     const dir = matrixSortDir === 'asc' ? 1 : -1;
     return list.slice().sort((a, b) => {
-      if (matrixSortField === 'hostname') {
-        return a.asset.hostname.localeCompare(b.asset.hostname) * dir;
-      }
-      if (matrixSortField === 'compliance') {
-        const av = a.compliancePct ?? 101;
-        const bv = b.compliancePct ?? 101;
-        return (av - bv) * dir;
-      }
-      if (matrixSortField === 'disk') {
-        const av = a.worstVolumePct ?? -1;
-        const bv = b.worstVolumePct ?? -1;
-        return (av - bv) * dir;
-      }
-      if (matrixSortField === 'lastScan') {
-        const av = a.lastScanAgeHours ?? Number.MAX_SAFE_INTEGER;
-        const bv = b.lastScanAgeHours ?? Number.MAX_SAFE_INTEGER;
-        return (av - bv) * dir;
-      }
-      // Default: 'risk' -> openCriticalCount desc, openPairsCount desc, hostname asc
-      if (a.openCriticalCount !== b.openCriticalCount) {
-        return (a.openCriticalCount - b.openCriticalCount) * dir;
-      }
-      if (a.openPairsCount !== b.openPairsCount) {
-        return (a.openPairsCount - b.openPairsCount) * dir;
-      }
+      if (matrixSortField === 'hostname') return a.asset.hostname.localeCompare(b.asset.hostname) * dir;
+      if (matrixSortField === 'compliance') return ((a.compliancePct ?? 101) - (b.compliancePct ?? 101)) * dir;
+      if (matrixSortField === 'disk') return ((a.worstVolumePct ?? -1) - (b.worstVolumePct ?? -1)) * dir;
+      if (matrixSortField === 'lastScan') return ((a.lastScanAgeHours ?? Number.MAX_SAFE_INTEGER) - (b.lastScanAgeHours ?? Number.MAX_SAFE_INTEGER)) * dir;
+      if (a.openCriticalCount !== b.openCriticalCount) return (a.openCriticalCount - b.openCriticalCount) * dir;
+      if (a.openPairsCount !== b.openPairsCount) return (a.openPairsCount - b.openPairsCount) * dir;
       return a.asset.hostname.localeCompare(b.asset.hostname);
     });
   }, [analytics.matrixRows, matrixFilter, matrixSearch, matrixSortField, matrixSortDir]);
@@ -406,29 +422,26 @@ export function DashboardView({
     filterOptions.assetTypes.length > 1 ||
     filterOptions.criticalities.length > 1;
 
+  const urgentCount =
+    analytics.missingCriticalCount +
+    analytics.slaMetrics.breachedCount +
+    analytics.rebootRequiredHosts.length;
+
   return (
-    <div className="space-y-2.5">
+    <div className="space-y-3">
       <DashboardCommandHeader
-        lastRefreshedAt={lastRefreshedAt}
         activeFilterCount={activeFilterCount}
         scopedAssetsCount={scopedAssets.length}
         totalAssetsCount={assets.length}
         lastScanLabel={analytics.lastScanLabel}
-        lastFeedSyncAge={formatIsoAge(settings.lastFeedSyncAt)}
-        lastDiscoveryAge={formatIsoAge(settings.lastAutoDiscoveryAt)}
         readOnlyMode={readOnlyMode}
         canOperate={canOperate}
         refreshing={refreshing}
-        autoRefreshSec={autoRefreshSec}
-        onChangeAutoRefresh={setAutoRefreshSec}
         onManualRefresh={handleManualRefresh}
-        matrixRows={analytics.matrixRows}
-        syncing={syncing}
+        runningFullCheck={runningFullCheck}
         discoveringNet={discoveringNet}
-        scanningLocal={scanningLocal}
-        onSync={handleSync}
+        onRunFullCheck={handleRunFullCheck}
         onNetDiscovery={handleNetDiscovery}
-        onLocalScan={handleLocalScan}
         showRefreshControls={Boolean(onRefreshWorkspace)}
         showAnyScopeSelect={showAnyScopeSelect}
         filterOptions={filterOptions}
@@ -442,96 +455,78 @@ export function DashboardView({
         onDismissChecklist={onDismissChecklist}
       />
 
-      {/* Action1 / SanerNow Style Executive Action Center Banner */}
-      {(() => {
-        const urgentCount =
-          analytics.missingCriticalCount +
-          analytics.slaMetrics.breachedCount +
-          analytics.rebootRequiredHosts.length;
-        if (urgentCount > 0) {
-          return (
-            <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs text-amber-950 shadow-sm no-print">
-              <div className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
-                <span>
-                  <strong className="font-semibold">Action Center Alert:</strong> {analytics.missingCriticalCount} critical updates missing · {analytics.slaMetrics.breachedCount} SLA breaches · {analytics.rebootRequiredHosts.length} endpoints pending reboot.
-                </span>
-              </div>
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onNavigate('updates')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-700 text-white font-medium hover:bg-amber-800 transition-colors"
-                >
-                  <span>Resolve in Updates</span>
-                  <ArrowRight className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('compliance')}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 transition-colors"
-                >
-                  <span>View CVE Risk</span>
-                </button>
-              </div>
-            </div>
-          );
-        }
-        return (
-          <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-xs text-emerald-950 shadow-sm no-print">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>
-                <strong className="font-semibold">Enterprise Posture Secure:</strong> All scoped endpoints are fully compliant with patch baselines and remediation SLAs.
-              </span>
-            </div>
+      {fullCheckSummary && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50/80 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-blue-950 no-print">
+          <span>{fullCheckSummary}</span>
+          <div className="flex items-center gap-3">
             <button
               type="button"
-              onClick={() => onNavigate('compliance')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-emerald-300 bg-white text-emerald-900 font-medium hover:bg-emerald-100 transition-colors shrink-0"
+              onClick={() => onNavigate('updates')}
+              className="font-semibold text-blue-800 hover:underline whitespace-nowrap"
             >
-              <span>View Posture Report</span>
-              <ArrowRight className="w-3 h-3" />
+              Review missing updates
+            </button>
+            <button
+              type="button"
+              onClick={() => setFullCheckSummary(null)}
+              className="text-blue-700 hover:underline"
+            >
+              Dismiss
             </button>
           </div>
-        );
-      })()}
+        </div>
+      )}
 
+      {/* Single focused Action Banner */}
+      {urgentCount > 0 ? (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950 no-print">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+            <span>
+              <strong className="font-semibold">Action needed:</strong> Critical fixes, overdue updates, or restarts are waiting.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('updates')}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 transition-colors shrink-0 self-start sm:self-auto"
+          >
+            <span>Open Patches</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs text-emerald-950 no-print">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+            <span>
+              <strong className="font-semibold">All clear:</strong> No critical fixes, overdue updates, or restarts waiting.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('compliance')}
+            className="inline-flex items-center gap-1 text-emerald-900 font-medium hover:underline shrink-0"
+          >
+            <span>View Compliance</span>
+            <ArrowRight className="w-3 h-3" />
+          </button>
+        </div>
+      )}
+
+      {/* 4 Essential KPIs */}
       <DashboardKpiStrip
         analytics={analytics}
-        readOnlyMode={readOnlyMode}
         complianceTrendDelta={complianceTrendDelta}
         onNavigate={onNavigate}
         onFocusQueueTab={setQueueTab}
-        onFocusChartTab={setChartTab}
       />
 
-      <DashboardAnalyticsBand
-        analytics={analytics}
-        scopedAssets={scopedAssets}
-        installedSoftwareCount={installedSoftware.length}
-        postureTab={postureTab}
-        onChangePostureTab={setPostureTab}
-        mixDimension={mixDimension}
-        onChangeMixDimension={setMixDimension}
-        chartTab={chartTab}
-        onChangeChartTab={setChartTab}
-        donutData={donutData}
-        trendPoints={trendPoints}
-        capacityData={capacityData}
-        lifecycleBarData={lifecycleBarData}
-        complianceTrendDelta={complianceTrendDelta}
-        formatStorage={formatStorage}
-        onNavigate={onNavigate}
-        onSelectAsset={onSelectAsset}
-        onFilterAttention={() => setMatrixFilter('attention')}
-        onFilterMatrixSearch={setMatrixSearch}
-        onToggleEnvironmentFilter={setScopeFilters}
-      />
-
+      {/* Focused Remediation Queue (always visible) */}
       <DashboardRemediationBand
         analytics={analytics}
         readOnlyMode={readOnlyMode}
+        canOperate={canOperate}
         staleHours={staleHours}
         updatesCount={updates.length}
         deploymentsCount={deployments.length}
@@ -541,34 +536,85 @@ export function DashboardView({
         queueSearch={queueSearch}
         onChangeQueueSearch={setQueueSearch}
         filteredRiskPriorities={filteredRiskPriorities}
+        deviceMissingRows={deviceMissingRows}
         filteredDeploymentsForQueue={filteredDeploymentsForQueue}
         rolloutActionCount={rolloutActionCount}
         endpointsAttentionTotal={endpointsAttentionTotal}
+        runningFullCheck={runningFullCheck}
+        onRunFullCheck={canOperate ? handleRunFullCheck : undefined}
+        onRetryFailedDeployment={onRetryFailedDeployment}
         onNavigate={onNavigate}
         onSelectAsset={onSelectAsset}
         onSelectUpdate={onSelectUpdate}
         onSelectDeployment={onSelectDeployment}
       />
 
-      <DashboardPostureMatrix
-        totalAssetsCount={assets.length}
-        analytics={analytics}
-        filteredMatrixRows={filteredMatrixRows}
-        matrixFilter={matrixFilter}
-        onChangeMatrixFilter={(next) => {
-          setMatrixFilter(next);
-          setShowAllMatrix(false);
-        }}
-        matrixSearch={matrixSearch}
-        onChangeMatrixSearch={setMatrixSearch}
-        matrixSortField={matrixSortField}
-        matrixSortDir={matrixSortDir}
-        onToggleMatrixSort={toggleMatrixSort}
-        showAllMatrix={showAllMatrix}
-        onToggleShowAllMatrix={() => setShowAllMatrix((v) => !v)}
-        onSelectAsset={onSelectAsset}
-        onNavigate={onNavigate}
-      />
+      {/* Progressive Disclosure for Charts & Full Endpoint Matrix */}
+      <div className="pt-1">
+        <button
+          type="button"
+          onClick={() => setShowMoreInsights((v) => !v)}
+          className="w-full rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-4 py-2.5 flex items-center justify-between text-xs font-medium text-slate-700 transition-colors"
+        >
+          <span>
+            {showMoreInsights
+              ? 'Hide detailed analytics & endpoint matrix'
+              : 'Show detailed analytics, charts & endpoint matrix'}
+          </span>
+          {showMoreInsights ? (
+            <ChevronUp className="w-4 h-4 text-slate-500" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-500" />
+          )}
+        </button>
+      </div>
+
+      {showMoreInsights && (
+        <div className="space-y-3">
+          <DashboardAnalyticsBand
+            analytics={analytics}
+            scopedAssets={scopedAssets}
+            installedSoftwareCount={installedSoftware.length}
+            postureTab={postureTab}
+            onChangePostureTab={setPostureTab}
+            mixDimension={mixDimension}
+            onChangeMixDimension={setMixDimension}
+            chartTab={chartTab}
+            onChangeChartTab={setChartTab}
+            donutData={donutData}
+            trendPoints={trendPoints}
+            capacityData={capacityData}
+            lifecycleBarData={lifecycleBarData}
+            complianceTrendDelta={complianceTrendDelta}
+            formatStorage={formatStorage}
+            onNavigate={onNavigate}
+            onSelectAsset={onSelectAsset}
+            onFilterAttention={() => setMatrixFilter('attention')}
+            onFilterMatrixSearch={setMatrixSearch}
+            onToggleEnvironmentFilter={setScopeFilters}
+          />
+
+          <DashboardPostureMatrix
+            totalAssetsCount={assets.length}
+            analytics={analytics}
+            filteredMatrixRows={filteredMatrixRows}
+            matrixFilter={matrixFilter}
+            onChangeMatrixFilter={(next) => {
+              setMatrixFilter(next);
+              setShowAllMatrix(false);
+            }}
+            matrixSearch={matrixSearch}
+            onChangeMatrixSearch={setMatrixSearch}
+            matrixSortField={matrixSortField}
+            matrixSortDir={matrixSortDir}
+            onToggleMatrixSort={toggleMatrixSort}
+            showAllMatrix={showAllMatrix}
+            onToggleShowAllMatrix={() => setShowAllMatrix((v) => !v)}
+            onSelectAsset={onSelectAsset}
+            onNavigate={onNavigate}
+          />
+        </div>
+      )}
     </div>
   );
 }

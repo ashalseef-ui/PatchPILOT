@@ -12,7 +12,13 @@
 - **Credential Vault Auto-Reflection:** Saving a credential in the Startup Wizard or Settings must reflect immediately on matching devices and allow testing against an IP/PC name + port as well as one-click binding. Admin one-time logins in the popup should offer the optional "Save to Credential Vault & bind to target" checkbox.
 - **Persist Verified Changes to Disk:** Any verified install, uninstall, deployment execution, rollback, deletion, or credential binding must call `persistDatabase()` so changes survive restarts.
 - **Windows-Focused Patch Collection:** Automatic repository collection (`collectRequiredPatchesToRepo`) targets **Windows KBs, drivers, firmware, and third-party Windows installers** (skipping Linux `apt-get` downloads). Use Microsoft Update Catalog allowlisted HTTPS downloads for KBs/drivers, `winget download` on Windows hosts, and saved verified vendor HTTPS URLs for firmware/vendor installers.
-- **Proper Install Sequence & Urgency Modes:** Missing updates in the **Install Sequence** tab (`shared/installSequence.ts`) follow safe phased ordering (**Servicing Stack & Prerequisites → BIOS & Firmware → Hardware Drivers → Windows OS & Cumulative Updates → Third-Party Apps**) with reboot checkpoints and quick filters for **All Missing**, **Urgent**, **Important**, and **Risky Fix**.
+- **Proper Install Sequence & Urgency Modes:** Missing updates in **Patches → Missing & Priority → Install Sequence** (`shared/installSequence.ts`) follow safe phased ordering (**Servicing Stack & Prerequisites → BIOS & Firmware → Hardware Drivers → Windows OS & Cumulative Updates → Third-Party Apps**) with reboot checkpoints and quick filters for **All Missing**, **Urgent**, **Important**, and **Risky Fix**.
+- **Focused Layout & Progressive Disclosure:** Keep default views clean and scannable while preserving every capability behind clean toggles or menus:
+  - **Overview** defaults to the slim Setup Checklist bar (when incomplete), Action Banner, 4 essential KPIs, and Remediation Queue, with charts and the endpoint matrix collapsed under a toggle.
+  - **Endpoints** toolbar shows `Scan All`, `Add Asset`, and a `More` menu; secondary filters and bulk fields live behind expandable toggles; the device drawer uses 5 tabs (`Overview`, `Hardware & Drivers`, `Software` with `Install MSI` inside, `Installed Patches`, `Updates`).
+  - **Patches** consolidates 7 tabs into 4 (`Missing & Priority`, `Compliance & Catalog`, `Installed Patches`, `Storage & Sources`) with segmented switchers inside; repository path shows only on `Storage & Sources`, and policy checkboxes hide under `Advanced repository options`.
+  - **Deployments** collapses the Pre-Promotion Gate Check behind a toggle; **Settings → Policy & Safety** hides numeric thresholds, automation schedules, and SLA targets behind `Advanced policy, automation & SLA thresholds`; **Credentials** uses a compact summary strip and a `View Supported Protocols` toggle; **LiveActivityStrip** hides raw shell commands behind `Show technical log`.
+- **Plain-English UX & Quick Actions:** Keep labels jargon-free (technical IDs like `CISA KEV` / `SLA` live in tooltips), include clickable action buttons in empty states, hide zero-count secondary Overview queue tabs automatically (while keeping the active tab visible), provide `Ctrl+K` / `Cmd+K` global search (`GlobalSearchModal`), one-click **Run Full Check** and **By Update / By Device** toggle on Overview, plain-English pre-action summaries (`Before you continue` / `Summary before queuing`) plus **Retry failed only** on failed/partial deployments, friendly error hints via `shared/errorHints.ts`, and highlight **Domain User / Password (Recommended for Windows)** as the default new credential (tucking the other 7 protocols under `More connection types (7)`).
 - **Privacy & Zero Telemetry:** Do not add analytics, tracking, or outbound data sharing. External calls must remain pull-only (threat feeds, allowlisted Microsoft/vendor patch downloads) or explicitly admin-configured (alert webhooks, SSO).
 
 ## 3. Quality & Verification Before Finishing
@@ -30,6 +36,7 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - `shared/maintenance.ts` — Timezone-aware maintenance window & blackout date checks
 - `shared/credentials.ts` — 8-protocol credential catalog, secret validation, rotation health, asset matching
 - `shared/uninstall.ts` — Protected-package guards, Win/Linux uninstall commands, fleet patch/app aggregation
+- `shared/errorHints.ts` — Plain-English error translator (`translateErrorMessage`, `formatFriendlyError`) for UI notifications, failed rollout targets, and credential tests
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
 - **App Entry & Security**: `server.ts`, `server/middleware.ts`, `server/vault.ts`, `server/sso.ts`, `server/storage.ts`, `server/sqliteSchema.ts`, `server/sqliteDb.ts`, `server/seed.ts`
@@ -51,7 +58,7 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 ### 4.3 `src/` — Frontend Client, Utilities & Modular Views
 - **API & Utils**: `src/api.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`, `src/utils/flowchartPdf.ts`
 - **App Shell & Modals**:
-  - `src/App.tsx` (orchestrator) → `src/components/layout/ConsoleSidebar.tsx`, `ConsoleHeader.tsx`; `src/components/modals/AlertsDrawer.tsx`, `ExcludeAssetModal.tsx`
+  - `src/App.tsx` (orchestrator) → `src/components/layout/ConsoleSidebar.tsx`, `ConsoleHeader.tsx`; `src/components/modals/AlertsDrawer.tsx`, `ExcludeAssetModal.tsx`, `GlobalSearchModal.tsx`
   - Shared UI & Modals: `src/components/ActionCredentialModal.tsx`, `AuthGate.tsx`, `LiveActivityStrip.tsx`, `MissingUpdatesBanner.tsx`, `StatusBadge.tsx`, `ErrorBoundary.tsx`, `src/components/ui/DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
 - **Views & Domain Subcomponents**:
   - `src/components/DashboardView.tsx` → `src/components/dashboard/DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`

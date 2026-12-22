@@ -1,4 +1,5 @@
-import { ShieldBan } from 'lucide-react';
+import { ChevronDown, ChevronUp, ShieldBan } from 'lucide-react';
+import { useState } from 'react';
 import type {
   Asset,
   AssetUpdate,
@@ -19,8 +20,8 @@ import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
 
 export function AssetOverviewTabContent({
   asset,
-  regCount,
-  deviceCount,
+  softwareCount,
+  missingCount,
   connector,
   ring,
   boundCredential,
@@ -31,8 +32,8 @@ export function AssetOverviewTabContent({
   onUpdateAsset,
 }: {
   asset: Asset;
-  regCount: number;
-  deviceCount: number;
+  softwareCount: number;
+  missingCount: number;
   connector?: Connector;
   ring?: DeploymentRing;
   boundCredential?: CredentialRef;
@@ -56,10 +57,12 @@ export function AssetOverviewTabContent({
     }
   ) => Promise<void>;
 }) {
+  const [showAdDetails, setShowAdDetails] = useState(false);
+
   return (
     <>
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
-        <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
+        <div className="rounded-lg border border-slate-200 p-2.5 bg-slate-50/70">
           <div className="text-slate-500">CPU / RAM</div>
           <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
             {asset.hardware
@@ -67,22 +70,26 @@ export function AssetOverviewTabContent({
               : 'Not scanned'}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
+        <div className="rounded-lg border border-slate-200 p-2.5 bg-slate-50/70">
           <div className="text-slate-500">Disk Volumes</div>
           <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
             {asset.hardware ? asset.hardware.disks.length : 0}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
-          <div className="text-slate-500">Registry / Pkg Mgr</div>
+        <div className="rounded-lg border border-slate-200 p-2.5 bg-slate-50/70">
+          <div className="text-slate-500">Installed Apps</div>
           <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-            {regCount}
+            {softwareCount}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 p-2 bg-slate-50/70">
-          <div className="text-slate-500">On-Device / Runtime</div>
-          <div className="font-mono font-semibold text-slate-900 mt-0.5 tabular-nums">
-            {deviceCount}
+        <div className="rounded-lg border border-slate-200 p-2.5 bg-slate-50/70">
+          <div className="text-slate-500">Missing Updates</div>
+          <div
+            className={`font-mono font-semibold mt-0.5 tabular-nums ${
+              missingCount > 0 ? 'text-amber-700' : 'text-emerald-700'
+            }`}
+          >
+            {missingCount}
           </div>
         </div>
       </div>
@@ -134,58 +141,69 @@ export function AssetOverviewTabContent({
       </dl>
 
       {asset.adMetadata && (
-        <section className="rounded-lg border border-slate-200 p-2.5 bg-white space-y-1.5">
-          <div className="text-xs font-semibold text-slate-900">
-            Active Directory Organizational Details
-          </div>
-          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
-            {asset.adMetadata.domain && (
-              <div>
-                <dt className="text-slate-500">AD Domain</dt>
-                <dd className="font-mono text-slate-900 mt-0.5">{asset.adMetadata.domain}</dd>
-              </div>
+        <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowAdDetails((v) => !v)}
+            className="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <span>Active Directory Details</span>
+            {showAdDetails ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
             )}
-            {asset.adMetadata.site && (
-              <div>
-                <dt className="text-slate-500">AD Location / Site</dt>
-                <dd className="text-slate-900 mt-0.5">{asset.adMetadata.site}</dd>
-              </div>
-            )}
-            {asset.adMetadata.department && (
-              <div>
-                <dt className="text-slate-500">AD Department</dt>
-                <dd className="text-slate-900 mt-0.5">{asset.adMetadata.department}</dd>
-              </div>
-            )}
-            {asset.adMetadata.managedBy && (
-              <div>
-                <dt className="text-slate-500">Managed By</dt>
-                <dd className="text-slate-900 mt-0.5">{asset.adMetadata.managedBy}</dd>
-              </div>
-            )}
-            {asset.adMetadata.lastLogon && (
-              <div>
-                <dt className="text-slate-500">AD Last Logon</dt>
-                <dd className="font-mono text-slate-900 mt-0.5 tabular-nums">
-                  {formatShortDate(asset.adMetadata.lastLogon)}
-                </dd>
-              </div>
-            )}
-            {asset.adMetadata.description && (
-              <div className="sm:col-span-2">
-                <dt className="text-slate-500">AD Description</dt>
-                <dd className="text-slate-800 mt-0.5">{asset.adMetadata.description}</dd>
-              </div>
-            )}
-            {asset.adMetadata.distinguishedName && (
-              <div className="sm:col-span-2">
-                <dt className="text-slate-500">Distinguished Name</dt>
-                <dd className="font-mono text-[11px] text-slate-700 mt-0.5 break-all">
-                  {asset.adMetadata.distinguishedName}
-                </dd>
-              </div>
-            )}
-          </dl>
+          </button>
+          {showAdDetails && (
+            <dl className="px-3 pb-3 pt-1 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              {asset.adMetadata.domain && (
+                <div>
+                  <dt className="text-slate-500">AD Domain</dt>
+                  <dd className="font-mono text-slate-900 mt-0.5">{asset.adMetadata.domain}</dd>
+                </div>
+              )}
+              {asset.adMetadata.site && (
+                <div>
+                  <dt className="text-slate-500">AD Location / Site</dt>
+                  <dd className="text-slate-900 mt-0.5">{asset.adMetadata.site}</dd>
+                </div>
+              )}
+              {asset.adMetadata.department && (
+                <div>
+                  <dt className="text-slate-500">AD Department</dt>
+                  <dd className="text-slate-900 mt-0.5">{asset.adMetadata.department}</dd>
+                </div>
+              )}
+              {asset.adMetadata.managedBy && (
+                <div>
+                  <dt className="text-slate-500">Managed By</dt>
+                  <dd className="text-slate-900 mt-0.5">{asset.adMetadata.managedBy}</dd>
+                </div>
+              )}
+              {asset.adMetadata.lastLogon && (
+                <div>
+                  <dt className="text-slate-500">AD Last Logon</dt>
+                  <dd className="font-mono text-slate-900 mt-0.5 tabular-nums">
+                    {formatShortDate(asset.adMetadata.lastLogon)}
+                  </dd>
+                </div>
+              )}
+              {asset.adMetadata.description && (
+                <div className="sm:col-span-2">
+                  <dt className="text-slate-500">AD Description</dt>
+                  <dd className="text-slate-800 mt-0.5">{asset.adMetadata.description}</dd>
+                </div>
+              )}
+              {asset.adMetadata.distinguishedName && (
+                <div className="sm:col-span-2">
+                  <dt className="text-slate-500">Distinguished Name</dt>
+                  <dd className="font-mono text-[11px] text-slate-700 mt-0.5 break-all">
+                    {asset.adMetadata.distinguishedName}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          )}
         </section>
       )}
 

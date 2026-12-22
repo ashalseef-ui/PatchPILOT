@@ -318,11 +318,11 @@ export function downloadWorkflowFlowchartPdf(options?: {
   doc.text('MAIN 5-VIEW CONSOLE', mBand.x + 4, mBand.y + 5.2);
 
   const views = [
-    { title: 'Overview', l1: 'Executive KPIs & risk mix', l2: 'Live Setup Checklist bar' },
-    { title: 'Endpoints', l1: 'Inventory · Software · AD · CIDR', l2: 'Device drawer shows bound cred' },
-    { title: 'Patches', l1: 'Risk · Sequence · Compliance', l2: 'Patch Storage & Update Sources' },
-    { title: 'Deployments', l1: 'Test -> Pilot -> Broad -> All', l2: '1-click ring rollout & rollback' },
-    { title: 'Settings', l1: 'General · Alerts · Connectors', l2: 'Credentials · Audit & Reports' },
+    { title: 'Overview', l1: 'Run Full Check · 4 KPIs', l2: 'By Update/Device · Ctrl+K' },
+    { title: 'Endpoints', l1: 'Scan · Add · More menu', l2: '5-tab drawer · AD & CIDR' },
+    { title: 'Patches', l1: '4 tabs: Priority · Compliance', l2: 'Installed · Storage & Sources' },
+    { title: 'Deployments', l1: 'Test -> Pilot -> Broad -> All', l2: 'Retry failed · Rollback' },
+    { title: 'Settings', l1: 'Domain default + Advanced', l2: 'Vault · Alerts · Connectors' },
   ];
   const vGap = 4.5;
   const vW = (innerW - 8 - vGap * 4) / 5;
@@ -372,7 +372,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
   doc.setFontSize(6.5);
   doc.setTextColor(...COLORS.emerald900);
   doc.text('• Browse devices, software & missing updates', roBox.x + 3.5, roBox.y + 11);
-  doc.text('• Manual Scan · CIDR Sweep · AD Discovery', roBox.x + 3.5, roBox.y + 15.4);
+  doc.text('• Scan Device · CIDR Sweep · AD Discovery', roBox.x + 3.5, roBox.y + 15.4);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(6.2);
   doc.setTextColor(...COLORS.emerald700);
@@ -443,7 +443,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.2);
   doc.setTextColor(...COLORS.blue900);
-  doc.text('ON-DEMAND CREDENTIAL POPUP  (ActionCredentialModal)', popBox.x + 3.5, popBox.y + 5.5);
+  doc.text('ON-DEMAND CREDENTIAL POPUP  (Summary + ActionCredentialModal)', popBox.x + 3.5, popBox.y + 5.5);
 
   const opts = [
     {

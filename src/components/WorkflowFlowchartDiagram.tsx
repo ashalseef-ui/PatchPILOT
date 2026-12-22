@@ -182,11 +182,11 @@ export function WorkflowFlowchartDiagram() {
         </text>
 
         {[
-          { x: 48, title: 'Overview', line1: 'Executive KPIs & risk summary', line2: 'Live Setup Checklist bar' },
-          { x: 256, title: 'Endpoints', line1: 'Inventory · Software · AD · CIDR', line2: 'Device drawer shows bound cred' },
-          { x: 464, title: 'Patches', line1: 'Risk · Sequence · Compliance', line2: 'Patch Storage & Update Sources' },
-          { x: 672, title: 'Deployments', line1: 'Test → Pilot → Broad → All', line2: '1-click ring rollout & rollback' },
-          { x: 880, title: 'Settings', line1: 'General · Alerts · Connectors', line2: 'Credentials · Audit & Reports' },
+          { x: 48, title: 'Overview', line1: 'Run Full Check · 4 KPIs', line2: 'By Update/Device · Ctrl+K' },
+          { x: 256, title: 'Endpoints', line1: 'Scan · Add · More menu', line2: '5-tab drawer · AD & CIDR' },
+          { x: 464, title: 'Patches', line1: '4 tabs: Priority · Compliance', line2: 'Installed · Storage & Sources' },
+          { x: 672, title: 'Deployments', line1: 'Test → Pilot → Broad → All', line2: 'Retry failed · Rollback' },
+          { x: 880, title: 'Settings', line1: 'Domain default + Advanced', line2: 'Vault · Alerts · Connectors' },
         ].map((v) => (
           <g key={v.title}>
             <rect x={v.x} y="312" width="192" height="58" rx="7" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.2" />
@@ -219,7 +219,7 @@ export function WorkflowFlowchartDiagram() {
           • Browse devices, software &amp; missing updates
         </text>
         <text x="48" y="474" fontSize="10.2" fill="#064e3b">
-          • Manual Read-Only Scan · CIDR Sweep · AD Discovery
+          • Scan Device · CIDR Sweep · AD Discovery
         </text>
         <text x="48" y="492" fontSize="9.8" fill="#047857" fontWeight="600">
           Uses bound vault credential (or host login) automatically
@@ -281,7 +281,7 @@ export function WorkflowFlowchartDiagram() {
         {/* === BAND 3: ON-DEMAND CREDENTIAL POPUP === */}
         <rect x="32" y="532" width="632" height="100" rx="9" fill="#eff6ff" stroke="#60a5fa" strokeWidth="1.5" />
         <text x="48" y="552" fontSize="11" fontWeight="700" fill="#1e3a8a">
-          ON-DEMAND CREDENTIAL POPUP (ActionCredentialModal)
+          ON-DEMAND CREDENTIAL POPUP (Summary + ActionCredentialModal)
         </text>
 
         <rect x="48" y="562" width="190" height="58" rx="6" fill="#ffffff" stroke="#93c5fd" strokeWidth="1.2" />

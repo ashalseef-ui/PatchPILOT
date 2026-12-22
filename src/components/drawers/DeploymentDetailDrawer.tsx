@@ -1,5 +1,6 @@
 import { CheckCircle2, Play, RefreshCw, RotateCcw, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { Deployment } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
@@ -36,6 +37,12 @@ export function DeploymentDetailDrawer({
   const events = workspace.jobEvents.filter((e) => e.deploymentId === deployment.id);
 
   const rebootPendingTargets = targets.filter((t) => t.status === 'Reboot Required');
+  const failedRetryableTargets = targets.filter((t) => t.status === 'Failed' && t.attempts < 3);
+  const canRetryFailed =
+    canOperate &&
+    !workspace.settings.readOnlyMode &&
+    failedRetryableTargets.length > 0 &&
+    (deployment.status === 'Failed' || deployment.status === 'Partially Completed');
   const canRollback =
     canOperate &&
     !workspace.settings.readOnlyMode &&
@@ -86,6 +93,35 @@ export function DeploymentDetailDrawer({
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
               <div className="font-semibold">Rollout Status Note</div>
               <p className="mt-1">{deployment.pausedReason}</p>
+            </div>
+          )}
+
+          {canRetryFailed && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs flex flex-wrap items-center justify-between gap-2.5">
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-semibold text-amber-950">
+                  {failedRetryableTargets.length} failed device{failedRetryableTargets.length === 1 ? '' : 's'} can be retried
+                </div>
+                <p className="text-[11px] text-amber-900">
+                  Already succeeded devices are skipped automatically — only failed targets will re-run.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    await onExecute(deployment.id);
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-700 text-white font-medium hover:bg-amber-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{busy ? 'Retrying…' : 'Retry failed only'}</span>
+              </button>
             </div>
           )}
 
@@ -219,7 +255,20 @@ export function DeploymentDetailDrawer({
                         <StatusBadge label={t.status} compact />
                       </div>
                     </div>
-                    {t.lastError && <p className="text-red-700 font-mono text-[11px]">{t.lastError}</p>}
+                    {t.lastError && (() => {
+                      const hint = translateErrorMessage(t.lastError);
+                      return (
+                        <div className="rounded border border-red-200 bg-red-50/70 px-2.5 py-1.5 space-y-0.5 text-[11px]">
+                          <div className="font-medium text-red-900">{hint.summary}</div>
+                          {hint.matched && (
+                            <div className="text-red-800/90">{hint.suggestion}</div>
+                          )}
+                          <div className="font-mono text-[10px] text-red-700/80 break-words">
+                            {t.lastError}
+                          </div>
+                        </div>
+                      );
+                    })()}
                     {t.verifiedByScanAt && (
                       <p className="text-emerald-700 text-[11px] flex items-center gap-1">
                         <CheckCircle2 className="w-3 h-3" />

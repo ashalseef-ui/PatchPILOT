@@ -24,8 +24,6 @@ import {
   type EnrichedCredentialRow,
 } from './credentials/CredentialsVaultTable.tsx';
 import { ProtocolsMatrixTable } from './credentials/ProtocolsMatrixTable.tsx';
-import { StatCard } from './ui/ModalShell.tsx';
-import { SectionTabs } from './ui/SectionTabs.tsx';
 
 type RotationFilter = 'all' | 'healthy' | 'attention' | 'legacy' | 'unassigned';
 
@@ -107,20 +105,13 @@ export function CredentialsView({
     const totalAssets = workspace.assets.length;
     const coveragePct = totalAssets > 0 ? Math.round((totalBoundAssets / totalAssets) * 100) : 0;
 
-    let currentCount = 0;
     let attentionCount = 0;
     let legacyCount = 0;
-    const byCategory: Record<CredentialCategory, number> = {
-      'Windows / AD': 0,
-      'Linux / Unix': 0,
-      'Network / SNMP': 0,
-      'API & Cloud': 0,
-    };
 
     for (const row of enrichedCreds) {
-      byCategory[row.def.category] = (byCategory[row.def.category] || 0) + 1;
-      if (row.rotation.status === 'Current' || row.rotation.status === 'Manual') currentCount++;
-      else attentionCount++;
+      if (row.rotation.status !== 'Current' && row.rotation.status !== 'Manual') {
+        attentionCount++;
+      }
       if (row.def.securityPosture === 'Legacy') legacyCount++;
     }
 
@@ -129,10 +120,8 @@ export function CredentialsView({
       totalBoundAssets,
       totalAssets,
       coveragePct,
-      currentCount,
       attentionCount,
       legacyCount,
-      byCategory,
     };
   }, [enrichedCreds, workspace.assets]);
 
@@ -192,7 +181,7 @@ export function CredentialsView({
     };
   };
 
-  const openCreateForm = (initialProtocol: CredentialProtocol = 'WinRM / Kerberos') => {
+  const openCreateForm = (initialProtocol: CredentialProtocol = 'Domain User / Password') => {
     setForm({ ...DEFAULT_FORM_STATE, ...buildProtocolDefaults(initialProtocol) });
     setFormOpen(true);
   };
@@ -308,49 +297,38 @@ export function CredentialsView({
 
   return (
     <div className="space-y-3">
-      <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <StatCard
-          label="Vaulted Profiles"
-          labelClassName="text-xs font-medium text-slate-500"
-          value={metrics.totalProfiles}
-          subtext={`${metrics.byCategory['Windows / AD']} Win/AD · ${metrics.byCategory['Linux / Unix']} Linux · ${metrics.byCategory['Network / SNMP'] + metrics.byCategory['API & Cloud']} Net/API`}
-        />
-        <StatCard
-          label="Fleet Asset Coverage"
-          labelClassName="text-xs font-medium text-slate-500"
-          value={`${metrics.coveragePct}%`}
-          subtext={`${metrics.totalBoundAssets} / ${metrics.totalAssets} assets assigned a credential`}
-        />
-        <StatCard
-          label="Rotation Health"
-          labelClassName="text-xs font-medium text-slate-500"
-          value={metrics.attentionCount === 0 ? 'Compliant' : `${metrics.attentionCount} Due`}
-          valueClassName={metrics.attentionCount > 0 ? 'text-amber-700' : 'text-emerald-700'}
-          subtext={`${metrics.currentCount} current · ${metrics.attentionCount} due soon or overdue`}
-        />
-        <StatCard
-          label="Vault Encryption & Posture"
-          labelClassName="text-xs font-medium text-slate-500"
-          value="AES-256-GCM"
-          valueClassName="text-slate-900 font-mono"
-          subtextClassName={metrics.legacyCount > 0 ? 'text-amber-700' : 'text-emerald-700'}
-          subtext={
-            metrics.legacyCount > 0
-              ? `${metrics.legacyCount} legacy protocol profile(s) flagged`
-              : 'All profiles use encrypted transport'
-          }
-        />
-      </section>
-
-      <SectionTabs
-        ariaLabel="Credential Manager views"
-        active={subTab}
-        onChange={setSubTab}
-        tabs={[
-          { id: 'vault', label: 'Credential Vault', count: workspace.credentialRefs.length },
-          { id: 'matrix', label: 'Supported Protocols', count: CREDENTIAL_PROTOCOL_CATALOG.length },
-        ]}
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 tabular-nums">
+          <span>
+            <strong className="font-semibold text-slate-900">{metrics.totalProfiles}</strong> profile{metrics.totalProfiles === 1 ? '' : 's'}
+          </span>
+          <span aria-hidden="true" className="text-slate-300">·</span>
+          <span>
+            {metrics.totalBoundAssets}/{metrics.totalAssets} assets assigned ({metrics.coveragePct}%)
+          </span>
+          {metrics.attentionCount > 0 && (
+            <>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="text-amber-700 font-medium">{metrics.attentionCount} rotation due</span>
+            </>
+          )}
+          {metrics.legacyCount > 0 && (
+            <>
+              <span aria-hidden="true" className="text-slate-300">·</span>
+              <span className="text-amber-700 font-medium">{metrics.legacyCount} legacy</span>
+            </>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={() => setSubTab((t) => (t === 'vault' ? 'matrix' : 'vault'))}
+          className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
+        >
+          {subTab === 'vault'
+            ? `View Supported Protocols (${CREDENTIAL_PROTOCOL_CATALOG.length})`
+            : 'Back to Credential Vault'}
+        </button>
+      </div>
 
       <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">

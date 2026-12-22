@@ -2,10 +2,13 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   GitBranch,
   Plus,
   ShieldAlert,
 } from 'lucide-react';
+import { useState } from 'react';
 import type { PromotionGateReport } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
 
@@ -36,6 +39,8 @@ export function PromotionGatePanel({
   onOpenSchedule: (ringId?: string, updateId?: string) => void;
   onCaptureBackups: (assetIds: string[], kind: 'missing-gate' | 'network') => Promise<void>;
 }) {
+  const [gateOpen, setGateOpen] = useState(false);
+
   const missingBackupNetworkAssets = workspace.assets.filter(
     (a) =>
       ['Network Switch', 'Firewall', 'Router', 'Storage Array'].includes(a.assetType) &&
@@ -98,7 +103,23 @@ export function PromotionGatePanel({
         })}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 pt-2 border-t border-slate-200">
+      <div className="pt-2 border-t border-slate-100">
+        <button
+          type="button"
+          onClick={() => setGateOpen((v) => !v)}
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-slate-900"
+        >
+          <span>{gateOpen ? 'Hide pre-promotion gate check' : 'Check pre-promotion gate'}</span>
+          {gateOpen ? (
+            <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+          )}
+        </button>
+      </div>
+
+      {gateOpen && (
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 pt-2 border-t border-slate-100">
         <div className="md:col-span-2">
           <label className="block text-[11px] font-medium text-slate-600 mb-1">
             Verify Promotion Readiness For:
@@ -144,8 +165,9 @@ export function PromotionGatePanel({
           </select>
         </div>
       </div>
+      )}
 
-      {gateReport && (
+      {gateOpen && gateReport && (
         <div
           className={`rounded-lg border p-3.5 text-xs space-y-2 ${
             gateReport.blocked

@@ -81,7 +81,6 @@ export function SettingsView({
 
       {activeTab === 'general' && (
         <GovernancePolicyTab
-          workspace={workspace}
           settings={settings}
           isAdmin={isAdmin}
           onSettingsChange={setSettings}

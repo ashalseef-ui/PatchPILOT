@@ -1,5 +1,7 @@
 import {
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   FolderOpen,
   HardDriveDownload,
   RefreshCw,
@@ -71,6 +73,7 @@ export function PatchStorageTab({
     workspace.settings.requireStagedPackageChecksum
   );
   const [repoConfigError, setRepoConfigError] = useState<string | null>(null);
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
 
   const canMutateRepo = canOperate && !isReadOnly;
   const folderOrgActive = Boolean(
@@ -298,81 +301,98 @@ export function PatchStorageTab({
             </div>
           )}
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-            <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={organizeFoldersDraft}
-                onChange={(e) => setOrganizeFoldersDraft(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-medium text-slate-800 block">
-                  Organize into per-update folders
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Save into OS_Patches/&lt;ID&gt;/, Application_Updates/&lt;ID&gt;/, etc.
-                </span>
-              </span>
-            </label>
+          <div className="border border-slate-200 rounded-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedOptions((v) => !v)}
+              className="w-full px-3 py-2 bg-slate-50/70 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <span>Advanced repository options</span>
+              {showAdvancedOptions ? (
+                <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              )}
+            </button>
 
-            <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={requireRepoOnlyDraft || preferRepoDraft}
-                onChange={(e) => setPreferRepoDraft(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-medium text-slate-800 block">
-                  Deliver from this repo first
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Avoid separate WAN downloads across devices
-                </span>
-              </span>
-            </label>
+            {showAdvancedOptions && (
+              <div className="p-3 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={organizeFoldersDraft}
+                    onChange={(e) => setOrganizeFoldersDraft(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Organize into per-update folders
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      OS_Patches/&lt;ID&gt;/, Application_Updates/&lt;ID&gt;/, etc.
+                    </span>
+                  </span>
+                </label>
 
-            <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={requireRepoOnlyDraft}
-                onChange={(e) => {
-                  setRequireRepoOnlyDraft(e.target.checked);
-                  if (e.target.checked) setPreferRepoDraft(true);
-                }}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-medium text-slate-800 block">
-                  Require repo artifact for all updates
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Pause deployments if package is not staged here
-                </span>
-              </span>
-            </label>
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={requireRepoOnlyDraft || preferRepoDraft}
+                    onChange={(e) => setPreferRepoDraft(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Deliver from this repo first
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Avoid separate WAN downloads across devices
+                    </span>
+                  </span>
+                </label>
 
-            <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-              <input
-                type="checkbox"
-                disabled={!isAdmin}
-                checked={requireShaDraft}
-                onChange={(e) => setRequireShaDraft(e.target.checked)}
-                className="mt-0.5"
-              />
-              <span>
-                <span className="font-medium text-slate-800 block">
-                  Require SHA-256 verification
-                </span>
-                <span className="text-[10px] text-slate-500">
-                  Block tampered or mismatched staged files
-                </span>
-              </span>
-            </label>
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={requireRepoOnlyDraft}
+                    onChange={(e) => {
+                      setRequireRepoOnlyDraft(e.target.checked);
+                      if (e.target.checked) setPreferRepoDraft(true);
+                    }}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Require repo artifact for all updates
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Pause deployments if package is not staged here
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                  <input
+                    type="checkbox"
+                    disabled={!isAdmin}
+                    checked={requireShaDraft}
+                    onChange={(e) => setRequireShaDraft(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="font-medium text-slate-800 block">
+                      Require SHA-256 verification
+                    </span>
+                    <span className="text-[10px] text-slate-500">
+                      Block tampered or mismatched staged files
+                    </span>
+                  </span>
+                </label>
+              </div>
+            )}
           </div>
         </form>
       </div>

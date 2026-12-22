@@ -1,4 +1,4 @@
-import { Bell, BookOpen, LogOut, Menu, SlidersHorizontal } from 'lucide-react';
+import { Bell, BookOpen, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
 import { getSetupSteps, type WizardStepId } from '../SetupWizardModal.tsx';
 
@@ -10,6 +10,7 @@ export function ConsoleHeader({
   unackedAlertsCount,
   authDisabled,
   onOpenMobileNav,
+  onOpenGlobalSearch,
   onOpenSetupWizard,
   onOpenTutorial,
   onOpenAlerts,
@@ -22,6 +23,7 @@ export function ConsoleHeader({
   unackedAlertsCount: number;
   authDisabled: boolean;
   onOpenMobileNav: () => void;
+  onOpenGlobalSearch: () => void;
   onOpenSetupWizard: (step: WizardStepId) => void;
   onOpenTutorial: () => void;
   onOpenAlerts: () => void;
@@ -52,7 +54,21 @@ export function ConsoleHeader({
         )}
       </div>
 
-      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenGlobalSearch}
+          aria-label="Open global search (Ctrl+K)"
+          title="Quick search (Ctrl+K)"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border border-slate-200 bg-slate-50/70 text-slate-500 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
+        >
+          <Search className="w-3.5 h-3.5 shrink-0" />
+          <span className="hidden md:inline">Search…</span>
+          <kbd className="hidden lg:inline rounded border border-slate-200 bg-white px-1 py-0 text-[10px] font-mono text-slate-400">
+            Ctrl K
+          </kbd>
+        </button>
+
         <button
           type="button"
           onClick={() => {
@@ -62,7 +78,7 @@ export function ConsoleHeader({
           aria-label="Open startup setup wizard"
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
         >
-          <SlidersHorizontal className="w-4 h-4 shrink-0 text-blue-700" />
+          <SlidersHorizontal className="w-3.5 h-3.5 shrink-0 text-blue-700" />
           <span className="hidden sm:inline">Setup</span>
           {incomplete && (
             <span className="font-mono text-[11px] font-semibold text-blue-700 tabular-nums">
@@ -74,11 +90,12 @@ export function ConsoleHeader({
         <button
           type="button"
           onClick={onOpenTutorial}
-          aria-label="Open step-by-step tutorial and patch management guide"
+          aria-label="Open workflow guide"
+          title="Workflow Guide"
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
         >
-          <BookOpen className="w-4 h-4 shrink-0 text-blue-700" />
-          <span className="hidden sm:inline">Workflow Guide</span>
+          <BookOpen className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+          <span className="hidden sm:inline">Guide</span>
         </button>
 
         <button
@@ -87,7 +104,7 @@ export function ConsoleHeader({
           aria-label="Open operational alerts"
           className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 whitespace-nowrap shrink-0 transition-colors"
         >
-          <Bell className="w-4 h-4 shrink-0" />
+          <Bell className="w-3.5 h-3.5 shrink-0 text-slate-500" />
           <span className="hidden sm:inline">Alerts</span>
           {unackedAlertsCount > 0 && (
             <span className="font-mono text-[11px] font-semibold text-red-700 tabular-nums">

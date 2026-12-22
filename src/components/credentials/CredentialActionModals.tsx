@@ -5,6 +5,7 @@ import {
   doesAssetMatchCredential,
   getProtocolDefinition,
 } from '../../../shared/credentials.ts';
+import { translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { CredentialRef } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { formatShortDate } from '../StatusBadge.tsx';
@@ -236,27 +237,33 @@ export function TestCredentialModal({
         />
       </div>
 
-      {result && (
-        <div
-          className={`rounded-lg border p-3 space-y-1 ${
-            result.ok
-              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
-              : 'border-red-200 bg-red-50 text-red-950'
-          }`}
-        >
-          <div className="font-semibold flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>{result.message}</span>
-          </div>
-          {result.detail && <div className="font-mono text-[11px]">{result.detail}</div>}
-          {result.verifiedAt && (
-            <div className="font-mono text-[10px] opacity-80 tabular-nums">
-              Vault v{result.keyVersion} · {result.byteLength} bytes decrypted ·{' '}
-              {formatShortDate(result.verifiedAt)}
+      {result && (() => {
+        const hint = !result.ok ? translateErrorMessage(result.detail || result.message) : null;
+        return (
+          <div
+            className={`rounded-lg border p-3 space-y-1 ${
+              result.ok
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+                : 'border-red-200 bg-red-50 text-red-950'
+            }`}
+          >
+            <div className="font-semibold flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{hint?.matched ? hint.summary : result.message}</span>
             </div>
-          )}
-        </div>
-      )}
+            {hint?.matched && (
+              <div className="text-[11px] text-red-900">{hint.suggestion}</div>
+            )}
+            {result.detail && <div className="font-mono text-[10px] opacity-80 break-words">{result.detail}</div>}
+            {result.verifiedAt && (
+              <div className="font-mono text-[10px] opacity-80 tabular-nums">
+                Vault v{result.keyVersion} · {result.byteLength} bytes decrypted ·{' '}
+                {formatShortDate(result.verifiedAt)}
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </ModalShell>
   );
 }

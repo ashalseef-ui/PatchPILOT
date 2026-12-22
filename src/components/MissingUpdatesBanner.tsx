@@ -141,7 +141,7 @@ export function MissingUpdatesBanner({
             <span>
               {scannedAt
                 ? `No missing ${emptyLabel} reported on last scan.`
-                : `No missing ${emptyLabel} reported yet — click Manual Read-Only Scan to check live.`}
+                : `No missing ${emptyLabel} reported yet — click Scan Device to check live.`}
             </span>
           </div>
           {scannedAt && (

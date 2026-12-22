@@ -126,7 +126,7 @@ export function ScheduleDeploymentModal({
                     <span className="font-mono">{workspace.resolvedPatchRepoPath}</span>
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Stage the installer under Updates → Local Patch Storage to avoid per-device WAN
+                    Stage the installer under Patches → Storage &amp; Sources to avoid per-device
                     downloads.
                   </div>
                 </div>
@@ -185,6 +185,24 @@ export function ScheduleDeploymentModal({
               />
             </div>
           </div>
+
+          {schedUpdateId && schedRingId && (() => {
+            const selRing = workspace.rings.find((r) => r.id === schedRingId);
+            const targetCount = workspace.assets.filter((a) => a.ringId === schedRingId).length;
+            const selUpd = workspace.updates.find((u) => u.id === schedUpdateId);
+            return (
+              <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-[11px] text-blue-950 space-y-0.5">
+                <div className="font-semibold">Summary before queuing</div>
+                <div>
+                  1 update ({selUpd?.externalId || 'selected'}) →{' '}
+                  <strong>{targetCount} device{targetCount === 1 ? '' : 's'}</strong> in{' '}
+                  {selRing?.name || 'selected'} ring
+                  {staged ? ' · Ready in local storage' : ' · Installer not staged locally yet'}
+                  {' · '}Auto-rollback active
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex justify-end gap-2">

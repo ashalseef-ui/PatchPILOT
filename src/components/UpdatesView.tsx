@@ -20,6 +20,24 @@ import { PatchStorageTab } from './updates/PatchStorageTab.tsx';
 import { StagePatchModal } from './updates/StagePatchModal.tsx';
 import { UpdateSourcesTab } from './updates/UpdateSourcesTab.tsx';
 
+type UpdatesSubView =
+  | 'risk'
+  | 'sequence'
+  | 'compliance'
+  | 'catalog'
+  | 'installed'
+  | 'repo'
+  | 'sources';
+
+type UpdatesPrimaryTab = 'priority' | 'compliance' | 'installed' | 'storage';
+
+function toPrimaryTab(sub: UpdatesSubView): UpdatesPrimaryTab {
+  if (sub === 'risk' || sub === 'sequence') return 'priority';
+  if (sub === 'compliance' || sub === 'catalog') return 'compliance';
+  if (sub === 'installed') return 'installed';
+  return 'storage';
+}
+
 export function UpdatesView({
   workspace,
   canOperate,
@@ -49,7 +67,7 @@ export function UpdatesView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   isAdmin?: boolean;
-  initialTab?: 'risk' | 'sequence' | 'compliance' | 'catalog' | 'installed' | 'repo' | 'sources';
+  initialTab?: UpdatesSubView;
   canManageExclusions?: boolean;
   canRevokeExclusions?: boolean;
   onSelectUpdate: (update: UpdateItem) => void;
@@ -92,12 +110,19 @@ export function UpdatesView({
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
-  const [activeTab, setActiveTab] = useState<
-    'risk' | 'sequence' | 'compliance' | 'catalog' | 'installed' | 'repo' | 'sources'
-  >(initialTab || 'risk');
+  const [activeSubView, setActiveSubView] = useState<UpdatesSubView>(initialTab || 'risk');
   useEffect(() => {
-    if (initialTab) setActiveTab(initialTab);
+    if (initialTab) setActiveSubView(initialTab);
   }, [initialTab]);
+
+  const primaryTab = toPrimaryTab(activeSubView);
+
+  const handlePrimaryTabChange = (next: UpdatesPrimaryTab) => {
+    if (next === 'priority') setActiveSubView('risk');
+    else if (next === 'compliance') setActiveSubView('compliance');
+    else if (next === 'installed') setActiveSubView('installed');
+    else setActiveSubView('repo');
+  };
 
   const [showImport, setShowImport] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -164,76 +189,122 @@ export function UpdatesView({
     ]
   );
 
+  const renderToggle = <T extends string>(
+    current: T,
+    onChange: (next: T) => void,
+    items: Array<{ id: T; label: string; count?: number }>
+  ) => (
+    <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-xs">
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          onClick={() => onChange(item.id)}
+          className={`px-3 py-1 rounded-md font-medium whitespace-nowrap transition-colors ${
+            current === item.id
+              ? 'bg-white text-slate-900 shadow-sm'
+              : 'text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          {item.label}
+          {typeof item.count === 'number' ? ` (${item.count})` : ''}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="space-y-3">
-      {/* Sub-navigation Tabs */}
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <SectionTabs
-          ariaLabel="Updates and vulnerability views"
-          active={activeTab}
-          onChange={setActiveTab}
-          tabs={[
-            { id: 'risk', label: 'Priority Vulnerabilities', count: riskBadgeCount },
-            { id: 'sequence', label: 'Install Sequence', count: sequenceBadgeCount },
-            { id: 'compliance', label: 'Compliance Matrix', count: workspace.summary.applicableNonExcludedPairs },
-            { id: 'catalog', label: 'Advisory Catalog', count: workspace.updates.length },
-            { id: 'installed', label: 'Installed Patches', count: installedPatchCount },
-            { id: 'repo', label: 'Patch Storage', count: workspace.stagedPatches.length },
-            {
-              id: 'sources',
-              label: 'Update Sources',
-              count: UPDATE_SOURCE_ENTRIES.length + (workspace.customUpdateSources?.length ?? 0),
-            },
-          ]}
-        />
-        <div className="text-[11px] text-slate-500 font-mono truncate max-w-full pb-2">
-          Repo: {workspace.resolvedPatchRepoPath}
-        </div>
-      </div>
+      {/* Consolidated 4-Tab Navigation */}
+      <SectionTabs
+        ariaLabel="Patches sections"
+        active={primaryTab}
+        onChange={handlePrimaryTabChange}
+        tabs={[
+          { id: 'priority', label: 'Missing & Priority', count: riskBadgeCount },
+          {
+            id: 'compliance',
+            label: 'Compliance & Catalog',
+            count: workspace.summary.applicableNonExcludedPairs,
+          },
+          { id: 'installed', label: 'Installed Patches', count: installedPatchCount },
+          { id: 'storage', label: 'Storage & Sources', count: workspace.stagedPatches.length },
+        ]}
+      />
 
-      {activeTab === 'risk' ? (
-        <RiskPriorityTab
-          workspace={workspace}
-          canOperate={canOperate}
-          syncing={syncing}
-          onSyncFeeds={async () => {
-            setSyncing(true);
-            try {
-              await onSyncFeeds();
-            } finally {
-              setSyncing(false);
-            }
-          }}
-          onSelectUpdate={onSelectUpdate}
-          onScheduleDeployment={onScheduleDeployment}
-        />
-      ) : activeTab === 'sequence' ? (
-        <InstallSequenceTab
-          workspace={workspace}
-          canOperate={canOperate}
-          onSelectUpdate={onSelectUpdate}
-          onScheduleDeployment={onScheduleDeployment}
-          onCollectRequiredPatches={onCollectRequiredPatches}
-        />
-      ) : activeTab === 'compliance' ? (
-        <ComplianceView
-          workspace={workspace}
-          canManageExclusions={Boolean(canManageExclusions)}
-          canRevokeExclusions={Boolean(canRevokeExclusions)}
-          onSelectAsset={onSelectAsset || (() => {})}
-          onSelectUpdate={onSelectUpdate}
-          onOpenExclude={onOpenExclude || (() => {})}
-          onRevokeExclusion={onRevokeExclusion || (async () => {})}
-        />
-      ) : activeTab === 'catalog' ? (
-        <AdvisoryCatalogTab
-          workspace={workspace}
-          canOperate={canOperate}
-          onSelectUpdate={onSelectUpdate}
-          onSyncFeeds={onSyncFeeds}
-          onOpenImport={() => setShowImport(true)}
-        />
-      ) : activeTab === 'installed' ? (
+      {primaryTab === 'priority' && (
+        <div className="space-y-3">
+          {renderToggle(activeSubView === 'sequence' ? 'sequence' : 'risk', setActiveSubView, [
+            { id: 'risk', label: 'Priority Risk', count: riskBadgeCount },
+            { id: 'sequence', label: 'Install Sequence', count: sequenceBadgeCount },
+          ])}
+
+          {activeSubView === 'sequence' ? (
+            <InstallSequenceTab
+              workspace={workspace}
+              canOperate={canOperate}
+              onSelectUpdate={onSelectUpdate}
+              onScheduleDeployment={onScheduleDeployment}
+              onCollectRequiredPatches={onCollectRequiredPatches}
+            />
+          ) : (
+            <RiskPriorityTab
+              workspace={workspace}
+              canOperate={canOperate}
+              syncing={syncing}
+              onSyncFeeds={async () => {
+                setSyncing(true);
+                try {
+                  await onSyncFeeds();
+                } finally {
+                  setSyncing(false);
+                }
+              }}
+              onSelectUpdate={onSelectUpdate}
+              onScheduleDeployment={onScheduleDeployment}
+            />
+          )}
+        </div>
+      )}
+
+      {primaryTab === 'compliance' && (
+        <div className="space-y-3">
+          {renderToggle(
+            activeSubView === 'catalog' ? 'catalog' : 'compliance',
+            setActiveSubView,
+            [
+              {
+                id: 'compliance',
+                label: 'Compliance Matrix',
+                count: workspace.summary.applicableNonExcludedPairs,
+              },
+              { id: 'catalog', label: 'Advisory Catalog', count: workspace.updates.length },
+            ]
+          )}
+
+          {activeSubView === 'catalog' ? (
+            <AdvisoryCatalogTab
+              workspace={workspace}
+              canOperate={canOperate}
+              onSelectUpdate={onSelectUpdate}
+              onSyncFeeds={onSyncFeeds}
+              onOpenImport={() => setShowImport(true)}
+            />
+          ) : (
+            <ComplianceView
+              workspace={workspace}
+              canManageExclusions={Boolean(canManageExclusions)}
+              canRevokeExclusions={Boolean(canRevokeExclusions)}
+              onSelectAsset={onSelectAsset || (() => {})}
+              onSelectUpdate={onSelectUpdate}
+              onOpenExclude={onOpenExclude || (() => {})}
+              onRevokeExclusion={onRevokeExclusion || (async () => {})}
+            />
+          )}
+        </div>
+      )}
+
+      {primaryTab === 'installed' && (
         <InstalledPatchesTab
           workspace={workspace}
           canOperate={canOperate}
@@ -245,31 +316,51 @@ export function UpdatesView({
           onBulkUninstallPatches={onUninstallPatches}
           onRollbackDeployment={onRollbackDeployment}
         />
-      ) : activeTab === 'sources' ? (
-        <UpdateSourcesTab
-          canOperate={canOperate}
-          isAdmin={isAdmin}
-          lastFeedSyncAt={workspace.settings.lastFeedSyncAt}
-          onNotify={onNotify}
-        />
-      ) : (
-        <PatchStorageTab
-          workspace={workspace}
-          canOperate={canOperate}
-          isAdmin={isAdmin}
-          isReadOnly={isReadOnly}
-          repoBusy={repoBusy}
-          setRepoBusy={setRepoBusy}
-          onSavePatchRepoConfig={onSavePatchRepoConfig}
-          onScanPatchRepo={onScanPatchRepo}
-          onCollectRequiredPatches={onCollectRequiredPatches}
-          onOpenStageModal={(id = '') => {
-            setStagePreselectId(id);
-            setShowStageModal(true);
-          }}
-          onDeleteStagedPatch={onDeleteStagedPatch}
-          onOpenUpdateSources={() => setActiveTab('sources')}
-        />
+      )}
+
+      {primaryTab === 'storage' && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {renderToggle(activeSubView === 'sources' ? 'sources' : 'repo', setActiveSubView, [
+              { id: 'repo', label: 'Patch Storage', count: workspace.stagedPatches.length },
+              {
+                id: 'sources',
+                label: 'Update Sources',
+                count: UPDATE_SOURCE_ENTRIES.length + (workspace.customUpdateSources?.length ?? 0),
+              },
+            ])}
+            <span className="text-[11px] text-slate-500 font-mono truncate max-w-full">
+              {workspace.resolvedPatchRepoPath}
+            </span>
+          </div>
+
+          {activeSubView === 'sources' ? (
+            <UpdateSourcesTab
+              canOperate={canOperate}
+              isAdmin={isAdmin}
+              lastFeedSyncAt={workspace.settings.lastFeedSyncAt}
+              onNotify={onNotify}
+            />
+          ) : (
+            <PatchStorageTab
+              workspace={workspace}
+              canOperate={canOperate}
+              isAdmin={isAdmin}
+              isReadOnly={isReadOnly}
+              repoBusy={repoBusy}
+              setRepoBusy={setRepoBusy}
+              onSavePatchRepoConfig={onSavePatchRepoConfig}
+              onScanPatchRepo={onScanPatchRepo}
+              onCollectRequiredPatches={onCollectRequiredPatches}
+              onOpenStageModal={(id = '') => {
+                setStagePreselectId(id);
+                setShowStageModal(true);
+              }}
+              onDeleteStagedPatch={onDeleteStagedPatch}
+              onOpenUpdateSources={() => setActiveSubView('sources')}
+            />
+          )}
+        </div>
       )}
 
       <StagePatchModal

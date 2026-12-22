@@ -41,6 +41,7 @@ export function AssetSoftwareTab({
   );
   const [query, setQuery] = useState('');
   const [sourceFilter, setSourceFilter] = useState<'ALL' | SoftwareSourceCategory>('ALL');
+  const [showSourceFilter, setShowSourceFilter] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [confirmTargets, setConfirmTargets] = useState<InstalledSoftware[]>([]);
   const [uninstallReason, setUninstallReason] = useState('');
@@ -224,7 +225,39 @@ export function AssetSoftwareTab({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search software name, version, or publisher..."
+            className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-300"
+          />
+        </div>
+        <button
+          type="button"
+          onClick={() => setShowSourceFilter((v) => !v)}
+          className={`px-2.5 py-1.5 rounded-lg border text-xs font-medium whitespace-nowrap ${
+            showSourceFilter || sourceFilter !== 'ALL'
+              ? 'border-blue-300 bg-blue-50 text-blue-800'
+              : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+          }`}
+        >
+          {sourceFilter === 'ALL' ? 'Filter Source' : `Source: ${sourceFilter}`}
+        </button>
+        <button
+          disabled={filtered.length === 0}
+          onClick={exportCsv}
+          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
+        >
+          <Download className="w-3 h-3" />
+          <span>Export CSV</span>
+        </button>
+      </div>
+
+      {(showSourceFilter || sourceFilter !== 'ALL') && (
         <div className="flex flex-wrap items-center gap-1.5">
           {(['ALL', 'Registry', 'Package Manager', 'On-Device', 'Runtime'] as const).map((cat) => (
             <button
@@ -240,26 +273,7 @@ export function AssetSoftwareTab({
             </button>
           ))}
         </div>
-        <button
-          disabled={filtered.length === 0}
-          onClick={exportCsv}
-          className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45"
-        >
-          <Download className="w-3 h-3" />
-          <span>Export CSV</span>
-        </button>
-      </div>
-
-      <div className="relative">
-        <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search software name, exact version, publisher, source, or install path..."
-          className="w-full pl-9 pr-3 py-1.5 rounded-lg border border-slate-300"
-        />
-      </div>
+      )}
 
       {canOperate && onUninstallSoftware && selectedIds.length > 0 && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-2 flex flex-wrap items-center justify-between gap-2">
