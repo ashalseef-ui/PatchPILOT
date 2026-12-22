@@ -266,6 +266,7 @@ export function AssetUpdatesTabContent({
               emptyLabel={cat.toLowerCase()}
               items={catItems}
               scannedAt={asset.pendingUpdatesScannedAt}
+              updates={updates}
               onSelectUpdate={onSelectUpdate}
             />
           );

@@ -123,6 +123,7 @@ export function MissingUpdatesBanner({
   items,
   scannedAt,
   note,
+  updates,
   onSelectUpdate,
 }: {
   title: string;
@@ -130,6 +131,7 @@ export function MissingUpdatesBanner({
   items: UnifiedMissingUpdateItem[];
   scannedAt?: string | null;
   note?: string | null;
+  updates?: UpdateItem[];
   onSelectUpdate?: (update: UpdateItem) => void;
 }) {
   if (items.length === 0) {
@@ -201,6 +203,64 @@ export function MissingUpdatesBanner({
                       <button
                         type="button"
                         onClick={() => onSelectUpdate(item.catalogUpdate!)}
+                        className="text-left text-blue-700 hover:underline"
+                      >
+                        {item.title}
+                      </button>
+                    ) : onSelectUpdate ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          // Find matching update in catalog by KB or title
+                          const match = updates?.find(
+                            (u) =>
+                              (item.kbId && (u.externalId?.toUpperCase() === item.kbId || u.bulletinId?.toUpperCase() === item.kbId || u.title?.toUpperCase().includes(item.kbId))) ||
+                              u.title?.toLowerCase().includes(item.title.toLowerCase()) ||
+                              item.title.toLowerCase().includes(u.title?.toLowerCase() || '')
+                          );
+                          if (match) {
+                            onSelectUpdate(match);
+                          } else {
+                            // Fallback dummy update item so drawer opens
+                            onSelectUpdate({
+                              id: `dyn-${item.id}`,
+                              externalId: item.kbId || 'UPDATE',
+                              bulletinId: item.kbId || '',
+                              title: item.title,
+                              vendor: 'Microsoft / Vendor',
+                              category: item.category,
+                              severity: (item.severity as any) || 'Important',
+                              cvssScore: 7.0,
+                              epssScore: 0.1,
+                              knownExploited: false,
+                              affectedProducts: [item.title],
+                              targetVersion: item.availableVersion || 'Latest',
+                              minRequiredVersion: null,
+                              intermediateReleases: [],
+                              updateType:
+                                item.category === 'OS Patch'
+                                  ? 'OS Patch'
+                                  : item.category === 'Driver'
+                                    ? 'Driver'
+                                    : item.category === 'Firmware'
+                                      ? 'Firmware'
+                                      : 'Application Update',
+                              rebootRequired: item.rebootRequired,
+                              cves: [],
+                              releaseDate: new Date().toISOString(),
+                              downloadSizeMb: 15,
+                              source: 'Vendor Catalog',
+                              supersededBy: null,
+                              prerequisites: [],
+                              serviceDisruption: false,
+                              upgradePathNotes: '',
+                              downloadUrl: null,
+                              expectedSha256: null,
+                              supportStatus: 'Supported',
+                              eolDate: null,
+                            });
+                          }
+                        }}
                         className="text-left text-blue-700 hover:underline"
                       >
                         {item.title}

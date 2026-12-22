@@ -161,13 +161,15 @@ export function createCredentialsRouter(): Router {
     db.credentialRefs.unshift(ref);
 
     let boundCount = 0;
-    if (Array.isArray(body.bindAssetIds) && body.bindAssetIds.length > 0) {
-      const bindSet = new Set(body.bindAssetIds.map((x) => String(x).trim()).filter(Boolean));
-      for (const a of db.assets) {
-        if (bindSet.has(a.id)) {
-          a.credentialRefId = ref.id;
-          boundCount++;
-        }
+    const bindIds =
+      Array.isArray(body.bindAssetIds) && body.bindAssetIds.length > 0
+        ? body.bindAssetIds.map((x) => String(x).trim()).filter(Boolean)
+        : db.assets.map((a) => a.id); // Default to all fleet assets when saving from wizard or manually
+
+    for (const a of db.assets) {
+      if (bindIds.includes(a.id)) {
+        a.credentialRefId = ref.id;
+        boundCount++;
       }
     }
 

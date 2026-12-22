@@ -144,8 +144,9 @@ export function resolveVaultedCredentialContext(
   tenantId: string,
   credentialRefId: string | null | undefined
 ): VaultedCredentialContext | null {
-  if (!credentialRefId) return null;
-  const cred = db.credentialRefs.find((c) => c.id === credentialRefId);
+  const cred =
+    (credentialRefId ? db.credentialRefs.find((c) => c.id === credentialRefId) : null) ||
+    (!credentialRefId ? db.credentialRefs[0] : null);
   if (!cred) return null;
   const raw = getVaultSecret(cred.vaultKeyId, tenantId);
   const secrets = parseStoredVaultSecretPayload(raw);

@@ -619,7 +619,12 @@ export function aggregateInstalledPatchesAndUpdates(params: {
       buckets.set(key, bucket);
     }
 
-    const ver = au.detectedVersion || matchedSw?.version || upd.targetVersion;
+    const ver =
+      au.detectedVersion ||
+      matchedSw?.version ||
+      upd.targetVersion ||
+      upd.externalId ||
+      'Installed';
     if (ver) bucket.versions.add(ver);
     bucket.statuses.add(au.status);
     bucket.assetIds.add(au.assetId);
