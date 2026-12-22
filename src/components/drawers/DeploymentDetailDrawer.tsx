@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { Deployment } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
-import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function DeploymentDetailDrawer({
   deployment,

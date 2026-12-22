@@ -1,7 +1,7 @@
 import { Bell, Check, ExternalLink, X } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
-import type { NavView } from '../DashboardView.tsx';
-import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
+import type { NavView } from '../dashboard/DashboardView.tsx';
+import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function AlertsDrawer({
   open,

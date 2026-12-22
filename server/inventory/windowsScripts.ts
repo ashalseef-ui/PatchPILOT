@@ -258,19 +258,29 @@ foreach ($rp in $regPaths) {
   }
 }
 
-Get-AppxPackage -ErrorAction SilentlyContinue | Select-Object -First 250 | ForEach-Object {
-  $items.Add([PSCustomObject]@{
-    name = [string]$_.Name
-    version = [string]$_.Version
-    vendor = [string]$_.Publisher
-    installPath = [string]$_.InstallLocation
-    architecture = [string]$_.Architecture
-    source = 'AppxPackage (On-Device)'
-    sourceCategory = 'On-Device'
-  })
-}
+try {
+  Get-AppxPackage -ErrorAction Stop | Select-Object -First 250 | ForEach-Object {
+    $items.Add([PSCustomObject]@{
+      name = [string]$_.Name
+      version = [string]$_.Version
+      vendor = [string]$_.Publisher
+      installPath = [string]$_.InstallLocation
+      architecture = [string]$_.Architecture
+      source = 'AppxPackage (On-Device)'
+      sourceCategory = 'On-Device'
+    })
+  }
+} catch {}
 
-Get-CimInstance Win32_QuickFixEngineering -ErrorAction SilentlyContinue | Sort-Object -Property InstalledOn -Descending | Select-Object -First 300 | ForEach-Object {
+$qfeList = @()
+try {
+  $qfeList = @(Get-CimInstance Win32_QuickFixEngineering -ErrorAction Stop)
+} catch {
+  try {
+    $qfeList = @(Get-WmiObject Win32_QuickFixEngineering -ErrorAction Stop)
+  } catch { $qfeList = @() }
+}
+$qfeList | Sort-Object -Property InstalledOn -Descending | Select-Object -First 300 | ForEach-Object {
   $items.Add([PSCustomObject]@{
     name = "Windows Hotfix " + [string]$_.HotFixID
     version = [string]$_.HotFixID

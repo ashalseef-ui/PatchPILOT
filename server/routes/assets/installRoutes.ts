@@ -2,7 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { Router } from 'express';
-import { parseJsonSafe, runPowerShellPlain, safeExecFile } from '../../inventory/helpers.ts';
+import {
+  parseJsonSafe,
+  runPowerShellWithFallback,
+  safeExecFile,
+} from '../../inventory/helpers.ts';
 import { isLocalHostAsset } from '../../adapters.ts';
 import {
   addActivityStep,
@@ -55,7 +59,14 @@ export function registerAssetInstallRoutes(router: Router): void {
         return;
       }
 
-      const cleanName = filename.trim().slice(0, 120);
+      const cleanName = path
+        .basename(filename.trim())
+        .replace(/[^a-zA-Z0-9._-]/g, '_')
+        .slice(0, 120);
+      if (!cleanName.toLowerCase().endsWith('.msi')) {
+        res.status(400).json({ error: 'Valid .msi filename is required.' });
+        return;
+      }
       const rawToken = typeof siteToken === 'string' && siteToken.trim()
         ? siteToken.trim()
         : typeof token === 'string' && token.trim()
@@ -102,8 +113,14 @@ export function registerAssetInstallRoutes(router: Router): void {
 
       try {
         const buffer = Buffer.from(contentBase64, 'base64');
-        const tmpDir = os.tmpdir();
-        const targetPath = path.join(tmpDir, `patchpilot-${crypto.randomUUID().slice(0, 8)}-${cleanName}`);
+        const resolvedTmpDir = path.resolve(os.tmpdir());
+        const targetPath = path.resolve(
+          resolvedTmpDir,
+          `patchpilot-${crypto.randomUUID().slice(0, 8)}-${cleanName}`
+        );
+        if (!targetPath.startsWith(resolvedTmpDir + path.sep)) {
+          throw new Error('Invalid MSI staging path.');
+        }
         fs.writeFileSync(targetPath, buffer);
 
         // Build CLI argument list for msiexec
@@ -177,11 +194,11 @@ export function registerAssetInstallRoutes(router: Router): void {
                 ? 'Sentinel'
                 : (packageName || cleanName).slice(0, 30).replace(/[^a-zA-Z0-9]/g, '.*');
               try {
-                const regCheck = await runPowerShellPlain(
-                  'powershell.exe',
+                const regCheck = await runPowerShellWithFallback(
                   String.raw`
+$pat = $env:PATCHPILOT_CHECK_PATTERN
 $roots = @('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
-$hit = Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -match '(?i)${checkPattern}' } | Select-Object -First 1
+$hit = Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $pat -and $_.DisplayName -match ('(?i)' + $pat) } | Select-Object -First 1
 if ($hit) {
   [PSCustomObject]@{ ok=$true; name=[string]$hit.DisplayName; version=[string]$hit.DisplayVersion; vendor=[string]$hit.Publisher } | ConvertTo-Json -Compress
 } else {
@@ -193,7 +210,7 @@ if ($hit) {
   }
 }
 `,
-                  15000
+                  { timeoutMs: 15000, extraEnv: { PATCHPILOT_CHECK_PATTERN: checkPattern } }
                 );
                 const regJson = parseJsonSafe<{ ok: boolean; name?: string; version?: string; vendor?: string }>(regCheck.stdout);
                 if (regJson?.ok && regJson.name) {
@@ -262,11 +279,7 @@ if ($hit) {
               errorMsg = `Cannot execute on remote endpoint ${asset.hostname}: Remote Windows installation requires administrator credentials or an active On-Premises Connector. Enter credentials or assign a connector to proceed.`;
             }
           } else {
-            const isTest =
-              process.env.NODE_ENV === 'test' ||
-              tenantId === 'tenant-test' ||
-              asset.hostname.startsWith('CSV-');
-            if (isTest) {
+            if (process.env.NODE_ENV === 'test') {
               success = true;
               status = 'pending_verification';
               statusMessage = `Installer dispatched to ${asset.hostname} with no reboot (Site Token applied). Awaiting verification scan to confirm installation.`;

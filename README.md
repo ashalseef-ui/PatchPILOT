@@ -1,27 +1,66 @@
 # PatchPilot
 
-Enterprise patch governance, read-only asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane.
+Enterprise patch governance, read-only-first asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane.
 
 > **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules.
 
 ## Core Capabilities
 
-- **Read-Only-First Asset Inventory**: Cross-platform host hardware, OS, and installed runtime/package collection (`server/inventory/`) alongside Active Directory and CIDR/TCP-port network discovery (`server/domainScan.ts`).
-- **Threat-Intelligence Feed Synchronization**: Correlates live CISA KEV, Microsoft MSRC, FIRST EPSS, and NVD CVSS advisories (`server/feeds.ts`) against detected packages and firmware versions (`server/adapters.ts`).
-- **Governance & Phased Rollouts**: Staged ring promotions, maintenance windows, dual-approver gates, configuration backups, and rollback tracking (`server/engine/`).
-- **Central Staged Patch Repository**: Per-workspace artifact staging, remote verified HTTPS fetch, and SHA-256 integrity verification (`server/patchRepo.ts`).
-- **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/sqliteDb.ts`, `server/sqliteSchema.ts`, `data/patchpilot.sqlite`) with automatic one-time migration from legacy JSON shards, AES-256-GCM secret vault (`server/vault.ts`), and outbound-only connector protocol (`connector/onprem-connector.ts`).
+- **Read-Only-First Asset Inventory & Discovery**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`).
+- **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
+- **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
+- **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, pre-promotion gates, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
+- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/windowsPatchDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
+- **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/sqliteDb.ts`, `server/sqliteSchema.ts`, `data/patchpilot.sqlite`) with SHA-256 per-collection incremental persistence for 500+ endpoints, AES-256-GCM secret vault (`server/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
+
+## Modular Architecture
+
+```text
+├── shared/                Cross-tier types, risk/compliance math, install sequence, update source registry
+│   ├── types/             Domain contracts (auth, assets, updates, operations)
+│   └── updateSources/     Microsoft endpoint allowlists, feed URLs, hostname matchers
+├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners
+│   ├── adapters/          Local host probes, version matching, network reachability
+│   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner
+│   ├── engine/            Tenant context, promotion gates, deployments, uninstalls, reporting
+│   ├── feeds/             External threat feed sync & host telemetry scoring
+│   ├── inventory/         OS-specific hardware/software PowerShell & POSIX collectors
+│   ├── patchRepo/         Tenant-confined repository path validation
+│   ├── remoteScan/        WinRM/SSH/SNMP inventory, pending update & uninstall runners
+│   └── routes/            REST API routers (admin, assets, credentials, deployments, updates, etc.)
+├── src/                   React + Tailwind CSS frontend
+│   ├── utils/             API actions, dashboard analytics, PDF export, asset grouping
+│   └── components/        Organized cleanly by domain:
+│       ├── assets/        Fleet table, bulk actions, CSV import, MSI/software tabs
+│       ├── auth/          Authentication gate
+│       ├── credentials/   8-protocol vault table, drawers, on-demand action modal
+│       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity
+│       ├── deployments/   Promotion gates, deployment jobs table, schedule wizard
+│       ├── domain/        AD / CIDR network scanner UI & controller hook
+│       ├── drawers/       Device, update, and deployment slide-over drawers + tabs
+│       ├── guide/         Interactive workflow tutorial & setup flowchart diagram
+│       ├── layout/        Console sidebar & top command header
+│       ├── modals/        Global search (`Ctrl/Cmd+K`), alerts drawer, exclusion modal
+│       ├── reports/       Compliance/audit exports & filter panels
+│       ├── settings/      Governance policy, alerting, connectors & SSO settings
+│       ├── ui/            Charts, badges, modal shell, tabs, error boundary
+│       ├── updates/       Missing & priority queues, install sequence, patch storage, compliance
+│       └── wizard/        First-run startup setup wizard
+├── connector/             Outbound-only on-premises relay & standalone scanner
+└── tests/                 Modular Node.js test suites covering unit logic, SQLite, and API security
+```
 
 ## Security Architecture
 
-- **Optional Authentication Gate**: The console currently bypasses login (`authDisabled: true`) to open straight to the dashboard. Set `PATCHPILOT_REQUIRE_AUTH=true` to enforce session authentication and first-run administrator setup (`POST /api/auth/bootstrap`).
-- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`vault-store.json`), password hashes use per-user `scrypt` salts, and connector result payloads use a derived HMAC signing key distinct from the bearer transport token.
-- **SSRF & DNS-Rebinding Protection**: Outbound HTTPS fetches for OIDC discovery, alert webhooks, and remote patch downloads pin resolved public DNS addresses at socket connect time and block redirects and private/loopback/metadata IP ranges.
-- **Tenant & Path Confinement**: Non-default tenants are strictly partitioned by `tenant_id` inside SQLite and isolated under dedicated repository directories, blocking symlinks, internal data folders, and cross-tenant paths.
+- **Production Authentication Enforcement**: In `NODE_ENV=production`, session authentication is **always** enforced (`isAuthBypassed()` returns `false` unconditionally). In non-production dev/test mode, the console opens directly to the dashboard unless `PATCHPILOT_REQUIRE_AUTH=true`.
+- **Dual-Control & Governance Enforcement**: Critical Production rollouts and prior-ring gate overrides require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
+- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`server/vault.ts`), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
+- **SSRF, Path & Command Hardening**: Outbound HTTPS fetches (OIDC discovery, alert webhooks, Microsoft Catalog downloads) pin resolved public DNS addresses and block redirects and private/loopback/metadata IPs. Uploaded `.msi` filenames are sanitized via basename + `os.tmpdir()` containment checks, and remote/local scripts receive user values exclusively via environment variables (`PATCHPILOT_CHECK_PATTERN`, `extraEnv`).
+- **Tenant Confinement**: Non-default tenants are isolated by `tenant_id` in SQLite (`data/patchpilot.sqlite`) and confined to per-tenant patch repository directories.
 
 ## Quick Start
 
-1. Install dependencies:
+1. Install dependencies (see `install.bat` on Windows for automated setup):
    ```bash
    npm install
    ```
@@ -36,21 +75,25 @@ Enterprise patch governance, read-only asset inventory, vulnerability compliance
 4. Build and run in production:
    ```bash
    npm run build
-   NODE_ENV=production npm start
+   NODE_ENV=production PATCHPILOT_REQUIRE_AUTH=true npm start
    ```
 
 ## Environment Variables
 
-See `.env.example` for all supported configuration variables. By default, data is stored in a single portable SQLite file at `data/patchpilot.sqlite` (override with `PATCHPILOT_SQLITE_FILE`; existing JSON shards are migrated automatically once and kept untouched as backups). In production, configure strong random values for `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY`, and optionally store generated key bundles outside the data directory via `PATCHPILOT_KEYS_FILE`.
+See `.env.example` for supported configuration variables. Data persists in `data/patchpilot.sqlite` (override path with `PATCHPILOT_SQLITE_FILE`; legacy JSON shards migrate automatically once on first startup). In production, configure strong random values for `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY`, and optionally store generated key bundles outside the data directory via `PATCHPILOT_KEYS_FILE`.
 
 ## Verification & Testing
 
-- Run the full unit and HTTP security integration test suite:
+- Run all 10 unit and HTTP security integration test suites:
   ```bash
   npm test
   ```
-- Type-check the TypeScript codebase:
+- Type-check the full TypeScript codebase:
   ```bash
   npm run lint
   ```
-- See [`connector/README.md`](./connector/README.md) for On-Premises Connector registration, derived HMAC result signing, and standalone scanner usage.
+- Build the production frontend bundle:
+  ```bash
+  npm run build
+  ```
+- See [`connector/README.md`](./connector/README.md) for On-Premises Connector registration, derived HMAC result signing, and standalone agent usage.

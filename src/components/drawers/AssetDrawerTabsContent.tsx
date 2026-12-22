@@ -15,13 +15,13 @@ import type {
   UpdateItem,
 } from '../../../shared/types.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
-import { AssetMetadataEditor } from '../AssetDetailTabs.tsx';
+import { AssetMetadataEditor } from './AssetDetailTabs.tsx';
 import {
   MissingUpdatesBanner,
   collectMissingUpdatesForCategory,
   summarizeMissingCategorySizes,
-} from '../MissingUpdatesBanner.tsx';
-import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
+} from '../dashboard/MissingUpdatesBanner.tsx';
+import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function AssetOverviewTabContent({
   asset,

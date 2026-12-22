@@ -1,5 +1,5 @@
 import { Trash2, X } from 'lucide-react';
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { AutoGroupRule } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 

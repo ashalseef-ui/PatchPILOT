@@ -14,8 +14,8 @@ import { useEffect, useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
-import { PatchDownloadProgressBar } from '../PatchDownloadProgressBar.tsx';
-import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
+import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
+import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export const formatRepoBytes = formatByteSize;
 

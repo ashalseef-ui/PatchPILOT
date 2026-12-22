@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
 import type { Asset, AssetType, ConnectionMethod } from '../../../shared/types.ts';
 
 const ASSET_TYPES: AssetType[] = [

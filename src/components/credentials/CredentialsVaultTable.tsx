@@ -12,7 +12,7 @@ import {
   getProtocolDefinition,
 } from '../../../shared/credentials.ts';
 import type { Asset, CredentialRef } from '../../../shared/types.ts';
-import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export interface EnrichedCredentialRow {
   cred: CredentialRef;

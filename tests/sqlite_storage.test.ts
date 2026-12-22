@@ -210,6 +210,16 @@ describe('Portable SQLite storage', () => {
       assert.ok(loaded);
       assert.equal(loaded.assets.find((a) => a.id === 'dup-1')?.hostname, 'HOST-NEW');
       assert.equal(loaded.assets.some((a) => a.id === 'no-ip'), true);
+
+      // Modify only updates & auditLog while keeping assets/installedSoftware unchanged across incremental saves
+      loaded.updates.push(makeUpdate({ id: 'upd-inc-1', externalId: 'KB5050001' }));
+      saveTenantToSqlite(dir, 't-custom', loaded);
+      checkpointSqlite(dir);
+
+      const reloadedAgain = loadTenantFromSqlite(dir, 't-custom');
+      assert.ok(reloadedAgain);
+      assert.equal(reloadedAgain.updates.some((u) => u.id === 'upd-inc-1'), true);
+      assert.equal(reloadedAgain.assets.find((a) => a.id === 'dup-1')?.hostname, 'HOST-NEW');
     } finally {
       if (prevSqliteFile === undefined) delete process.env.PATCHPILOT_SQLITE_FILE;
       else process.env.PATCHPILOT_SQLITE_FILE = prevSqliteFile;

@@ -764,4 +764,112 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(kbAu?.status, 'Pending');
     assert.ok(defaultCredId);
   });
+
+  it('disables auth bypass in NODE_ENV=production, sanitizes MSI filenames, and enforces deployment governance controls', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevReqAuth = process.env.PATCHPILOT_REQUIRE_AUTH;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.PATCHPILOT_REQUIRE_AUTH;
+      assert.equal(middlewareMod.isAuthBypassed(), false, 'Production must always enforce authentication');
+
+      process.env.PATCHPILOT_REQUIRE_AUTH = 'false';
+      assert.equal(middlewareMod.isAuthBypassed(), false, 'Production must ignore PATCHPILOT_REQUIRE_AUTH=false');
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevReqAuth === undefined) delete process.env.PATCHPILOT_REQUIRE_AUTH;
+      else process.env.PATCHPILOT_REQUIRE_AUTH = prevReqAuth;
+    }
+
+    let targetAssetId = '';
+    let targetUpdateId = '';
+    let targetRingId = '';
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const asset = db.assets[0];
+      assert.ok(asset);
+      asset.criticality = 'Critical';
+      asset.environment = 'Production';
+      targetAssetId = asset.id;
+
+      const nonFwUpdate = db.updates.find((u) => u.updateType !== 'Firmware') || db.updates[0];
+      assert.ok(nonFwUpdate);
+      nonFwUpdate.severity = 'Critical';
+      nonFwUpdate.knownExploited = true;
+      targetUpdateId = nonFwUpdate.id;
+
+      targetRingId = db.rings[0]?.id || '';
+      db.settings.requireCentralRepoOnly = false;
+      contextMod.persistDatabase();
+    });
+    assert.ok(targetAssetId && targetUpdateId && targetRingId);
+
+    const traversalRes = await reqApi(`/api/assets/${targetAssetId}/install-msi`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: {
+        filename: '../../../etc/cron.d/AgentInstall.msi',
+        contentBase64: Buffer.from('mock-msi').toString('base64'),
+      },
+    });
+    assert.equal(traversalRes.status, 201);
+    const traversalJson = (await traversalRes.json()) as { commandExecuted: string };
+    assert.equal(traversalJson.commandExecuted.includes('..'), false, 'MSI command must strip path traversal');
+    assert.ok(traversalJson.commandExecuted.includes('AgentInstall.msi'));
+
+    const missingReasonRes = await reqApi('/api/deployments', {
+      method: 'POST',
+      token: tenantAToken,
+      body: {
+        name: 'Override Without Justification',
+        updateId: targetUpdateId,
+        targetAssetIds: [targetAssetId],
+        ringId: targetRingId,
+        outsideWindowOverride: true,
+        overrideReason: 'no',
+      },
+    });
+    assert.equal(missingReasonRes.status, 400);
+
+    // Ensure 2 active Administrator users exist in tenantA so Critical Production enforces dual control
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      if (!db.users.some((u) => u.id === 'usr-second-admin')) {
+        db.users.push({
+          id: 'usr-second-admin',
+          tenantId: tenantAId,
+          name: 'Second Approver',
+          email: 'approver2@tenanta.local',
+          role: 'Administrator',
+          department: 'Security',
+          active: true,
+          passwordSet: true,
+        });
+        contextMod.persistDatabase();
+      }
+    });
+
+    const critDeployRes = await reqApi('/api/deployments', {
+      method: 'POST',
+      token: tenantAToken,
+      body: {
+        name: 'Critical Prod Dual Control Rollout',
+        updateId: targetUpdateId,
+        targetAssetIds: [targetAssetId],
+        ringId: targetRingId,
+        outsideWindowOverride: true,
+        overrideReason: 'Emergency out-of-band security mitigation',
+      },
+    });
+    assert.equal(critDeployRes.status, 201);
+    const critJson = (await critDeployRes.json()) as {
+      deployment: { id: string; status: string };
+      approval: { requiredApprovals: number; status: string; decisions: unknown[] };
+    };
+    assert.equal(critJson.deployment.status, 'Paused');
+    assert.equal(critJson.approval.requiredApprovals, 2);
+    assert.equal(critJson.approval.status, 'Pending');
+    assert.equal(critJson.approval.decisions.length, 0);
+  });
 });
+

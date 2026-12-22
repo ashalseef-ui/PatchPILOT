@@ -26,7 +26,7 @@ import {
   getActivityProgressPct,
 } from '../../utils/activityProgress.ts';
 import { buildAutoGroupPreview, type AutoGroupStrategy } from '../../utils/assetManagement.ts';
-import type { NavView } from '../DashboardView.tsx';
+import type { NavView } from '../dashboard/DashboardView.tsx';
 
 const MANUAL_DEVICE_TYPES: AssetType[] = [
   'Windows Desktop',

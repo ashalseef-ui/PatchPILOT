@@ -2,7 +2,7 @@ import { DownloadCloud, Plus, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { UpdateItem } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
-import { StatusBadge } from '../StatusBadge.tsx';
+import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function AdvisoryCatalogTab({
   workspace,

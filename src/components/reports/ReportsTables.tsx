@@ -1,5 +1,5 @@
 import type { Asset, Deployment, Exclusion, UpdateItem } from '../../../shared/types.ts';
-import { StatusBadge } from '../StatusBadge.tsx';
+import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 export interface ReportSummaryData {
   percent: number;

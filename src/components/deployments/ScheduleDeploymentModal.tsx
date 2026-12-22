@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
-import { PatchDownloadProgressBar } from '../PatchDownloadProgressBar.tsx';
+import { PatchDownloadProgressBar } from '../updates/PatchDownloadProgressBar.tsx';
 
 function computePriorRingBlockedReason(
   workspace: WorkspacePayload,

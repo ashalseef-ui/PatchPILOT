@@ -18,7 +18,6 @@ import {
   triggerAlertWebhookAsync,
 } from '../middleware.ts';
 import {
-  getCurrentTenantId,
   registerConnectorInPlatform,
   removeConnectorFromPlatform,
 } from '../storage.ts';

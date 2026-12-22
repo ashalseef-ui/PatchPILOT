@@ -8,7 +8,7 @@ import {
 import { translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { CredentialRef } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
-import { formatShortDate } from '../StatusBadge.tsx';
+import { formatShortDate } from '../ui/StatusBadge.tsx';
 import { ModalShell } from '../ui/ModalShell.tsx';
 
 export function RotateCredentialModal({

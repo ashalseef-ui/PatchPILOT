@@ -12,7 +12,7 @@ import type {
   PrivilegeEscalationMethod,
   SnmpV3Config,
 } from '../../../shared/types.ts';
-import { StatusBadge } from '../StatusBadge.tsx';
+import { StatusBadge } from '../ui/StatusBadge.tsx';
 import { ModalShell } from '../ui/ModalShell.tsx';
 
 const ALL_ASSET_TYPES: AssetType[] = [

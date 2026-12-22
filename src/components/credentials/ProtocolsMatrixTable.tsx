@@ -1,7 +1,7 @@
 import { Plus } from 'lucide-react';
 import type { CREDENTIAL_PROTOCOL_CATALOG } from '../../../shared/credentials.ts';
 import type { CredentialProtocol } from '../../../shared/types.ts';
-import { StatusBadge } from '../StatusBadge.tsx';
+import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function ProtocolsMatrixTable({
   protocols,

@@ -2,7 +2,7 @@ import { Send } from 'lucide-react';
 import { useState } from 'react';
 import type { GovernanceSettings } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
-import { formatShortDate } from '../StatusBadge.tsx';
+import { formatShortDate } from '../ui/StatusBadge.tsx';
 
 export function AlertingTab({
   settings,

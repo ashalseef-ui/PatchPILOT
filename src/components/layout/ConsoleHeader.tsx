@@ -1,6 +1,6 @@
 import { Bell, BookOpen, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
-import { getSetupSteps, type WizardStepId } from '../SetupWizardModal.tsx';
+import { getSetupSteps, type WizardStepId } from '../wizard/SetupWizardModal.tsx';
 
 export function ConsoleHeader({
   title,

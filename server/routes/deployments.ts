@@ -336,9 +336,13 @@ export function createDeploymentsRouter(): Router {
       });
       return;
     }
-    const effectiveOverrideReason = outsideWindowOverride
-      ? overrideReason?.trim() || 'Administrator full-authority outside-window override'
-      : null;
+    if (outsideWindowOverride && (!overrideReason?.trim() || overrideReason.trim().length < 5)) {
+      res.status(400).json({
+        error: 'Provide a clear justification (at least 5 characters) when using an outside-window override.',
+      });
+      return;
+    }
+    const effectiveOverrideReason = outsideWindowOverride ? overrideReason!.trim() : null;
 
     const candidateAssets =
       targetAssetIds && targetAssetIds.length > 0
@@ -425,7 +429,7 @@ export function createDeploymentsRouter(): Router {
       res.status(400).json({
         error: `Promotion gate blocked: prior ring(s) have failed or rolled-back targets for ${update.externalId}: ${priorRingFailures
           .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
-          .join(', ')}. Remediate prior ring or use an Administrator override.`,
+          .join(', ')}. Remediate prior ring or provide a justified override.`,
       });
       return;
     }
@@ -454,13 +458,18 @@ export function createDeploymentsRouter(): Router {
       candidateAssets
     );
     const eligibleApproverCount = countActiveEligibleApprovers(db);
-    const dualControlNote =
-      eligibleApproverCount >= 2
-        ? `Requires ${requiredApprovals} independent approval(s)`
-        : `Requires ${requiredApprovals} approval(s) (single active approver configured)`;
+    const dualControlPending =
+      eligibleApproverCount >= 2 &&
+      (requiredApprovals === 2 || priorRingFailures.length > 0);
+    const effectiveRequiredApprovals: 1 | 2 = dualControlPending ? 2 : 1;
+    const dualControlNote = dualControlPending
+      ? `Requires ${effectiveRequiredApprovals} independent approval(s) before execution`
+      : eligibleApproverCount >= 2
+        ? `Requires ${requiredApprovals} approval(s)`
+        : 'Single active approver configured';
     const priorOverrideNote =
       priorRingFailures.length > 0
-        ? ` · Prior-ring gate overridden by Admin (${priorRingFailures.length} prior issue(s))`
+        ? ` · Prior-ring gate overridden (${priorRingFailures.length} prior issue(s))`
         : '';
     const slotNote = winCheck.slotNotice ? ` · ${winCheck.slotNotice}` : '';
 
@@ -484,7 +493,7 @@ export function createDeploymentsRouter(): Router {
       updateId,
       ringId,
       maintenanceWindowId: mw?.id ?? null,
-      status: 'Queued' as const,
+      status: dualControlPending ? ('Paused' as const) : ('Queued' as const),
       requestedByUserId: actor.id,
       requestedByName: actor.name,
       outsideWindowOverride: Boolean(outsideWindowOverride),
@@ -496,13 +505,15 @@ export function createDeploymentsRouter(): Router {
       completedAt: null,
       failureCount: 0,
       successCount: 0,
-      pausedReason: null,
+      pausedReason: dualControlPending
+        ? `Awaiting independent second sign-off (${dualControlNote}).`
+        : null,
       rollbackPlan:
         rollbackPlan?.trim() ||
         (isFirmware
           ? 'Revert bootvar to prior firmware image and restore verified running-config backup.'
           : 'Revert package version via OS package manager or restore VM snapshot.'),
-      validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring via ${adapterMode}.${priorOverrideNote}${slotNote}`,
+      validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring via ${adapterMode} · ${dualControlNote}.${priorOverrideNote}${slotNote}`,
     };
 
     db.deployments.unshift(deployment);
@@ -537,27 +548,31 @@ export function createDeploymentsRouter(): Router {
       updateId,
       targetCount: candidateAssets.length,
       riskLevel,
-      requiredApprovals: 1,
-      status: 'Approved',
+      requiredApprovals: effectiveRequiredApprovals,
+      status: dualControlPending ? 'Pending' : 'Approved',
       requestedByUserId: actor.id,
       requestedByName: actor.name,
       requestedAt: nowIso,
       proposedTargetsSummary: candidateAssets.map((a) => a.hostname).join(', '),
-      maintenanceWindowSummary: 'Direct rollout (immediate)',
+      maintenanceWindowSummary: mw
+        ? `${mw.name} (${mw.dayOfWeek} ${mw.startTime}-${mw.endTime})`
+        : 'Direct rollout (immediate)',
       rollbackPlan: deployment.rollbackPlan,
-      validationResults: `Risk: ${riskLevel} · Direct rollout queued · Unreachable targets in batch: ${
+      validationResults: `Risk: ${riskLevel} · ${dualControlNote} · Unreachable targets in batch: ${
         candidateAssets.filter((a) => a.connectorHealth !== 'Healthy').length
       }${priorOverrideNote}`,
-      decisions: [
-        {
-          approverUserId: actor.id,
-          approverName: actor.name,
-          approverRole: actor.role,
-          decision: 'Approved',
-          comment: 'Direct rollout queued',
-          decidedAt: nowIso,
-        },
-      ],
+      decisions: dualControlPending
+        ? []
+        : [
+            {
+              approverUserId: actor.id,
+              approverName: actor.name,
+              approverRole: actor.role,
+              decision: 'Approved',
+              comment: 'Direct rollout queued',
+              decidedAt: nowIso,
+            },
+          ],
     };
     db.approvals.unshift(approval);
 
@@ -569,7 +584,7 @@ export function createDeploymentsRouter(): Router {
       depId,
       depName,
       'None',
-      `Queued (${riskLevel})`,
+      `${deployment.status} (${riskLevel})`,
       outsideWindowOverride ? effectiveOverrideReason! : `Scheduled for ${ring.name} ring`
     );
     persistDatabase();

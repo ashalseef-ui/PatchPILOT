@@ -104,6 +104,9 @@ export function clearAuthRateLimit(key: string): void {
 }
 
 export function isAuthBypassed(): boolean {
+  if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
   return process.env.PATCHPILOT_REQUIRE_AUTH !== 'true';
 }
 

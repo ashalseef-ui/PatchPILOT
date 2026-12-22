@@ -4,11 +4,11 @@
 
 ## 1. User-Friendly First (Core Rule)
 - **Make every feature intuitive for non-engineers:** Use clear, plain-language labels, helpful empty states, inline validation, and step-by-step workflows rather than raw technical codes or cryptic system errors.
-- **Avoid clutter and unnecessary steps:** Keep common actions (scanning, checking missing updates, downloading Windows patches, deploying) one click away, and guide first-time users through the Startup Setup Wizard (`SetupWizardModal`).
-- **Keep explanations & documentation synchronized:** Whenever you change setup, scanning, credentials, or deployment workflows, update the interactive **Workflow Guide** (`src/components/TutorialView.tsx`), **Setup Flowchart** (`src/components/WorkflowFlowchartDiagram.tsx`), and downloadable PDF (`src/utils/flowchartPdf.ts`) so the user's reference stays accurate.
+- **Avoid clutter and unnecessary steps:** Keep common actions (scanning, checking missing updates, downloading Windows patches, deploying) one click away, and guide first-time users through the Startup Setup Wizard (`src/components/wizard/SetupWizardModal.tsx`).
+- **Keep explanations & documentation synchronized:** Whenever you change setup, scanning, credentials, or deployment workflows, update the interactive **Workflow Guide** (`src/components/guide/TutorialView.tsx`), **Setup Flowchart** (`src/components/guide/WorkflowFlowchartDiagram.tsx`), and downloadable PDF (`src/utils/flowchartPdf.ts`) so the user's reference stays accurate.
 
 ## 2. Established Product & UX Decisions (Do Not Break)
-- **On-Demand Credentials Only:** Do NOT re-add permanent login bars to device or drawer views. Read-only actions (browsing, scanning, AD/CIDR discovery) must work without login prompts. Credentials should popup (`ActionCredentialModal`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
+- **On-Demand Credentials Only:** Do NOT re-add permanent login bars to device or drawer views. Read-only actions (browsing, scanning, AD/CIDR discovery) must work without login prompts. Credentials should popup (`src/components/credentials/ActionCredentialModal.tsx`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
 - **Credential Vault Auto-Reflection:** Saving a credential in the Startup Wizard or Settings must reflect immediately on matching devices and allow testing against an IP/PC name + port as well as one-click binding. Admin one-time logins in the popup should offer the optional "Save to Credential Vault & bind to target" checkbox.
 - **Persist Verified Changes to Disk:** Any verified install, uninstall, deployment execution, rollback, deletion, or credential binding must call `persistDatabase()` so changes survive restarts.
 - **Windows-Focused Patch Collection:** Automatic repository collection (`collectRequiredPatchesToRepo`) targets **Windows KBs, drivers, firmware, and third-party Windows installers** (skipping Linux `apt-get` downloads). Use Microsoft Update Catalog allowlisted HTTPS downloads for KBs/drivers, `winget download` on Windows hosts, and saved verified vendor HTTPS URLs for firmware/vendor installers.
@@ -16,26 +16,29 @@
 - **Focused Layout & Progressive Disclosure:** Keep default views clean and scannable while preserving every capability behind clean toggles or menus:
   - **Overview** defaults to the slim Setup Checklist bar (when incomplete), Action Banner, 4 essential KPIs, and Remediation Queue, with charts and the endpoint matrix collapsed under a toggle.
   - **Endpoints** toolbar shows `Scan All`, `Add Asset`, and a `More` menu; secondary filters and bulk fields live behind expandable toggles; the device drawer uses 5 tabs (`Overview`, `Hardware & Drivers`, `Software` with `Install MSI` inside, `Installed Patches`, `Updates`).
-  - **Patches** consolidates 7 tabs into 4 (`Missing & Priority`, `Compliance & Catalog`, `Installed Patches`, `Storage & Sources`) with segmented switchers inside; repository path shows only on `Storage & Sources`, and policy checkboxes hide under `Advanced repository options`.
+  - **Patches** consolidates tabs cleanly (`Missing & Priority`, `Compliance & Catalog`, `Installed Patches`, `Storage & Sources`) with segmented switchers inside; repository path shows only on `Storage & Sources`, and policy checkboxes hide under `Advanced repository options`.
   - **Deployments** collapses the Pre-Promotion Gate Check behind a toggle; **Settings → Policy & Safety** hides numeric thresholds, automation schedules, and SLA targets behind `Advanced policy, automation & SLA thresholds`; **Credentials** uses a compact summary strip and a `View Supported Protocols` toggle; **LiveActivityStrip** hides raw shell commands behind `Show technical log`.
-- **Plain-English UX & Quick Actions:** Keep labels jargon-free (technical IDs like `CISA KEV` / `SLA` live in tooltips), include clickable action buttons in empty states, hide zero-count secondary Overview queue tabs automatically (while keeping the active tab visible), provide `Ctrl+K` / `Cmd+K` global search (`GlobalSearchModal`), one-click **Run Full Check** and **By Update / By Device** toggle on Overview, plain-English pre-action summaries (`Before you continue` / `Summary before queuing`) plus **Retry failed only** on failed/partial deployments, friendly error hints via `shared/errorHints.ts`, and highlight **Domain User / Password (Recommended for Windows)** as the default new credential (tucking the other 7 protocols under `More connection types (7)`).
+- **Plain-English UX & Quick Actions:** Keep labels jargon-free (technical IDs like `CISA KEV` / `SLA` live in tooltips), include clickable action buttons in empty states, hide zero-count secondary Overview queue tabs automatically (while keeping the active tab visible), provide `Ctrl+K` / `Cmd+K` global search (`src/components/modals/GlobalSearchModal.tsx`), one-click **Run Full Check** and **By Update / By Device** toggle on Overview, plain-English pre-action summaries (`Before you continue` / `Summary before queuing`) plus **Retry failed only** on failed/partial deployments, friendly error hints via `shared/errorHints.ts`, and highlight **Domain User / Password (Recommended for Windows)** as the default new credential (tucking the other 7 protocols under `More connection types (7)`).
 - **Privacy & Zero Telemetry:** Do not add analytics, tracking, or outbound data sharing. External calls must remain pull-only (threat feeds, allowlisted Microsoft/vendor patch downloads) or explicitly admin-configured (alert webhooks, SSO).
 
 ## 3. Quality & Verification Before Finishing
-- Keep code clean, TypeScript-strict (`npm run lint`), and passing all tests (`npm test`).
+- Keep code clean, TypeScript-strict (`npm run lint`), zero unused variables/exports (`tsc --noEmit --noUnusedLocals --noUnusedParameters`), and passing all tests (`npm test`).
 - Never expose internal error stacks, secrets, or `window.alert` / `window.open` dialogs in the UI.
+- Keep `NODE_ENV=production` authentication and multi-approver governance gates strictly enforced on the backend.
 
 ## 4. Code Sequence & Quick File Map (Read Before Searching)
 Always follow the layered code sequence (`shared/` → `server/` → `src/` → `tests/`). Jump directly to the file below instead of scanning the codebase:
 
 ### 4.1 `shared/` — Cross-Tier Domain Contracts & Pure Helpers
 - `shared/types.ts` (barrel) → `shared/types/auth.ts`, `assets.ts`, `updates.ts`, `operations.ts` — Core entities & domain contracts
+- `shared/updateSources.ts` (barrel) → `shared/updateSources/types.ts`, `catalog.ts`, `matching.ts` — Allowlisted Microsoft/threat-feed endpoints & strict host matchers
 - `shared/compliance.ts` — Pure compliance percentages & check-in freshness checks
 - `shared/risk.ts` — Vulnerability risk scoring (KEV, ransomware, EPSS, blast radius, SLA countdowns)
 - `shared/installSequence.ts` — Phased Windows install sequence & urgency modes (`All Missing`, `Urgent`, `Important`, `Risky Fix`)
 - `shared/maintenance.ts` — Timezone-aware maintenance window & blackout date checks
 - `shared/credentials.ts` — 8-protocol credential catalog, secret validation, rotation health, asset matching
 - `shared/uninstall.ts` — Protected-package guards, Win/Linux uninstall commands, fleet patch/app aggregation
+- `shared/patchRepoUtils.ts` — Staged patch lookup and file-size formatting
 - `shared/errorHints.ts` — Plain-English error translator (`translateErrorMessage`, `formatFriendlyError`) for UI notifications, failed rollout targets, and credential tests
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
@@ -53,26 +56,29 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
   - `server/routes/assets.ts` (composer) → `server/routes/assets/helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`
   - `server/routes/admin.ts` (composer) → `server/routes/admin/reportExport.ts`, `settingsHelpers.ts`, `userRoutes.ts`
   - `server/routes/credentials.ts` (composer) → `server/routes/credentials/helpers.ts`, `actionRoutes.ts`
-  - `server/routes/auth.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
+  - `server/routes/auth.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
 
-### 4.3 `src/` — Frontend Client, Utilities & Modular Views
+### 4.3 `src/` — Frontend Client, Utilities & Modular Domain Folders
 - **API & Utils**: `src/api.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`, `src/utils/flowchartPdf.ts`
 - **App Shell & Modals**:
-  - `src/App.tsx` (orchestrator) → `src/components/layout/ConsoleSidebar.tsx`, `ConsoleHeader.tsx`; `src/components/modals/AlertsDrawer.tsx`, `ExcludeAssetModal.tsx`, `GlobalSearchModal.tsx`
-  - Shared UI & Modals: `src/components/ActionCredentialModal.tsx`, `AuthGate.tsx`, `LiveActivityStrip.tsx`, `MissingUpdatesBanner.tsx`, `StatusBadge.tsx`, `ErrorBoundary.tsx`, `src/components/ui/DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
-- **Views & Domain Subcomponents**:
-  - `src/components/DashboardView.tsx` → `src/components/dashboard/DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`
-  - `src/components/AssetsView.tsx` → `src/components/assets/AssetsTable.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
-  - `src/components/UpdatesView.tsx` → `src/components/updates/AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`
-  - `src/components/DetailDrawers.tsx` (barrel) → `src/components/drawers/AssetDetailDrawer.tsx`, `AssetDrawerTabsContent.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `src/components/AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
-  - `src/components/DomainScanView.tsx` → `src/components/domain/useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `DomainScanUtils.ts`, `DomainScanResultsTable.tsx`
-  - `src/components/CredentialsView.tsx` → `src/components/credentials/CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
-  - `src/components/DeploymentsView.tsx` → `src/components/deployments/PromotionGatePanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
-  - `src/components/ReportsView.tsx` → `src/components/reports/reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
-  - `src/components/SettingsView.tsx` → `src/components/settings/GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
-  - `src/components/SetupWizardModal.tsx` → `src/components/wizard/WizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`
-  - `src/components/ComplianceView.tsx`, `ConnectorsView.tsx`, `AuditLogView.tsx`, `TutorialView.tsx` (`tutorialData.ts`), `WorkflowFlowchartDiagram.tsx`
+  - `src/App.tsx` (orchestrator)
+  - `src/components/layout/`: `ConsoleSidebar.tsx`, `ConsoleHeader.tsx`
+  - `src/components/modals/`: `AlertsDrawer.tsx`, `ExcludeAssetModal.tsx`, `GlobalSearchModal.tsx`
+  - `src/components/auth/`: `AuthGate.tsx`
+  - `src/components/ui/`: `StatusBadge.tsx`, `ErrorBoundary.tsx`, `DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
+- **Domain Component Modules (`src/components/<domain>/`)**:
+  - `src/components/dashboard/`: `DashboardView.tsx`, `DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`, `MissingUpdatesBanner.tsx`, `LiveActivityStrip.tsx`
+  - `src/components/assets/`: `AssetsView.tsx`, `AssetsTable.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
+  - `src/components/updates/`: `UpdatesView.tsx`, `AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`, `PatchDownloadProgressBar.tsx`, `UpdateSourcesTab.tsx`, `ComplianceView.tsx`
+  - `src/components/drawers/`: `index.ts`, `AssetDetailDrawer.tsx`, `AssetDrawerTabsContent.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
+  - `src/components/domain/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `DomainScanUtils.ts`, `DomainScanResultsTable.tsx`
+  - `src/components/credentials/`: `CredentialsView.tsx`, `ActionCredentialModal.tsx`, `CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
+  - `src/components/deployments/`: `DeploymentsView.tsx`, `PromotionGatePanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
+  - `src/components/reports/`: `ReportsView.tsx`, `AuditLogView.tsx`, `reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
+  - `src/components/settings/`: `SettingsView.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
+  - `src/components/wizard/`: `SetupWizardModal.tsx`, `WizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`
+  - `src/components/guide/`: `TutorialView.tsx`, `tutorialData.ts`, `WorkflowFlowchartDiagram.tsx`
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
 - Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites: `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/installSequence.test.ts`, `tests/windowsPatchDownloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/security_and_api.test.ts`
+- Test suites: `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/installSequence.test.ts`, `tests/updateSources.test.ts`, `tests/windowsPatchDownloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/security_and_api.test.ts`

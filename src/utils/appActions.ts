@@ -1,4 +1,4 @@
-import type { ActionCredentialChoice, ActionCredentialPromptRequest } from '../components/ActionCredentialModal.tsx';
+import type { ActionCredentialChoice, ActionCredentialPromptRequest } from '../components/credentials/ActionCredentialModal.tsx';
 import { formatFriendlyError } from '../../shared/errorHints.ts';
 import type { FleetInstalledPatchGroup, UninstallBatchOutcome } from '../../shared/uninstall.ts';
 import { api, type WorkspacePayload } from '../api.ts';

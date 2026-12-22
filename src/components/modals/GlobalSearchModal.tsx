@@ -14,7 +14,7 @@ import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
-import type { NavView } from '../DashboardView.tsx';
+import type { NavView } from '../dashboard/DashboardView.tsx';
 
 interface SearchResultItem {
   id: string;

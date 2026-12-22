@@ -13,7 +13,7 @@ import {
   EMPTY_DASHBOARD_FILTERS,
   type DashboardScopeFilters,
 } from '../../utils/dashboardAnalytics.ts';
-import type { SetupStepStatus, WizardStepId } from '../SetupWizardModal.tsx';
+import type { SetupStepStatus, WizardStepId } from '../wizard/SetupWizardModal.tsx';
 
 export function DashboardCommandHeader({
   activeFilterCount,

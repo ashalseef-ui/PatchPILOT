@@ -2,7 +2,7 @@ import { ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-reac
 import React from 'react';
 import type { Asset } from '../../../shared/types.ts';
 import type { AssetGroupBucket, AssetGroupByField, AssetSortField } from '../../utils/assetManagement.ts';
-import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
+import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function AssetsTable({
   totalAssetCount,

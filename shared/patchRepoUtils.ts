@@ -8,7 +8,7 @@ export function formatByteSize(bytes?: number | null): string {
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
-export function canonicalRepoSourceKey(
+function canonicalRepoSourceKey(
   sourceUpdateId?: string | null,
   revisionNumber?: number | null
 ): string | null {

@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { doesAssetMatchCredential, getProtocolDefinition } from '../../../shared/credentials.ts';
 import type { CredentialProtocol } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
-import type { NavView } from '../DashboardView.tsx';
+import type { NavView } from '../dashboard/DashboardView.tsx';
 import { WIZARD_PROTOCOLS } from './WizardStepsMeta.ts';
 
 export function WizardCredentialsStep({

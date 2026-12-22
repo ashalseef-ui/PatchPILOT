@@ -8,7 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import type React from 'react';
-import type { NavView } from '../DashboardView.tsx';
+import type { NavView } from '../dashboard/DashboardView.tsx';
 
 export type PrimaryView =
   | 'dashboard'

@@ -1,6 +1,5 @@
-import React from 'react';
 import type { computeDashboardAnalytics } from '../../utils/dashboardAnalytics.ts';
-import type { NavView } from '../DashboardView.tsx';
+import type { NavView } from './DashboardView.tsx';
 
 export type DashboardAnalyticsResult = ReturnType<typeof computeDashboardAnalytics>;
 

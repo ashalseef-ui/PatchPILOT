@@ -18,10 +18,10 @@ import {
   AssetDriversTab,
   AssetHardwareTab,
   AssetSoftwareTab,
-} from '../AssetDetailTabs.tsx';
-import { AssetInstalledPatchesTab } from '../AssetInstalledPatchesTab.tsx';
-import { getMissingCountsByCategory } from '../MissingUpdatesBanner.tsx';
-import { StatusBadge } from '../StatusBadge.tsx';
+} from './AssetDetailTabs.tsx';
+import { AssetInstalledPatchesTab } from './AssetInstalledPatchesTab.tsx';
+import { getMissingCountsByCategory } from '../dashboard/MissingUpdatesBanner.tsx';
+import { StatusBadge } from '../ui/StatusBadge.tsx';
 import {
   AssetOverviewTabContent,
   AssetUpdatesTabContent,

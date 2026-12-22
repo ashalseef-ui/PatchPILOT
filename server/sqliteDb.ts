@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -24,6 +25,11 @@ import type { PlatformState, UserCredentialRecord } from './storage.ts';
 let sqliteInstance: DatabaseSync | null = null;
 let activeSqlitePath: string | null = null;
 let exitHookRegistered = false;
+const sqliteCollectionHashes = new Map<string, string>();
+
+function digestPayload(payload: unknown): string {
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('base64');
+}
 
 export function getSqliteDatabasePath(dataDir: string): string {
   const configured = process.env.PATCHPILOT_SQLITE_FILE?.trim();
@@ -59,6 +65,7 @@ function openSqliteDatabase(dataDir: string): DatabaseSync {
     sqliteInstance = null;
     activeSqlitePath = null;
   }
+  sqliteCollectionHashes.clear();
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -373,160 +380,198 @@ export function saveTenantToSqlite(
   tenantDb: PatchPilotDatabase
 ): void {
   const db = openSqliteDatabase(dataDir);
+  const pendingHashUpdates: Array<[string, string]> = [];
+  const shouldWrite = (bucket: string, payload: unknown): boolean => {
+    const cacheKey = `${activeSqlitePath || dataDir}::${tenantId}::${bucket}`;
+    const nextDigest = digestPayload(payload);
+    if (sqliteCollectionHashes.get(cacheKey) === nextDigest) {
+      return false;
+    }
+    pendingHashUpdates.push([cacheKey, nextDigest]);
+    return true;
+  };
+
   withSqliteTransaction(db, () => {
-    const now = new Date().toISOString();
-    db.prepare(
-      `INSERT INTO tenant_state (tenant_id, settings_json, acknowledged_alerts_json, last_auto_group_undo_json, updated_at)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(tenant_id) DO UPDATE SET
-         settings_json = excluded.settings_json,
-         acknowledged_alerts_json = excluded.acknowledged_alerts_json,
-         last_auto_group_undo_json = excluded.last_auto_group_undo_json,
-         updated_at = excluded.updated_at`
-    ).run(
-      tenantId,
-      JSON.stringify(tenantDb.settings),
-      JSON.stringify(tenantDb.acknowledgedAlerts ?? {}),
-      tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null,
-      now
-    );
-
-    db.prepare('DELETE FROM users WHERE tenant_id = ?').run(tenantId);
-    const insertUser = db.prepare(
-      'INSERT OR REPLACE INTO users (tenant_id, id, email, name, role, department, active, password_set, last_login_at, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    );
-    tenantDb.users.forEach((u, i) => {
-      insertUser.run(
+    const statePayload = [
+      tenantDb.settings,
+      tenantDb.acknowledgedAlerts ?? {},
+      tenantDb.lastAutoGroupUndo ?? null,
+    ];
+    if (shouldWrite('state', statePayload)) {
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO tenant_state (tenant_id, settings_json, acknowledged_alerts_json, last_auto_group_undo_json, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(tenant_id) DO UPDATE SET
+           settings_json = excluded.settings_json,
+           acknowledged_alerts_json = excluded.acknowledged_alerts_json,
+           last_auto_group_undo_json = excluded.last_auto_group_undo_json,
+           updated_at = excluded.updated_at`
+      ).run(
         tenantId,
-        u.id,
-        u.email.trim().toLowerCase(),
-        u.name,
-        u.role,
-        u.department,
-        u.active ? 1 : 0,
-        u.passwordSet ? 1 : 0,
-        u.lastLoginAt ?? null,
-        i
+        JSON.stringify(tenantDb.settings),
+        JSON.stringify(tenantDb.acknowledgedAlerts ?? {}),
+        tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null,
+        now
       );
-    });
+    }
 
-    db.prepare('DELETE FROM assets WHERE tenant_id = ?').run(tenantId);
-    const insertAsset = db.prepare(
-      `INSERT OR REPLACE INTO assets (
-        tenant_id, id, hostname, ip_primary, mac_address, asset_type, site, department,
-        environment, criticality, ring_id, group_tag, sub_group_tag, connector_health,
-        support_status, last_scan_at, credential_ref_id, sort_order, data_json
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    if (shouldWrite('users', tenantDb.users)) {
+      db.prepare('DELETE FROM users WHERE tenant_id = ?').run(tenantId);
+      const insertUser = db.prepare(
+        'INSERT OR REPLACE INTO users (tenant_id, id, email, name, role, department, active, password_set, last_login_at, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      tenantDb.users.forEach((u, i) => {
+        insertUser.run(
+          tenantId,
+          u.id,
+          u.email.trim().toLowerCase(),
+          u.name,
+          u.role,
+          u.department,
+          u.active ? 1 : 0,
+          u.passwordSet ? 1 : 0,
+          u.lastLoginAt ?? null,
+          i
+        );
+      });
+    }
+
+    if (shouldWrite('assets', tenantDb.assets)) {
+      db.prepare('DELETE FROM assets WHERE tenant_id = ?').run(tenantId);
+      const insertAsset = db.prepare(
+        `INSERT OR REPLACE INTO assets (
+          tenant_id, id, hostname, ip_primary, mac_address, asset_type, site, department,
+          environment, criticality, ring_id, group_tag, sub_group_tag, connector_health,
+          support_status, last_scan_at, credential_ref_id, sort_order, data_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      tenantDb.assets.forEach((a, i) => {
+        insertAsset.run(
+          tenantId,
+          a.id,
+          a.hostname,
+          a.ipAddresses?.[0] ?? null,
+          a.macAddress ?? null,
+          a.assetType,
+          a.site,
+          a.department,
+          a.environment,
+          a.criticality,
+          a.ringId,
+          a.groupTag ?? null,
+          a.subGroupTag ?? null,
+          a.connectorHealth,
+          a.supportStatus,
+          a.lastScanAt ?? null,
+          a.credentialRefId ?? null,
+          i,
+          JSON.stringify(a)
+        );
+      });
+    }
+
+    if (shouldWrite('installedSoftware', tenantDb.installedSoftware)) {
+      db.prepare('DELETE FROM installed_software WHERE tenant_id = ?').run(tenantId);
+      const insertSw = db.prepare(
+        'INSERT OR REPLACE INTO installed_software (tenant_id, id, asset_id, name, vendor, version, source_category, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      tenantDb.installedSoftware.forEach((s, i) => {
+        insertSw.run(
+          tenantId,
+          s.id,
+          s.assetId,
+          s.name,
+          s.vendor,
+          s.version,
+          s.sourceCategory ?? null,
+          i,
+          JSON.stringify(s)
+        );
+      });
+    }
+
+    if (shouldWrite('updates', tenantDb.updates)) {
+      db.prepare('DELETE FROM updates WHERE tenant_id = ?').run(tenantId);
+      const insertUpd = db.prepare(
+        'INSERT OR REPLACE INTO updates (tenant_id, id, external_id, severity, update_type, known_exploited, release_date, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      tenantDb.updates.forEach((u, i) => {
+        insertUpd.run(
+          tenantId,
+          u.id,
+          u.externalId,
+          u.severity,
+          u.updateType,
+          u.knownExploited ? 1 : 0,
+          u.releaseDate,
+          i,
+          JSON.stringify(u)
+        );
+      });
+    }
+
+    if (shouldWrite('assetUpdates', tenantDb.assetUpdates)) {
+      db.prepare('DELETE FROM asset_updates WHERE tenant_id = ?').run(tenantId);
+      const insertAu = db.prepare(
+        'INSERT OR REPLACE INTO asset_updates (tenant_id, id, asset_id, update_id, status, updated_at, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      tenantDb.assetUpdates.forEach((au, i) => {
+        insertAu.run(
+          tenantId,
+          au.id,
+          au.assetId,
+          au.updateId,
+          au.status,
+          au.updatedAt,
+          i,
+          JSON.stringify(au)
+        );
+      });
+    }
+
+    if (shouldWrite('auditLog', tenantDb.auditLog)) {
+      db.prepare('DELETE FROM audit_log WHERE tenant_id = ?').run(tenantId);
+      const insertAudit = db.prepare(
+        'INSERT OR REPLACE INTO audit_log (tenant_id, id, timestamp, actor_user_id, action, target_type, target_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      );
+      tenantDb.auditLog.forEach((ev, i) => {
+        insertAudit.run(
+          tenantId,
+          ev.id,
+          ev.timestamp,
+          ev.actorUserId,
+          ev.action,
+          ev.targetType,
+          ev.targetId,
+          i,
+          JSON.stringify(ev)
+        );
+      });
+    }
+
+    const deleteDocStmt = db.prepare(
+      'DELETE FROM tenant_documents WHERE tenant_id = ? AND doc_type = ?'
     );
-    tenantDb.assets.forEach((a, i) => {
-      insertAsset.run(
-        tenantId,
-        a.id,
-        a.hostname,
-        a.ipAddresses?.[0] ?? null,
-        a.macAddress ?? null,
-        a.assetType,
-        a.site,
-        a.department,
-        a.environment,
-        a.criticality,
-        a.ringId,
-        a.groupTag ?? null,
-        a.subGroupTag ?? null,
-        a.connectorHealth,
-        a.supportStatus,
-        a.lastScanAt ?? null,
-        a.credentialRefId ?? null,
-        i,
-        JSON.stringify(a)
-      );
-    });
-
-    db.prepare('DELETE FROM installed_software WHERE tenant_id = ?').run(tenantId);
-    const insertSw = db.prepare(
-      'INSERT OR REPLACE INTO installed_software (tenant_id, id, asset_id, name, vendor, version, source_category, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    );
-    tenantDb.installedSoftware.forEach((s, i) => {
-      insertSw.run(
-        tenantId,
-        s.id,
-        s.assetId,
-        s.name,
-        s.vendor,
-        s.version,
-        s.sourceCategory ?? null,
-        i,
-        JSON.stringify(s)
-      );
-    });
-
-    db.prepare('DELETE FROM updates WHERE tenant_id = ?').run(tenantId);
-    const insertUpd = db.prepare(
-      'INSERT OR REPLACE INTO updates (tenant_id, id, external_id, severity, update_type, known_exploited, release_date, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    );
-    tenantDb.updates.forEach((u, i) => {
-      insertUpd.run(
-        tenantId,
-        u.id,
-        u.externalId,
-        u.severity,
-        u.updateType,
-        u.knownExploited ? 1 : 0,
-        u.releaseDate,
-        i,
-        JSON.stringify(u)
-      );
-    });
-
-    db.prepare('DELETE FROM asset_updates WHERE tenant_id = ?').run(tenantId);
-    const insertAu = db.prepare(
-      'INSERT OR REPLACE INTO asset_updates (tenant_id, id, asset_id, update_id, status, updated_at, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    );
-    tenantDb.assetUpdates.forEach((au, i) => {
-      insertAu.run(
-        tenantId,
-        au.id,
-        au.assetId,
-        au.updateId,
-        au.status,
-        au.updatedAt,
-        i,
-        JSON.stringify(au)
-      );
-    });
-
-    db.prepare('DELETE FROM audit_log WHERE tenant_id = ?').run(tenantId);
-    const insertAudit = db.prepare(
-      'INSERT OR REPLACE INTO audit_log (tenant_id, id, timestamp, actor_user_id, action, target_type, target_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
-    );
-    tenantDb.auditLog.forEach((ev, i) => {
-      insertAudit.run(
-        tenantId,
-        ev.id,
-        ev.timestamp,
-        ev.actorUserId,
-        ev.action,
-        ev.targetType,
-        ev.targetId,
-        i,
-        JSON.stringify(ev)
-      );
-    });
-
-    db.prepare('DELETE FROM tenant_documents WHERE tenant_id = ?').run(tenantId);
     const insertDoc = db.prepare(
       'INSERT OR REPLACE INTO tenant_documents (tenant_id, doc_type, item_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?)'
     );
     for (const key of TENANT_DOC_KEYS) {
       const items = tenantDb[key];
-      if (!Array.isArray(items)) continue;
-      items.forEach((item, i) => {
+      const safeItems = Array.isArray(items) ? items : [];
+      if (!shouldWrite(`doc:${key}`, safeItems)) continue;
+      deleteDocStmt.run(tenantId, key);
+      safeItems.forEach((item, i) => {
         const rec = item as { id?: string; date?: string };
         const itemId = rec.id || (key === 'trendHistory' && rec.date ? `${rec.date}-${i}` : `${key}-${i}`);
         insertDoc.run(tenantId, key, itemId, i, JSON.stringify(item));
       });
     }
   });
+
+  for (const [cacheKey, digest] of pendingHashUpdates) {
+    sqliteCollectionHashes.set(cacheKey, digest);
+  }
 }
 
 export function getSqliteFileSizeBytes(dataDir: string): number {

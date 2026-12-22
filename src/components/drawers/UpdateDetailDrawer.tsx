@@ -3,7 +3,7 @@ import { isPairVerifiedCompliant } from '../../../shared/compliance.ts';
 import { computeVulnerabilityRiskScore } from '../../../shared/risk.ts';
 import type { UpdateItem } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
-import { StatusBadge } from '../StatusBadge.tsx';
+import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function UpdateDetailDrawer({
   update,
