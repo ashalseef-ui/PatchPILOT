@@ -39,7 +39,8 @@ export default function App() {
   const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
   const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
-  const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('policy');
+  const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('credentials');
+  const [wizardRunOnStartup, setWizardRunOnStartup] = useState(true);
   const [policyConfirmed, setPolicyConfirmed] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
   const [wizardAutoCheckedTenantId, setWizardAutoCheckedTenantId] = useState<string | null>(null);
@@ -86,6 +87,8 @@ export default function App() {
     try { await api.logout(); } catch { /* clear local session regardless */ }
     setMemorySessionToken(null);
     setWorkspace(null);
+    setSetupWizardOpen(false);
+    setWizardAutoCheckedTenantId(null);
     setSelectedAssetId(null);
     setSelectedUpdateId(null);
     setSelectedDeploymentId(null);
@@ -150,19 +153,20 @@ export default function App() {
     if (!workspace || wizardAutoCheckedTenantId === workspace.tenant.id) return;
     const tid = workspace.tenant.id;
     setWizardAutoCheckedTenantId(tid);
+    let startupEnabled = true;
+    let confirmed = false;
     try {
-      const dismissed = localStorage.getItem(`patchpilot_setup_dismissed_${tid}`) === '1';
-      setPolicyConfirmed(localStorage.getItem(`patchpilot_setup_policy_${tid}`) === '1');
+      startupEnabled = localStorage.getItem(`patchpilot_setup_startup_${tid}`) !== '0';
+      confirmed = localStorage.getItem(`patchpilot_setup_policy_${tid}`) === '1';
+      setWizardRunOnStartup(startupEnabled);
+      setPolicyConfirmed(confirmed);
       setChecklistDismissed(localStorage.getItem(`patchpilot_setup_checklist_hidden_${tid}`) === '1');
-      if (workspace.assets.length === 0 && workspace.updates.length === 0 && !dismissed) {
-        setSetupWizardStep('policy');
-        setSetupWizardOpen(true);
-      }
     } catch {
-      if (workspace.assets.length === 0 && workspace.updates.length === 0) {
-        setSetupWizardStep('policy');
-        setSetupWizardOpen(true);
-      }
+      startupEnabled = true;
+    }
+    if (startupEnabled) {
+      setSetupWizardStep('credentials');
+      setSetupWizardOpen(true);
     }
   }, [workspace, wizardAutoCheckedTenantId]);
 
@@ -335,7 +339,7 @@ export default function App() {
                 onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                 policyConfirmed={policyConfirmed}
                 checklistDismissed={checklistDismissed}
-                onOpenSetupWizard={(step) => { setSetupWizardStep(step || 'policy'); setSetupWizardOpen(true); }}
+                onOpenSetupWizard={(step) => { setSetupWizardStep(step || 'credentials'); setSetupWizardOpen(true); }}
                 onDismissChecklist={() => {
                   setChecklistDismissed(true);
                   try { localStorage.setItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
@@ -442,11 +446,11 @@ export default function App() {
                     return { msg: `Scanned ${res.repoPath}: ${res.scannedCount} staged file(s), ${res.matchedCount} matched to updates.` };
                   }, 'Repository scan failed')
                 }
-                onCollectRequiredPatches={(updateIds) =>
+                onCollectRequiredPatches={(updateIds, categoryLabel) =>
                   h.runAndRefresh(async () => {
-                    const res = await api.collectRequiredPatches(updateIds);
+                    const res = await api.collectRequiredPatches(updateIds, categoryLabel);
                     return {
-                      msg: `Windows patches: ${res.alreadyStagedCount} already staged, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
+                      msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
                     };
                   }, 'Patch collection failed')
                 }
@@ -475,8 +479,8 @@ export default function App() {
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
                     <span><strong>Read-Only Inventory Mode is active.</strong> Rollouts are locked until Managed Mode is enabled.</span>
                     {isAdmin && (
-                      <button type="button" onClick={() => navigateTo('settings')} className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap">
-                        Open Settings to Enable
+                      <button type="button" onClick={() => void h.handleEnableManagedMode()} className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap">
+                        Enable Managed Mode
                       </button>
                     )}
                   </div>
@@ -487,6 +491,14 @@ export default function App() {
                   preselectedUpdateId={schedulePreselectedUpdateId}
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                   onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
+                  onCollectRequiredPatches={(updateIds, categoryLabel) =>
+                    h.runAndRefresh(async () => {
+                      const res = await api.collectRequiredPatches(updateIds, categoryLabel);
+                      return {
+                        msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
+                      };
+                    }, 'Patch collection failed')
+                  }
                   onRefresh={refreshWorkspace}
                   onNotify={notify}
                   onCreateDeployment={(payload) =>
@@ -561,6 +573,20 @@ export default function App() {
         onUpdateAsset={(assetId, patch) => h.runAndRefresh(async () => { await api.updateAssetMetadata(assetId, patch); return { msg: 'Asset grouping & metadata updated.' }; }, 'Asset update failed')}
         onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
         onSelectUpdate={(u) => { setSelectedAssetId(null); setSelectedUpdateId(u.id); }}
+        onPreCheckExistingFiles={async () => {
+          const res = await api.scanPatchRepo();
+          await refreshWorkspace();
+          return res.stagedPatches;
+        }}
+        onCollectRequiredPatches={(updateIds, categoryLabel) =>
+          h.runAndRefresh(async () => {
+            const res = await api.collectRequiredPatches(updateIds, categoryLabel);
+            return {
+              msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
+            };
+          }, 'Patch collection failed')
+        }
+        onScheduleDeployment={(updateId) => { setSelectedAssetId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
         onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
         onEnableManagedMode={isAdmin ? h.handleEnableManagedMode : undefined}
         onUninstallSoftware={(assetId, items, reason) =>
@@ -649,19 +675,24 @@ export default function App() {
           canOperate={canOperate}
           initialStep={setupWizardStep}
           policyConfirmed={policyConfirmed}
+          runOnStartup={wizardRunOnStartup}
+          onToggleRunOnStartup={(enabled) => {
+            setWizardRunOnStartup(enabled);
+            try {
+              localStorage.setItem(`patchpilot_setup_startup_${workspace.tenant.id}`, enabled ? '1' : '0');
+            } catch { /* ignore */ }
+          }}
           onPolicyConfirmed={() => {
             setPolicyConfirmed(true);
             try { localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
           }}
           onClose={() => {
             setSetupWizardOpen(false);
-            try { localStorage.setItem(`patchpilot_setup_dismissed_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
           }}
           onFinish={() => {
             setSetupWizardOpen(false);
             setPolicyConfirmed(true);
             try {
-              localStorage.setItem(`patchpilot_setup_dismissed_${workspace.tenant.id}`, '1');
               localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1');
             } catch { /* ignore */ }
             notify('Startup setup complete. Your workspace is ready for patch operations.');

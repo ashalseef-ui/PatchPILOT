@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { clearActivityForTests, getActivitySnapshot } from '../server/activityTracker.ts';
 import {
   applyApprovalDecision, applyConnectorJobResult, approveUninstallJob, cancelUninstallJob,
   createUninstallJob, determineApprovalRequirement, doesSoftwareMatchPackage, evaluatePromotionGate,
   executeUninstallJob, markUninstalledUpdatesPending, runDeploymentExecution, validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
+import { buildRemoteUninstallPowerShellScript } from '../server/remoteScan/windowsUninstall.ts';
 import { executeLocalOsUninstall } from '../server/uninstallExecutor.ts';
+import { formatFriendlyError } from '../shared/errorHints.ts';
 import {
-  aggregateFleetSoftware, aggregateInstalledPatchesAndUpdates, extractKbId, getProtectedPackageReason,
+  aggregateFleetSoftware, aggregateInstalledPatchesAndUpdates, buildWindowsSilentUninstallCommand, extractKbId, getProtectedPackageReason,
   getUninstallCommandPreview, isInstalledPatchRecord, isSafeUninstallPackageName,
 } from '../shared/uninstall.ts';
 import { createLiveDatabase } from '../server/seed.ts';
@@ -400,5 +403,63 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
     const reverted = markUninstalledUpdatesPending(db, 'win-kb-1', 'curl', now);
     assert.equal(reverted, 1);
     assert.equal(db.assetUpdates[1].status, 'Pending');
+  });
+
+  it('translates browser Failed to fetch errors, builds safe silent commands, preserves WinRM timeouts/3010/DISM invariants, and always finishes uninstall activities', async () => {
+    const friendly = formatFriendlyError('Failed to fetch');
+    assert.notEqual(friendly, 'Failed to fetch');
+    assert.match(friendly, /Lost connection to the PatchPilot server/i);
+
+    const oarCmd = buildWindowsSilentUninstallCommand({
+      uninstallString: '"C:\\Program Files\\Common Files\\Microsoft Shared\\OFFICE16\\Oarpmany.exe" /removereleaseinpatch "{90160000-0011-0000-0000-0000000FF1CE}" "{12345678-1234-1234-1234-1234567890AB}" 1033',
+    });
+    assert.equal(oarCmd?.kind, 'msp-patch');
+    assert.equal(oarCmd?.exe, 'msiexec.exe');
+    assert.equal(oarCmd?.isOfficePatch, true);
+    assert.ok(oarCmd?.args.includes('/package'));
+    assert.ok(oarCmd?.args.includes('/uninstall'));
+
+    const officeChildCmd = buildWindowsSilentUninstallCommand({
+      psChildName: '{90160000-0011-0000-0000-0000000FF1CE}_Office16.PROPLUSR_{8B7A6954-1234-4321-ABCD-1234567890EF}',
+    });
+    assert.equal(officeChildCmd?.kind, 'msp-patch');
+    assert.equal(officeChildCmd?.isOfficePatch, true);
+    assert.equal(officeChildCmd?.productGuid, '{90160000-0011-0000-0000-0000000FF1CE}');
+    assert.equal(officeChildCmd?.patchGuid, '{8B7A6954-1234-4321-ABCD-1234567890EF}');
+
+    const innoCmd = buildWindowsSilentUninstallCommand({
+      uninstallString: '"C:\\Program Files\\MyApp\\unins000.exe"',
+    });
+    assert.equal(innoCmd?.kind, 'exe');
+    assert.ok(innoCmd?.args.includes('/VERYSILENT'));
+
+    const psScript = buildRemoteUninstallPowerShellScript();
+    assert.match(psScript, /OpenTimeout 10000/);
+    assert.match(psScript, /New-CimSessionOption/);
+    assert.match(psScript, /\$lastCode -eq 3010/);
+    assert.match(psScript, /dism\.exe/);
+    assert.match(psScript, /HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall/);
+    assert.match(psScript, /MSIPATCHREMOVE=/);
+    assert.match(psScript, /Test-LocalMsiPatch/);
+    assert.match(psScript, /Test-RemoteMsiPatch/);
+    assert.match(psScript, /Find-RemoteApps/);
+
+    const tenantId = 'tenant-uninst-cleanup-test';
+    clearActivityForTests(tenantId);
+    const db = createLiveDatabase();
+    const admin1 = makeUser({ id: 'adm-clean-1', email: 'clean@corp.local' });
+    db.users = [admin1];
+    db.connectors = [makeConnector({ id: 'conn-off', name: 'Offline Collector', status: 'Offline', hostname: 'conn-off' })];
+    db.assets = [makeAsset({ id: 'rem-off-1', hostname: 'REM-OFF-01', assetType: 'Windows Server', environment: 'Lab', criticality: 'Low', connectorId: 'conn-off' })];
+
+    const job = createUninstallJob(db, { packageName: '7-Zip', targetAssetIds: ['rem-off-1'], sourceCategory: 'Registry', reason: 'Cleanup' }, admin1);
+    const finished = await executeUninstallJob(db, job.id, admin1, { tenantId });
+    assert.equal(finished.status, 'Failed');
+
+    const snap = getActivitySnapshot(tenantId);
+    assert.equal(snap.active.length, 0, 'Activity must never stay stuck running after failure');
+    assert.equal(snap.recent.length, 1);
+    assert.equal(snap.recent[0].status, 'failed');
+    clearActivityForTests(tenantId);
   });
 });

@@ -93,6 +93,24 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
+  // Browser / HTTP network drop or server unreachable
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('network request failed') ||
+    lower.includes('load failed') ||
+    lower.includes('lost connection') ||
+    lower.includes('err_network') ||
+    lower.includes('err_connection')
+  ) {
+    return {
+      summary: 'Lost connection to the PatchPilot server before the response arrived.',
+      suggestion:
+        'Check Recent Processes or the device Software/Patches list to see if the uninstall is still running or completed, verify the PatchPilot server is running, and retry if needed.',
+      matched: true,
+    };
+  }
+
   // Timeout / unreachable host
   if (
     lower.includes('etimedout') ||

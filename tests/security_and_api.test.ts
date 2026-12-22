@@ -596,7 +596,16 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal((await reqApi('/api/uninstalls', { method: 'POST', token: tenantAToken, body: { ...baseBody, domainUsername: 'CORP\\admin;whoami', domainPassword: 'SecretValue!99' } })).status, 400);
 
     const sentinelSecret = 'UninstallEphemeralSecret!88';
-    assert.equal((await reqApi('/api/uninstalls', { method: 'POST', token: tenantAToken, body: { ...baseBody, domainUsername: 'CORP\\svc-uninst', domainPassword: sentinelSecret } })).status, 201);
+    const asyncRes = await reqApi('/api/uninstalls', { method: 'POST', token: tenantAToken, body: { ...baseBody, asyncExecution: true, domainUsername: 'CORP\\svc-uninst', domainPassword: sentinelSecret } });
+    assert.equal(asyncRes.status, 201);
+    const asyncJson = (await asyncRes.json()) as { uninstallJob: { id: string } };
+    assert.ok(asyncJson.uninstallJob?.id);
+
+    const pollRes = await reqApi(`/api/uninstalls/${asyncJson.uninstallJob.id}`, { token: tenantAToken });
+    assert.equal(pollRes.status, 200);
+    const pollJson = (await pollRes.json()) as { uninstallJob: { id: string } };
+    assert.equal(pollJson.uninstallJob.id, asyncJson.uninstallJob.id);
+    assert.equal((await reqApi('/api/uninstalls/nonexistent-uninstall-id', { token: tenantAToken })).status, 404);
 
     const wsText = await (await reqApi('/api/workspace', { token: tenantAToken })).text();
     assert.ok(!wsText.includes(sentinelSecret), 'Plaintext domain password leaked into workspace');
@@ -676,5 +685,83 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     const verifiedJson = (await verifiedCheck.json()) as { verified: boolean; message: string };
     assert.equal(verifiedJson.verified, true);
     assert.ok(verifiedJson.message.includes('Installation confirmed'));
+  });
+
+  it('runs end-to-end flow: auto-binds default credential on manual asset create and exposes live pendingUpdates in patch-repo status', async () => {
+    // 1. Create a vaulted credential in tenant A
+    const credRes = await reqApi('/api/credentials', {
+      method: 'POST',
+      token: tenantAToken,
+      body: {
+        name: 'E2E Default WinRM Cred',
+        protocol: 'Domain User / Password',
+        username: 'svc-e2e',
+        scope: 'All Managed Endpoints',
+        secrets: { password: 'E2eVaultPassword!99' },
+      },
+    });
+    assert.equal(credRes.status, 201);
+    const defaultCredId = ((await credRes.json()) as { credentialRef: { id: string } }).credentialRef.id;
+
+    // 2. Manual asset with omitted credentialRefId should auto-bind to the tenant default credential
+    const manualRes = await reqApi('/api/assets', {
+      method: 'POST',
+      token: tenantAToken,
+      body: { hostname: 'E2E-AUTO-CRED-01', ipAddresses: ['10.200.1.15'], assetType: 'Windows Desktop' },
+    });
+    assert.equal(manualRes.status, 201);
+    const createdAuto = ((await manualRes.json()) as { asset: { id: string; credentialRefId: string | null } }).asset;
+    assert.ok(createdAuto.credentialRefId, 'Expected manual asset to auto-bind a vaulted credential');
+
+    // Explicit null opts out cleanly
+    const optOutRes = await reqApi('/api/assets', {
+      method: 'POST',
+      token: tenantAToken,
+      body: { hostname: 'E2E-NO-CRED-01', ipAddresses: ['10.200.1.16'], assetType: 'Windows Desktop', credentialRefId: null },
+    });
+    assert.equal(optOutRes.status, 201);
+    const createdOptOut = ((await optOutRes.json()) as { asset: { id: string; credentialRefId: string | null } }).asset;
+    assert.equal(createdOptOut.credentialRefId, null);
+
+    // 3. Seed live Windows Update finding on the asset & verify /api/patch-repo/status auto-promotes it
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const target = db.assets.find((a) => a.id === createdAuto.id);
+      assert.ok(target);
+      target.pendingUpdatesScannedAt = new Date().toISOString();
+      target.pendingUpdates = [
+        {
+          id: 'pu-e2e-kb',
+          category: 'OS Patch',
+          title: '2026-12 Cumulative Update for Windows (KB5099999)',
+          kbId: 'KB5099999',
+          source: 'Windows Update',
+          rebootRequired: true,
+        },
+      ];
+      contextMod.persistDatabase();
+    });
+
+    const repoStatusRes = await reqApi('/api/patch-repo/status', { token: tenantAToken });
+    assert.equal(repoStatusRes.status, 200);
+    const repoStatus = (await repoStatusRes.json()) as {
+      requiredPatchManifest: Array<{ externalId: string; updateId: string; affectedAssets: number }>;
+    };
+    assert.ok(
+      repoStatus.requiredPatchManifest.some((m) => m.externalId === 'KB5099999' && m.affectedAssets >= 1),
+      'Expected GET /api/patch-repo/status to include promoted live Windows Update KB'
+    );
+
+    const wsRes = await reqApi('/api/workspace', { token: tenantAToken });
+    assert.equal(wsRes.status, 200);
+    const ws = (await wsRes.json()) as {
+      updates: Array<{ id: string; externalId: string }>;
+      assetUpdates: Array<{ assetId: string; updateId: string; status: string }>;
+    };
+    const kbUpd = ws.updates.find((u) => u.externalId === 'KB5099999');
+    assert.ok(kbUpd);
+    const kbAu = ws.assetUpdates.find((au) => au.assetId === createdAuto.id && au.updateId === kbUpd.id);
+    assert.equal(kbAu?.status, 'Pending');
+    assert.ok(defaultCredId);
   });
 });

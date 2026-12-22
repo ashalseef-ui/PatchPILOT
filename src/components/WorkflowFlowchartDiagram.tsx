@@ -147,8 +147,8 @@ export function WorkflowFlowchartDiagram() {
         {/* Step 3 */}
         <rect x="476" y="182" width="194" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
         <text x="488" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">3. Discover &amp; Group</text>
-        <text x="488" y="217" fontSize="9.8" fill="#334155">Local Host · CIDR · AD Scanner</text>
-        <text x="488" y="230" fontSize="9.8" fill="#334155">Quick auto-group (OS / Tier / Dept)</text>
+        <text x="488" y="217" fontSize="9.8" fill="#334155">Manual IP/name + CIDR + AD</text>
+        <text x="488" y="230" fontSize="9.8" fill="#334155">Live % + Stop · Continue gated</text>
 
         <line x1="670" y1="211" x2="692" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
 

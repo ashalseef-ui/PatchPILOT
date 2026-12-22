@@ -1,10 +1,16 @@
+import crypto from 'node:crypto';
 import type { Router } from 'express';
 import type { Asset, DomainDiscoveredHost } from '../../../shared/types.ts';
-import { runAutoDiscoveryForCurrentTenant } from '../../discoveryScheduler.ts';
+import {
+  resolveDiscoveryCredentialId,
+  runAutoDiscoveryForCurrentTenant,
+} from '../../discoveryScheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
 import { applySavedAutoGroupRules } from '../../groupRules.ts';
+import { runInventoryScanForTargets } from '../../inventoryScan.ts';
 import { type AuthedRequest, requireRole } from '../../middleware.ts';
+import { runInTenantContext } from '../../storage.ts';
 
 const INFRA_ASSET_TYPES = new Set([
   'Network Switch',
@@ -32,15 +38,31 @@ export function registerAssetDomainImportRoutes(router: Router): void {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { hosts, defaultSite, defaultDepartment } = (req.body || {}) as {
+      const tenantId = req.tenantId!;
+      const {
+        hosts,
+        defaultSite,
+        defaultDepartment,
+        credentialRefId: requestedCredId,
+        autoScanNewHosts = true,
+      } = (req.body || {}) as {
         hosts?: DomainDiscoveredHost[];
         defaultSite?: string;
         defaultDepartment?: string;
+        credentialRefId?: string | null;
+        autoScanNewHosts?: boolean;
       };
       if (!Array.isArray(hosts) || hosts.length === 0) {
         res.status(400).json({ error: 'Select at least one discovered host to import.' });
         return;
       }
+
+      const credRes = resolveDiscoveryCredentialId(db, requestedCredId);
+      if (credRes.error) {
+        res.status(400).json({ error: credRes.error });
+        return;
+      }
+      const assignedCredentialId = credRes.credentialRefId;
 
       const byFqdn = new Map<string, Asset>();
       const byShortHost = new Map<string, Asset>();
@@ -68,6 +90,7 @@ export function registerAssetDomainImportRoutes(router: Router): void {
       const now = new Date().toISOString();
       let createdCount = 0;
       let updatedCount = 0;
+      const createdAssets: Asset[] = [];
 
       for (const h of hosts) {
         const cleanHost = String(h.hostname || '').trim();
@@ -121,6 +144,9 @@ export function registerAssetDomainImportRoutes(router: Router): void {
           }
           if (!existing.groupTag && h.ouGroup) existing.groupTag = h.ouGroup;
           if (!existing.subGroupTag && h.subGroup) existing.subGroupTag = h.subGroup;
+          if (!existing.credentialRefId && assignedCredentialId) {
+            existing.credentialRefId = assignedCredentialId;
+          }
           if (h.adSite && (!existing.site || existing.site === 'Primary Site')) existing.site = h.adSite;
           if (h.adDepartment && (!existing.department || existing.department === 'IT Operations')) {
             existing.department = h.adDepartment;
@@ -195,13 +221,13 @@ export function registerAssetDomainImportRoutes(router: Router): void {
               : 'direct-probe'),
           connectorHealth: h.reachable ? 'Healthy' : 'Stale',
           discoveryError: h.reachable
-            ? 'Discovered via Domain Scan — pending full hardware/software read-only scan'
+            ? 'Discovered via Network Scan — pending full hardware/software inventory scan'
             : h.portProbed === false
               ? 'Discovered in AD directory — reachability not probed yet (enable TCP port probing or assign an On-Prem Connector)'
               : 'Discovered in AD directory — host currently offline or TCP ports filtered',
           supportStatus: 'Supported',
           eolDate: null,
-          credentialRefId: null,
+          credentialRefId: assignedCredentialId,
         };
         db.assets.unshift(newAsset);
         indexAsset(newAsset);
@@ -213,8 +239,14 @@ export function registerAssetDomainImportRoutes(router: Router): void {
           assignedBy: 'Manual',
           assignedAt: now,
         });
+        createdAssets.push(newAsset);
         createdCount++;
       }
+
+      const assignedCredName = assignedCredentialId
+        ? db.credentialRefs.find((c) => c.id === assignedCredentialId)?.name || null
+        : null;
+      const shouldStartAutoScan = Boolean(autoScanNewHosts) && createdAssets.length > 0;
 
       assessAllAssetsAgainstUpdates(db);
       appendAudit(
@@ -224,13 +256,41 @@ export function registerAssetDomainImportRoutes(router: Router): void {
         'AssetBatch',
         'domain-import',
         `${createdCount + updatedCount} host(s)`,
-        'Domain scan preview',
-        `${createdCount} created, ${updatedCount} updated`,
-        'Imported selected discovered hosts from manual read-only domain scan'
+        'Domain / CIDR scan preview',
+        `${createdCount} created, ${updatedCount} updated${assignedCredName ? ` [cred: ${assignedCredName}]` : ''}${shouldStartAutoScan ? ' · auto-scan started' : ''}`,
+        'Imported selected discovered hosts from manual read-only discovery scan'
       );
       persistDatabase();
 
-      res.status(201).json({ createdCount, updatedCount });
+      if (shouldStartAutoScan) {
+        const targetIds = createdAssets.map((a) => a.id);
+        setImmediate(() => {
+          void runInTenantContext(tenantId, async () => {
+            const liveDb = getDatabase();
+            const liveTargets = liveDb.assets.filter((a) => targetIds.includes(a.id));
+            if (liveTargets.length === 0) return;
+            await runInventoryScanForTargets({
+              db: liveDb,
+              tenantId,
+              actor,
+              targets: liveTargets,
+              activityTitle: `Post-Import Inventory Scan (${liveTargets.length} new)`,
+              auditAction: 'CIDR_AUTO_INVENTORY_EXECUTED',
+              auditReason: 'Automatic hardware, software, 3rd-party & update scan after import',
+            });
+          }).catch((err) => {
+            console.error('[domain-import] Background inventory scan failed:', err);
+          });
+        });
+      }
+
+      res.status(201).json({
+        createdCount,
+        updatedCount,
+        newAssetIds: createdAssets.map((a) => a.id),
+        assignedCredentialId,
+        autoScanStarted: shouldStartAutoScan,
+      });
     }
   );
 
@@ -239,11 +299,24 @@ export function registerAssetDomainImportRoutes(router: Router): void {
     requireRole(['Administrator', 'Operator']),
     async (req: AuthedRequest, res) => {
       const actor = req.user!;
-      const body = (req.body || {}) as { cidrOverride?: string; autoEnroll?: boolean };
+      const body = (req.body || {}) as {
+        cidrOverride?: string;
+        autoEnroll?: boolean;
+        credentialRefId?: string | null;
+        autoScanNewHosts?: boolean;
+      };
       try {
         const result = await runAutoDiscoveryForCurrentTenant(req.tenantId!, actor, {
           cidrOverride: typeof body.cidrOverride === 'string' ? body.cidrOverride : undefined,
           autoEnroll: typeof body.autoEnroll === 'boolean' ? body.autoEnroll : undefined,
+          credentialRefId:
+            body.credentialRefId === null
+              ? null
+              : typeof body.credentialRefId === 'string'
+                ? body.credentialRefId
+                : undefined,
+          autoScanNewHosts:
+            typeof body.autoScanNewHosts === 'boolean' ? body.autoScanNewHosts : undefined,
         });
         res.json({ result, settings: getDatabase().settings });
       } catch (err) {

@@ -1,7 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { type Request, type Response, Router } from 'express';
+import {
+  addActivityStep,
+  finishActivity,
+  getActivityAbortSignal,
+  setActivityProgress,
+  startActivity,
+  updateActivityStep,
+} from '../activityTracker.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import { syncPendingUpdatesToCatalog } from '../feeds.ts';
 import { diffGovernanceSettings } from '../groupRules.ts';
 import {
   type AuthedRequest,
@@ -136,6 +145,9 @@ export function createPatchRepoRouter(): Router {
 
   router.get('/status', (req: AuthedRequest, res) => {
     const db = getDatabase();
+    if (syncPendingUpdatesToCatalog(db) > 0) {
+      persistDatabase();
+    }
     const tenantId = req.tenantId!;
     res.json({
       patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId),
@@ -324,13 +336,54 @@ export function createPatchRepoRouter(): Router {
 
   router.post('/collect', async (req: AuthedRequest, res) => {
     const db = getDatabase();
+    syncPendingUpdatesToCatalog(db);
     const actor = req.user!;
     const tenantId = req.tenantId!;
-    const { updateIds } = (req.body || {}) as { updateIds?: string[] };
+    const { updateIds, categoryLabel } = (req.body || {}) as {
+      updateIds?: string[];
+      categoryLabel?: string;
+    };
+    const label = categoryLabel?.trim() || 'Required patches';
+    const activityId = startActivity(tenantId, {
+      kind: 'patch-collect',
+      title: `Download ${label}`,
+      targetLabel: updateIds?.length ? `${updateIds.length} update(s)` : 'Patch Storage',
+      currentStep: 'Checking existing files in local repository…',
+      totalCount: updateIds?.length || undefined,
+    });
+    const precheckStepId = addActivityStep(tenantId, activityId, {
+      label: 'Check local repository for existing files',
+      status: 'running',
+    });
+    let finishedStatus: 'completed' | 'warning' | 'failed' = 'failed';
+    let finishSummary = 'Patch collection failed.';
+
     try {
-      const result = await collectRequiredPatchesToRepo(db, updateIds, tenantId);
+      const result = await collectRequiredPatchesToRepo(db, updateIds, tenantId, {
+        signal: getActivityAbortSignal(tenantId, activityId) ?? undefined,
+        onProgress: (info) => {
+          setActivityProgress(tenantId, activityId, {
+            currentStep: info.label,
+            completedCount: info.current,
+            totalCount: info.total,
+          });
+          if (info.phase === 'downloading' && precheckStepId) {
+            updateActivityStep(tenantId, activityId, precheckStepId, { status: 'completed' });
+          }
+        },
+      });
+      if (precheckStepId) {
+        updateActivityStep(tenantId, activityId, precheckStepId, {
+          status: 'completed',
+          detail: `${result.alreadyStagedCount} already in storage`,
+        });
+      }
       const skipNote =
         result.skippedLinuxCount > 0 ? `, ${result.skippedLinuxCount} Linux skipped` : '';
+      const stopNote = result.stopped ? ' (stopped by operator)' : '';
+      finishSummary = `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} already in storage${skipNote}, ${result.awaitingManualIds.length} awaiting file${stopNote}`;
+      finishedStatus = result.stopped || result.awaitingManualIds.length > 0 ? 'warning' : 'completed';
+
       appendAudit(
         db,
         actor,
@@ -339,19 +392,24 @@ export function createPatchRepoRouter(): Router {
         'local-repo',
         result.repoPath,
         'Pending collection',
-        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.createdFoldersCount} update folders ready${skipNote}, ${result.awaitingManualIds.length} awaiting file`,
+        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.createdFoldersCount} update folders ready${skipNote}, ${result.awaitingManualIds.length} awaiting file${stopNote}`,
         'Collected required Windows patch artifacts into central local storage'
       );
       persistDatabase();
       res.json({
         ...result,
+        activityId,
         stagedPatches: db.stagedPatches ?? [],
         requiredPatchManifest: getRequiredPatchManifest(db),
       });
     } catch (err) {
+      finishSummary = err instanceof Error ? err.message : 'Failed to collect required patches.';
+      finishedStatus = 'failed';
       res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to collect required patches.',
+        error: finishSummary,
       });
+    } finally {
+      finishActivity(tenantId, activityId, finishedStatus, finishSummary);
     }
   });
 

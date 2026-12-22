@@ -1,5 +1,6 @@
 import type { Router } from 'express';
 import type { Asset, AssetType } from '../../../shared/types.ts';
+import { resolveDiscoveryCredentialId } from '../../discoveryScheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
 import { applySavedAutoGroupRules } from '../../groupRules.ts';
@@ -83,15 +84,12 @@ export function registerAssetCrudRoutes(router: Router): void {
         ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(ip.trim().toLowerCase())
       );
 
-    let validCredId: string | null = null;
-    if (typeof body.credentialRefId === 'string' && body.credentialRefId.trim()) {
-      const candidate = body.credentialRefId.trim();
-      if (!db.credentialRefs.some((c) => c.id === candidate)) {
-        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
-        return;
-      }
-      validCredId = candidate;
+    const credRes = resolveDiscoveryCredentialId(db, body.credentialRefId);
+    if (credRes.error) {
+      res.status(400).json({ error: credRes.error });
+      return;
     }
+    const validCredId = credRes.credentialRefId;
 
     const newAsset: Asset = {
       id: `ast-${crypto.randomUUID().slice(0, 8)}`,

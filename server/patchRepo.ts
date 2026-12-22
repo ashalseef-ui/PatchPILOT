@@ -8,6 +8,7 @@ import type {
   StagedPatchFile,
   UpdateItem,
 } from '../shared/types.ts';
+import { findMatchingStagedPatch } from '../shared/patchRepoUtils.ts';
 import { PATCH_FEED_URLS } from '../shared/updateSources.ts';
 import { validateSafeHttpsUrl } from './sso.ts';
 import {
@@ -83,6 +84,7 @@ function matchUpdateForFilename(
     updates.find(
       (upd) =>
         (upd.externalId && (lower.includes(upd.externalId.toLowerCase()) || relLower.includes(upd.externalId.toLowerCase()))) ||
+        (upd.sourceUpdateId && upd.sourceUpdateId.length >= 8 && (lower.includes(upd.sourceUpdateId.slice(0, 8).toLowerCase()) || relLower.includes(upd.sourceUpdateId.slice(0, 8).toLowerCase()))) ||
         (upd.bulletinId && (lower.includes(upd.bulletinId.toLowerCase()) || relLower.includes(upd.bulletinId.toLowerCase()))) ||
         upd.cves.some((c) => lower.includes(c.toLowerCase()) || relLower.includes(c.toLowerCase())) ||
         upd.affectedProducts.some((prod) => prod.length >= 3 && lower.startsWith(`${prod.toLowerCase()}_`))
@@ -123,6 +125,11 @@ export function scanLocalPatchRepository(
       sha256,
       sourceType: prev?.sourceType ?? 'Manual Local File',
       sourceUrl: prev?.sourceUrl ?? null,
+      sourceUpdateId: matchedUpdate?.sourceUpdateId ?? prev?.sourceUpdateId ?? null,
+      revisionNumber:
+        typeof matchedUpdate?.revisionNumber === 'number'
+          ? matchedUpdate.revisionNumber
+          : prev?.revisionNumber ?? null,
       stagedAt: prev?.stagedAt ?? entry.mtime.toISOString(),
       verified: true,
     });
@@ -146,23 +153,32 @@ export function getRequiredPatchManifest(db: PatchPilotDatabase) {
   }
   return db.updates
     .filter((u) => (counts.get(u.id) ?? 0) > 0)
-    .map((upd) => ({
-      updateId: upd.id,
-      externalId: upd.externalId,
-      title: upd.title,
-      vendor: upd.vendor,
-      updateType: upd.updateType,
-      severity: upd.severity,
-      knownExploited: upd.knownExploited,
-      affectedAssets: counts.get(upd.id) ?? 0,
-      recommendedFolder: getUpdateFolderRelativePath(upd),
-      downloadUrl: upd.downloadUrl ?? null,
-      expectedSha256: upd.expectedSha256 ?? null,
-      stagedFile:
-        staged.find((s) => s.updateId === upd.id && s.verified) ??
-        staged.find((s) => s.externalId === upd.externalId && s.verified) ??
-        null,
-    }));
+    .map((upd) => {
+      const stagedFile = findMatchingStagedPatch(staged, upd);
+      const estimatedSizeBytes =
+        stagedFile?.sizeBytes && stagedFile.sizeBytes > 0
+          ? stagedFile.sizeBytes
+          : upd.downloadSizeMb > 0
+            ? Math.round(upd.downloadSizeMb * 1024 * 1024)
+            : 0;
+      return {
+        updateId: upd.id,
+        externalId: upd.externalId,
+        title: upd.title,
+        vendor: upd.vendor,
+        updateType: upd.updateType,
+        severity: upd.severity,
+        knownExploited: upd.knownExploited,
+        affectedAssets: counts.get(upd.id) ?? 0,
+        recommendedFolder: getUpdateFolderRelativePath(upd),
+        downloadUrl: upd.downloadUrl ?? null,
+        expectedSha256: upd.expectedSha256 ?? null,
+        sourceUpdateId: upd.sourceUpdateId ?? null,
+        revisionNumber: typeof upd.revisionNumber === 'number' ? upd.revisionNumber : null,
+        estimatedSizeBytes,
+        stagedFile,
+      };
+    });
 }
 
 function recordStagedArtifact(
@@ -193,6 +209,9 @@ function recordStagedArtifact(
     sha256: artifact.sha256,
     sourceType: artifact.sourceType,
     sourceUrl: artifact.sourceUrl ?? null,
+    sourceUpdateId: linkedUpdate?.sourceUpdateId ?? null,
+    revisionNumber:
+      typeof linkedUpdate?.revisionNumber === 'number' ? linkedUpdate.revisionNumber : null,
     stagedAt: new Date().toISOString(),
     verified: true,
   };
@@ -302,8 +321,93 @@ function writeUpdateFolderManifest(targetDir: string, upd: UpdateItem, folderRel
   fs.writeFileSync(path.join(targetDir, 'README_PATCH_INFO.txt'), `${lines.join('\n')}\n`, 'utf8');
 }
 
+const INSTALLER_EXTENSIONS = new Set([
+  '.msu',
+  '.cab',
+  '.msi',
+  '.msp',
+  '.exe',
+  '.msix',
+  '.appx',
+  '.zip',
+  '.bin',
+  '.deb',
+  '.rpm',
+]);
+
+function findPreexistingFileInDir(
+  targetDir: string,
+  folderRel: string,
+  upd: UpdateItem,
+  stagedPatches: StagedPatchFile[] = []
+): { filename: string; filePath: string; sizeBytes: number; sha256: string } | null {
+  try {
+    if (!fs.existsSync(targetDir)) return null;
+    const isDedicatedUpdateFolder = Boolean(folderRel);
+    const ownedPaths = new Set(
+      stagedPatches
+        .filter((s) => Boolean(s.updateId || s.sourceUpdateId))
+        .map((s) => (s.relativePath || s.filename).toLowerCase())
+    );
+    const entries = fs.readdirSync(targetDir, { withFileTypes: true });
+    const kbLower = extractKbNumber(upd)?.toLowerCase() ?? null;
+    const extLower = upd.externalId?.trim().toLowerCase() || '';
+    const srcLower = upd.sourceUpdateId?.trim().slice(0, 8).toLowerCase() || '';
+    const candidates: Array<{ filename: string; filePath: string; sizeBytes: number }> = [];
+
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const ext = path.extname(entry.name).toLowerCase();
+      if (!INSTALLER_EXTENSIONS.has(ext)) continue;
+      const relLower = (folderRel ? `${folderRel}/${entry.name}` : entry.name).toLowerCase();
+      if (ownedPaths.has(relLower) || ownedPaths.has(entry.name.toLowerCase())) continue;
+      const filePath = path.join(targetDir, entry.name);
+      const stat = fs.statSync(filePath);
+      if (stat.size <= 0) continue;
+      const lower = entry.name.toLowerCase();
+      const explicitMatch =
+        (kbLower && lower.includes(kbLower)) ||
+        (extLower && lower.includes(extLower)) ||
+        (srcLower && srcLower.length >= 8 && lower.includes(srcLower));
+      if (explicitMatch) {
+        return {
+          filename: sanitizePatchFilename(entry.name),
+          filePath,
+          sizeBytes: stat.size,
+          sha256: computeFileSha256(filePath),
+        };
+      }
+      if (isDedicatedUpdateFolder) {
+        candidates.push({ filename: sanitizePatchFilename(entry.name), filePath, sizeBytes: stat.size });
+      }
+    }
+
+    if (isDedicatedUpdateFolder && candidates.length === 1) {
+      const only = candidates[0];
+      return {
+        ...only,
+        sha256: computeFileSha256(only.filePath),
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+export interface CollectProgressEvent {
+  phase: 'checking' | 'downloading' | 'done';
+  current: number;
+  total: number;
+  label: string;
+  externalId?: string;
+  skippedExisting?: boolean;
+}
+
 export interface CollectRequiredPatchesOptions {
   skipNetworkLookups?: boolean;
+  signal?: AbortSignal;
+  onProgress?: (info: CollectProgressEvent) => void;
   msCatalogDownloader?: (query: string, destDir: string, affectedAssets: Asset[], options?: { requireKbMatch?: boolean }) => Promise<CatalogDownloadOutcome>;
   urlDownloader?: (rawUrl: string, destDir: string, opts?: { expectedSha256?: string; requireAllowedExtension?: boolean; label?: string }) => Promise<StreamedDownloadResult>;
   wingetDownloader?: (upd: UpdateItem, destDir: string) => Promise<{ ok: boolean; filename?: string; filePath?: string; sizeBytes?: number; sha256?: string; reason?: string }>;
@@ -316,6 +420,12 @@ export async function collectRequiredPatchesToRepo(
   options?: CollectRequiredPatchesOptions
 ) {
   const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
+  options?.onProgress?.({
+    phase: 'checking',
+    current: 0,
+    total: updateIds?.length ?? 0,
+    label: 'Checking local patch repository for existing files…',
+  });
   scanLocalPatchRepository(db, tenantId);
 
   const manifest = getRequiredPatchManifest(db).filter((m) => !updateIds?.length || updateIds.includes(m.updateId));
@@ -328,18 +438,50 @@ export async function collectRequiredPatchesToRepo(
   let downloadedCount = 0;
   let createdFoldersCount = 0;
   let skippedLinuxCount = 0;
+  let stopped = false;
   const skippedLinuxIds: string[] = [];
   const folderPaths: string[] = [];
   const awaitingManualIds: string[] = [];
   const notes: string[] = [];
+  const total = manifest.length;
 
-  for (const item of manifest) {
+  options?.onProgress?.({
+    phase: 'checking',
+    current: 0,
+    total,
+    label: total > 0 ? `Checking ${total} update(s) against local storage…` : 'No pending updates matched.',
+  });
+
+  for (let idx = 0; idx < manifest.length; idx++) {
+    if (options?.signal?.aborted) {
+      stopped = true;
+      notes.push('Patch collection stopped by operator.');
+      break;
+    }
+
+    const item = manifest[idx];
     const upd = db.updates.find((u) => u.id === item.updateId);
     if (!upd) continue;
+
+    options?.onProgress?.({
+      phase: 'checking',
+      current: idx,
+      total,
+      externalId: upd.externalId,
+      label: `Checking existing file for ${upd.externalId} (${idx + 1}/${total})…`,
+    });
+
     if (isLinuxOnlyUpdate(upd)) {
       skippedLinuxCount++;
       skippedLinuxIds.push(upd.externalId);
       notes.push(`Skipped Linux package ${upd.externalId} (auto-download is configured for Windows KBs, drivers, firmware, and third-party installers only).`);
+      options?.onProgress?.({
+        phase: 'checking',
+        current: idx + 1,
+        total,
+        externalId: upd.externalId,
+        label: `Skipped Linux package ${upd.externalId} (${idx + 1}/${total})`,
+      });
       continue;
     }
 
@@ -370,8 +512,47 @@ export async function collectRequiredPatchesToRepo(
         } catch { /* keep existing */ }
       }
       alreadyStagedCount++;
+      options?.onProgress?.({
+        phase: 'checking',
+        current: idx + 1,
+        total,
+        externalId: upd.externalId,
+        skippedExisting: true,
+        label: `Already stored: ${item.stagedFile.filename} (${idx + 1}/${total})`,
+      });
       continue;
     }
+
+    const preexisting = findPreexistingFileInDir(targetDir, folderRel, upd, db.stagedPatches ?? []);
+    if (preexisting) {
+      recordStagedArtifact(db, upd, folderRel, {
+        filename: preexisting.filename,
+        filePath: preexisting.filePath,
+        sizeBytes: preexisting.sizeBytes,
+        sha256: preexisting.sha256,
+        sourceType: 'Manual Local File',
+        sourceUrl: null,
+      });
+      alreadyStagedCount++;
+      notes.push(`Found existing file ${preexisting.filename} for ${upd.externalId} in ${folderRel || 'repository root'} — skipped download.`);
+      options?.onProgress?.({
+        phase: 'checking',
+        current: idx + 1,
+        total,
+        externalId: upd.externalId,
+        skippedExisting: true,
+        label: `Found existing file: ${preexisting.filename} (${idx + 1}/${total})`,
+      });
+      continue;
+    }
+
+    options?.onProgress?.({
+      phase: 'downloading',
+      current: idx,
+      total,
+      externalId: upd.externalId,
+      label: `Downloading ${upd.externalId} (${idx + 1}/${total})…`,
+    });
 
     const affectedAssetIds = new Set(db.assetUpdates.filter((au) => au.updateId === upd.id).map((au) => au.assetId));
     const affectedAssets = db.assets.filter((a) => affectedAssetIds.has(a.id));
@@ -382,6 +563,13 @@ export async function collectRequiredPatchesToRepo(
         recordStagedArtifact(db, upd, folderRel, { filename: sanitizePatchFilename(dl.filename), filePath: dl.filePath, sizeBytes: dl.sizeBytes, sha256: dl.sha256, sourceType: 'HTTPS Fetch', sourceUrl: dl.finalUrl });
         downloadedCount++;
         notes.push(`Downloaded ${dl.filename} for ${upd.externalId} into ${folderRel || 'repository root'} from saved vendor HTTPS URL.`);
+        options?.onProgress?.({
+          phase: 'downloading',
+          current: idx + 1,
+          total,
+          externalId: upd.externalId,
+          label: `Downloaded ${dl.filename} (${idx + 1}/${total})`,
+        });
         continue;
       } catch (err) {
         notes.push(`Saved URL download failed for ${upd.externalId}: ${err instanceof Error ? err.message : 'failed'}`);
@@ -395,6 +583,13 @@ export async function collectRequiredPatchesToRepo(
         recordStagedArtifact(db, upd, folderRel, { filename: sanitizePatchFilename(catRes.downloaded.filename), filePath: catRes.downloaded.filePath, sizeBytes: catRes.downloaded.sizeBytes, sha256: catRes.downloaded.sha256, sourceType: 'MS Update Catalog', sourceUrl: catRes.downloaded.finalUrl });
         downloadedCount++;
         notes.push(`Downloaded ${catRes.downloaded.filename} for ${upd.externalId} (${catRes.matchedTitle || kbCode}) from Microsoft Update Catalog.`);
+        options?.onProgress?.({
+          phase: 'downloading',
+          current: idx + 1,
+          total,
+          externalId: upd.externalId,
+          label: `Downloaded ${catRes.downloaded.filename} (${idx + 1}/${total})`,
+        });
         continue;
       }
       notes.push(catRes.reason || `Could not auto-download ${kbCode} from Microsoft Update Catalog.`);
@@ -404,6 +599,7 @@ export async function collectRequiredPatchesToRepo(
       const driverQueries = getDriverCatalogQueries(upd, affectedAssets);
       let driverDownloaded = false;
       for (const dq of driverQueries) {
+        if (options?.signal?.aborted) break;
         const catRes = await catalogFn(dq, targetDir, affectedAssets, { requireKbMatch: false });
         if (catRes.ok && catRes.downloaded) {
           recordStagedArtifact(db, upd, folderRel, { filename: sanitizePatchFilename(catRes.downloaded.filename), filePath: catRes.downloaded.filePath, sizeBytes: catRes.downloaded.sizeBytes, sha256: catRes.downloaded.sha256, sourceType: 'MS Update Catalog', sourceUrl: catRes.downloaded.finalUrl });
@@ -413,7 +609,16 @@ export async function collectRequiredPatchesToRepo(
           break;
         }
       }
-      if (driverDownloaded) continue;
+      if (driverDownloaded) {
+        options?.onProgress?.({
+          phase: 'downloading',
+          current: idx + 1,
+          total,
+          externalId: upd.externalId,
+          label: `Downloaded driver for ${upd.externalId} (${idx + 1}/${total})`,
+        });
+        continue;
+      }
       if (driverQueries.length > 0) {
         notes.push(`No direct driver package found on Microsoft Update Catalog for ${upd.externalId}; save a vendor HTTPS download URL or place the installer in ${folderRel || 'repo root'}.`);
       }
@@ -425,6 +630,13 @@ export async function collectRequiredPatchesToRepo(
         recordStagedArtifact(db, upd, folderRel, { filename: sanitizePatchFilename(wgRes.filename), filePath: wgRes.filePath, sizeBytes: wgRes.sizeBytes, sha256: wgRes.sha256, sourceType: 'Winget Collect', sourceUrl: null });
         downloadedCount++;
         notes.push(`Downloaded third-party installer ${wgRes.filename} for ${upd.externalId} via Windows Package Manager (winget).`);
+        options?.onProgress?.({
+          phase: 'downloading',
+          current: idx + 1,
+          total,
+          externalId: upd.externalId,
+          label: `Downloaded ${wgRes.filename} (${idx + 1}/${total})`,
+        });
         continue;
       }
       if (wgRes.reason) notes.push(wgRes.reason);
@@ -434,9 +646,25 @@ export async function collectRequiredPatchesToRepo(
       notes.push(`Firmware update ${upd.externalId} needs a direct vendor HTTPS download URL (or manual file in ${folderRel || 'repo root'}).`);
     }
     awaitingManualIds.push(upd.externalId);
+    options?.onProgress?.({
+      phase: 'downloading',
+      current: idx + 1,
+      total,
+      externalId: upd.externalId,
+      label: `No auto-download available for ${upd.externalId} (${idx + 1}/${total})`,
+    });
   }
 
-  return { repoPath: repoDir, requiredCount: manifest.length, alreadyStagedCount, downloadedCount, createdFoldersCount, skippedLinuxCount, skippedLinuxIds, folderPaths, awaitingManualIds, notes };
+  options?.onProgress?.({
+    phase: 'done',
+    current: total,
+    total,
+    label: stopped
+      ? `Stopped (${downloadedCount} downloaded, ${alreadyStagedCount} already stored)`
+      : `Finished (${downloadedCount} downloaded, ${alreadyStagedCount} already stored)`,
+  });
+
+  return { repoPath: repoDir, requiredCount: manifest.length, alreadyStagedCount, downloadedCount, createdFoldersCount, skippedLinuxCount, skippedLinuxIds, folderPaths, awaitingManualIds, stopped, notes };
 }
 
 export function deleteStagedPatchFile(db: PatchPilotDatabase, patchId: string, tenantId?: string): StagedPatchFile | null {
@@ -454,7 +682,11 @@ export function deleteStagedPatchFile(db: PatchPilotDatabase, patchId: string, t
 }
 
 export function findVerifiedStagedPatchForUpdate(db: PatchPilotDatabase, updateId: string, tenantId?: string): { record: StagedPatchFile; absolutePath: string } | null {
-  const staged = (db.stagedPatches ?? []).find((s) => s.updateId === updateId && s.verified);
+  const list = db.stagedPatches ?? [];
+  const upd = db.updates.find((u) => u.id === updateId);
+  const staged = upd
+    ? findMatchingStagedPatch(list, upd)
+    : list.find((s) => s.updateId === updateId && s.verified) ?? null;
   if (!staged) return null;
   try {
     const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);

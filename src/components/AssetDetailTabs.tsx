@@ -1,5 +1,6 @@
 import { AlertTriangle, Download, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { formatFriendlyError } from '../../shared/errorHints.ts';
 import type { Asset, AssetUpdate, InstalledSoftware, SoftwareSourceCategory, UpdateItem } from '../../shared/types.ts';
 import { getProtectedPackageReason, getUninstallCommandPreview, type UninstallBatchOutcome } from '../../shared/uninstall.ts';
 import { downloadCsvRows } from '../utils/download.ts';
@@ -530,7 +531,7 @@ export function AssetSoftwareTab({
                             ? 'info'
                             : 'success',
                       title: `Uninstall result: ${parts.join(' · ') || 'Completed'}`,
-                      detail: outcome.firstError,
+                      detail: outcome.firstError ? formatFriendlyError(outcome.firstError, outcome.firstError) : null,
                     });
                   } else {
                     const removedIds = new Set(confirmTargets.map((t) => t.id));
@@ -538,10 +539,11 @@ export function AssetSoftwareTab({
                   }
                   setConfirmTargets([]);
                 } catch (err) {
+                  const rawDetail = err instanceof Error ? err.message : 'Unable to execute uninstall.';
                   setActionOutcome({
                     kind: 'error',
                     title: 'Uninstall request failed',
-                    detail: err instanceof Error ? err.message : 'Unable to execute uninstall.',
+                    detail: formatFriendlyError(rawDetail, 'Unable to execute uninstall.'),
                   });
                 } finally {
                   setUninstalling(false);

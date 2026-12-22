@@ -540,8 +540,6 @@ export function DashboardView({
         filteredDeploymentsForQueue={filteredDeploymentsForQueue}
         rolloutActionCount={rolloutActionCount}
         endpointsAttentionTotal={endpointsAttentionTotal}
-        runningFullCheck={runningFullCheck}
-        onRunFullCheck={canOperate ? handleRunFullCheck : undefined}
         onRetryFailedDeployment={onRetryFailedDeployment}
         onNavigate={onNavigate}
         onSelectAsset={onSelectAsset}

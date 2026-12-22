@@ -13,6 +13,7 @@ export function DeploymentsView({
   onSelectDeployment,
   onRetryFailedDeployment,
   onCreateDeployment,
+  onCollectRequiredPatches,
   onRefresh,
   onNotify,
 }: {
@@ -27,6 +28,7 @@ export function DeploymentsView({
     ringId: string;
     rollbackPlan?: string;
   }) => Promise<void>;
+  onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
@@ -162,6 +164,13 @@ export function DeploymentsView({
           onUpdateChange={setSchedUpdateId}
           onRingChange={setSchedRingId}
           onRollbackPlanChange={setRollbackPlan}
+          onDownloadUpdate={
+            onCollectRequiredPatches
+              ? async (updateId) => {
+                  await onCollectRequiredPatches([updateId]);
+                }
+              : undefined
+          }
           onClose={() => setShowSchedule(false)}
           onSubmit={async () => {
             setBusy(true);

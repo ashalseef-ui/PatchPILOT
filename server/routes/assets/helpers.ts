@@ -135,7 +135,8 @@ export async function scanLivePendingUpdatesForAsset(
     label: string;
     command: string;
     pluralUnit?: string;
-  }
+  },
+  signal?: AbortSignal
 ): Promise<void> {
   const stepId = activity
     ? addActivityStep(activity.tenantId, activity.actId, {
@@ -145,8 +146,16 @@ export async function scanLivePendingUpdatesForAsset(
     : null;
   const unit = activity?.pluralUnit ?? 'update(s)/upgrade(s)';
   try {
-    const livePending = await runWindowsPendingUpdatesScan(asset, ctx, useLocalFallback);
-    asset.pendingUpdates = livePending.items;
+    const livePending = await runWindowsPendingUpdatesScan(asset, ctx, useLocalFallback, signal);
+    asset.pendingUpdatesWuaOk = livePending.wuaSucceeded;
+    asset.pendingUpdatesRebootPending = livePending.rebootPending;
+    if (livePending.wuaSucceeded) {
+      asset.pendingUpdates = livePending.items;
+    } else {
+      const preservedWua = (asset.pendingUpdates ?? []).filter((p) => p.source === 'Windows Update');
+      const freshNonWua = livePending.items.filter((p) => p.source !== 'Windows Update');
+      asset.pendingUpdates = [...preservedWua, ...freshNonWua];
+    }
     asset.pendingUpdatesScannedAt = livePending.scannedAt;
     asset.pendingUpdatesNote = livePending.note;
     if (activity && stepId) {
@@ -158,6 +167,7 @@ export async function scanLivePendingUpdatesForAsset(
       });
     }
   } catch (err) {
+    asset.pendingUpdatesWuaOk = false;
     asset.pendingUpdatesScannedAt = new Date().toISOString();
     asset.pendingUpdatesNote =
       err instanceof Error ? err.message : 'Live pending-updates check failed.';

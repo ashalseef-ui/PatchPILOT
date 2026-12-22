@@ -135,6 +135,28 @@ export function buildAppHandlers(ctx: {
       const failedPackageNames: string[] = [];
       let lastJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'] | null = null;
 
+      const pollUninstallUntilSettled = async (
+        initialJob: Awaited<ReturnType<typeof api.createUninstallJob>>['uninstallJob'],
+        inProgress?: boolean
+      ) => {
+        let current = initialJob;
+        if (!inProgress || current.status !== 'Running') return current;
+        let transientFailures = 0;
+        for (let attempt = 0; attempt < 180; attempt++) {
+          await new Promise((r) => setTimeout(r, 1500));
+          try {
+            const polled = await api.getUninstallJob(current.id);
+            transientFailures = 0;
+            current = polled.uninstallJob;
+            if (current.status !== 'Running') break;
+          } catch (pollErr) {
+            transientFailures++;
+            if (transientFailures >= 4) throw pollErr;
+          }
+        }
+        return current;
+      };
+
       for (const item of opts.items) {
         const res = await api.createUninstallJob({
           packageName: item.packageName,
@@ -142,11 +164,12 @@ export function buildAppHandlers(ctx: {
           sourceCategory: item.sourceCategory,
           reason: opts.reason,
           executeNow: true,
+          asyncExecution: true,
           ...credsPayload,
         });
-        lastJob = res.uninstallJob;
+        lastJob = await pollUninstallUntilSettled(res.uninstallJob, res.inProgress);
         const jobErr = lastJob.targets.find((t) => t.error)?.error ?? null;
-        if (!firstError && jobErr) firstError = jobErr;
+        if (!firstError && jobErr) firstError = formatFriendlyError(jobErr, jobErr);
         if (lastJob.status === 'Completed') completedCount++;
         else if (lastJob.status === 'Running') runningCount++;
         else if (lastJob.status === 'Pending Approval') pendingApprovalCount++;
@@ -159,7 +182,7 @@ export function buildAppHandlers(ctx: {
       await refreshWorkspace();
       if (opts.items.length === 1 && lastJob) {
         const outcome = describeUninstallJobOutcome(lastJob);
-        notify(outcome.message, outcome.isError);
+        notify(outcome.isError ? formatFriendlyError(outcome.message, outcome.message) : outcome.message, outcome.isError);
       } else {
         const noun = opts.kind === 'patch' ? 'patch uninstall job(s)' : 'uninstall job(s)';
         notify(
@@ -169,7 +192,8 @@ export function buildAppHandlers(ctx: {
       }
       return { completedCount, runningCount, pendingApprovalCount, failedCount, firstError, failedPackageNames };
     } catch (err) {
-      notify(err instanceof Error ? err.message : opts.kind === 'patch' ? 'Patch uninstall failed' : 'Uninstall failed', true);
+      const rawMsg = err instanceof Error ? err.message : opts.kind === 'patch' ? 'Patch uninstall failed' : 'Uninstall failed';
+      notify(formatFriendlyError(rawMsg, opts.kind === 'patch' ? 'Patch uninstall failed' : 'Uninstall failed'), true);
       throw err;
     }
   };

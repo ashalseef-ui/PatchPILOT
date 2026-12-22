@@ -7,6 +7,7 @@ import {
   computeDashboardSummary,
   sanitizeForExport,
 } from '../engine/reporting.ts';
+import { syncPendingUpdatesToCatalog } from '../feeds.ts';
 import { type AuthedRequest, requireAuth, requireRole } from '../middleware.ts';
 import {
   getPatchRepoHealth,
@@ -108,6 +109,9 @@ export function createWorkspaceRouter(): Router {
     const tenantId = req.tenantId!;
     const tenant = getCurrentTenant();
     const db = getDatabase();
+    if (syncPendingUpdatesToCatalog(db) > 0) {
+      persistDatabase();
+    }
     const summary = computeDashboardSummary(db);
     const softwareCountsByAsset = buildSoftwareCountsByAsset(db.installedSoftware);
     const includeFullSoftware = req.query.lite !== 'true';

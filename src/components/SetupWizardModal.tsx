@@ -3,12 +3,13 @@ import {
   ArrowRight,
   Check,
   GitBranch,
+  Loader2,
   RefreshCw,
   ShieldCheck,
   ShieldOff,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GovernanceSettings } from '../../shared/types.ts';
 import { api, type WorkspacePayload } from '../api.ts';
 import type { NavView } from './DashboardView.tsx';
@@ -26,8 +27,10 @@ export function SetupWizardModal({
   workspace,
   isAdmin,
   canOperate,
-  initialStep = 'policy',
+  initialStep = 'credentials',
   policyConfirmed,
+  runOnStartup = true,
+  onToggleRunOnStartup,
   onPolicyConfirmed,
   onClose,
   onFinish,
@@ -40,6 +43,8 @@ export function SetupWizardModal({
   canOperate: boolean;
   initialStep?: WizardStepId;
   policyConfirmed: boolean;
+  runOnStartup?: boolean;
+  onToggleRunOnStartup?: (enabled: boolean) => void;
   onPolicyConfirmed: () => void;
   onClose: () => void;
   onFinish: () => void;
@@ -65,6 +70,31 @@ export function SetupWizardModal({
   const [syncingFeeds, setSyncingFeeds] = useState(false);
   const [feedFeedback, setFeedFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [discoverScanState, setDiscoverScanState] = useState<{
+    isScanning: boolean;
+    hasCompletedScan: boolean;
+  }>({
+    isScanning: false,
+    hasCompletedScan: workspace.assets.length > 0,
+  });
+
+  const handleScanStateChange = useCallback(
+    (next: { isScanning: boolean; hasCompletedScan: boolean }) => {
+      setDiscoverScanState((prev) =>
+        prev.isScanning === next.isScanning && prev.hasCompletedScan === next.hasCompletedScan
+          ? prev
+          : next
+      );
+    },
+    []
+  );
+
+  const isDiscoverStep = currentStep.id === 'discover';
+  const isDiscoverScanning = isDiscoverStep && discoverScanState.isScanning;
+  const navLocked = isDiscoverScanning || syncingFeeds;
+  const continueDisabled =
+    (isDiscoverStep && (discoverScanState.isScanning || !discoverScanState.hasCompletedScan)) ||
+    (currentStep.id === 'feeds' && syncingFeeds);
 
   const matchedPairsCount = workspace.summary.applicableNonExcludedPairs;
   const kevGapCount = workspace.summary.missingKevCount;
@@ -141,7 +171,7 @@ export function SetupWizardModal({
       aria-modal="true"
       aria-labelledby="setup-wizard-title"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !navLocked) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-6 overflow-y-auto"
     >
@@ -179,11 +209,13 @@ export function SetupWizardModal({
                   <button
                     key={s.id}
                     type="button"
+                    disabled={navLocked}
                     onClick={() => {
+                      if (navLocked) return;
                       setInlineError(null);
                       setStepId(s.id);
                     }}
-                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors ${
+                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                       isActive
                         ? 'bg-white border border-slate-200 text-slate-900 shadow-xs'
                         : 'border border-transparent text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
@@ -212,9 +244,22 @@ export function SetupWizardModal({
             </nav>
           </div>
 
-          <p className="hidden md:block text-[11px] text-slate-500 leading-relaxed pt-4 border-t border-slate-200 mt-4">
-            Reopen this setup wizard anytime from the header or Overview checklist.
-          </p>
+          <div className="pt-3 md:pt-4 border-t border-slate-200 mt-3 md:mt-4 space-y-2">
+            {onToggleRunOnStartup && (
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={runOnStartup}
+                  onChange={(e) => onToggleRunOnStartup(e.target.checked)}
+                  className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
+                />
+                <span>Run wizard on startup</span>
+              </label>
+            )}
+            <p className="hidden md:block text-[11px] text-slate-500 leading-relaxed">
+              Reopen anytime from Setup in the top bar or Overview checklist.
+            </p>
+          </div>
         </aside>
 
         {/* Right Content Pane */}
@@ -232,9 +277,10 @@ export function SetupWizardModal({
             </div>
             <button
               type="button"
+              disabled={navLocked}
               onClick={onClose}
               aria-label="Close setup wizard"
-              className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0"
+              className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <X className="w-4 h-4" />
             </button>
@@ -366,6 +412,7 @@ export function SetupWizardModal({
                 onNavigate={onNavigate}
                 onNotify={onNotify}
                 onInlineError={setInlineError}
+                onScanStateChange={handleScanStateChange}
               />
             )}
 
@@ -527,8 +574,9 @@ export function SetupWizardModal({
               {stepIndex > 0 ? (
                 <button
                   type="button"
+                  disabled={navLocked}
                   onClick={() => goToIndex(stepIndex - 1)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
@@ -545,6 +593,17 @@ export function SetupWizardModal({
             </div>
 
             <div className="flex items-center gap-2">
+              {isDiscoverScanning && (
+                <span className="hidden sm:inline text-[11px] text-blue-700 font-medium">
+                  Scanning in progress…
+                </span>
+              )}
+              {isDiscoverStep && !discoverScanState.isScanning && !discoverScanState.hasCompletedScan && (
+                <span className="hidden sm:inline text-[11px] text-slate-500">
+                  Run a scan or add a device to continue
+                </span>
+              )}
+
               {currentStep.id === 'policy' && (
                 <button
                   type="button"
@@ -564,19 +623,30 @@ export function SetupWizardModal({
                   {!currentStep.complete && (
                     <button
                       type="button"
+                      disabled={navLocked}
                       onClick={() => goToIndex(stepIndex + 1)}
-                      className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                      className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                     >
                       Skip for now
                     </button>
                   )}
                   <button
                     type="button"
+                    disabled={continueDisabled}
                     onClick={() => goToIndex(stepIndex + 1)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
-                    <span>Continue</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    {isDiscoverScanning || (currentStep.id === 'feeds' && syncingFeeds) ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>{isDiscoverScanning ? 'Scanning…' : 'Syncing…'}</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Continue</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </>
+                    )}
                   </button>
                 </>
               )}

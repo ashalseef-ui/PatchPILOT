@@ -48,6 +48,7 @@ export interface StagedLocalPatchRef {
 export interface UninstallExecutionResult {
   success: boolean;
   verifiedRemoved: boolean;
+  rebootRequired?: boolean;
   adapterName: string;
   commandExecuted: string;
   logs: Array<{ level: 'INFO' | 'WARN' | 'ERROR'; message: string }>;
@@ -61,7 +62,12 @@ export interface DeviceAdapter {
   captureBackup?(asset: Asset, triggeredBy: string): Promise<BackupResult>;
   deploy(asset: Asset, update: UpdateItem, stagedPatch?: StagedLocalPatchRef | null): Promise<DeploymentExecutionResult>;
   verify(asset: Asset, update: UpdateItem): Promise<VerificationResult>;
-  uninstall?(asset: Asset, packageName: string, sourceCategory?: SoftwareSourceCategory): Promise<UninstallExecutionResult>;
+  uninstall?(
+    asset: Asset,
+    packageName: string,
+    sourceCategory?: SoftwareSourceCategory,
+    options?: { signal?: AbortSignal }
+  ): Promise<UninstallExecutionResult>;
 }
 
 export type AdapterLog = { level: 'INFO' | 'WARN' | 'ERROR'; message: string };

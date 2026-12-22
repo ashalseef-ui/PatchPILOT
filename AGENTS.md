@@ -48,7 +48,7 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - **Discovery & Remote Scanning**:
   - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`
   - `server/remoteScan.ts` (barrel) → `server/remoteScan/context.ts`, `networkProbes.ts`, `snmpProbe.ts`, `windowsInventory.ts`, `windowsUninstall.ts`, `windowsPending.ts`
-  - `server/inventory/` (`index.ts`, `helpers.ts`, `windows.ts`, `windowsScripts.ts`, `posix.ts`), `server/connectorAgent.ts`, `server/discoveryScheduler.ts`, `server/groupRules.ts`, `server/activityTracker.ts`, `server/alerts.ts`, `server/uninstallExecutor.ts`
+  - `server/inventory/` (`index.ts`, `helpers.ts`, `windows.ts`, `windowsScripts.ts`, `posix.ts`), `server/inventoryScan.ts`, `server/connectorAgent.ts`, `server/discoveryScheduler.ts`, `server/groupRules.ts`, `server/activityTracker.ts`, `server/alerts.ts`, `server/uninstallExecutor.ts`
 - **HTTP Routes (`server/routes/`)**:
   - `server/routes/assets.ts` (composer) → `server/routes/assets/helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`
   - `server/routes/admin.ts` (composer) → `server/routes/admin/reportExport.ts`, `settingsHelpers.ts`, `userRoutes.ts`

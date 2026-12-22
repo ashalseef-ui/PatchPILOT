@@ -207,7 +207,10 @@ export function DashboardCommandHeader({
               <button
                 type="button"
                 onClick={() => {
-                  const nextStep = setupSteps.find((s) => !s.optional && !s.complete)?.id || 'policy';
+                  const nextStep =
+                    setupSteps.find((s) => s.id === 'credentials' && !s.complete)?.id ||
+                    setupSteps.find((s) => s.id !== 'policy' && !s.optional && !s.complete)?.id ||
+                    'credentials';
                   onOpenSetupWizard(nextStep);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 whitespace-nowrap"

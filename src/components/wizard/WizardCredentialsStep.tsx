@@ -253,71 +253,75 @@ export function WizardCredentialsStep({
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-        <div className="flex items-center gap-2 text-slate-700">
-          <KeyRound className="w-4 h-4 text-blue-700 shrink-0" />
-          <span className="font-medium tabular-nums">
-            {workspace.credentialRefs.length} credential
-            {workspace.credentialRefs.length === 1 ? '' : 's'} currently in vault
+    <div className="space-y-3">
+      {/* Compact status header + vault shortcut */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs text-slate-700">
+          <KeyRound className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+          <span className="font-semibold tabular-nums">
+            {workspace.credentialRefs.length} saved
           </span>
+          <span className="text-[11px] text-slate-500">· Encrypted at rest</span>
         </div>
-        <span className="text-[11px] text-slate-500">
-          Secrets are encrypted at rest and never logged
-        </span>
+        <button
+          type="button"
+          onClick={() => {
+            onClose();
+            onNavigate('credentials');
+          }}
+          className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
+        >
+          Open full Credential Vault →
+        </button>
       </div>
 
       {credSavedMsg && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-emerald-900 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700" />
+        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900 flex items-center gap-2">
+          <CheckCircle2 className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
           <span>{credSavedMsg}</span>
         </div>
       )}
 
+      {/* Compact saved credentials list */}
       {workspace.credentialRefs.length > 0 && (
-        <div className="divide-y divide-slate-100 border-y border-slate-200">
-          {workspace.credentialRefs.slice(0, 3).map((c) => (
-            <div key={c.id} className="py-2 flex items-center justify-between gap-3">
-              <div className="min-w-0">
+        <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 max-h-28 overflow-y-auto bg-white">
+          {workspace.credentialRefs.map((c) => (
+            <div key={c.id} className="px-3 py-1.5 flex items-center justify-between gap-3 text-[11px]">
+              <div className="min-w-0 truncate">
                 <span className="font-medium text-slate-900">{c.name}</span>
                 <span className="text-slate-400 mx-1.5">·</span>
                 <span className="text-slate-500">{c.protocol}</span>
               </div>
-              <div className="flex items-center gap-3 shrink-0">
-                <span className="text-[11px] text-slate-500 tabular-nums">
-                  {boundCountByCredId.get(c.id) ?? 0} bound
-                </span>
-                <span className="font-mono text-[11px] text-slate-500 truncate max-w-[140px]">
-                  {c.username || c.scope}
-                </span>
+              <div className="flex items-center gap-2.5 shrink-0 text-slate-500">
+                <span className="tabular-nums">{boundCountByCredId.get(c.id) ?? 0} bound</span>
+                <span className="font-mono truncate max-w-[130px]">{c.username || c.scope}</span>
               </div>
             </div>
           ))}
         </div>
       )}
 
+      {/* Compact 3-column Add Credential form */}
       {isAdmin ? (
-        <div className="space-y-3 pt-1">
-          <div className="text-xs font-medium text-slate-800">
-            Quick-add a scanning credential (or skip for local / basic CIDR scans)
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+          <div className="text-[11px] font-semibold text-slate-800">Add scanning credential</div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">Label</label>
+              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Label</label>
               <input
                 type="text"
                 value={credName}
                 onChange={(e) => setCredName(e.target.value)}
                 placeholder="e.g. Corp Windows Scan"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">Protocol</label>
+              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Protocol</label>
               <select
                 value={credProtocol}
                 onChange={(e) => setCredProtocol(e.target.value as CredentialProtocol)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
               >
                 {WIZARD_PROTOCOLS.map((p) => (
                   <option key={p} value={p}>
@@ -327,7 +331,7 @@ export function WizardCredentialsStep({
               </select>
             </div>
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">
+              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
                 {protocolDef.usernameLabel || 'Username'}
               </label>
               <input
@@ -335,205 +339,176 @@ export function WizardCredentialsStep({
                 value={credUsername}
                 onChange={(e) => setCredUsername(e.target.value)}
                 placeholder={protocolDef.usernamePlaceholder || 'svc-patch'}
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
               />
             </div>
             <div>
-              <label className="block text-[11px] text-slate-600 mb-1">Password / Passphrase</label>
+              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                Password / Passphrase
+              </label>
               <input
                 type="password"
                 value={credPassword}
                 onChange={(e) => setCredPassword(e.target.value)}
-                placeholder="Vaulted secret value"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                placeholder="Vaulted secret"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               />
             </div>
             {protocolDef.supportsDomain && (
               <div>
-                <label className="block text-[11px] text-slate-600 mb-1">
-                  Domain / Realm (optional)
+                <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                  Domain (optional)
                 </label>
                 <input
                   type="text"
                   value={credDomain}
                   onChange={(e) => setCredDomain(e.target.value)}
                   placeholder="corp.example.com"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
                 />
               </div>
             )}
-            <div>
-              <label className="block text-[11px] text-slate-600 mb-1">Scope</label>
+            <div className={protocolDef.supportsDomain ? '' : 'sm:col-span-2'}>
+              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Scope</label>
               <input
                 type="text"
                 value={credScope}
                 onChange={(e) => setCredScope(e.target.value)}
                 placeholder="All Managed Endpoints"
-                className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               />
             </div>
           </div>
-          {workspace.assets.length > 0 && (
-            <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoBindMatching}
-                onChange={(e) => setAutoBindMatching(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              <span>
-                Auto-bind to{' '}
-                <span className="font-medium tabular-nums">{matchingUnassignedAssets.length}</span>{' '}
-                unassigned matching endpoint{matchingUnassignedAssets.length === 1 ? '' : 's'}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+            {workspace.assets.length > 0 ? (
+              <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoBindMatching}
+                  onChange={(e) => setAutoBindMatching(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>
+                  Auto-bind to{' '}
+                  <span className="font-medium tabular-nums">{matchingUnassignedAssets.length}</span>{' '}
+                  matching endpoint{matchingUnassignedAssets.length === 1 ? '' : 's'}
+                </span>
+              </label>
+            ) : (
+              <span className="text-[11px] text-slate-500">
+                Assigned automatically to newly discovered devices.
               </span>
-            </label>
-          )}
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            )}
             <button
               type="button"
               disabled={savingCred}
               onClick={handleCreateCredential}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
             >
               <KeyRound className="w-3.5 h-3.5" />
               <span>{savingCred ? 'Vaulting…' : 'Save to Vault'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onNavigate('credentials');
-              }}
-              className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-            >
-              Open full Credential Vault (SSH keys, API tokens)
-            </button>
           </div>
         </div>
       ) : (
-        <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-3">
-          Administrator permissions are required to add vaulted credentials. You can test existing credentials below or skip this step.
+        <p className="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2">
+          Administrator access is required to add credentials. You can test saved credentials below or skip this step.
         </p>
       )}
 
-      {canOperate && (
-        <div className="pt-4 border-t border-slate-200 space-y-3">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <div>
-              <div className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
-                <PlugZap className="w-3.5 h-3.5 text-blue-700" />
-                <span>Test Credential Against Target</span>
-              </div>
-              <p className="text-[11px] text-slate-500 mt-0.5">
-                Verifies the vaulted secret and probes TCP/UDP reachability on an IP address or PC name before sweeping your network.
-              </p>
+      {/* Compact single-row target test panel (only when a credential exists) */}
+      {canOperate && workspace.credentialRefs.length > 0 && (
+        <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px] font-semibold text-slate-800 flex items-center gap-1.5">
+              <PlugZap className="w-3.5 h-3.5 text-blue-700" />
+              <span>Test against IP / PC name</span>
             </div>
             {selectedTestCred && (
-              <span className="text-[11px] text-slate-500">
-                Protocol: {selectedTestCred.protocol}
-              </span>
+              <span className="text-[10px] text-slate-500">{selectedTestCred.protocol}</span>
             )}
           </div>
 
-          {workspace.credentialRefs.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-[11px] text-slate-500">
-              Save a credential above to enable target IP / PC name testing.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
-              <div className="sm:col-span-4">
-                <label htmlFor="wizard-test-cred" className="block text-[11px] text-slate-600 mb-1">
-                  Credential
-                </label>
-                <select
-                  id="wizard-test-cred"
-                  value={effectiveTestCredId}
-                  onChange={(e) => {
-                    setTestCredId(e.target.value);
-                    setCredTestResult(null);
-                  }}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-                >
-                  {workspace.credentialRefs.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.name} ({c.protocol})
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-4">
-                <label htmlFor="wizard-test-host" className="block text-[11px] text-slate-600 mb-1">
-                  Target IP / PC Name
-                </label>
-                <input
-                  id="wizard-test-host"
-                  type="text"
-                  value={testHost}
-                  onChange={(e) => setTestHost(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !testingCred) {
-                      e.preventDefault();
-                      void handleTestCredential();
-                    }
-                  }}
-                  placeholder="192.168.1.20 or WS-FIN-01"
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label htmlFor="wizard-test-port" className="block text-[11px] text-slate-600 mb-1">
-                  Port (opt.)
-                </label>
-                <input
-                  id="wizard-test-port"
-                  type="text"
-                  inputMode="numeric"
-                  value={testPort}
-                  onChange={(e) => setTestPort(e.target.value.replace(/[^\d]/g, ''))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !testingCred) {
-                      e.preventDefault();
-                      void handleTestCredential();
-                    }
-                  }}
-                  placeholder={selectedTestPortPlaceholder}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-mono tabular-nums"
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <button
-                  type="button"
-                  disabled={testingCred || !testHost.trim()}
-                  onClick={() => void handleTestCredential()}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <PlugZap className="w-3.5 h-3.5 shrink-0" />
-                  <span>{testingCred ? 'Testing…' : 'Test'}</span>
-                </button>
-              </div>
-            </div>
-          )}
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+            <select
+              id="wizard-test-cred"
+              aria-label="Credential to test"
+              value={effectiveTestCredId}
+              onChange={(e) => {
+                setTestCredId(e.target.value);
+                setCredTestResult(null);
+              }}
+              className="sm:col-span-4 rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
+            >
+              {workspace.credentialRefs.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name} ({c.protocol})
+                </option>
+              ))}
+            </select>
+            <input
+              id="wizard-test-host"
+              aria-label="Target IP address or PC name"
+              type="text"
+              value={testHost}
+              onChange={(e) => setTestHost(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !testingCred) {
+                  e.preventDefault();
+                  void handleTestCredential();
+                }
+              }}
+              placeholder="192.168.1.20 or WS-FIN-01"
+              className="sm:col-span-4 rounded border border-slate-300 px-2.5 py-1.5 text-xs font-mono"
+            />
+            <input
+              id="wizard-test-port"
+              aria-label="Optional port"
+              type="text"
+              inputMode="numeric"
+              value={testPort}
+              onChange={(e) => setTestPort(e.target.value.replace(/[^\d]/g, ''))}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !testingCred) {
+                  e.preventDefault();
+                  void handleTestCredential();
+                }
+              }}
+              placeholder={`Port (${selectedTestPortPlaceholder})`}
+              className="sm:col-span-2 rounded border border-slate-300 px-2 py-1.5 text-xs font-mono tabular-nums"
+            />
+            <button
+              type="button"
+              disabled={testingCred || !testHost.trim()}
+              onClick={() => void handleTestCredential()}
+              className="sm:col-span-2 inline-flex items-center justify-center gap-1 px-3 py-1.5 rounded bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              <PlugZap className="w-3 h-3 shrink-0" />
+              <span>{testingCred ? 'Testing…' : 'Test'}</span>
+            </button>
+          </div>
 
           {credTestResult && (
             <div
               role="status"
-              className={`rounded-lg border px-3.5 py-2.5 flex items-start gap-2.5 ${
+              className={`rounded border px-3 py-2 flex items-start gap-2 text-[11px] ${
                 credTestResult.ok
                   ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
                   : 'border-red-200 bg-red-50 text-red-900'
               }`}
             >
               {credTestResult.ok ? (
-                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-700" />
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-emerald-700" />
               ) : (
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-red-700" />
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-red-700" />
               )}
-              <div className="min-w-0 flex-1 space-y-1">
+              <div className="min-w-0 flex-1 space-y-0.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="font-medium">{credTestResult.headline}</div>
+                  <span className="font-medium">{credTestResult.headline}</span>
                   {credTestResult.ok && matchedTestAsset && effectiveTestCredId && (
                     matchedTestAsset.credentialRefId === effectiveTestCredId ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-800">
+                      <span className="inline-flex items-center gap-1 font-medium text-emerald-800">
                         <Link2 className="w-3 h-3 shrink-0" />
                         <span>Bound to {matchedTestAsset.hostname}</span>
                       </span>
@@ -542,7 +517,7 @@ export function WizardCredentialsStep({
                         type="button"
                         disabled={bindingTestedAsset}
                         onClick={() => void handleBindTestedAsset()}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-white border border-emerald-300 text-emerald-900 text-[11px] font-medium hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-white border border-emerald-300 text-emerald-900 font-medium hover:bg-emerald-100 disabled:opacity-50 whitespace-nowrap"
                       >
                         <Link2 className="w-3 h-3 shrink-0" />
                         <span>
@@ -553,7 +528,7 @@ export function WizardCredentialsStep({
                   )}
                 </div>
                 {(credTestResult.transport || credTestResult.latencyMs !== undefined || credTestResult.detail) && (
-                  <div className="text-[11px] opacity-90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <div className="opacity-90 flex flex-wrap items-center gap-x-2 gap-y-0.5">
                     {credTestResult.transport && credTestResult.port && (
                       <span className="font-mono tabular-nums">
                         {credTestResult.transport}/{credTestResult.port}

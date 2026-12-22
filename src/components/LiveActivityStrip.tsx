@@ -12,17 +12,11 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ActivitySnapshot, ActivityStatus, ActivityTask } from '../../shared/types.ts';
 import { api } from '../api.ts';
-
-function formatElapsed(startedAt: string, finishedAt?: string | null, nowMs?: number): string {
-  const start = new Date(startedAt).getTime();
-  const end = finishedAt ? new Date(finishedAt).getTime() : (nowMs ?? Date.now());
-  if (!Number.isFinite(start) || !Number.isFinite(end)) return '0s';
-  const totalSec = Math.max(0, Math.round((end - start) / 1000));
-  if (totalSec < 60) return `${totalSec}s`;
-  const min = Math.floor(totalSec / 60);
-  const sec = totalSec % 60;
-  return `${min}m ${sec}s`;
-}
+import {
+  formatActivityElapsed,
+  getActivityProgressLabel,
+  getActivityProgressPct,
+} from '../utils/activityProgress.ts';
 
 function StatusIcon({ status, className = 'w-3.5 h-3.5 shrink-0' }: { status: ActivityStatus; className?: string }) {
   if (status === 'running') {
@@ -153,12 +147,10 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
   if (!enabled || !primaryTask) return null;
 
-  const progressText =
-    typeof primaryTask.totalCount === 'number' && primaryTask.totalCount > 0
-      ? `${primaryTask.completedCount ?? 0}/${primaryTask.totalCount}`
-      : null;
+  const progressText = getActivityProgressLabel(primaryTask);
+  const progressPct = getActivityProgressPct(primaryTask);
 
-  const elapsed = formatElapsed(primaryTask.startedAt, primaryTask.finishedAt, nowMs);
+  const elapsed = formatActivityElapsed(primaryTask.startedAt, primaryTask.finishedAt, nowMs);
   const runningCmd =
     primaryTask.status === 'running'
       ? primaryTask.currentCommand ||
@@ -200,9 +192,11 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
         </button>
 
         <div className="flex items-center gap-2.5 shrink-0">
-          {progressText && (
-            <span className="font-mono text-[11px] font-medium text-slate-800 tabular-nums">
-              {progressText}
+          {(progressPct !== null || progressText) && (
+            <span className="font-mono text-[11px] font-semibold text-slate-800 tabular-nums whitespace-nowrap">
+              {progressPct !== null ? `${progressPct}%` : ''}
+              {progressPct !== null && progressText ? ' · ' : ''}
+              {progressText ?? ''}
             </span>
           )}
           <span className="font-mono text-[11px] text-slate-600 tabular-nums">{elapsed}</span>
@@ -214,7 +208,15 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-300 bg-white text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
             >
               <Square className="w-2.5 h-2.5 fill-current" />
-              <span>{stoppingIds.has(primaryTask.id) || stoppingAll ? 'Stopping...' : 'Stop Scanning'}</span>
+              <span>
+                {stoppingIds.has(primaryTask.id) || stoppingAll
+                  ? 'Stopping...'
+                  : primaryTask.kind === 'patch-collect'
+                    ? 'Stop Download'
+                    : primaryTask.kind === 'uninstall'
+                      ? 'Stop Uninstall'
+                      : 'Stop Scanning'}
+              </span>
             </button>
           )}
           <button
@@ -245,6 +247,16 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
           )}
         </div>
       </div>
+
+      {/* Slim live progress bar */}
+      {primaryTask.status === 'running' && progressPct !== null && (
+        <div className="h-0.5 w-full bg-blue-100 overflow-hidden">
+          <div
+            className="h-full bg-blue-600 transition-all duration-300"
+            style={{ width: `${Math.max(2, progressPct)}%` }}
+          />
+        </div>
+      )}
 
       {/* Expanded full process & command details */}
       {expanded && (
@@ -336,7 +348,7 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-medium text-slate-900">{step.label}</span>
                           <span className="font-mono text-[10px] text-slate-500 tabular-nums whitespace-nowrap">
-                            {formatElapsed(step.startedAt, step.finishedAt, nowMs)}
+                            {formatActivityElapsed(step.startedAt, step.finishedAt, nowMs)}
                           </span>
                         </div>
                         {showTechLog && step.command && (

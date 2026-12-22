@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import { computeCompliancePercent, isAssetReachableAndFresh, isPairVerifiedCompliant } from '../shared/compliance.ts';
 import { computeVulnerabilityRiskScore, rankVulnerabilitiesByRisk } from '../shared/risk.ts';
 import type { AssetUpdate, UpdateItem } from '../shared/types.ts';
-import { assessAllAssetsAgainstUpdates, selectKevsForImport, type CisaKevEntry } from '../server/feeds.ts';
+import { assessAllAssetsAgainstUpdates, selectKevsForImport, syncPendingUpdatesToCatalog, type CisaKevEntry } from '../server/feeds.ts';
+import { getRequiredPatchManifest } from '../server/patchRepo.ts';
+import { normalizeRawWindowsPendingUpdates } from '../server/remoteScan/windowsPending.ts';
 import { computeDashboardSummary, recordDailyTrendSnapshot } from '../server/engine.ts';
 import { createLiveDatabase } from '../server/seed.ts';
 import { computeDashboardAnalytics, formatCountdown, getEffectiveAssetHealth } from '../src/utils/dashboardAnalytics.ts';
@@ -519,4 +521,250 @@ describe('Unified risk queue & passive reassessment', () => {
     assert.ok(!ids.includes('CVE-2021-99999')); // unrelated older KEV omitted
     assert.ok(ids.includes('CVE-2023-27997')); // older Fortinet/FortiOS fleet match included
   });
+
+  it('auto-promotes live pendingUpdates into catalog updates, requiredPatchManifest, and marks resolved items Compliant', () => {
+    const db = createLiveDatabase();
+    const winAsset = makeAsset({
+      id: 'win-live-1',
+      hostname: 'WIN10-LAB-01',
+      assetType: 'Windows Desktop',
+      osOrFirmwareVersion: 'Windows 10 Pro 1709',
+      pendingUpdatesScannedAt: '2026-12-22T13:28:00.000Z',
+      pendingUpdates: [
+        {
+          id: 'pu-kb-1',
+          category: 'OS Patch',
+          title: '2021-05 Update for Windows 10 Version 1709 (KB4023057)',
+          kbId: 'KB4023057',
+          source: 'Windows Update',
+          rebootRequired: false,
+        },
+        {
+          id: 'pu-drv-1',
+          category: 'Driver',
+          title: 'Intel Corporation - Display - 27.20.100.8854',
+          availableVersion: '2020-10-14',
+          source: 'Windows Update',
+          rebootRequired: false,
+        },
+      ],
+    });
+    db.assets = [winAsset];
+    db.updates = [];
+    db.assetUpdates = [];
+
+    const firstPass = syncPendingUpdatesToCatalog(db);
+    assert.ok(firstPass >= 4);
+    assert.equal(db.updates.length, 2);
+    assert.equal(db.assetUpdates.length, 2);
+    assert.ok(db.assetUpdates.every((au) => au.status === 'Pending'));
+
+    const manifest = getRequiredPatchManifest(db);
+    assert.equal(manifest.length, 2);
+    assert.ok(manifest.some((m) => m.externalId === 'KB4023057'));
+    assert.ok(manifest.some((m) => m.title.includes('Intel Corporation - Display')));
+
+    // Idempotent across repeated calls and assessAllAssetsAgainstUpdates
+    assert.equal(syncPendingUpdatesToCatalog(db), 0);
+    assessAllAssetsAgainstUpdates(db);
+    assert.ok(db.assetUpdates.every((au) => au.status === 'Pending'));
+
+    // Next live scan no longer reports the KB -> marked Compliant automatically
+    winAsset.pendingUpdates = (winAsset.pendingUpdates ?? []).filter((p) => p.kbId !== 'KB4023057');
+    winAsset.pendingUpdatesScannedAt = '2026-12-23T09:00:00.000Z';
+    syncPendingUpdatesToCatalog(db);
+
+    const kbUpdate = db.updates.find((u) => u.externalId === 'KB4023057');
+    assert.ok(kbUpdate);
+    const kbPair = db.assetUpdates.find((au) => au.updateId === kbUpdate.id);
+    assert.equal(kbPair?.status, 'Compliant');
+    assert.equal(getRequiredPatchManifest(db).length, 1);
+  });
+
+  it('preserves live Pending status when matched to an existing MSRC catalog update with non-comparable targetVersion', () => {
+    const db = createLiveDatabase();
+    const msrcUpdate = makeUpdate({
+      id: 'upd-msrc-5039211',
+      externalId: 'KB5039211',
+      bulletinId: 'KB5039211',
+      title: 'Windows 10 Cumulative Update KB5039211',
+      targetVersion: 'Latest',
+      affectedProducts: ['Windows 10'],
+      source: 'Microsoft MSRC Live',
+    });
+    const winAsset = makeAsset({
+      id: 'win-live-msrc',
+      hostname: 'WIN10-MSRC-01',
+      assetType: 'Windows Desktop',
+      osOrFirmwareVersion: 'Windows 10 Pro 22H2',
+      pendingUpdatesScannedAt: '2026-12-22T13:28:00.000Z',
+      pendingUpdates: [
+        {
+          id: 'pu-msrc-1',
+          category: 'OS Patch',
+          title: 'Cumulative Update for Windows 10 (KB5039211)',
+          kbId: 'KB5039211',
+          source: 'Windows Update',
+          rebootRequired: true,
+        },
+      ],
+    });
+    db.assets = [winAsset];
+    db.updates = [msrcUpdate];
+    db.assetUpdates = [];
+
+    assessAllAssetsAgainstUpdates(db);
+
+    assert.equal(db.updates.length, 1, 'Should reuse existing MSRC update instead of duplicating');
+    const pair = db.assetUpdates.find((au) => au.assetId === winAsset.id && au.updateId === msrcUpdate.id);
+    assert.equal(pair?.status, 'Pending', 'Live Pending finding must not be downgraded to Not assessed');
+  });
+
+  it('captures UpdateID + RevisionNumber + MaxDownloadSize, merges identical revisions across endpoints, separates distinct revisions, and flips resolved Reboot required to Compliant', () => {
+    const rawItems = [
+      {
+        title: '2026-12 Cumulative Update for Windows 11 (KB5049999)',
+        updateId: '11111111-2222-3333-4444-555555555555',
+        revisionNumber: 201,
+        maxDownloadSizeBytes: 700 * 1024 * 1024,
+        kbIds: ['5049999'],
+        severity: 'Critical',
+        categories: ['Security Updates'],
+        rebootRequired: true,
+      },
+      // Duplicate exact UpdateID + RevisionNumber should collapse
+      {
+        title: '2026-12 Cumulative Update for Windows 11 (KB5049999)',
+        updateId: '11111111-2222-3333-4444-555555555555',
+        revisionNumber: 201,
+        maxDownloadSizeBytes: 700 * 1024 * 1024,
+        kbIds: ['5049999'],
+        severity: 'Critical',
+        categories: ['Security Updates'],
+        rebootRequired: true,
+      },
+      // Different RevisionNumber for the same UpdateID + KB must remain distinct
+      {
+        title: '2026-12 Cumulative Update for Windows 11 (KB5049999)',
+        updateId: '11111111-2222-3333-4444-555555555555',
+        revisionNumber: 202,
+        maxDownloadSizeBytes: 710 * 1024 * 1024,
+        kbIds: ['5049999'],
+        severity: 'Critical',
+        categories: ['Security Updates'],
+        rebootRequired: true,
+      },
+    ];
+
+    const normalized = normalizeRawWindowsPendingUpdates(rawItems);
+    assert.equal(normalized.length, 2);
+    assert.equal(normalized[0].sourceUpdateId, '11111111-2222-3333-4444-555555555555');
+    assert.equal(normalized[0].revisionNumber, 201);
+    assert.equal(normalized[0].maxDownloadSizeBytes, 700 * 1024 * 1024);
+    assert.equal(normalized[1].revisionNumber, 202);
+    assert.notEqual(normalized[0].id, normalized[1].id);
+
+    const db = createLiveDatabase();
+    const pc1 = makeAsset({
+      id: 'pc-1',
+      hostname: 'WS-01',
+      assetType: 'Windows Desktop',
+      pendingUpdatesScannedAt: '2026-12-22T12:00:00.000Z',
+      pendingUpdates: [normalized[0]],
+    });
+    const pc2 = makeAsset({
+      id: 'pc-2',
+      hostname: 'WS-02',
+      assetType: 'Windows Desktop',
+      pendingUpdatesScannedAt: '2026-12-22T12:00:00.000Z',
+      pendingUpdates: [normalized[0]],
+    });
+    const pc3 = makeAsset({
+      id: 'pc-3',
+      hostname: 'WS-03',
+      assetType: 'Windows Desktop',
+      pendingUpdatesScannedAt: '2026-12-22T12:00:00.000Z',
+      pendingUpdates: [normalized[1]],
+    });
+    db.assets = [pc1, pc2, pc3];
+    db.updates = [];
+    db.assetUpdates = [];
+
+    syncPendingUpdatesToCatalog(db);
+    assert.equal(db.updates.length, 2, 'Rev 201 and Rev 202 must remain separate catalog updates');
+    const manifest = getRequiredPatchManifest(db);
+    const rev201 = manifest.find((m) => m.revisionNumber === 201);
+    const rev202 = manifest.find((m) => m.revisionNumber === 202);
+    assert.ok(rev201 && rev202);
+    assert.equal(rev201.affectedAssets, 2, 'PC-1 and PC-2 reporting Rev 201 merge into one entry');
+    assert.equal(rev201.estimatedSizeBytes, 700 * 1024 * 1024);
+    assert.equal(rev202.affectedAssets, 1);
+
+    // Mark PC-1 Reboot required -> rescan while still reported keeps Reboot required
+    const pc1Pair = db.assetUpdates.find((au) => au.assetId === 'pc-1' && au.updateId === rev201.updateId)!;
+    pc1Pair.status = 'Reboot required';
+    syncPendingUpdatesToCatalog(db);
+    assert.equal(pc1Pair.status, 'Reboot required');
+
+    // After reboot, PC-1 rescan no longer reports Rev 201 -> flips to Compliant
+    pc1.pendingUpdates = [];
+    pc1.pendingUpdatesScannedAt = '2026-12-23T08:00:00.000Z';
+    syncPendingUpdatesToCatalog(db);
+    assert.equal(pc1Pair.status, 'Compliant');
+  });
+
+  it('does not flip upd-live-* pairs from Pending to Compliant when Windows Update scan failed or reboot is pending', () => {
+    const db = createLiveDatabase();
+    const pendingItem = normalizeRawWindowsPendingUpdates([
+      {
+        title: '2026-12 Cumulative Update for Windows 11 (KB5066791)',
+        updateId: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee',
+        revisionNumber: 1,
+        kbIds: ['5066791'],
+        severity: 'Critical',
+        categories: ['Security Updates'],
+        rebootRequired: true,
+      },
+    ])[0];
+
+    const host = makeAsset({
+      id: 'win-reboot-1',
+      hostname: 'WIN-RB-01',
+      assetType: 'Windows Desktop',
+      pendingUpdatesScannedAt: '2026-12-22T12:00:00.000Z',
+      pendingUpdatesWuaOk: true,
+      pendingUpdatesRebootPending: false,
+      pendingUpdates: [pendingItem],
+    });
+    db.assets = [host];
+    db.updates = [];
+    db.assetUpdates = [];
+
+    syncPendingUpdatesToCatalog(db);
+    const livePair = db.assetUpdates.find((au) => au.assetId === host.id && au.updateId.startsWith('upd-live-'));
+    assert.equal(livePair?.status, 'Pending');
+
+    // Scenario 1: Rescan returns empty WUA list because WUA failed (pendingUpdatesWuaOk === false) -> must remain Pending
+    host.pendingUpdates = [];
+    host.pendingUpdatesWuaOk = false;
+    host.pendingUpdatesRebootPending = false;
+    host.pendingUpdatesScannedAt = '2026-12-22T13:00:00.000Z';
+    syncPendingUpdatesToCatalog(db);
+    assert.equal(livePair?.status, 'Pending');
+
+    // Scenario 2: Rescan returns empty WUA list while device is waiting on a reboot after uninstall -> must remain Pending
+    host.pendingUpdatesWuaOk = true;
+    host.pendingUpdatesRebootPending = true;
+    host.pendingUpdatesScannedAt = '2026-12-22T14:00:00.000Z';
+    syncPendingUpdatesToCatalog(db);
+    assert.equal(livePair?.status, 'Pending');
+
+    // Scenario 3: Device restarts and clean WUA rescan no longer reports it -> flips to Compliant
+    host.pendingUpdatesWuaOk = true;
+    host.pendingUpdatesRebootPending = false;
+    host.pendingUpdatesScannedAt = '2026-12-22T15:00:00.000Z';
+    syncPendingUpdatesToCatalog(db);
+    assert.equal(livePair?.status, 'Compliant');
+  });
 });
+

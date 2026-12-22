@@ -1,17 +1,27 @@
 import {
+  AlertTriangle,
+  CheckCircle2,
   DownloadCloud,
   Flame,
+  HardDriveDownload,
   Play,
   Search,
   ShieldAlert,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
+  findMatchingStagedPatch,
+  formatByteSize,
+  resolvePatchSizeBytes,
+} from '../../shared/patchRepoUtils.ts';
+import {
   rankVulnerabilitiesByRisk,
   type RiskTier,
 } from '../../shared/risk.ts';
 import type { UpdateItem } from '../../shared/types.ts';
-import type { WorkspacePayload } from '../api.ts';
+import { api, type WorkspacePayload } from '../api.ts';
+import { usePatchDownloadProgress } from '../hooks/usePatchDownloadProgress.ts';
+import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
 function tierBarColor(tier: RiskTier): string {
@@ -31,15 +41,23 @@ function tierTextColor(tier: RiskTier): string {
 export function RiskPriorityTab({
   workspace,
   canOperate,
+  isAdmin = false,
+  isReadOnly = false,
   syncing,
   onSyncFeeds,
+  onCollectRequiredPatches,
+  onEnableManagedMode,
   onSelectUpdate,
   onScheduleDeployment,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
+  isAdmin?: boolean;
+  isReadOnly?: boolean;
   syncing: boolean;
   onSyncFeeds: () => Promise<void>;
+  onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
+  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate: (update: UpdateItem) => void;
   onScheduleDeployment?: (updateId: string) => void;
 }) {
@@ -48,8 +66,85 @@ export function RiskPriorityTab({
   const [ransomwareOnly, setRansomwareOnly] = useState(false);
   const [kevOnly, setKevOnly] = useState(false);
   const [exposedOnly, setExposedOnly] = useState(true);
+  const [downloadingGroup, setDownloadingGroup] = useState<'os' | 'drivers' | 'other' | null>(null);
+  const [prechecking, setPrechecking] = useState(false);
+
+  const downloadProgress = usePatchDownloadProgress(downloadingGroup !== null && !prechecking);
+
+  const manifestStats = useMemo(() => {
+    const missingOsIds: string[] = [];
+    const missingDriverIds: string[] = [];
+    const missingOtherIds: string[] = [];
+    let osTotalCount = 0;
+    let driverTotalCount = 0;
+    let totalBytes = 0;
+    let sizedCount = 0;
+
+    for (const r of workspace.requiredPatchManifest) {
+      const sz = resolvePatchSizeBytes({
+        stagedFile: r.stagedFile,
+        maxDownloadSizeBytes: r.estimatedSizeBytes,
+      });
+      if (sz > 0) {
+        totalBytes += sz;
+        sizedCount++;
+      }
+      if (r.updateType === 'Driver') {
+        driverTotalCount++;
+        if (!r.stagedFile) missingDriverIds.push(r.updateId);
+      } else if (r.updateType === 'OS Patch') {
+        osTotalCount++;
+        if (!r.stagedFile) missingOsIds.push(r.updateId);
+      } else if (!r.stagedFile) {
+        missingOtherIds.push(r.updateId);
+      }
+    }
+
+    return {
+      missingOsIds,
+      missingDriverIds,
+      missingOtherIds,
+      osTotalCount,
+      driverTotalCount,
+      totalBytes,
+      sizedCount,
+      totalCount: workspace.requiredPatchManifest.length,
+    };
+  }, [workspace.requiredPatchManifest]);
+
+  const runGroupDownload = async (
+    group: 'os' | 'drivers' | 'other',
+    ids: string[],
+    label: string
+  ) => {
+    if (!onCollectRequiredPatches || ids.length === 0) return;
+    setDownloadingGroup(group);
+    setPrechecking(true);
+    try {
+      const scanRes = await api.scanPatchRepo();
+      const remaining = ids.filter((id) => {
+        const upd = workspace.updates.find((u) => u.id === id);
+        return !findMatchingStagedPatch(scanRes.stagedPatches, upd ?? { id });
+      });
+      setPrechecking(false);
+      await onCollectRequiredPatches(remaining.length > 0 ? remaining : ids, label);
+    } finally {
+      setPrechecking(false);
+      setDownloadingGroup(null);
+    }
+  };
 
   const staleHours = workspace.settings.staleAssetHours || 72;
+
+  const windowsAttentionHosts = useMemo(
+    () =>
+      workspace.assets.filter(
+        (a) =>
+          `${a.assetType} ${a.osOrFirmwareVersion}`.toLowerCase().includes('windows') &&
+          (a.pendingUpdatesRebootPending || a.pendingUpdatesWuaOk === false)
+      ),
+    [workspace.assets]
+  );
 
   const { rows, summary } = useMemo(
     () =>
@@ -228,17 +323,171 @@ export function RiskPriorityTab({
         </div>
 
         {canOperate && (
-          <button
-            type="button"
-            disabled={syncing}
-            onClick={onSyncFeeds}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <DownloadCloud className="w-3.5 h-3.5" />
-            <span>{syncing ? 'Refreshing…' : 'Check Latest Threats'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {manifestStats.totalCount > 0 && manifestStats.totalBytes > 0 && (
+              <span className="font-mono text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded px-2 py-1 tabular-nums">
+                Total: {formatByteSize(manifestStats.totalBytes)}
+              </span>
+            )}
+            {(manifestStats.missingOsIds.length > 0 ||
+              manifestStats.missingDriverIds.length > 0 ||
+              manifestStats.missingOtherIds.length > 0 ||
+              manifestStats.osTotalCount > 0 ||
+              manifestStats.driverTotalCount > 0) &&
+              (isReadOnly ? (
+                isAdmin &&
+                onEnableManagedMode && (
+                  <button
+                    type="button"
+                    onClick={() => void onEnableManagedMode()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                  >
+                    <span>Enable Managed Mode</span>
+                  </button>
+                )
+              ) : (
+                onCollectRequiredPatches && (
+                  <>
+                    {manifestStats.osTotalCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={
+                          downloadingGroup !== null ||
+                          manifestStats.missingOsIds.length === 0
+                        }
+                        title={
+                          manifestStats.missingOsIds.length === 0
+                            ? 'All missing OS patches are already in local storage.'
+                            : 'Check existing files first, then download missing OS patches.'
+                        }
+                        onClick={() =>
+                          void runGroupDownload(
+                            'os',
+                            manifestStats.missingOsIds,
+                            'OS Patches'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                          manifestStats.missingOsIds.length === 0
+                            ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                            : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
+                        }`}
+                      >
+                        {manifestStats.missingOsIds.length === 0 ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <HardDriveDownload className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {downloadingGroup === 'os'
+                            ? 'Downloading OS…'
+                            : manifestStats.missingOsIds.length === 0
+                              ? `OS Downloaded (${manifestStats.osTotalCount})`
+                              : `Download OS Patches (${manifestStats.missingOsIds.length})`}
+                        </span>
+                      </button>
+                    )}
+                    {manifestStats.driverTotalCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={
+                          downloadingGroup !== null ||
+                          manifestStats.missingDriverIds.length === 0
+                        }
+                        title={
+                          manifestStats.missingDriverIds.length === 0
+                            ? 'All missing drivers are already in local storage.'
+                            : 'Check existing files first, then download missing drivers.'
+                        }
+                        onClick={() =>
+                          void runGroupDownload(
+                            'drivers',
+                            manifestStats.missingDriverIds,
+                            'Drivers'
+                          )
+                        }
+                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                          manifestStats.missingDriverIds.length === 0
+                            ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                            : 'border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed'
+                        }`}
+                      >
+                        {manifestStats.missingDriverIds.length === 0 ? (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <HardDriveDownload className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {downloadingGroup === 'drivers'
+                            ? 'Downloading Drivers…'
+                            : manifestStats.missingDriverIds.length === 0
+                              ? `Drivers Downloaded (${manifestStats.driverTotalCount})`
+                              : `Download Drivers (${manifestStats.missingDriverIds.length})`}
+                        </span>
+                      </button>
+                    )}
+                    {manifestStats.missingOtherIds.length > 0 && (
+                      <button
+                        type="button"
+                        disabled={downloadingGroup !== null}
+                        onClick={() =>
+                          void runGroupDownload(
+                            'other',
+                            manifestStats.missingOtherIds,
+                            'Software & Firmware'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
+                      >
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                        <span>
+                          {downloadingGroup === 'other'
+                            ? 'Downloading…'
+                            : `Download Apps/FW (${manifestStats.missingOtherIds.length})`}
+                        </span>
+                      </button>
+                    )}
+                  </>
+                )
+              ))}
+            <button
+              type="button"
+              disabled={syncing}
+              onClick={onSyncFeeds}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            >
+              <DownloadCloud className="w-3.5 h-3.5" />
+              <span>{syncing ? 'Syncing…' : 'Sync Threat Feeds'}</span>
+            </button>
+          </div>
         )}
       </div>
+
+      {downloadingGroup !== null && (
+        <div className="rounded-lg border border-blue-200 overflow-hidden">
+          <PatchDownloadProgressBar
+            precheckingExisting={prechecking}
+            progress={downloadProgress}
+          />
+        </div>
+      )}
+
+      {windowsAttentionHosts.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-950">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">
+              {windowsAttentionHosts.length} Windows device{windowsAttentionHosts.length === 1 ? ' has a pending restart or incomplete update check' : 's have a pending restart or incomplete update check'}:
+            </span>{' '}
+            {windowsAttentionHosts
+              .slice(0, 4)
+              .map((a) => a.hostname)
+              .join(', ')}
+            {windowsAttentionHosts.length > 4 ? ` +${windowsAttentionHosts.length - 4} more` : ''}.
+            Recently uninstalled updates may not reappear as missing until the device restarts or Windows Update completes cleanly.
+          </div>
+        </div>
+      )}
 
       {summary.exposedUpdatesCount === 0 && exposedOnly && rows.length > 0 && (
         <div className="text-xs text-slate-600 bg-slate-50 border border-slate-200 rounded-lg px-3.5 py-2.5 flex items-center justify-between gap-2">
@@ -425,7 +674,12 @@ export function RiskPriorityTab({
                         {row.hasStagedArtifact ? (
                           <StatusBadge label="Verified" compact />
                         ) : (
-                          <span className="text-slate-400">Not staged</span>
+                          <span className="text-slate-400">Not downloaded</span>
+                        )}
+                        {upd.downloadSizeMb > 0 && (
+                          <div className="font-mono text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                            {formatByteSize(Math.round(upd.downloadSizeMb * 1024 * 1024))}
+                          </div>
                         )}
                       </td>
 
@@ -441,8 +695,18 @@ export function RiskPriorityTab({
                           {canOperate && onScheduleDeployment && row.exposedAssetCount > 0 && (
                             <button
                               type="button"
+                              disabled={!row.hasStagedArtifact}
+                              title={
+                                row.hasStagedArtifact
+                                  ? 'Deploy from local Patch Storage'
+                                  : 'Download to local repo first — Patch does not install from online'
+                              }
                               onClick={() => onScheduleDeployment(upd.id)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-blue-700 text-white hover:bg-blue-800"
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded ${
+                                row.hasStagedArtifact
+                                  ? 'bg-blue-700 text-white hover:bg-blue-800'
+                                  : 'border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                              }`}
                             >
                               <Play className="w-3 h-3" />
                               <span>Patch</span>
@@ -525,8 +789,18 @@ export function RiskPriorityTab({
                   <div className="pt-1 flex items-center justify-end">
                     <button
                       type="button"
+                      disabled={!row.hasStagedArtifact}
+                      title={
+                        row.hasStagedArtifact
+                          ? 'Deploy from local Patch Storage'
+                          : 'Download to local repo first — Patch does not install from online'
+                      }
                       onClick={() => onScheduleDeployment(upd.id)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded bg-blue-700 text-white hover:bg-blue-800"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium rounded ${
+                        row.hasStagedArtifact
+                          ? 'bg-blue-700 text-white hover:bg-blue-800'
+                          : 'border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                      }`}
                     >
                       <Play className="w-3 h-3" />
                       <span>Patch</span>

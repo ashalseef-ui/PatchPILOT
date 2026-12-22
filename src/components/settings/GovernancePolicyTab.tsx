@@ -181,8 +181,16 @@ export function GovernancePolicyTab({
 
                 {/* Auto Network Discovery */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <div className="text-xs font-medium text-slate-800">
-                    Scheduled Network Discovery
+                  <div>
+                    <div className="text-xs font-medium text-slate-800">
+                      Scheduled Network Discovery
+                    </div>
+                    {settings.lastAutoDiscoveryAt && (
+                      <div className="text-[11px] text-slate-500">
+                        Last sweep {formatShortDate(settings.lastAutoDiscoveryAt)}
+                        {settings.lastAutoDiscoverySummary ? ` · ${settings.lastAutoDiscoverySummary}` : ''}
+                      </div>
+                    )}
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
                     <div className="sm:col-span-4 flex items-center gap-2">

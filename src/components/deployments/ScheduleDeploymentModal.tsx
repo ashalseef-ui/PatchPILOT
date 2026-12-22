@@ -1,4 +1,9 @@
-import type { WorkspacePayload } from '../../api.ts';
+import { ChevronDown, ChevronUp, HardDriveDownload } from 'lucide-react';
+import { useState } from 'react';
+import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
+import { api, type WorkspacePayload } from '../../api.ts';
+import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
+import { PatchDownloadProgressBar } from '../PatchDownloadProgressBar.tsx';
 
 function computePriorRingBlockedReason(
   workspace: WorkspacePayload,
@@ -49,10 +54,10 @@ function computePriorRingBlockedReason(
   }
 
   if (failures.length === 0) return null;
-  return `Prior ring failure gate: ${failures
+  return `Fix earlier ring failures first: ${failures
     .slice(0, 4)
     .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
-    .join(', ')}${failures.length > 4 ? ` (+${failures.length - 4} more)` : ''}. Remediate prior ring first.`;
+    .join(', ')}${failures.length > 4 ? ` (+${failures.length - 4} more)` : ''}.`;
 }
 
 export function ScheduleDeploymentModal({
@@ -64,6 +69,7 @@ export function ScheduleDeploymentModal({
   onUpdateChange,
   onRingChange,
   onRollbackPlanChange,
+  onDownloadUpdate,
   onClose,
   onSubmit,
 }: {
@@ -75,15 +81,28 @@ export function ScheduleDeploymentModal({
   onUpdateChange: (id: string) => void;
   onRingChange: (id: string) => void;
   onRollbackPlanChange: (value: string) => void;
+  onDownloadUpdate?: (updateId: string) => Promise<void>;
   onClose: () => void;
   onSubmit: () => Promise<void>;
 }) {
+  const [downloading, setDownloading] = useState(false);
+  const [prechecking, setPrechecking] = useState(false);
+  const [showNote, setShowNote] = useState(Boolean(rollbackPlan));
+
+  const downloadProgress = usePatchDownloadProgress(downloading && !prechecking);
+
   const priorRingBlockedReason = computePriorRingBlockedReason(
     workspace,
     schedUpdateId,
     schedRingId
   );
-  const staged = workspace.stagedPatches.find((s) => s.updateId === schedUpdateId && s.verified);
+  const selUpd = workspace.updates.find((u) => u.id === schedUpdateId);
+  const staged = findMatchingStagedPatch(
+    workspace.stagedPatches,
+    selUpd ?? { id: schedUpdateId }
+  );
+  const selRing = workspace.rings.find((r) => r.id === schedRingId);
+  const targetCount = workspace.assets.filter((a) => a.ringId === schedRingId).length;
 
   return (
     <div
@@ -92,11 +111,11 @@ export function ScheduleDeploymentModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
-        <h3 className="text-base font-semibold text-slate-900">Schedule Deployment Wave</h3>
+      <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl">
+        <h3 className="text-base font-semibold text-slate-900">Deploy Update</h3>
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Update / Firmware</label>
+            <label className="block font-medium text-slate-700 mb-1">Update</label>
             <select
               value={schedUpdateId}
               onChange={(e) => onUpdateChange(e.target.value)}
@@ -110,33 +129,55 @@ export function ScheduleDeploymentModal({
             </select>
             {schedUpdateId &&
               (staged ? (
-                <div className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900 space-y-0.5">
-                  <div className="font-semibold">
-                    Staged in Central Local Repository ({staged.filename})
-                  </div>
-                  <div className="font-mono text-[11px] text-emerald-800">
-                    SHA-256 {staged.sha256.slice(0, 16)}… · Devices pull from central cache instead
-                    of downloading individually over WAN
-                  </div>
+                <div className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900 flex items-center justify-between gap-2">
+                  <span className="font-medium truncate">
+                    Ready in storage: {staged.filename} ({formatByteSize(staged.sizeBytes)})
+                  </span>
+                  <span className="font-mono text-[10px] text-emerald-800 shrink-0">SHA-256 verified</span>
                 </div>
               ) : (
-                <div className="mt-2 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700 space-y-0.5">
-                  <div className="font-medium">
-                    Not yet staged in{' '}
-                    <span className="font-mono">{workspace.resolvedPatchRepoPath}</span>
+                <div className="mt-2 rounded border border-amber-200 bg-amber-50 overflow-hidden text-amber-950">
+                  <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
+                    <span>Download to local storage required (online patching is disabled).</span>
+                    {onDownloadUpdate && (
+                      <button
+                        type="button"
+                        disabled={downloading || busy}
+                        onClick={async () => {
+                          setDownloading(true);
+                          setPrechecking(true);
+                          try {
+                            await api.scanPatchRepo();
+                            setPrechecking(false);
+                            await onDownloadUpdate(schedUpdateId);
+                          } finally {
+                            setPrechecking(false);
+                            setDownloading(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-amber-700 text-white hover:bg-amber-800 font-medium disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <HardDriveDownload className="w-3 h-3" />
+                        <span>{downloading ? 'Downloading…' : 'Download Now'}</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Stage the installer under Patches → Storage &amp; Sources to avoid per-device
-                    downloads.
-                  </div>
+                  {downloading && (
+                    <PatchDownloadProgressBar
+                      precheckingExisting={prechecking}
+                      progress={downloadProgress}
+                      className="border-t border-amber-200"
+                    />
+                  )}
                 </div>
               ))}
           </div>
+
           <div>
             <div className="flex items-center justify-between mb-1">
               <label className="block font-medium text-slate-700">Target Ring</label>
               <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {workspace.assets.filter((a) => a.ringId === schedRingId).length} target asset(s)
+                {targetCount} device{targetCount === 1 ? '' : 's'}
               </span>
             </div>
             <select
@@ -148,7 +189,7 @@ export function ScheduleDeploymentModal({
                 const count = workspace.assets.filter((a) => a.ringId === r.id).length;
                 return (
                   <option key={r.id} value={r.id}>
-                    {r.order}. {r.name} Ring ({count} asset{count === 1 ? '' : 's'})
+                    {r.order}. {r.name} ({count} device{count === 1 ? '' : 's'})
                   </option>
                 );
               })}
@@ -161,48 +202,39 @@ export function ScheduleDeploymentModal({
             </div>
           )}
 
-          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-medium text-slate-800">Automated Rollback &amp; Snapshot</span>
-              <span className="text-[10px] uppercase font-mono tracking-wider font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200">
-                Active
-              </span>
+          {schedUpdateId && schedRingId && (
+            <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-[11px] text-blue-950">
+              <strong>{selUpd?.externalId || 'Selected update'}</strong> →{' '}
+              <strong>{targetCount} device{targetCount === 1 ? '' : 's'}</strong> in{' '}
+              {selRing?.name || 'selected'} ring · Auto-rollback enabled
             </div>
-            <p className="text-[11px] text-slate-500">
-              Takes pre-update state snapshots and executes automatic package uninstallation if
-              verification fails or exceeds failure threshold.
-            </p>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-600 mt-1 mb-0.5">
-                Custom Rollback Instructions (Optional)
-              </label>
-              <input
-                type="text"
-                value={rollbackPlan}
-                onChange={(e) => onRollbackPlanChange(e.target.value)}
-                placeholder="Leave empty for standard automated rollback"
-                className="w-full text-xs rounded border border-slate-300 px-2 py-1 bg-white"
-              />
-            </div>
-          </div>
+          )}
 
-          {schedUpdateId && schedRingId && (() => {
-            const selRing = workspace.rings.find((r) => r.id === schedRingId);
-            const targetCount = workspace.assets.filter((a) => a.ringId === schedRingId).length;
-            const selUpd = workspace.updates.find((u) => u.id === schedUpdateId);
-            return (
-              <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-[11px] text-blue-950 space-y-0.5">
-                <div className="font-semibold">Summary before queuing</div>
-                <div>
-                  1 update ({selUpd?.externalId || 'selected'}) →{' '}
-                  <strong>{targetCount} device{targetCount === 1 ? '' : 's'}</strong> in{' '}
-                  {selRing?.name || 'selected'} ring
-                  {staged ? ' · Ready in local storage' : ' · Installer not staged locally yet'}
-                  {' · '}Auto-rollback active
-                </div>
+          <div className="border border-slate-200 rounded-lg overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowNote((v) => !v)}
+              className="w-full px-3 py-2 bg-slate-50/70 flex items-center justify-between text-[11px] font-medium text-slate-700 hover:bg-slate-50"
+            >
+              <span>Optional rollback note</span>
+              {showNote ? (
+                <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+              )}
+            </button>
+            {showNote && (
+              <div className="p-2.5 border-t border-slate-200">
+                <input
+                  type="text"
+                  value={rollbackPlan}
+                  onChange={(e) => onRollbackPlanChange(e.target.value)}
+                  placeholder="Leave blank for automatic rollback on failure"
+                  className="w-full text-xs rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+                />
               </div>
-            );
-          })()}
+            )}
+          </div>
         </div>
 
         <div className="flex justify-end gap-2">
@@ -213,11 +245,16 @@ export function ScheduleDeploymentModal({
             Cancel
           </button>
           <button
-            disabled={busy || !schedUpdateId || Boolean(priorRingBlockedReason)}
+            disabled={busy || downloading || !schedUpdateId || !staged || Boolean(priorRingBlockedReason)}
+            title={
+              !staged
+                ? 'Download package to local storage first — Deploy does not patch from online.'
+                : undefined
+            }
             onClick={onSubmit}
-            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
+            className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed"
           >
-            Queue Deployment Wave
+            {busy ? 'Queuing…' : 'Deploy Update'}
           </button>
         </div>
       </div>

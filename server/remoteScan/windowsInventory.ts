@@ -91,7 +91,8 @@ async function runWinRmOrWmiScan(
   host: string,
   port: number,
   ctx: VaultedCredentialContext | null,
-  fallbackIp?: string
+  fallbackIp?: string,
+  signal?: AbortSignal
 ): Promise<RemoteScanOutcome> {
   const now = new Date().toISOString();
   const cred = ctx?.cred ?? null;
@@ -102,10 +103,7 @@ async function runWinRmOrWmiScan(
     ctx,
   });
 
-  if (
-    os.platform() === 'win32' &&
-    !(cred?.protocol === 'Domain User / Password' && port === 445)
-  ) {
+  if (os.platform() === 'win32') {
     const stdinPayload = JSON.stringify(winRmCfg);
 
     const psScript =
@@ -145,7 +143,7 @@ function Collect-Win($s,$targetName){
     $dk="$($dn.ToLower())|$dv";if($sd.ContainsKey($dk)){continue};$sd[$dk]=$true
     $hw=if($d.HardWareID -is [array]){[string]($d.HardWareID|Select-Object -First 1)}else{[string]$d.HardWareID}
     $drvs+=[PSCustomObject]@{deviceName=$dn;deviceClass=[string]$d.DeviceClass;provider=[string]$d.DriverProviderName;driverVersion=$dv;driverDate=[string]$d.DriverDate;signer=[string]$d.Signer;infName=[string]$d.InfName;hardwareId=$hw}
-    if($drvs.Count -ge 250){break}
+    if($drvs.Count -ge 1000){break}
   }
   $c1=$cpus|Select-Object -First 1
   $tc=($cpus|Measure-Object -Property NumberOfCores -Sum).Sum
@@ -156,23 +154,64 @@ function Collect-Win($s,$targetName){
   $cc=if($enc -and $enc.ChassisTypes){[int]($enc.ChassisTypes|Select-Object -First 1)}else{$null}
   $bo=if($bat){[PSCustomObject]@{chargePercent=if($null -ne $bat.EstimatedChargeRemaining){[int]$bat.EstimatedChargeRemaining}else{$null};statusCode=if($null -ne $bat.BatteryStatus){[int]$bat.BatteryStatus}else{$null};designCapacityMwh=if($bat.DesignCapacity){[int]$bat.DesignCapacity}else{$null}}}else{$null}
   $sw=New-Object System.Collections.Generic.List[object]
+  $seenSw=@{}
+  function Add-Sw($nm,$ver,$vnd,$ipth,$sz,$src,$cat){
+    $n=([string]$nm).Trim();if(-not $n){return}
+    $v=([string]$ver).Trim();if(-not $v){$v='Unknown'}
+    $key="$($n.ToLower())|$($v.ToLower())|$cat"
+    if($seenSw.ContainsKey($key)){return};$seenSw[$key]=$true
+    $sw.Add([PSCustomObject]@{name=$n;version=$v;vendor=[string]$vnd;installPath=[string]$ipth;sizeMb=$sz;source=$src;sourceCategory=$cat})
+  }
   if(-not $s){
-    foreach($rp in @('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')){
-      Get-ItemProperty -Path $rp -ErrorAction SilentlyContinue|Where-Object{$_.DisplayName}|Select-Object -First 400|ForEach-Object{
+    foreach($rp in @('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*','HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','Registry::HKEY_USERS\*\Software\Microsoft\Windows\CurrentVersion\Uninstall\*','Registry::HKEY_USERS\*\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')){
+      Get-ItemProperty -Path $rp -ErrorAction SilentlyContinue|Where-Object{$_.DisplayName}|ForEach-Object{
         $sz=if($_.EstimatedSize -and [double]$_.EstimatedSize -gt 0){[math]::Round([double]$_.EstimatedSize/1024,2)}else{$null}
-        $sw.Add([PSCustomObject]@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;sizeMb=$sz;source='Remote Registry';sourceCategory='Registry'})
+        $src=if($rp -like 'HKCU:*' -or $rp -like '*HKEY_USERS*'){'User Registry (HKCU/HKU)'}else{'Remote Registry'}
+        Add-Sw $_.DisplayName $_.DisplayVersion $_.Publisher $_.InstallLocation $sz $src 'Registry'
       }
     }
+    try{
+      Get-AppxPackage -AllUsers -ErrorAction Stop|Where-Object{$_.Name -and -not $_.IsFramework}|Select-Object -First 400|ForEach-Object{
+        Add-Sw $_.Name $_.Version $_.Publisher $_.InstallLocation $null 'Microsoft Store / Appx' 'Store'
+      }
+    }catch{
+      try{
+        Get-AppxPackage -ErrorAction Stop|Where-Object{$_.Name -and -not $_.IsFramework}|Select-Object -First 400|ForEach-Object{
+          Add-Sw $_.Name $_.Version $_.Publisher $_.InstallLocation $null 'Microsoft Store / Appx' 'Store'
+        }
+      }catch{}
+    }
+    try{
+      $wg=Get-Command winget.exe -ErrorAction SilentlyContinue
+      if($wg){
+        $wgOut=@(& $wg.Source list --accept-source-agreements --disable-interactivity 2>$null)
+        $wgStart=-1
+        for($wi=0;$wi -lt $wgOut.Count;$wi++){if($wgOut[$wi] -match '^-{5,}'){$wgStart=$wi+1;break}}
+        if($wgStart -ge 0){
+          for($wi=$wgStart;$wi -lt $wgOut.Count;$wi++){
+            $ln=([string]$wgOut[$wi]).Trim()
+            if(-not $ln -or $ln.Length -lt 10){continue}
+            $cols=$ln -split '\s{2,}'
+            if($cols.Count -ge 3){
+              Add-Sw $cols[0] $cols[2] '' '' $null 'WinGet Package List' 'Package Manager'
+            }
+          }
+        }
+      }
+    }catch{}
   }else{
     $regOk=$false
+    $tHost=[string]$(if($targetName){$targetName}else{$s.ComputerName})
     try{
-      $rk=[Microsoft.Win32.RegistryKey]::OpenRemoteBaseKey('LocalMachine',[string]$(if($targetName){$targetName}else{$s.ComputerName}))
+      $rk=[Microsoft.Win32.RegistryKey]::OpenRemoteBaseKey('LocalMachine',$tHost)
       foreach($sp in @('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')){
         $sk=$rk.OpenSubKey($sp);if(-not $sk){continue}
-        foreach($n in ($sk.GetSubKeyNames()|Select-Object -First 400)){
+        foreach($n in $sk.GetSubKeyNames()){
           $item=$sk.OpenSubKey($n);if(-not $item){continue}
           $dn=[string]$item.GetValue('DisplayName');if($dn){
-            $sw.Add([PSCustomObject]@{name=$dn;version=[string]$item.GetValue('DisplayVersion');vendor=[string]$item.GetValue('Publisher');source='Remote Registry';sourceCategory='Registry'})
+            $es=$item.GetValue('EstimatedSize')
+            $sz=if($es -and [double]$es -gt 0){[math]::Round([double]$es/1024,2)}else{$null}
+            Add-Sw $dn $item.GetValue('DisplayVersion') $item.GetValue('Publisher') $item.GetValue('InstallLocation') $sz 'Remote Registry' 'Registry'
             $regOk=$true
           }
           $item.Close()
@@ -181,24 +220,45 @@ function Collect-Win($s,$targetName){
       }
       $rk.Close()
     }catch{}
+    try{
+      $rku=[Microsoft.Win32.RegistryKey]::OpenRemoteBaseKey('Users',$tHost)
+      foreach($sid in $rku.GetSubKeyNames()){
+        if($sid -notmatch '^S-1-5-21-'){continue}
+        foreach($sp in @("$sid\Software\Microsoft\Windows\CurrentVersion\Uninstall","$sid\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall")){
+          $sk=$rku.OpenSubKey($sp);if(-not $sk){continue}
+          foreach($n in $sk.GetSubKeyNames()){
+            $item=$sk.OpenSubKey($n);if(-not $item){continue}
+            $dn=[string]$item.GetValue('DisplayName');if($dn){
+              $es=$item.GetValue('EstimatedSize')
+              $sz=if($es -and [double]$es -gt 0){[math]::Round([double]$es/1024,2)}else{$null}
+              Add-Sw $dn $item.GetValue('DisplayVersion') $item.GetValue('Publisher') $item.GetValue('InstallLocation') $sz 'Remote User Registry (HKU)' 'Registry'
+              $regOk=$true
+            }
+            $item.Close()
+          }
+          $sk.Close()
+        }
+      }
+      $rku.Close()
+    }catch{}
     if(-not $regOk){
       foreach($sp in @('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')){
         try{
           $en=Invoke-CimMethod -CimSession $s -Namespace 'root\default' -ClassName 'StdRegProv' -MethodName 'EnumKey' -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$sp} -ErrorAction Stop
-          foreach($n in ($en.sNames|Select-Object -First 180)){
+          foreach($n in ($en.sNames|Select-Object -First 600)){
             $kp="$sp\$n"
             $dr=Invoke-CimMethod -CimSession $s -Namespace 'root\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$kp;sValueName='DisplayName'} -ErrorAction SilentlyContinue
             if(-not $dr.sValue){continue}
             $vr=Invoke-CimMethod -CimSession $s -Namespace 'root\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$kp;sValueName='DisplayVersion'} -ErrorAction SilentlyContinue
             $pr=Invoke-CimMethod -CimSession $s -Namespace 'root\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$kp;sValueName='Publisher'} -ErrorAction SilentlyContinue
-            $sw.Add([PSCustomObject]@{name=[string]$dr.sValue;version=[string]$vr.sValue;vendor=[string]$pr.sValue;source='CIM StdRegProv';sourceCategory='Registry'})
+            Add-Sw $dr.sValue $vr.sValue $pr.sValue '' $null 'CIM StdRegProv' 'Registry'
           }
         }catch{}
       }
     }
   }
-  foreach($q in (Q 'Win32_QuickFixEngineering' $null|Where-Object{$_.HotFixID}|Select-Object -First 300)){
-    $sw.Add([PSCustomObject]@{name=('Windows Hotfix '+[string]$q.HotFixID);version=[string]$q.HotFixID;vendor='Microsoft Corporation';source='Win32_QuickFixEngineering';sourceCategory='On-Device'})
+  foreach($q in (Q 'Win32_QuickFixEngineering' $null|Where-Object{$_.HotFixID}|Select-Object -First 600)){
+    Add-Sw ('Windows Hotfix '+[string]$q.HotFixID) ([string]$q.HotFixID) 'Microsoft Corporation' '' $null 'Win32_QuickFixEngineering' 'On-Device'
   }
   $hw=[PSCustomObject]@{
     systemManufacturer=[string]$cs.Manufacturer;systemModel=[string]$cs.Model;systemFamily=[string]$cs.SystemSKUNumber;domainOrWorkgroup=[string]$cs.Domain;
@@ -266,11 +326,11 @@ foreach($t in $targets){
 [PSCustomObject]@{ok=$false;transport=$null;os=$null;hostname=$null;hardware=$null;software=@();error=($errs -join ' | ')}|ConvertTo-Json -Depth 3 -Compress
 `.trim();
 
-    let psRes = await runPowerShellPlain('powershell.exe', psScript, 90_000, 24 * 1024 * 1024, undefined, stdinPayload);
+    let psRes = await runPowerShellPlain('powershell.exe', psScript, 90_000, 24 * 1024 * 1024, undefined, stdinPayload, signal);
     let parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
 
-    if (!parsed) {
-      psRes = await runPowerShellPlain('pwsh.exe', psScript, 90_000, 24 * 1024 * 1024, undefined, stdinPayload);
+    if (!parsed && !signal?.aborted) {
+      psRes = await runPowerShellPlain('pwsh.exe', psScript, 90_000, 24 * 1024 * 1024, undefined, stdinPayload, signal);
       parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
     }
 
@@ -392,9 +452,23 @@ foreach($t in $targets){
 export async function discoverRemoteAssetWithCredential(
   asset: Asset,
   ctx: VaultedCredentialContext | null,
-  fallbackDiscover: (asset: Asset) => Promise<DiscoveryResult>
+  fallbackDiscover: (asset: Asset) => Promise<DiscoveryResult>,
+  signal?: AbortSignal
 ): Promise<RemoteScanOutcome> {
   const now = new Date().toISOString();
+  if (signal?.aborted) {
+    return {
+      result: {
+        reachable: false,
+        adapterName: ctx ? ctx.cred.protocol : 'NetworkProbeAdapter',
+        error: 'Stopped by user.',
+        timestamp: now,
+      },
+      credentialUsed: Boolean(ctx),
+      credentialRefId: ctx?.cred.id,
+      credentialName: ctx?.cred.name,
+    };
+  }
   const isWinCred =
     ctx?.cred.protocol === 'Domain User / Password' ||
     ctx?.cred.protocol === 'WinRM / Kerberos' ||
@@ -422,10 +496,11 @@ export async function discoverRemoteAssetWithCredential(
 
   if (!ctx) {
     if (os.platform() === 'win32' && isWindowsAssetForAgentlessScan(asset)) {
-      const winOutcome = await runWinRmOrWmiScan(host, explicitPort ?? 5985, null, fallbackIp);
+      const winOutcome = await runWinRmOrWmiScan(host, explicitPort ?? 5985, null, fallbackIp, signal);
       if (winOutcome.result.reachable) {
         return winOutcome;
       }
+      if (signal?.aborted) return winOutcome;
       const tcpRes = await fallbackDiscover(asset);
       return {
         result: {
@@ -486,7 +561,7 @@ export async function discoverRemoteAssetWithCredential(
     case 'WinRM / Kerberos':
     case 'WinRM / NTLM':
     case 'AD / LDAP Bind':
-      return runWinRmOrWmiScan(host, port, ctx, fallbackIp);
+      return runWinRmOrWmiScan(host, port, ctx, fallbackIp, signal);
 
     default: {
       const res = await fallbackDiscover(asset);

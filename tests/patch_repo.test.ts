@@ -7,6 +7,7 @@ import {
   collectRequiredPatchesToRepo,
   findVerifiedStagedPatchForUpdate,
   getPatchRepoHealth,
+  getRequiredPatchManifest,
   getUpdateFolderRelativePath,
   resolvePatchRepoDir,
   resolveSafeRepoRelativeFile,
@@ -14,11 +15,17 @@ import {
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
 } from '../server/patchRepo.ts';
-import { evaluatePromotionGate, rollbackDeployment } from '../server/engine.ts';
+import {
+  findMatchingStagedPatch,
+  formatByteSize,
+  resolvePatchSizeBytes,
+} from '../shared/patchRepoUtils.ts';
+import { evaluatePromotionGate, rollbackDeployment, runDeploymentExecution } from '../server/engine.ts';
 import { createLiveDatabase } from '../server/seed.ts';
 import {
   makeAsset,
   makeAssetUpdate,
+  makeConnector,
   makeDeployment,
   makeDeploymentTarget,
   makeUpdate,
@@ -301,6 +308,221 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       assert.throws(() => resolveSafeRepoRelativeFile(tmpBase, '../outside.exe'));
       assert.throws(() => resolveSafeRepoRelativeFile(tmpBase, '/etc/passwd'));
       assert.throws(() => resolveSafeRepoRelativeFile(tmpBase, 'OS_Patches/../../secret'));
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('matches staged patches by UpdateID + RevisionNumber without colliding revisions and encodes full relativePath on connector dispatch', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'patchpilot-rev-repo-'));
+    try {
+      const nowIso = new Date().toISOString();
+      const db = createLiveDatabase();
+      db.settings.localPatchRepoPath = tmpBase;
+      db.settings.organizeByUpdateFolders = true;
+      db.settings.preferLocalPatchRepo = true;
+
+      const winAsset = makeAsset({
+        id: 'a-rev-1',
+        hostname: 'WS-REV-01',
+        assetType: 'Windows Desktop',
+        site: 'HQ',
+        connectorId: 'conn-hq',
+        connectionMethod: 'AD / WinRM',
+        lastCheckInAt: nowIso,
+        lastScanAt: nowIso,
+      });
+      const rev1 = makeUpdate({
+        id: 'u-kb-rev1',
+        externalId: 'KB5049999',
+        bulletinId: 'KB5049999',
+        title: 'Cumulative Update Rev 201',
+        sourceUpdateId: 'aaaa1111-bbbb-2222-cccc-333333333333',
+        revisionNumber: 201,
+        downloadSizeMb: 700,
+        releaseDate: nowIso,
+      });
+      const rev2 = makeUpdate({
+        id: 'u-kb-rev2',
+        externalId: 'KB5049999',
+        bulletinId: 'KB5049999',
+        title: 'Cumulative Update Rev 202',
+        sourceUpdateId: 'aaaa1111-bbbb-2222-cccc-333333333333',
+        revisionNumber: 202,
+        downloadSizeMb: 710,
+        releaseDate: nowIso,
+      });
+
+      db.assets = [winAsset];
+      db.connectors = [
+        makeConnector({
+          id: 'conn-hq',
+          name: 'HQ Connector',
+          site: 'HQ',
+          status: 'Online',
+          hostname: 'conn-hq.local',
+          version: '1.0.0',
+          tokenExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+          lastHeartbeatAt: nowIso,
+          capabilities: [],
+          managedAssetCount: 1,
+        }),
+      ];
+      db.updates = [rev1, rev2];
+      db.assetUpdates = [
+        makeAssetUpdate({ id: 'au-r1', assetId: winAsset.id, updateId: rev1.id, assessedAt: nowIso, updatedAt: nowIso }),
+        makeAssetUpdate({ id: 'au-r2', assetId: winAsset.id, updateId: rev2.id, assessedAt: nowIso, updatedAt: nowIso }),
+      ];
+
+      // Stage Rev 201 only
+      const staged = stagePatchBuffer(
+        db,
+        'windows11-kb5049999-r201.msu',
+        Buffer.from('rev201-bytes'),
+        rev1.id,
+        'MS Update Catalog'
+      );
+      assert.equal(staged.sourceUpdateId, rev1.sourceUpdateId);
+      assert.equal(staged.revisionNumber, 201);
+
+      const manifest = getRequiredPatchManifest(db);
+      assert.ok(manifest.find((m) => m.updateId === rev1.id)?.stagedFile, 'Rev 201 must match its staged file');
+      assert.equal(
+        manifest.find((m) => m.updateId === rev2.id)?.stagedFile,
+        null,
+        'Rev 201 staged file must NOT satisfy Rev 202 even with the same KB'
+      );
+
+      // Collector skips already-staged Rev 201 and does not re-download it
+      const collectRes = await collectRequiredPatchesToRepo(db, [rev1.id, rev2.id], undefined, {
+        skipNetworkLookups: true,
+      });
+      assert.equal(collectRes.alreadyStagedCount, 1);
+      assert.equal(collectRes.downloadedCount, 0);
+
+      // Connector dispatch encodes full subfolder relativePath in downloadPath
+      const dep = makeDeployment({
+        id: 'dep-relpath',
+        name: 'Deploy Rev 201',
+        updateId: rev1.id,
+        ringId: 'ring-test',
+        status: 'Queued',
+        outsideWindowOverride: true,
+        createdAt: nowIso,
+      });
+      db.deployments = [dep];
+      db.deploymentTargets = [
+        makeDeploymentTarget({
+          id: 'dt-relpath',
+          deploymentId: dep.id,
+          assetId: winAsset.id,
+          status: 'Queued',
+        }),
+      ];
+
+      await runDeploymentExecution(db, dep.id, { id: 'u-admin', name: 'Admin', role: 'Administrator' }, { skipPersist: true });
+      const job = db.jobs.find((j) => j.deploymentId === dep.id);
+      assert.ok(job?.stagedPatch);
+      assert.equal(
+        job.stagedPatch.downloadPath,
+        '/api/patch-repo/files/OS_Patches/KB5049999/windows11-kb5049999-r201.msu'
+      );
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
+
+  it('pre-checks existing files on disk before downloading, emits progress events, and resolves patch sizes cleanly', async () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'patchpilot-precheck-'));
+    try {
+      const db = createLiveDatabase();
+      db.settings.localPatchRepoPath = tmpBase;
+      db.settings.organizeByUpdateFolders = true;
+      const nowIso = new Date().toISOString();
+
+      const asset = makeAsset({ id: 'a-win-pre', hostname: 'WIN-PRE-01', ringId: 'ring-test' });
+      const existingOsUpd = makeUpdate({
+        id: 'u-pre-os',
+        externalId: 'KB5048100',
+        bulletinId: 'KB5048100',
+        updateType: 'OS Patch',
+        title: 'Cumulative Security Update',
+        downloadSizeMb: 250,
+        releaseDate: nowIso,
+      });
+      const pendingDrvUpd = makeUpdate({
+        id: 'u-pre-drv',
+        externalId: 'DRV-9001',
+        bulletinId: 'DRV-9001',
+        updateType: 'Driver',
+        title: 'Intel Ethernet Driver',
+        downloadSizeMb: 18,
+        releaseDate: nowIso,
+      });
+
+      db.assets = [asset];
+      db.updates = [existingOsUpd, pendingDrvUpd];
+      db.assetUpdates = [
+        makeAssetUpdate({ id: 'au-po', assetId: asset.id, updateId: existingOsUpd.id, assessedAt: nowIso, updatedAt: nowIso }),
+        makeAssetUpdate({ id: 'au-pd', assetId: asset.id, updateId: pendingDrvUpd.id, assessedAt: nowIso, updatedAt: nowIso }),
+      ];
+
+      // Manually place an installer inside the KB update folder BEFORE collectRequiredPatchesToRepo runs
+      const osRel = getUpdateFolderRelativePath(existingOsUpd);
+      const osDir = path.join(tmpBase, osRel);
+      fs.mkdirSync(osDir, { recursive: true });
+      fs.writeFileSync(path.join(osDir, 'windows11-kb5048100-x64.msu'), Buffer.from('existing-msu-content'));
+
+      const queries: string[] = [];
+      const events: Array<{ phase: string; current: number; total: number; skippedExisting?: boolean }> = [];
+
+      const res = await collectRequiredPatchesToRepo(
+        db,
+        [existingOsUpd.id, pendingDrvUpd.id],
+        undefined,
+        {
+          onProgress: (ev) => {
+            events.push({
+              phase: ev.phase,
+              current: ev.current,
+              total: ev.total,
+              skippedExisting: ev.skippedExisting,
+            });
+          },
+          msCatalogDownloader: async (query) => {
+            queries.push(query);
+            return { ok: false, query, reason: 'Mock network skipped' };
+          },
+        }
+      );
+
+      assert.equal(res.alreadyStagedCount, 1, 'Existing file on disk should be detected during pre-check');
+      assert.equal(res.downloadedCount, 0);
+      assert.ok(events.some((e) => e.phase === 'checking' && e.skippedExisting === true));
+      assert.equal(events[events.length - 1]?.phase, 'done');
+      assert.equal(events[events.length - 1]?.current, 2);
+      assert.equal(events[events.length - 1]?.total, 2);
+      assert.equal(
+        queries.some((q) => q.toUpperCase().includes('KB5048100')),
+        false,
+        'Pre-existing KB must not trigger a catalog network lookup'
+      );
+      assert.ok(queries.length >= 1, 'Pending driver without local file still queries catalog');
+
+      // Verify shared size & matching utilities
+      const matched = findMatchingStagedPatch(db.stagedPatches ?? [], existingOsUpd);
+      assert.ok(matched);
+      assert.equal(matched.filename, 'windows11-kb5048100-x64.msu');
+      assert.equal(
+        resolvePatchSizeBytes({ stagedFile: matched, catalogUpdate: existingOsUpd }),
+        matched.sizeBytes
+      );
+      assert.equal(
+        resolvePatchSizeBytes({ maxDownloadSizeBytes: 700 * 1024 * 1024, catalogUpdate: existingOsUpd }),
+        700 * 1024 * 1024
+      );
+      assert.equal(formatByteSize(0), '—');
+      assert.equal(formatByteSize(700 * 1024 * 1024), '700.00 MB');
     } finally {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }

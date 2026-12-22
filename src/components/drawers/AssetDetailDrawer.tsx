@@ -5,6 +5,7 @@ import type {
   Criticality,
   EnvironmentType,
   InstalledSoftware,
+  StagedPatchFile,
   UpdateItem,
 } from '../../../shared/types.ts';
 import {
@@ -43,6 +44,9 @@ export function AssetDetailDrawer({
   onOpenSettings,
   onEnableManagedMode,
   onInstallMsi,
+  onPreCheckExistingFiles,
+  onCollectRequiredPatches,
+  onScheduleDeployment,
   onNotify,
 }: {
   asset: Asset | null;
@@ -103,6 +107,9 @@ export function AssetDetailDrawer({
     detectedSoftware?: { name: string; version?: string };
     cancelled?: boolean;
   }>;
+  onPreCheckExistingFiles?: () => Promise<StagedPatchFile[]>;
+  onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
+  onScheduleDeployment?: (updateId: string) => void;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -452,6 +459,7 @@ export function AssetDetailDrawer({
               asset={asset}
               pairs={pairs}
               updates={workspace.updates}
+              stagedPatches={workspace.stagedPatches}
               totalMissingCount={totalMissingCount}
               isReadOnly={isReadOnly}
               canOperate={canOperate}
@@ -459,6 +467,11 @@ export function AssetDetailDrawer({
               backups={backups}
               onSelectUpdate={onSelectUpdate}
               onOpenExclude={onOpenExclude}
+              onPreCheckExistingFiles={onPreCheckExistingFiles}
+              onCollectRequiredPatches={onCollectRequiredPatches}
+              onScheduleDeployment={onScheduleDeployment}
+              onEnableManagedMode={onEnableManagedMode}
+              onNotify={onNotify}
             />
           )}
         </div>

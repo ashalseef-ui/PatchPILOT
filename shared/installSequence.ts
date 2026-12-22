@@ -126,7 +126,7 @@ function isWindowsAsset(asset: Asset): boolean {
   return txt.includes('windows');
 }
 
-function filterAssetsByScope(assets: Asset[], scope: EndpointScope): Asset[] {
+export function filterAssetsByScope(assets: Asset[], scope: EndpointScope): Asset[] {
   if (scope.startsWith('asset:')) {
     const targetId = scope.slice('asset:'.length);
     return assets.filter((a) => a.id === targetId);

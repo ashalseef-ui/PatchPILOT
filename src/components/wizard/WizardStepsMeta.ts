@@ -49,7 +49,7 @@ export function getSetupSteps(
       id: 'discover',
       title: 'Discover & Group Endpoints',
       shortLabel: 'Discovery',
-      description: 'Scan this host, sweep a subnet CIDR, or launch Active Directory discovery.',
+      description: 'Add devices manually by IP or name, sweep a subnet CIDR, or launch Active Directory discovery.',
       complete: hasAssets,
     },
     {

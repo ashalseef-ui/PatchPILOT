@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import type { UninstallJob, UserAccount } from '../../shared/types.ts';
 import { getDatabase, persistDatabase } from '../engine/context.ts';
 import {
   approveUninstallJob,
@@ -12,7 +13,71 @@ import {
   requireRole,
   requireWritableMode,
 } from '../middleware.ts';
-import { buildEphemeralDomainCredentialContext } from '../remoteScan.ts';
+import { buildEphemeralDomainCredentialContext, type VaultedCredentialContext } from '../remoteScan.ts';
+import { DEFAULT_TENANT_ID, runInTenantContext } from '../storage.ts';
+
+const ASYNC_UNINSTALL_FAST_WINDOW_MS = 2_500;
+
+async function executeUninstallWithAsyncWindow(
+  tenantId: string | undefined,
+  job: UninstallJob,
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  options: {
+    asyncExecution?: boolean;
+    ephemeralDomainCtx?: VaultedCredentialContext | null;
+    overrideCredentialRefId?: string | null;
+  }
+): Promise<{ uninstallJob: UninstallJob; inProgress: boolean }> {
+  const effectiveTenantId = tenantId || DEFAULT_TENANT_ID;
+  const execPromise = runInTenantContext(effectiveTenantId, () => {
+    const tenantDb = getDatabase();
+    return executeUninstallJob(tenantDb, job.id, actor, {
+      tenantId: effectiveTenantId,
+      ephemeralDomainCtx: options.ephemeralDomainCtx,
+      overrideCredentialRefId: options.overrideCredentialRefId,
+    });
+  }).finally(() => {
+    try {
+      runInTenantContext(effectiveTenantId, () => {
+        persistDatabase();
+      });
+    } catch (persistErr) {
+      console.error('[uninstalls] Failed persisting uninstall job outcome:', persistErr);
+    }
+  });
+
+  if (!options.asyncExecution) {
+    const completedJob = await execPromise;
+    return { uninstallJob: completedJob, inProgress: false };
+  }
+
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const outcome = await Promise.race<
+    | { kind: 'done'; job: UninstallJob }
+    | { kind: 'error'; err: unknown }
+    | { kind: 'pending' }
+  >([
+    execPromise.then(
+      (doneJob) => ({ kind: 'done' as const, job: doneJob }),
+      (err) => ({ kind: 'error' as const, err })
+    ),
+    new Promise<{ kind: 'pending' }>((resolve) => {
+      timer = setTimeout(() => resolve({ kind: 'pending' }), ASYNC_UNINSTALL_FAST_WINDOW_MS);
+      if (typeof timer.unref === 'function') timer.unref();
+    }),
+  ]);
+  if (timer) clearTimeout(timer);
+
+  if (outcome.kind === 'error') {
+    throw outcome.err;
+  }
+  if (outcome.kind === 'done') {
+    return { uninstallJob: outcome.job, inProgress: false };
+  }
+  // Keep any rejection handled silently since status updates are recorded on the job itself
+  execPromise.catch(() => {});
+  return { uninstallJob: job, inProgress: true };
+}
 
 export function createUninstallsRouter(): Router {
   const router = Router();
@@ -21,6 +86,16 @@ export function createUninstallsRouter(): Router {
   router.get('/', (_req: AuthedRequest, res) => {
     const db = getDatabase();
     res.json({ uninstallJobs: db.uninstallJobs ?? [] });
+  });
+
+  router.get('/:id', (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const job = (db.uninstallJobs ?? []).find((j) => j.id === req.params.id);
+    if (!job) {
+      res.status(404).json({ error: 'Uninstall job not found.' });
+      return;
+    }
+    res.json({ uninstallJob: job });
   });
 
   // All mutating uninstall actions enforce writable mode centrally
@@ -38,6 +113,7 @@ export function createUninstallsRouter(): Router {
       overrideReason?: string;
       reason?: string;
       executeNow?: boolean;
+      asyncExecution?: boolean;
       credentialRefId?: string | null;
       domainUsername?: unknown;
       domainPassword?: unknown;
@@ -83,16 +159,19 @@ export function createUninstallsRouter(): Router {
         ) {
           job = approveUninstallJob(db, job.id, actor);
         }
+        persistDatabase();
         if (job.status === 'Queued') {
-          job = await executeUninstallJob(db, job.id, actor, {
-            tenantId: req.tenantId,
+          const result = await executeUninstallWithAsyncWindow(req.tenantId, job, actor, {
+            asyncExecution: Boolean(body.asyncExecution),
             ephemeralDomainCtx,
             overrideCredentialRefId,
           });
+          res.status(201).json(result);
+          return;
         }
       }
       persistDatabase();
-      res.status(201).json({ uninstallJob: job });
+      res.status(201).json({ uninstallJob: job, inProgress: false });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Failed to create uninstall job.',
@@ -105,10 +184,12 @@ export function createUninstallsRouter(): Router {
     const actor = req.user!;
     const {
       executeIfReady = true,
+      asyncExecution = false,
       domainUsername,
       domainPassword,
     } = (req.body || {}) as {
       executeIfReady?: boolean;
+      asyncExecution?: boolean;
       domainUsername?: unknown;
       domainPassword?: unknown;
     };
@@ -119,15 +200,17 @@ export function createUninstallsRouter(): Router {
       return;
     }
     try {
-      let job = approveUninstallJob(db, req.params.id, actor);
+      const job = approveUninstallJob(db, req.params.id, actor);
+      persistDatabase();
       if (executeIfReady && job.status === 'Queued') {
-        job = await executeUninstallJob(db, job.id, actor, {
-          tenantId: req.tenantId,
+        const result = await executeUninstallWithAsyncWindow(req.tenantId, job, actor, {
+          asyncExecution: Boolean(asyncExecution),
           ephemeralDomainCtx,
         });
+        res.json(result);
+        return;
       }
-      persistDatabase();
-      res.json({ uninstallJob: job });
+      res.json({ uninstallJob: job, inProgress: false });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : 'Failed to approve uninstall job.',
@@ -141,10 +224,11 @@ export function createUninstallsRouter(): Router {
     async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+      const { credentialRefId, domainUsername, domainPassword, asyncExecution = false } = (req.body || {}) as {
         credentialRefId?: string | null;
         domainUsername?: unknown;
         domainPassword?: unknown;
+        asyncExecution?: boolean;
       };
       const overrideCredentialRefId =
         typeof credentialRefId === 'string' && credentialRefId.trim()
@@ -163,14 +247,18 @@ export function createUninstallsRouter(): Router {
         res.status(400).json({ error: domainCredError });
         return;
       }
+      const job = (db.uninstallJobs ?? []).find((j) => j.id === req.params.id);
+      if (!job) {
+        res.status(400).json({ error: 'Uninstall job not found.' });
+        return;
+      }
       try {
-        const job = await executeUninstallJob(db, req.params.id, actor, {
-          tenantId: req.tenantId,
+        const result = await executeUninstallWithAsyncWindow(req.tenantId, job, actor, {
+          asyncExecution: Boolean(asyncExecution),
           ephemeralDomainCtx,
           overrideCredentialRefId,
         });
-        persistDatabase();
-        res.json({ uninstallJob: job });
+        res.json(result);
       } catch (err) {
         res.status(400).json({
           error: err instanceof Error ? err.message : 'Failed to execute uninstall job.',

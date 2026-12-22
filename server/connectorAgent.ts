@@ -74,58 +74,167 @@ async function executeAgentUninstall(pkgName, hostname) {
   const platform = os.platform();
   if (platform === 'win32') {
     const kbMatch = clean.match(/\\b(KB\\d{5,8})\\b/i);
-    if (kbMatch) {
-      const kbId = kbMatch[1].toUpperCase();
+    const kbId = kbMatch ? kbMatch[1].toUpperCase() : '';
+    if (kbId) {
+      let hasHotFix = false;
       try {
-        await execFileAsync('wusa.exe', ['/uninstall', \`/kb:\${kbId.slice(2)}\`, '/quiet', '/norestart'], { timeout: 180000, windowsHide: true });
-        return { ok: true, summary: \`wusa.exe /uninstall /kb:\${kbId.slice(2)} completed on \${hostname}.\` };
-      } catch (err) {
-        if (err && (err.code === 3010 || err.code === '3010' || err.code === 2359303 || err.code === '2359303')) {
-          return { ok: true, summary: \`wusa.exe /uninstall /kb:\${kbId.slice(2)} completed (reboot may be required) on \${hostname}.\` };
+        const hf = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', \`if (Get-HotFix -Id $env:PP_KB -ErrorAction SilentlyContinue) { Write-Output $env:PP_KB }\`], { timeout: 20000, windowsHide: true, env: { ...process.env, PP_KB: kbId } });
+        hasHotFix = Boolean(hf.stdout && hf.stdout.trim());
+      } catch {}
+      if (hasHotFix) {
+        try {
+          await execFileAsync('wusa.exe', ['/uninstall', \`/kb:\${kbId.slice(2)}\`, '/quiet', '/norestart'], { timeout: 180000, windowsHide: true });
+          return { ok: true, summary: \`wusa.exe /uninstall /kb:\${kbId.slice(2)} completed on \${hostname}.\` };
+        } catch (err) {
+          if (err && (err.code === 3010 || err.code === '3010' || err.code === 2359303 || err.code === '2359303')) {
+            return { ok: true, summary: \`wusa.exe /uninstall /kb:\${kbId.slice(2)} completed (reboot may be required) on \${hostname}.\` };
+          }
+          try {
+            const pkgRes = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', \`$p=Get-WindowsPackage -Online -ErrorAction SilentlyContinue|Where-Object{$_.PackageName -match ('(?i)'+[regex]::Escape($env:PP_KB)) -and $_.PackageState -eq 'Installed'}|Select-Object -First 1 -ExpandProperty PackageName;if($p){Write-Output $p}\`], { timeout: 25000, windowsHide: true, env: { ...process.env, PP_KB: kbId } });
+            const pkgIdentity = String(pkgRes.stdout || '').trim();
+            if (pkgIdentity) {
+              await execFileAsync('dism.exe', ['/online', '/remove-package', \`/packagename:\${pkgIdentity}\`, '/quiet', '/norestart'], { timeout: 180000, windowsHide: true });
+              return { ok: true, summary: \`dism.exe removed \${kbId} (\${pkgIdentity}) on \${hostname}.\` };
+            }
+          } catch (dismErr) {
+            if (dismErr && (dismErr.code === 3010 || dismErr.code === '3010')) {
+              return { ok: true, summary: \`dism.exe removed \${kbId} (reboot may be required) on \${hostname}.\` };
+            }
+          }
+          return { ok: false, summary: String(err && (err.stderr || err.message) || 'wusa.exe uninstall failed') };
         }
-        return { ok: false, summary: String(err && (err.stderr || err.message) || 'wusa.exe uninstall failed') };
       }
     }
     const psFind = \`
 $t=$env:PATCHPILOT_PKG_NAME
-$m=$null
+$kb=$env:PP_KB
+$items=@()
 foreach($rp in @('HKLM:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*','HKLM:\\\\Software\\\\WOW6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*','HKCU:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*')){
-  $i=Get-ItemProperty $rp -ErrorAction SilentlyContinue|Where-Object{$_.DisplayName -and $_.DisplayName.Trim() -ieq $t}|Select -First 1
-  if($i){$m=[PSCustomObject]@{kind='reg';name=[string]$i.DisplayName;psChildName=[string]$i.PSChildName;uninstallString=[string]$i.UninstallString;quietUninstallString=[string]$i.QuietUninstallString;windowsInstaller=[int]($i.WindowsInstaller -as [int])};break}
+  $found=Get-ItemProperty $rp -ErrorAction SilentlyContinue|Where-Object{
+    $dn=if($_.DisplayName){[string]$_.DisplayName.Trim()}else{''}
+    $dn -and (($dn -ieq $t) -or ($kb -and $dn -match ('(?i)\\\\b'+[regex]::Escape($kb)+'\\\\b')))
+  }
+  foreach($i in $found){
+    $items+=[PSCustomObject]@{kind='reg';name=[string]$i.DisplayName;psPath=[string]$i.PSPath;psChildName=[string]$i.PSChildName;uninstallString=[string]$i.UninstallString;quietUninstallString=[string]$i.QuietUninstallString;windowsInstaller=[int]($i.WindowsInstaller -as [int])}
+  }
 }
-if(-not $m){$a=Get-AppxPackage -ErrorAction SilentlyContinue|Where-Object{$_.Name -ieq $t}|Select -First 1;if($a){$m=[PSCustomObject]@{kind='appx';name=[string]$a.Name;full=[string]$a.PackageFullName}}}
-if($m){$m|ConvertTo-Json -Compress}
+if($items.Count -eq 0){$a=Get-AppxPackage -ErrorAction SilentlyContinue|Where-Object{$_.Name -ieq $t}|Select -First 1;if($a){$items+=[PSCustomObject]@{kind='appx';name=[string]$a.Name;full=[string]$a.PackageFullName}}}
+@{items=@($items)}|ConvertTo-Json -Depth 4 -Compress
 \`;
-    let match = null;
+    const psVerifyOffice = \`
+$prod=$env:PP_PROD;$pat=$env:PP_PAT;$psPath=$env:PP_PSPATH;$cn=$env:PP_CHILD;$u=$env:PP_UNINST
+function To-MsiC($g){if(-not $g){return ''};$h=([string]$g -replace '[\\\\{\\\\}-]','').ToUpperInvariant();if($h.Length -ne 32){return ''};$idx=@(7,6,5,4,3,2,1,0,11,10,9,8,15,14,13,12,17,16,19,18,21,20,23,22,25,24,27,26,29,28,31,30);$sb=New-Object System.Text.StringBuilder;foreach($i in $idx){[void]$sb.Append($h[$i])};return $sb.ToString()}
+function Test-LocalMsiPatch($p,$pt){$cp=To-MsiC $p;$cpat=To-MsiC $pt;if(-not $cp -or -not $cpat){return @{known=$false;applied=$true;uninstallable=$null}};$pk=@(Get-Item -Path ("HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Installer\\\\UserData\\\\*\\\\Products\\\\$cp") -ErrorAction SilentlyContinue);if($pk.Count -gt 0){$pp=@(Get-ItemProperty -Path ("HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Installer\\\\UserData\\\\*\\\\Products\\\\$cp\\\\Patches\\\\$cpat") -ErrorAction SilentlyContinue);foreach($x in $pp){if($null -eq $x.State -or [int]$x.State -eq 1){$uf=if($null -ne $x.Uninstallable){[int]$x.Uninstallable}else{$null};return @{known=$true;applied=$true;uninstallable=$uf}}};return @{known=$true;applied=$false;uninstallable=$null}};try{$wi=New-Object -ComObject WindowsInstaller.Installer;$pl=@($wi.Patches($p));$has=$false;foreach($it in $pl){if(([string]$it).ToLowerInvariant() -eq $pt.ToLowerInvariant()){$has=$true;break}};return @{known=$true;applied=$has;uninstallable=$null}}catch{};return @{known=$false;applied=$true;uninstallable=$null}}
+for($w=0;$w -lt 6;$w++){$alive=@(Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" -ErrorAction SilentlyContinue|Where-Object{$_.CommandLine -and $_.CommandLine -match [regex]::Escape($pat)});if($alive.Count -eq 0){break};Start-Sleep -Seconds 2}
+if($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)){
+  $st=Test-LocalMsiPatch $prod $pat
+  if($st.applied -and $st.uninstallable -ne 0){
+    Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i',$prod,"MSIPATCHREMOVE=$pat",'/qn','/norestart','REBOOT=REALLYSUPPRESS') -Wait -PassThru|Out-Null
+    Start-Sleep -Seconds 2
+    $st=Test-LocalMsiPatch $prod $pat
+  }
+  if((Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue) -and $st.known -and -not $st.applied -and (($u -match '(?i)oarpmany\\\\.exe') -or ($cn -match ('(?i)'+[regex]::Escape($pat))))){
+    try{Remove-Item -LiteralPath $psPath -Force -ErrorAction SilentlyContinue}catch{}
+  }
+  [PSCustomObject]@{applied=[bool]$st.applied;uninstallable=$st.uninstallable}|ConvertTo-Json -Compress
+}else{[PSCustomObject]@{applied=$false;uninstallable=$null}|ConvertTo-Json -Compress}
+\`;
+    let items = [];
     try {
-      const res = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psFind], { timeout: 25000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: clean } });
-      if (res.stdout && res.stdout.trim()) match = JSON.parse(res.stdout.trim());
+      const res = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psFind], { timeout: 25000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: clean, PP_KB: kbId } });
+      const parsed = res.stdout && res.stdout.trim() ? JSON.parse(res.stdout.trim()) : null;
+      items = Array.isArray(parsed && parsed.items) ? parsed.items : [];
     } catch {}
-    if (match && match.kind === 'appx' && match.full) {
-      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Remove-AppxPackage -Package $env:PP_APPX -ErrorAction Stop'], { timeout: 60000, windowsHide: true, env: { ...process.env, PP_APPX: match.full } });
-      return { ok: true, summary: \`Removed Appx package "\${clean}" on \${hostname}.\` };
+    if (items.length === 0) {
+      return { ok: true, summary: \`Confirmed "\${clean}" is absent from HotFix/Registry on \${hostname}.\` };
     }
-    const guid = match && ((match.psChildName || '').match(/^\\{[0-9a-fA-F-]{36}\\}$/)?.[0] || (match.quietUninstallString || '').match(/\\{[0-9a-fA-F-]{36}\\}/)?.[0] || (match.uninstallString || '').match(/\\{[0-9a-fA-F-]{36}\\}/)?.[0]);
-    if (guid) {
-      try {
-        await execFileAsync('msiexec.exe', ['/x', guid, '/qn', '/norestart'], { timeout: 180000, windowsHide: true });
-        return { ok: true, summary: \`msiexec.exe /x \${guid} removed "\${clean}" on \${hostname}.\` };
-      } catch (err) {
-        if (err && (err.code === 3010 || err.code === 1641)) {
-          return { ok: true, summary: \`msiexec.exe /x \${guid} removed "\${clean}" (reboot pending) on \${hostname}.\` };
+    const seenCmds = new Set();
+    const summaries = [];
+    let anyReboot = false;
+    let permErr = '';
+    for (const match of items) {
+      if (match.kind === 'appx' && match.full) {
+        try {
+          await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Remove-AppxPackage -Package $env:PP_APPX -ErrorAction Stop'], { timeout: 60000, windowsHide: true, env: { ...process.env, PP_APPX: match.full } });
+          summaries.push(\`Remove-AppxPackage \${match.full}\`);
+        } catch (err) {
+          return { ok: false, summary: String(err && (err.stderr || err.message) || \`Failed to remove Appx package "\${clean}".\`) };
+        }
+        continue;
+      }
+      const qStr = (match.quietUninstallString || '').trim();
+      const uStr = (match.uninstallString || '').trim();
+      const cn = (match.psChildName || '').trim();
+      const combo = \`\${qStr} \${uStr}\`.trim();
+      const oarMatch = combo.match(/oarpmany\\.exe["']?\\s+\\/removereleaseinpatch\\s+["']?(\\{[0-9a-fA-F-]{36}\\})["']?\\s+["']?(\\{[0-9a-fA-F-]{36}\\})["']?/i);
+      const childOff = cn.match(/^(\\{[0-9a-fA-F-]{36}\\})_Office\\d+.*_(\\{[0-9a-fA-F-]{36}\\})$/i);
+      const mspPkg = oarMatch ? oarMatch[1] : (childOff && (/oarpmany|msiexec/i.test(combo) || !combo) ? childOff[1] : combo.match(/\\/(?:package|i)\\s+["']?(\\{[0-9a-fA-F-]{36}\\})["']?/i)?.[1]);
+      const mspPat = oarMatch ? oarMatch[2] : (childOff && (/oarpmany|msiexec/i.test(combo) || !combo) ? childOff[2] : combo.match(/\\/(?:uninstall|x)\\s+["']?(\\{[0-9a-fA-F-]{36}\\})["']?/i)?.[1]);
+      const isMsp = Boolean(mspPkg && mspPat && mspPkg.toLowerCase() !== mspPat.toLowerCase() && (Boolean(oarMatch || childOff) || /msiexec/i.test(combo)));
+      if (isMsp) {
+        const cmdLine = \`msiexec.exe /package \${mspPkg} /uninstall \${mspPat} /qn /norestart\`;
+        if (!seenCmds.has(cmdLine.toLowerCase())) {
+          seenCmds.add(cmdLine.toLowerCase());
+          summaries.push(cmdLine);
+          try {
+            await execFileAsync('msiexec.exe', ['/package', mspPkg, '/uninstall', mspPat, '/qn', '/norestart'], { timeout: 180000, windowsHide: true });
+          } catch (err) {
+            if (err && (err.code === 3010 || err.code === 1641)) anyReboot = true;
+            else if (!(err && (err.code === 1605 || err.code === 1642))) {
+              return { ok: false, summary: String(err && (err.stderr || err.message) || \`Office/MSP patch uninstall failed for "\${clean}".\`) };
+            }
+          }
+        }
+        if ((oarMatch || childOff || /^\\{901[456]|^\\{911[456]/i.test(mspPkg)) && match.psPath) {
+          try {
+            const vr = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psVerifyOffice], { timeout: 60000, windowsHide: true, env: { ...process.env, PP_PROD: mspPkg, PP_PAT: mspPat, PP_PSPATH: match.psPath, PP_CHILD: cn, PP_UNINST: combo } });
+            const vj = vr.stdout && vr.stdout.trim() ? JSON.parse(vr.stdout.trim()) : null;
+            if (vj && vj.applied && vj.uninstallable === 0) permErr = \`Update "\${clean}" is marked permanent (Uninstallable=0) by Microsoft Office/Windows Installer.\`;
+          } catch {}
+        }
+        continue;
+      }
+      const guid = cn.match(/^\\{[0-9a-fA-F-]{36}\\}$/)?.[0] || qStr.match(/\\{[0-9a-fA-F-]{36}\\}/)?.[0] || uStr.match(/\\{[0-9a-fA-F-]{36}\\}/)?.[0];
+      if (guid && (match.windowsInstaller === 1 || /msiexec/i.test(combo))) {
+        const cmdLine = \`msiexec.exe /x \${guid} /qn /norestart\`;
+        if (!seenCmds.has(cmdLine.toLowerCase())) {
+          seenCmds.add(cmdLine.toLowerCase());
+          summaries.push(cmdLine);
+          try {
+            await execFileAsync('msiexec.exe', ['/x', guid, '/qn', '/norestart'], { timeout: 180000, windowsHide: true });
+            continue;
+          } catch (err) {
+            if (err && (err.code === 3010 || err.code === 1641)) { anyReboot = true; continue; }
+          }
+        } else {
+          continue;
         }
       }
+      if (!kbId) {
+        try {
+          await execFileAsync('winget', ['uninstall', '--exact', '--name', match.name || clean, '--silent', '--accept-source-agreements', '--disable-interactivity'], { timeout: 180000, windowsHide: true });
+          summaries.push(\`winget uninstall "\${match.name || clean}"\`);
+          continue;
+        } catch {}
+      }
+      try {
+        await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Package -Name $env:PATCHPILOT_PKG_NAME -ErrorAction Stop | Uninstall-Package -Force -ErrorAction Stop'], { timeout: 180000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: match.name || clean } });
+        summaries.push(\`Uninstall-Package "\${match.name || clean}"\`);
+      } catch (err) {
+        return { ok: false, summary: String(err && (err.stderr || err.message) || \`Failed to uninstall "\${clean}" on Windows.\`) };
+      }
     }
-    try {
-      await execFileAsync('winget', ['uninstall', '--exact', '--name', (match && match.name) || clean, '--silent', '--accept-source-agreements', '--disable-interactivity'], { timeout: 180000, windowsHide: true });
-      return { ok: true, summary: \`winget uninstalled "\${clean}" on \${hostname}.\` };
-    } catch {}
-    try {
-      await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Get-Package -Name $env:PATCHPILOT_PKG_NAME -ErrorAction Stop | Uninstall-Package -Force -ErrorAction Stop'], { timeout: 180000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: (match && match.name) || clean } });
-      return { ok: true, summary: \`Uninstall-Package removed "\${clean}" on \${hostname}.\` };
-    } catch (err) {
-      return { ok: false, summary: String(err && (err.stderr || err.message) || \`Failed to uninstall "\${clean}" on Windows.\`) };
+    if (permErr) return { ok: false, summary: permErr };
+    if (!anyReboot) {
+      try {
+        const chk = await execFileAsync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psFind], { timeout: 25000, windowsHide: true, env: { ...process.env, PATCHPILOT_PKG_NAME: clean, PP_KB: kbId } });
+        const rem = chk.stdout && chk.stdout.trim() ? JSON.parse(chk.stdout.trim()) : null;
+        if (rem && Array.isArray(rem.items) && rem.items.length > 0) {
+          return { ok: false, summary: \`Uninstall exited with code 0, but "\${clean}" is still registered on \${hostname}.\` };
+        }
+      } catch {}
     }
+    return { ok: true, summary: \`\${summaries.join('; ') || clean} removed "\${clean}"\${anyReboot ? ' (reboot pending)' : ''} on \${hostname}.\` };
   }
   if (platform === 'linux') {
     if (/^[a-z0-9][a-z0-9+.-]{0,127}$/i.test(clean)) {

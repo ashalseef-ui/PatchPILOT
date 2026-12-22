@@ -62,6 +62,8 @@ export interface DomainScanConfigPanelProps {
   scopedProfiles: DiscoveryProfile[];
   onApplyProfile: (profile: DiscoveryProfile) => void;
   onDeleteProfile: (profile: DiscoveryProfile) => void;
+  autoEnrollNewHosts: boolean;
+  onAutoEnrollNewHostsChange: (v: boolean) => void;
   scanning: boolean;
   adScanBlocked: boolean;
   onRunScan: () => void;
@@ -295,6 +297,41 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               ))}
             </div>
           </div>
+
+          <div className="md:col-span-12 rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <label className="font-medium text-slate-800 flex items-center gap-1.5">
+                <KeyRound className="w-3.5 h-3.5 text-blue-700" />
+                <span>Credential to Assign on Import</span>
+              </label>
+              {p.selectedAdCred && (
+                <span className="text-[11px] font-mono text-slate-600">
+                  {p.selectedAdCred.protocol}
+                  {p.selectedAdCred.port ? ` :${p.selectedAdCred.port}` : ''}
+                  {p.selectedAdCred.username ? ` · ${p.selectedAdCred.username}` : ''}
+                </span>
+              )}
+            </div>
+            <select
+              aria-label="Credential to assign on CIDR import"
+              value={p.adCredentialRefId}
+              onChange={(e) => p.onSelectAdCred(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs"
+            >
+              <option value="">None — leave newly discovered endpoints unassigned</option>
+              {p.adCredentials.map((cred) => (
+                <option key={cred.id} value={cred.id}>
+                  {cred.name} ({cred.protocol}
+                  {cred.domain ? ` · ${cred.domain}` : ''}
+                  {cred.username ? ` · ${cred.username}` : ''}
+                  {cred.secretPresent === false ? ' · Missing Secret' : ''})
+                </option>
+              ))}
+            </select>
+            <p className="text-[11px] text-slate-500">
+              Defaults to your primary vaulted credential. Existing explicit per-device bindings are kept unchanged.
+            </p>
+          </div>
         </div>
       )}
 
@@ -435,7 +472,18 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
             </>
           )}
         </div>
-        <div className="flex items-center gap-2 justify-end">
+        <div className="flex flex-wrap items-center gap-3 justify-end">
+          {!p.isDomain && p.canOperate && (
+            <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer select-none whitespace-nowrap">
+              <input
+                type="checkbox"
+                checked={p.autoEnrollNewHosts}
+                onChange={(e) => p.onAutoEnrollNewHostsChange(e.target.checked)}
+                className="rounded border-slate-300"
+              />
+              <span>Auto-add &amp; scan new devices</span>
+            </label>
+          )}
           {p.scanning && (
             <button
               type="button"

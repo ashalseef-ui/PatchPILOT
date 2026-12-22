@@ -135,7 +135,7 @@ export function AdvisoryCatalogTab({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50 whitespace-nowrap"
               >
                 <DownloadCloud className="w-3.5 h-3.5" />
-                <span>{syncing ? 'Syncing Feeds...' : 'Sync Live CISA/MSRC Feeds'}</span>
+                <span>{syncing ? 'Syncing…' : 'Sync Threat Feeds'}</span>
               </button>
               <button
                 onClick={onOpenImport}

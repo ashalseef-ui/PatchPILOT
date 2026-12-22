@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, ShieldBan } from 'lucide-react';
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import type {
   Asset,
   AssetUpdate,
@@ -9,12 +10,16 @@ import type {
   Criticality,
   DeploymentRing,
   EnvironmentType,
+  PendingUpdateCategory,
+  StagedPatchFile,
   UpdateItem,
 } from '../../../shared/types.ts';
+import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
 import { AssetMetadataEditor } from '../AssetDetailTabs.tsx';
 import {
   MissingUpdatesBanner,
   collectMissingUpdatesForCategory,
+  summarizeMissingCategorySizes,
 } from '../MissingUpdatesBanner.tsx';
 import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
 
@@ -225,6 +230,7 @@ export function AssetUpdatesTabContent({
   asset,
   pairs,
   updates,
+  stagedPatches = [],
   totalMissingCount,
   isReadOnly,
   canOperate,
@@ -232,10 +238,16 @@ export function AssetUpdatesTabContent({
   backups,
   onSelectUpdate,
   onOpenExclude,
+  onPreCheckExistingFiles,
+  onCollectRequiredPatches,
+  onScheduleDeployment,
+  onEnableManagedMode,
+  onNotify,
 }: {
   asset: Asset;
   pairs: AssetUpdate[];
   updates: UpdateItem[];
+  stagedPatches?: StagedPatchFile[];
   totalMissingCount: number;
   isReadOnly: boolean;
   canOperate: boolean;
@@ -243,31 +255,169 @@ export function AssetUpdatesTabContent({
   backups: ConfigurationBackup[];
   onSelectUpdate: (update: UpdateItem) => void;
   onOpenExclude: (assetId: string, updateId: string) => void;
+  onPreCheckExistingFiles?: () => Promise<StagedPatchFile[]>;
+  onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
+  onScheduleDeployment?: (updateId: string) => void;
+  onEnableManagedMode?: () => Promise<void>;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }) {
+  const [downloadingCategory, setDownloadingCategory] = useState<PendingUpdateCategory | null>(
+    null
+  );
+  const [precheckingExisting, setPrecheckingExisting] = useState(false);
+
+  const downloadProgress = usePatchDownloadProgress(
+    downloadingCategory !== null && !precheckingExisting
+  );
+
+  const categories = ['OS Patch', 'Driver', 'Software', 'Firmware'] as const;
+  const titleMap: Record<PendingUpdateCategory, string> = {
+    'OS Patch': 'Missing OS Patches',
+    Driver: 'Missing / Available Drivers',
+    Software: 'Missing / Available Software Updates',
+    Firmware: 'Missing BIOS / Firmware Updates',
+  };
+  const downloadLabelMap: Record<PendingUpdateCategory, string> = {
+    'OS Patch': 'Download OS Patches',
+    Driver: 'Download Drivers',
+    Software: 'Download Software',
+    Firmware: 'Download Firmware',
+  };
+
+  const categoryEntries = useMemo(
+    () =>
+      categories.map((cat) => {
+        const items = collectMissingUpdatesForCategory(asset, cat, pairs, updates, stagedPatches);
+        const summary = summarizeMissingCategorySizes(items);
+        return { cat, items, summary };
+      }),
+    [asset, pairs, updates, stagedPatches]
+  );
+
+  const allItems = useMemo(
+    () => categoryEntries.flatMap((entry) => entry.items),
+    [categoryEntries]
+  );
+  const overallSizes = useMemo(() => summarizeMissingCategorySizes(allItems), [allItems]);
+  const totalStagedReadyCount = useMemo(
+    () => allItems.filter((item) => Boolean(item.stagedFile)).length,
+    [allItems]
+  );
+  const osSizeBytes = categoryEntries.find((e) => e.cat === 'OS Patch')?.summary.totalBytes ?? 0;
+  const driverSizeBytes = categoryEntries.find((e) => e.cat === 'Driver')?.summary.totalBytes ?? 0;
+
+  const handleDownloadCategory = async (
+    category: PendingUpdateCategory,
+    pendingIds: string[]
+  ) => {
+    if (!onCollectRequiredPatches || pendingIds.length === 0) return;
+    setDownloadingCategory(category);
+    setPrecheckingExisting(true);
+    try {
+      let remainingIds = pendingIds;
+      if (onPreCheckExistingFiles) {
+        const freshStaged = await onPreCheckExistingFiles();
+        remainingIds = pendingIds.filter((id) => {
+          const upd = updates.find((u) => u.id === id);
+          return !findMatchingStagedPatch(freshStaged, upd ? upd : { id });
+        });
+      }
+      if (remainingIds.length === 0) {
+        onNotify?.(`All files for ${titleMap[category]} are already stored in your local repository.`);
+        return;
+      }
+      setPrecheckingExisting(false);
+      await onCollectRequiredPatches(remainingIds, titleMap[category]);
+    } finally {
+      setPrecheckingExisting(false);
+      setDownloadingCategory(null);
+    }
+  };
+
   return (
     <>
       <section className="space-y-3">
-        <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
-          Missing Updates &amp; Patches ({totalMissingCount})
-        </h3>
-        {(['OS Patch', 'Driver', 'Software', 'Firmware'] as const).map((cat) => {
-          const catItems = collectMissingUpdatesForCategory(asset, cat, pairs, updates);
-          if (catItems.length === 0) return null;
-          const titleMap = {
-            'OS Patch': 'Missing OS Patches',
-            Driver: 'Missing / Available Drivers',
-            Software: 'Missing / Available Software Updates',
-            Firmware: 'Missing BIOS / Firmware Updates',
-          } as const;
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider">
+              Missing Updates &amp; Patches ({totalMissingCount})
+            </h3>
+            {allItems.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-mono font-semibold text-slate-800 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 tabular-nums">
+                  Total Size: {overallSizes.label}
+                </span>
+                {osSizeBytes > 0 && (
+                  <span className="font-mono text-slate-600 bg-white border border-slate-200 rounded px-1.5 py-0.5 tabular-nums">
+                    OS: {formatByteSize(osSizeBytes)}
+                  </span>
+                )}
+                {driverSizeBytes > 0 && (
+                  <span className="font-mono text-slate-600 bg-white border border-slate-200 rounded px-1.5 py-0.5 tabular-nums">
+                    Drivers: {formatByteSize(driverSizeBytes)}
+                  </span>
+                )}
+                <span className="text-emerald-800 bg-emerald-50 border border-emerald-200 rounded px-1.5 py-0.5 font-medium tabular-nums">
+                  {totalStagedReadyCount}/{allItems.length} ready in repo
+                </span>
+              </div>
+            )}
+          </div>
+
+          {canOperate && isReadOnly && allItems.length > 0 && (
+            onEnableManagedMode ? (
+              <button
+                type="button"
+                onClick={() => void onEnableManagedMode()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-medium hover:bg-amber-100 whitespace-nowrap"
+              >
+                <span>Enable Managed Mode to Download</span>
+              </button>
+            ) : (
+              <span className="text-[11px] text-amber-800">
+                Switch to Managed Mode to download patches.
+              </span>
+            )
+          )}
+        </div>
+
+        {totalMissingCount > 0 && (asset.pendingUpdatesRebootPending || asset.pendingUpdatesWuaOk === false || asset.pendingUpdatesNote) && (
+          <div className="mb-2.5 rounded-lg border border-amber-200 bg-amber-50/75 px-3 py-2 text-xs text-amber-950 flex items-start gap-2">
+            <span className="font-medium shrink-0">
+              {asset.pendingUpdatesRebootPending
+                ? 'Restart required:'
+                : asset.pendingUpdatesWuaOk === false
+                  ? 'Windows Update check incomplete:'
+                  : 'Scan note:'}
+            </span>
+            <span className="break-words">
+              {asset.pendingUpdatesNote ||
+                'Windows Update may not detect recently uninstalled patches until the device restarts or Windows Update completes cleanly.'}
+            </span>
+          </div>
+        )}
+
+        {categoryEntries.map(({ cat, items }) => {
+          if (items.length === 0) return null;
           return (
             <MissingUpdatesBanner
               key={cat}
+              category={cat}
+              downloadLabel={downloadLabelMap[cat]}
               title={titleMap[cat]}
               emptyLabel={cat.toLowerCase()}
-              items={catItems}
+              items={items}
               scannedAt={asset.pendingUpdatesScannedAt}
               updates={updates}
+              stagedPatches={stagedPatches}
+              canDownload={canOperate && !isReadOnly && Boolean(onCollectRequiredPatches)}
+              anyDownloadActive={downloadingCategory !== null}
+              isCategoryDownloading={downloadingCategory === cat}
+              precheckingExisting={downloadingCategory === cat && precheckingExisting}
+              downloadProgress={downloadingCategory === cat ? downloadProgress : undefined}
+              onDownloadCategory={handleDownloadCategory}
               onSelectUpdate={onSelectUpdate}
+              onScheduleDeployment={canOperate && !isReadOnly ? onScheduleDeployment : undefined}
             />
           );
         })}
@@ -278,6 +428,8 @@ export function AssetUpdatesTabContent({
             items={[]}
             scannedAt={asset.pendingUpdatesScannedAt}
             note={asset.pendingUpdatesNote}
+            wuaOk={asset.pendingUpdatesWuaOk}
+            rebootPending={asset.pendingUpdatesRebootPending}
           />
         )}
       </section>

@@ -87,7 +87,7 @@ export function UpdatesView({
     requireStagedPackageChecksum?: boolean;
   }) => Promise<void>;
   onScanPatchRepo: () => Promise<void>;
-  onCollectRequiredPatches: (updateIds?: string[]) => Promise<void>;
+  onCollectRequiredPatches: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onStagePatchFile: (payload: {
     filename: string;
     contentBase64: string;
@@ -243,6 +243,8 @@ export function UpdatesView({
             <InstallSequenceTab
               workspace={workspace}
               canOperate={canOperate}
+              isReadOnly={isReadOnly}
+              onEnableManagedMode={onEnableManagedMode}
               onSelectUpdate={onSelectUpdate}
               onScheduleDeployment={onScheduleDeployment}
               onCollectRequiredPatches={onCollectRequiredPatches}
@@ -251,6 +253,8 @@ export function UpdatesView({
             <RiskPriorityTab
               workspace={workspace}
               canOperate={canOperate}
+              isAdmin={isAdmin}
+              isReadOnly={isReadOnly}
               syncing={syncing}
               onSyncFeeds={async () => {
                 setSyncing(true);
@@ -260,6 +264,8 @@ export function UpdatesView({
                   setSyncing(false);
                 }
               }}
+              onCollectRequiredPatches={onCollectRequiredPatches}
+              onEnableManagedMode={onEnableManagedMode}
               onSelectUpdate={onSelectUpdate}
               onScheduleDeployment={onScheduleDeployment}
             />
@@ -329,9 +335,6 @@ export function UpdatesView({
                 count: UPDATE_SOURCE_ENTRIES.length + (workspace.customUpdateSources?.length ?? 0),
               },
             ])}
-            <span className="text-[11px] text-slate-500 font-mono truncate max-w-full">
-              {workspace.resolvedPatchRepoPath}
-            </span>
           </div>
 
           {activeSubView === 'sources' ? (
@@ -357,6 +360,8 @@ export function UpdatesView({
                 setShowStageModal(true);
               }}
               onDeleteStagedPatch={onDeleteStagedPatch}
+              onScheduleDeployment={onScheduleDeployment}
+              onEnableManagedMode={onEnableManagedMode}
               onOpenUpdateSources={() => setActiveSubView('sources')}
             />
           )}

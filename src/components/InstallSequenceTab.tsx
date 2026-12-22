@@ -10,11 +10,19 @@ import {
 import { useMemo, useState } from 'react';
 import {
   buildInstallSequencePlan,
+  filterAssetsByScope,
   type EndpointScope,
   type FixSelectionMode,
 } from '../../shared/installSequence.ts';
+import {
+  findMatchingStagedPatch,
+  formatByteSize,
+  resolvePatchSizeBytes,
+} from '../../shared/patchRepoUtils.ts';
 import type { UpdateItem } from '../../shared/types.ts';
-import type { WorkspacePayload } from '../api.ts';
+import { api, type WorkspacePayload } from '../api.ts';
+import { usePatchDownloadProgress } from '../hooks/usePatchDownloadProgress.ts';
+import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
 import { StatusBadge } from './StatusBadge.tsx';
 
 const MODE_OPTIONS: Array<{
@@ -47,21 +55,28 @@ const MODE_OPTIONS: Array<{
 export function InstallSequenceTab({
   workspace,
   canOperate,
+  isReadOnly = false,
+  onEnableManagedMode,
   onSelectUpdate,
   onScheduleDeployment,
   onCollectRequiredPatches,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
+  isReadOnly?: boolean;
+  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate: (update: UpdateItem) => void;
   onScheduleDeployment?: (updateId: string) => void;
-  onCollectRequiredPatches: (updateIds?: string[]) => Promise<void>;
+  onCollectRequiredPatches: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
 }) {
   const [mode, setMode] = useState<FixSelectionMode>('all');
   const [scope, setScope] = useState<EndpointScope>('all');
   const [includePrerequisites, setIncludePrerequisites] = useState(true);
   const [hideSuperseded, setHideSuperseded] = useState(true);
-  const [downloadingBatch, setDownloadingBatch] = useState(false);
+  const [downloadingGroup, setDownloadingGroup] = useState<'os' | 'drivers' | 'other' | null>(null);
+  const [prechecking, setPrechecking] = useState(false);
+
+  const downloadProgress = usePatchDownloadProgress(downloadingGroup !== null && !prechecking);
 
   const windowsAssets = useMemo(
     () =>
@@ -69,6 +84,14 @@ export function InstallSequenceTab({
         `${a.assetType} ${a.osOrFirmwareVersion}`.toLowerCase().includes('windows')
       ),
     [workspace.assets]
+  );
+
+  const scopedAttentionHosts = useMemo(
+    () =>
+      filterAssetsByScope(windowsAssets, scope).filter(
+        (a) => a.pendingUpdatesRebootPending || a.pendingUpdatesWuaOk === false
+      ),
+    [windowsAssets, scope]
   );
 
   const plan = useMemo(
@@ -104,10 +127,60 @@ export function InstallSequenceTab({
     return plan.summary.riskyCount;
   };
 
-  const missingArtifactIds = useMemo(
-    () => plan.steps.filter((s) => !s.hasStagedArtifact).map((s) => s.update.id),
-    [plan.steps]
-  );
+  const sequenceStats = useMemo(() => {
+    const missingOsIds: string[] = [];
+    const missingDriverIds: string[] = [];
+    const missingOtherIds: string[] = [];
+    let osTotalCount = 0;
+    let driverTotalCount = 0;
+    let totalBytes = 0;
+
+    for (const s of plan.steps) {
+      const staged = findMatchingStagedPatch(workspace.stagedPatches, s.update);
+      const sz = resolvePatchSizeBytes({ stagedFile: staged, catalogUpdate: s.update });
+      if (sz > 0) totalBytes += sz;
+      if (s.update.updateType === 'Driver') {
+        driverTotalCount++;
+        if (!s.hasStagedArtifact) missingDriverIds.push(s.update.id);
+      } else if (s.update.updateType === 'OS Patch') {
+        osTotalCount++;
+        if (!s.hasStagedArtifact) missingOsIds.push(s.update.id);
+      } else if (!s.hasStagedArtifact) {
+        missingOtherIds.push(s.update.id);
+      }
+    }
+
+    return {
+      missingOsIds,
+      missingDriverIds,
+      missingOtherIds,
+      osTotalCount,
+      driverTotalCount,
+      totalBytes,
+    };
+  }, [plan.steps, workspace.stagedPatches]);
+
+  const runGroupDownload = async (
+    group: 'os' | 'drivers' | 'other',
+    ids: string[],
+    label: string
+  ) => {
+    if (isReadOnly || ids.length === 0) return;
+    setDownloadingGroup(group);
+    setPrechecking(true);
+    try {
+      const scanRes = await api.scanPatchRepo();
+      const remaining = ids.filter((id) => {
+        const upd = workspace.updates.find((u) => u.id === id);
+        return !findMatchingStagedPatch(scanRes.stagedPatches, upd ?? { id });
+      });
+      setPrechecking(false);
+      await onCollectRequiredPatches(remaining.length > 0 ? remaining : ids, label);
+    } finally {
+      setPrechecking(false);
+      setDownloadingGroup(null);
+    }
+  };
 
   const activeModeMeta = MODE_OPTIONS.find((m) => m.id === mode)!;
 
@@ -117,11 +190,16 @@ export function InstallSequenceTab({
       <div className="bg-white border border-slate-200 rounded-lg p-3.5 space-y-3">
         <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
           <div className="space-y-1">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <ListOrdered className="w-4 h-4 text-blue-700" />
               <h2 className="text-sm font-semibold text-slate-900">
                 Windows Install Sequence Planner
               </h2>
+              {sequenceStats.totalBytes > 0 && (
+                <span className="font-mono text-[11px] font-medium text-slate-700 bg-slate-100 border border-slate-200 rounded px-2 py-0.5 tabular-nums">
+                  Total Size: {formatByteSize(sequenceStats.totalBytes)}
+                </span>
+              )}
             </div>
             <p className="text-xs text-slate-500">{activeModeMeta.description}</p>
           </div>
@@ -148,29 +226,130 @@ export function InstallSequenceTab({
             </select>
 
             {canOperate && (
-              <button
-                disabled={downloadingBatch || missingArtifactIds.length === 0}
-                onClick={async () => {
-                  if (missingArtifactIds.length === 0) return;
-                  setDownloadingBatch(true);
-                  try {
-                    await onCollectRequiredPatches(missingArtifactIds);
-                  } finally {
-                    setDownloadingBatch(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45"
-              >
-                <HardDriveDownload className="w-3.5 h-3.5" />
-                <span>
-                  {downloadingBatch
-                    ? 'Downloading...'
-                    : `Download Missing (${missingArtifactIds.length})`}
-                </span>
-              </button>
+              isReadOnly && onEnableManagedMode ? (
+                <button
+                  type="button"
+                  onClick={() => void onEnableManagedMode()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
+                >
+                  <span>Enable Managed Mode</span>
+                </button>
+              ) : (
+                <>
+                  {sequenceStats.osTotalCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={
+                        isReadOnly ||
+                        downloadingGroup !== null ||
+                        sequenceStats.missingOsIds.length === 0
+                      }
+                      title={
+                        isReadOnly
+                          ? 'Switch to Managed Mode to download patches.'
+                          : sequenceStats.missingOsIds.length === 0
+                            ? 'All OS patches in this sequence are already in storage.'
+                            : 'Check existing files first, then download missing OS patches.'
+                      }
+                      onClick={() =>
+                        void runGroupDownload('os', sequenceStats.missingOsIds, 'OS Patches')
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                        sequenceStats.missingOsIds.length === 0
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                          : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      {sequenceStats.missingOsIds.length === 0 ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {downloadingGroup === 'os'
+                          ? 'Downloading OS…'
+                          : sequenceStats.missingOsIds.length === 0
+                            ? `OS Downloaded (${sequenceStats.osTotalCount})`
+                            : `Download OS Patches (${sequenceStats.missingOsIds.length})`}
+                      </span>
+                    </button>
+                  )}
+                  {sequenceStats.driverTotalCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={
+                        isReadOnly ||
+                        downloadingGroup !== null ||
+                        sequenceStats.missingDriverIds.length === 0
+                      }
+                      title={
+                        isReadOnly
+                          ? 'Switch to Managed Mode to download drivers.'
+                          : sequenceStats.missingDriverIds.length === 0
+                            ? 'All drivers in this sequence are already in storage.'
+                            : 'Check existing files first, then download missing drivers.'
+                      }
+                      onClick={() =>
+                        void runGroupDownload(
+                          'drivers',
+                          sequenceStats.missingDriverIds,
+                          'Drivers'
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                        sequenceStats.missingDriverIds.length === 0
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                          : 'border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      {sequenceStats.missingDriverIds.length === 0 ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {downloadingGroup === 'drivers'
+                          ? 'Downloading Drivers…'
+                          : sequenceStats.missingDriverIds.length === 0
+                            ? `Drivers Downloaded (${sequenceStats.driverTotalCount})`
+                            : `Download Drivers (${sequenceStats.missingDriverIds.length})`}
+                      </span>
+                    </button>
+                  )}
+                  {sequenceStats.missingOtherIds.length > 0 && (
+                    <button
+                      type="button"
+                      disabled={isReadOnly || downloadingGroup !== null}
+                      onClick={() =>
+                        void runGroupDownload(
+                          'other',
+                          sequenceStats.missingOtherIds,
+                          'Apps & Firmware'
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
+                    >
+                      <HardDriveDownload className="w-3.5 h-3.5" />
+                      <span>
+                        {downloadingGroup === 'other'
+                          ? 'Downloading…'
+                          : `Download Apps/FW (${sequenceStats.missingOtherIds.length})`}
+                      </span>
+                    </button>
+                  )}
+                </>
+              )
             )}
           </div>
         </div>
+
+        {downloadingGroup !== null && (
+          <PatchDownloadProgressBar
+            precheckingExisting={prechecking}
+            progress={downloadProgress}
+            className="rounded-md border border-blue-200"
+          />
+        )}
 
         {/* Selection Mode Buttons + Toggles */}
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pt-2 border-t border-slate-100">
@@ -289,6 +468,23 @@ export function InstallSequenceTab({
           )}
         </div>
       </div>
+
+      {scopedAttentionHosts.length > 0 && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-amber-950">
+          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+          <div>
+            <span className="font-semibold">
+              {scopedAttentionHosts.length} Windows device{scopedAttentionHosts.length === 1 ? ' needs a restart or re-check' : 's need a restart or re-check'}:
+            </span>{' '}
+            {scopedAttentionHosts
+              .slice(0, 4)
+              .map((a) => a.hostname)
+              .join(', ')}
+            {scopedAttentionHosts.length > 4 ? ` +${scopedAttentionHosts.length - 4} more` : ''}.
+            Recently uninstalled updates may not show up as missing until the device restarts or Windows Update completes cleanly.
+          </div>
+        </div>
+      )}
 
       {/* Mode Callout for Risky Fix selection */}
       {mode === 'risky' && plan.steps.length > 0 && (
@@ -452,14 +648,30 @@ export function InstallSequenceTab({
                               ) : (
                                 <span className="text-amber-700 font-medium">Missing</span>
                               )}
+                              {step.update.downloadSizeMb > 0 && (
+                                <div className="font-mono text-[10px] text-slate-500 mt-0.5 tabular-nums">
+                                  {formatByteSize(Math.round(step.update.downloadSizeMb * 1024 * 1024))}
+                                </div>
+                              )}
                             </td>
                             <td className="px-3 py-2.5 align-top text-right">
                               <div className="inline-flex items-center justify-end gap-1.5">
-                                {!step.hasStagedArtifact && canOperate && (
+                                {!step.hasStagedArtifact && canOperate && !isReadOnly && (
                                   <button
                                     type="button"
-                                    onClick={() => onCollectRequiredPatches([step.update.id])}
-                                    className="px-2 py-1 rounded border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 font-medium"
+                                    disabled={downloadingGroup !== null}
+                                    onClick={() =>
+                                      void runGroupDownload(
+                                        step.update.updateType === 'Driver'
+                                          ? 'drivers'
+                                          : step.update.updateType === 'OS Patch'
+                                            ? 'os'
+                                            : 'other',
+                                        [step.update.id],
+                                        step.update.externalId
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 font-medium disabled:opacity-45"
                                   >
                                     Download
                                   </button>
@@ -467,11 +679,21 @@ export function InstallSequenceTab({
                                 {canOperate && onScheduleDeployment && (
                                   <button
                                     type="button"
+                                    disabled={!step.hasStagedArtifact}
+                                    title={
+                                      step.hasStagedArtifact
+                                        ? 'Deploy from local Patch Storage'
+                                        : 'Download to local repo first — Deploy does not install from online'
+                                    }
                                     onClick={() => onScheduleDeployment(step.update.id)}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded bg-slate-900 text-white hover:bg-slate-800 font-medium"
+                                    className={`inline-flex items-center gap-1 px-2 py-1 rounded font-medium ${
+                                      step.hasStagedArtifact
+                                        ? 'bg-slate-900 text-white hover:bg-slate-800'
+                                        : 'border border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                                    }`}
                                   >
                                     <Play className="w-3 h-3" />
-                                    <span>Deploy</span>
+                                    <span>Patch</span>
                                   </button>
                                 )}
                               </div>

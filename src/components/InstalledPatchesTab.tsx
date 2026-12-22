@@ -1,5 +1,6 @@
-import { AlertTriangle, ExternalLink, RotateCcw, Search, Trash2 } from 'lucide-react';
+import { AlertTriangle, ExternalLink, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { formatFriendlyError } from '../../shared/errorHints.ts';
 import type { UpdateItem } from '../../shared/types.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
@@ -46,6 +47,11 @@ export function InstalledPatchesTab({
   const [bulkReason, setBulkReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [enablingManaged, setEnablingManaged] = useState(false);
+  const [actionOutcome, setActionOutcome] = useState<{
+    kind: 'success' | 'error' | 'info';
+    title: string;
+    detail?: string | null;
+  } | null>(null);
 
   const patches = useMemo(
     () =>
@@ -75,6 +81,21 @@ export function InstalledPatchesTab({
     });
   }, [patches]);
 
+  const [pendingAutoClearFilter, setPendingAutoClearFilter] = useState(false);
+
+  const hasActiveFilters =
+    Boolean(query.trim()) ||
+    kindFilter !== 'ALL' ||
+    statusFilter !== 'ALL' ||
+    !hideProtected;
+
+  const resetFilters = () => {
+    setQuery('');
+    setKindFilter('ALL');
+    setStatusFilter('ALL');
+    setHideProtected(true);
+  };
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return patches.filter((p) => {
@@ -96,6 +117,22 @@ export function InstalledPatchesTab({
     });
   }, [patches, query, kindFilter, statusFilter, hideProtected]);
 
+  useEffect(() => {
+    const visibleKeys = new Set(filtered.map((p) => p.key));
+    setSelectedKeys((prev) => {
+      const next = prev.filter((k) => visibleKeys.has(k));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filtered]);
+
+  useEffect(() => {
+    if (!pendingAutoClearFilter) return;
+    if (filtered.length === 0 && patches.length > 0 && hasActiveFilters) {
+      resetFilters();
+    }
+    setPendingAutoClearFilter(false);
+  }, [pendingAutoClearFilter, patches.length, filtered.length, hasActiveFilters]);
+
   const selectableVisible = useMemo(
     () => filtered.slice(0, 150).filter((p) => !p.protectedReason),
     [filtered]
@@ -106,9 +143,15 @@ export function InstalledPatchesTab({
     selectableVisible.every((p) => selectedKeys.includes(p.key));
 
   const selectedPatches = useMemo(
-    () => patches.filter((p) => selectedKeys.includes(p.key)),
-    [patches, selectedKeys]
+    () => filtered.filter((p) => selectedKeys.includes(p.key)),
+    [filtered, selectedKeys]
   );
+
+  useEffect(() => {
+    if (selectedPatches.length === 0 && bulkConfirmOpen) {
+      setBulkConfirmOpen(false);
+    }
+  }, [selectedPatches.length, bulkConfirmOpen]);
 
   return (
     <div className="space-y-3">
@@ -154,6 +197,34 @@ export function InstalledPatchesTab({
         </div>
       )}
 
+      {actionOutcome && (
+        <div
+          className={`rounded-lg border px-4 py-3 text-xs flex items-start justify-between gap-2 ${
+            actionOutcome.kind === 'error'
+              ? 'border-red-300 bg-red-50 text-red-950'
+              : actionOutcome.kind === 'info'
+                ? 'border-blue-200 bg-blue-50 text-blue-950'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-950'
+          }`}
+        >
+          <div className="space-y-1 min-w-0">
+            <div className="font-semibold">{actionOutcome.title}</div>
+            {actionOutcome.detail && (
+              <div className="font-mono text-[11px] break-words whitespace-pre-wrap opacity-90">
+                {actionOutcome.detail}
+              </div>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionOutcome(null)}
+            className="text-[11px] font-semibold shrink-0 hover:underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         <div className="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <div className="relative flex-1 min-w-[240px]">
@@ -163,8 +234,18 @@ export function InstalledPatchesTab({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search installed KB, CVE, security patch, or version..."
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
+              className={`w-full pl-9 py-1.5 text-xs rounded-lg border border-slate-300 ${query ? 'pr-8' : 'pr-3'}`}
             />
+            {query && (
+              <button
+                type="button"
+                aria-label="Clear search"
+                onClick={() => setQuery('')}
+                className="absolute right-2 top-1.5 p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <select
@@ -201,6 +282,16 @@ export function InstalledPatchesTab({
               />
               <span>Hide protected OS patches</span>
             </label>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium whitespace-nowrap"
+              >
+                <X className="w-3.5 h-3.5 text-slate-500" />
+                <span>Clear filters</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -240,9 +331,9 @@ export function InstalledPatchesTab({
                   setSelectedKeys([]);
                   setBulkConfirmOpen(false);
                 }}
-                className="px-2 py-1 text-slate-600 hover:text-slate-900"
+                className="px-2 py-1 text-slate-600 hover:text-slate-900 font-medium"
               >
-                Clear
+                Clear selection
               </button>
             </div>
           </div>
@@ -322,6 +413,7 @@ export function InstalledPatchesTab({
                   }
                   onClick={async () => {
                     setBusy(true);
+                    setActionOutcome(null);
                     try {
                       if (readOnlyMode && onEnableManagedMode && isAdmin) {
                         await onEnableManagedMode();
@@ -338,10 +430,43 @@ export function InstalledPatchesTab({
                             .map((p) => p.key)
                         );
                         setSelectedKeys((prev) => prev.filter((k) => !succeededKeys.has(k)));
+                        if (outcome.completedCount > 0 && outcome.failedCount === 0) {
+                          setPendingAutoClearFilter(true);
+                        }
+                        const parts = [
+                          outcome.completedCount > 0 ? `${outcome.completedCount} removed` : null,
+                          outcome.runningCount > 0 ? `${outcome.runningCount} queued to connector` : null,
+                          outcome.pendingApprovalCount > 0
+                            ? `${outcome.pendingApprovalCount} pending approval`
+                            : null,
+                          outcome.failedCount > 0 ? `${outcome.failedCount} failed` : null,
+                        ].filter(Boolean);
+                        setActionOutcome({
+                          kind:
+                            outcome.failedCount > 0 &&
+                            outcome.completedCount === 0 &&
+                            outcome.runningCount === 0
+                              ? 'error'
+                              : outcome.runningCount > 0 || outcome.pendingApprovalCount > 0
+                                ? 'info'
+                                : 'success',
+                          title: `Patch uninstall result: ${parts.join(' · ') || 'Completed'}`,
+                          detail: outcome.firstError
+                            ? formatFriendlyError(outcome.firstError, outcome.firstError)
+                            : null,
+                        });
                       } else {
                         setSelectedKeys([]);
                       }
                       setBulkConfirmOpen(false);
+                    } catch (err) {
+                      const rawDetail =
+                        err instanceof Error ? err.message : 'Unable to execute patch removal.';
+                      setActionOutcome({
+                        kind: 'error',
+                        title: 'Patch uninstall failed',
+                        detail: formatFriendlyError(rawDetail, 'Unable to execute patch removal.'),
+                      });
                     } finally {
                       setBusy(false);
                     }
@@ -398,10 +523,24 @@ export function InstalledPatchesTab({
             <tbody className="divide-y divide-slate-200">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={canOperate ? 7 : 6} className="px-3 py-4 text-center text-slate-500">
-                    {patches.length === 0
-                      ? 'No installed patches, hotfixes, or verified updates recorded yet. Scan assets or sync advisories first.'
-                      : 'No installed patches or updates match your current filters.'}
+                  <td colSpan={canOperate ? 7 : 6} className="px-3 py-6 text-center text-slate-500">
+                    {patches.length === 0 ? (
+                      'No installed patches, hotfixes, or verified updates recorded yet. Scan assets or sync advisories first.'
+                    ) : (
+                      <div className="space-y-2">
+                        <div>No installed patches or updates match your current filters.</div>
+                        {hasActiveFilters && (
+                          <button
+                            type="button"
+                            onClick={resetFilters}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
+                          >
+                            <X className="w-3 h-3" />
+                            <span>Clear filters</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </td>
                 </tr>
               ) : (
@@ -486,8 +625,17 @@ export function InstalledPatchesTab({
                                 disabled={busy}
                                 onClick={async () => {
                                   setBusy(true);
+                                  setActionOutcome(null);
                                   try {
                                     await onRollbackDeployment(patch.rollbackDeploymentId!);
+                                  } catch (err) {
+                                    const rawDetail =
+                                      err instanceof Error ? err.message : 'Unable to roll back deployment.';
+                                    setActionOutcome({
+                                      kind: 'error',
+                                      title: 'Patch rollback failed',
+                                      detail: formatFriendlyError(rawDetail, 'Unable to roll back deployment.'),
+                                    });
                                   } finally {
                                     setBusy(false);
                                   }

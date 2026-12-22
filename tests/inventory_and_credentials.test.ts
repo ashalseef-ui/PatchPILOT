@@ -628,6 +628,9 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     const ps = buildPendingUpdatesPowerShellScript();
     assert.ok(ps.length < 12000, `Expected compact pending-updates script (<12KB), got ${ps.length}`);
     assert.ok(ps.includes('Microsoft.Update.Session'));
+    assert.ok(ps.includes('7971f918-a847-4430-9279-4a52d1efe18d'), 'Expected Microsoft Update service lookup');
+    assert.ok(ps.includes('RebootPending'), 'Expected pending reboot registry check');
+    assert.ok(ps.includes('$srch.Online=$false'), 'Expected cached offline WUA fallback');
     assert.ok(ps.includes('winget.exe'));
     assert.ok(ps.includes('upgrade --accept-source-agreements --disable-interactivity'));
     assert.ok(ps.includes("'[\\r\\n\\s]+'"), 'Expected verbatim whitespace/newline regex escape');

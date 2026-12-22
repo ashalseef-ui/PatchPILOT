@@ -122,6 +122,7 @@ export interface WindowsSilentUninstallCommand {
   kind: 'msp-patch' | 'msi-product' | 'quiet-exe' | 'exe';
   productGuid?: string;
   patchGuid?: string;
+  isOfficePatch?: boolean;
 }
 
 function splitWindowsCmdString(raw: string): { exe: string; args: string } | null {
@@ -157,7 +158,7 @@ export function buildWindowsSilentUninstallCommand(entry: {
   const combo = `${quiet} ${uninst}`.trim();
 
   // 1. Microsoft Office Oarpmany.exe /removereleaseinpatch "{PROD_GUID}" "{PATCH_GUID}" ...
-  const oarMatch = uninst.match(
+  const oarMatch = combo.match(
     /oarpmany\.exe["']?\s+\/removereleaseinpatch\s+["']?(\{[0-9a-fA-F-]{36}\})["']?\s+["']?(\{[0-9a-fA-F-]{36}\})["']?/i
   );
   if (oarMatch) {
@@ -170,6 +171,25 @@ export function buildWindowsSilentUninstallCommand(entry: {
       kind: 'msp-patch',
       productGuid,
       patchGuid,
+      isOfficePatch: true,
+    };
+  }
+
+  // 1b. Office patch subkey pattern: {PROD_GUID}_Office16..._{PATCH_GUID}
+  const officeChildMatch = (entry.psChildName || '').trim().match(
+    /^(\{[0-9a-fA-F-]{36}\})_Office\d+.*_(\{[0-9a-fA-F-]{36}\})$/i
+  );
+  if (officeChildMatch && (/oarpmany|msiexec/i.test(combo) || !combo)) {
+    const productGuid = officeChildMatch[1];
+    const patchGuid = officeChildMatch[2];
+    return {
+      exe: 'msiexec.exe',
+      args: ['/package', productGuid, '/uninstall', patchGuid, '/qn', '/norestart'],
+      commandLine: `msiexec.exe /package ${productGuid} /uninstall ${patchGuid} /qn /norestart`,
+      kind: 'msp-patch',
+      productGuid,
+      patchGuid,
+      isOfficePatch: true,
     };
   }
 
@@ -191,6 +211,7 @@ export function buildWindowsSilentUninstallCommand(entry: {
       kind: 'msp-patch',
       productGuid,
       patchGuid,
+      isOfficePatch: /^\{901[456]|^\{911[456]/i.test(productGuid),
     };
   }
 

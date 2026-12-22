@@ -65,6 +65,9 @@ export interface RequiredPatchManifestRow {
   recommendedFolder?: string;
   downloadUrl?: string | null;
   expectedSha256?: string | null;
+  sourceUpdateId?: string | null;
+  revisionNumber?: number | null;
+  estimatedSizeBytes?: number;
   stagedFile: StagedPatchFile | null;
 }
 
@@ -192,6 +195,8 @@ export const api = {
       authFailedCount?: number;
       inventoryWarningCount?: number;
       lastInventoryWarning?: string | null;
+      softwareItemsCollected?: number;
+      stopped?: boolean;
       matchedPairs: number;
       timestamp: string;
     }>('POST', '/api/assets/discover', {
@@ -204,11 +209,42 @@ export const api = {
   getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),
   runDomainScan: (payload: DomainScanRequest & { bindUsername?: string; bindPassword?: string }, signal?: AbortSignal) =>
     sendJson<DomainScanResult>('POST', '/api/assets/domain-scan', payload, signal),
-  importDomainHosts: (payload: { hosts: DomainDiscoveredHost[]; defaultSite?: string; defaultDepartment?: string }) =>
-    sendJson<{ createdCount: number; updatedCount: number }>('POST', '/api/assets/domain-import', payload),
-  runAutoDiscovery: (payload?: { cidrOverride?: string; autoEnroll?: boolean }) =>
+  importDomainHosts: (payload: {
+    hosts: DomainDiscoveredHost[];
+    defaultSite?: string;
+    defaultDepartment?: string;
+    credentialRefId?: string | null;
+    autoScanNewHosts?: boolean;
+  }) =>
     sendJson<{
-      result: { cidrsScanned: string[]; totalFound: number; reachableCount: number; enrolledCount: number; updatedExistingCount: number; warnings: string[]; summary: string };
+      createdCount: number;
+      updatedCount: number;
+      newAssetIds?: string[];
+      assignedCredentialId?: string | null;
+      autoScanStarted?: boolean;
+    }>('POST', '/api/assets/domain-import', payload),
+  runAutoDiscovery: (payload?: {
+    cidrOverride?: string;
+    autoEnroll?: boolean;
+    credentialRefId?: string | null;
+    autoScanNewHosts?: boolean;
+  }) =>
+    sendJson<{
+      result: {
+        cidrsScanned: string[];
+        totalFound: number;
+        reachableCount: number;
+        enrolledCount: number;
+        updatedExistingCount: number;
+        newAssetIds?: string[];
+        assignedCredentialId?: string | null;
+        inventoryScannedCount?: number;
+        softwareItemsCollected?: number;
+        inventoryWarningCount?: number;
+        stopped?: boolean;
+        warnings: string[];
+        summary: string;
+      };
       settings: GovernanceSettings;
     }>('POST', '/api/assets/auto-discovery/run', payload || {}),
   createAsset: (payload: Partial<Asset>) => sendJson<{ asset: Asset }>('POST', '/api/assets', payload),
@@ -314,7 +350,7 @@ export const api = {
       requiredPatchManifest: RequiredPatchManifestRow[];
     }>('PUT', '/api/patch-repo/config', payload),
   scanPatchRepo: () => sendJson<{ repoPath: string; scannedCount: number; matchedCount: number; stagedPatches: StagedPatchFile[] }>('POST', '/api/patch-repo/scan'),
-  collectRequiredPatches: (updateIds?: string[]) =>
+  collectRequiredPatches: (updateIds?: string[], categoryLabel?: string) =>
     sendJson<{
       repoPath: string;
       requiredCount: number;
@@ -325,8 +361,10 @@ export const api = {
       skippedLinuxIds?: string[];
       folderPaths: string[];
       awaitingManualIds: string[];
+      stopped?: boolean;
+      activityId?: string;
       notes: string[];
-    }>('POST', '/api/patch-repo/collect', { updateIds }),
+    }>('POST', '/api/patch-repo/collect', { updateIds, categoryLabel }),
   saveUpdateDownloadUrl: (updateId: string, payload: { downloadUrl?: string | null; expectedSha256?: string | null }) =>
     sendJson<{ update: UpdateItem }>('PUT', `/api/updates/${encodeURIComponent(updateId)}/download-url`, payload),
   stagePatchFile: (payload: { filename: string; contentBase64: string; updateId?: string | null; expectedSha256?: string }) =>
@@ -350,6 +388,8 @@ export const api = {
   verifyRebootedDeployment: (id: string) => sendJson<{ deployment: Deployment; verifiedCount: number }>('POST', `/api/deployments/${id}/reboot-verify`),
   rollbackDeployment: (id: string, reason?: string) => sendJson<{ deployment: Deployment; rolledBackCount: number }>('POST', `/api/deployments/${id}/rollback`, { reason }),
 
+  getUninstallJob: (id: string) =>
+    apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${encodeURIComponent(id)}`),
   createUninstallJob: (payload: {
     packageName: string;
     targetAssetIds: string[];
@@ -359,19 +399,20 @@ export const api = {
     overrideReason?: string;
     reason: string;
     executeNow?: boolean;
+    asyncExecution?: boolean;
     credentialRefId?: string | null;
     domainUsername?: string;
     domainPassword?: string;
-  }) => sendJson<{ uninstallJob: UninstallJob }>('POST', '/api/uninstalls', payload),
-  approveUninstallJob: (id: string, executeIfReady = true) =>
-    sendJson<{ uninstallJob: UninstallJob }>('POST', `/api/uninstalls/${id}/approve`, { executeIfReady }),
-  executeUninstallJob: (id: string, domainCreds?: { username: string; password: string } | null) =>
-    sendJson<{ uninstallJob: UninstallJob }>(
+  }) => sendJson<{ uninstallJob: UninstallJob; inProgress?: boolean }>('POST', '/api/uninstalls', payload),
+  approveUninstallJob: (id: string, executeIfReady = true, asyncExecution = false) =>
+    sendJson<{ uninstallJob: UninstallJob; inProgress?: boolean }>('POST', `/api/uninstalls/${id}/approve`, { executeIfReady, asyncExecution }),
+  executeUninstallJob: (id: string, domainCreds?: { username: string; password: string } | null, asyncExecution = false) =>
+    sendJson<{ uninstallJob: UninstallJob; inProgress?: boolean }>(
       'POST',
       `/api/uninstalls/${id}/execute`,
       domainCreds?.username.trim() || domainCreds?.password
-        ? { domainUsername: domainCreds.username.trim(), domainPassword: domainCreds.password }
-        : undefined
+        ? { domainUsername: domainCreds.username.trim(), domainPassword: domainCreds.password, asyncExecution }
+        : { asyncExecution }
     ),
   cancelUninstallJob: (id: string) => sendJson<{ uninstallJob: UninstallJob }>('POST', `/api/uninstalls/${id}/cancel`),
 

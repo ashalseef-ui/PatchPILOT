@@ -147,6 +147,9 @@ export interface AssetPendingUpdate {
   severity?: string | null;
   source: 'Windows Update' | 'WinGet' | 'Catalog';
   rebootRequired?: boolean;
+  sourceUpdateId?: string | null;
+  revisionNumber?: number | null;
+  maxDownloadSizeBytes?: number | null;
 }
 
 export interface Asset {
@@ -175,6 +178,8 @@ export interface Asset {
   pendingUpdates?: AssetPendingUpdate[];
   pendingUpdatesScannedAt?: string | null;
   pendingUpdatesNote?: string | null;
+  pendingUpdatesWuaOk?: boolean | null;
+  pendingUpdatesRebootPending?: boolean | null;
   lastDiscoveryAt: string | null;
   lastCheckInAt: string | null;
   lastScanAt: string | null;

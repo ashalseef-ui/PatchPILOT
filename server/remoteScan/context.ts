@@ -218,9 +218,24 @@ export function buildWinRmConnectionConfig(params: {
       : rawUsername;
   const password = secrets?.password || secrets?.rawSecret || '';
   const def = cred ? getProtocolDefinition(cred.protocol) : null;
+  const rawExplicitPort =
+    explicitPort === 445 &&
+    (!cred ||
+      cred.protocol === 'Domain User / Password' ||
+      cred.protocol === 'WinRM / Kerberos' ||
+      cred.protocol === 'WinRM / NTLM' ||
+      cred.protocol === 'AD / LDAP Bind')
+      ? cred?.useTls
+        ? 5986
+        : 5985
+      : explicitPort;
   const port =
-    explicitPort ??
-    (cred?.protocol === 'Domain User / Password' && cred.port === 445 ? 5985 : cred?.port) ??
+    rawExplicitPort ??
+    (cred?.protocol === 'Domain User / Password' && cred.port === 445
+      ? cred.useTls
+        ? 5986
+        : 5985
+      : cred?.port) ??
     (cred?.useTls && def?.tlsPort ? def.tlsPort : def?.defaultPort === 445 ? 5985 : def?.defaultPort) ??
     5985;
   const authMode: WinRmConnectionConfig['authMode'] = !cred

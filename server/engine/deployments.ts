@@ -129,11 +129,19 @@ export async function runDeploymentExecution(
     throw new Error(deployment.pausedReason);
   }
 
+  const stagedRelPath = stagedMatch
+    ? (stagedMatch.record.relativePath || stagedMatch.record.filename)
+        .replace(/^\/+/, '')
+        .split('/')
+        .filter(Boolean)
+        .map(encodeURIComponent)
+        .join('/')
+    : '';
   const jobStagedPatch = stagedMatch
     ? {
         filename: stagedMatch.record.filename,
         sha256: stagedMatch.record.sha256,
-        downloadPath: `/api/patch-repo/files/${encodeURIComponent(stagedMatch.record.filename)}`,
+        downloadPath: `/api/patch-repo/files/${stagedRelPath}`,
       }
     : null;
 

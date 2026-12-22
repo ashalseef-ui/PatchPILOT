@@ -202,8 +202,13 @@ export class LocalHostAdapter implements DeviceAdapter {
     };
   }
 
-  async uninstall(asset: Asset, packageName: string, sourceCategory?: SoftwareSourceCategory): Promise<UninstallExecutionResult> {
-    const res = await executeLocalOsUninstall(asset.hostname, packageName, sourceCategory);
+  async uninstall(
+    asset: Asset,
+    packageName: string,
+    sourceCategory?: SoftwareSourceCategory,
+    options?: { signal?: AbortSignal }
+  ): Promise<UninstallExecutionResult> {
+    const res = await executeLocalOsUninstall(asset.hostname, packageName, sourceCategory, options);
     return { ...res, adapterName: this.name };
   }
 }

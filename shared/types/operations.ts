@@ -353,7 +353,7 @@ export interface PatchPilotDatabase {
 
 export type ActivityStatus = 'running' | 'completed' | 'warning' | 'failed';
 
-export type ActivityKind = 'manual-scan' | 'local-scan' | 'domain-scan' | 'uninstall';
+export type ActivityKind = 'manual-scan' | 'local-scan' | 'domain-scan' | 'uninstall' | 'patch-collect';
 
 export interface ActivityStep {
   id: string;

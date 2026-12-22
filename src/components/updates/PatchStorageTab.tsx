@@ -4,19 +4,20 @@ import {
   ChevronUp,
   FolderOpen,
   HardDriveDownload,
+  Play,
   RefreshCw,
+  Settings2,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { WorkspacePayload } from '../../api.ts';
+import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
+import { api, type WorkspacePayload } from '../../api.ts';
+import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
+import { PatchDownloadProgressBar } from '../PatchDownloadProgressBar.tsx';
 import { formatShortDate, StatusBadge } from '../StatusBadge.tsx';
 
-export function formatRepoBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
+export const formatRepoBytes = formatByteSize;
 
 export function PatchStorageTab({
   workspace,
@@ -30,6 +31,8 @@ export function PatchStorageTab({
   onCollectRequiredPatches,
   onOpenStageModal,
   onDeleteStagedPatch,
+  onScheduleDeployment,
+  onEnableManagedMode,
   onOpenUpdateSources,
 }: {
   workspace: WorkspacePayload;
@@ -48,9 +51,11 @@ export function PatchStorageTab({
     requireStagedPackageChecksum?: boolean;
   }) => Promise<void>;
   onScanPatchRepo: () => Promise<void>;
-  onCollectRequiredPatches: (updateIds?: string[]) => Promise<void>;
+  onCollectRequiredPatches: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onOpenStageModal: (preselectedUpdateId?: string) => void;
   onDeleteStagedPatch: (id: string) => Promise<void>;
+  onScheduleDeployment?: (updateId: string) => void;
+  onEnableManagedMode?: () => Promise<void>;
   onOpenUpdateSources?: () => void;
 }) {
   const [repoModeDraft, setRepoModeDraft] = useState<'local' | 'shared'>(
@@ -73,12 +78,65 @@ export function PatchStorageTab({
     workspace.settings.requireStagedPackageChecksum
   );
   const [repoConfigError, setRepoConfigError] = useState<string | null>(null);
+  const [showStorageSettings, setShowStorageSettings] = useState(
+    Boolean(workspace.patchRepoHealth?.error)
+  );
   const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
+  const [prechecking, setPrechecking] = useState(false);
+
+  const downloadProgress = usePatchDownloadProgress(repoBusy === 'collect' && !prechecking);
 
   const canMutateRepo = canOperate && !isReadOnly;
-  const folderOrgActive = Boolean(
-    workspace.settings.organizeByUpdateFolders || workspace.settings.patchRepoMode === 'shared'
+  const healthError = Boolean(repoConfigError || workspace.patchRepoHealth?.error);
+  const missingOsRows = workspace.requiredPatchManifest.filter(
+    (r) => r.updateType === 'OS Patch' && !r.stagedFile
   );
+  const missingDriverRows = workspace.requiredPatchManifest.filter(
+    (r) => r.updateType === 'Driver' && !r.stagedFile
+  );
+  const osRowsCount = workspace.requiredPatchManifest.filter(
+    (r) => r.updateType === 'OS Patch'
+  ).length;
+  const driverRowsCount = workspace.requiredPatchManifest.filter(
+    (r) => r.updateType === 'Driver'
+  ).length;
+  const missingOtherRows = workspace.requiredPatchManifest.filter(
+    (r) => r.updateType !== 'OS Patch' && r.updateType !== 'Driver' && !r.stagedFile
+  );
+  const missingDownloadCount = workspace.requiredPatchManifest.filter((r) => !r.stagedFile).length;
+  const readyCount = workspace.requiredPatchManifest.length - missingDownloadCount;
+  const { savedWanBytes, totalDirectBytes, uniqueKnownBytes } =
+    workspace.requiredPatchManifest.reduce(
+      (acc, row) => {
+        const size = row.estimatedSizeBytes || row.stagedFile?.sizeBytes || 0;
+        if (size > 0) {
+          acc.uniqueKnownBytes += size;
+          acc.totalDirectBytes += size * row.affectedAssets;
+          if (row.affectedAssets > 1) {
+            acc.savedWanBytes += size * (row.affectedAssets - 1);
+          }
+        }
+        return acc;
+      },
+      { savedWanBytes: 0, totalDirectBytes: 0, uniqueKnownBytes: 0 }
+    );
+
+  const runPrecheckedCollect = async (targetIds: string[], label: string) => {
+    setRepoBusy('collect');
+    setPrechecking(true);
+    try {
+      const scanRes = await api.scanPatchRepo();
+      const remaining = targetIds.filter((id) => {
+        const upd = workspace.updates.find((u) => u.id === id);
+        return !findMatchingStagedPatch(scanRes.stagedPatches, upd ?? { id });
+      });
+      setPrechecking(false);
+      await onCollectRequiredPatches(remaining.length > 0 ? remaining : targetIds, label);
+    } finally {
+      setPrechecking(false);
+      setRepoBusy(null);
+    }
+  };
 
   useEffect(() => {
     setRepoModeDraft(workspace.settings.patchRepoMode === 'shared' ? 'shared' : 'local');
@@ -102,88 +160,279 @@ export function PatchStorageTab({
     workspace.settings.requireStagedPackageChecksum,
   ]);
 
+  useEffect(() => {
+    if (workspace.patchRepoHealth?.error) {
+      setShowStorageSettings(true);
+    }
+  }, [workspace.patchRepoHealth?.error]);
+
   return (
-    <div className="space-y-4">
-      {/* Central Repository & Local Shared Folder Configuration */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
-          <div className="space-y-0.5">
-            <div className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <FolderOpen className="w-4 h-4 text-blue-700" />
-              <span>Central Repository &amp; Local Shared Folder</span>
+    <div className="space-y-3">
+      {/* Compact Action-First Bar */}
+      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <div className="px-4 py-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <FolderOpen className="w-4 h-4 text-blue-700 shrink-0" />
+              <span className="font-mono text-slate-900 truncate max-w-[340px]">
+                {workspace.resolvedPatchRepoPath}
+              </span>
+              {workspace.patchRepoHealth && (
+                <span
+                  className={`font-medium ${
+                    workspace.patchRepoHealth.error || !workspace.patchRepoHealth.writable
+                      ? 'text-red-700'
+                      : 'text-emerald-700'
+                  }`}
+                >
+                  {workspace.patchRepoHealth.error
+                    ? '· Path Error'
+                    : workspace.patchRepoHealth.exists
+                      ? '· Ready'
+                      : '· Will Create'}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowStorageSettings((v) => !v)}
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
+              >
+                <Settings2 className="w-3 h-3" />
+                <span>{showStorageSettings ? 'Hide Settings' : 'Change Folder'}</span>
+              </button>
             </div>
-            <p className="text-xs text-slate-500">
-              Download and organize required patches into dedicated folders on server storage or
-              a mounted local shared folder so domain-blocked devices do not need direct update
-              access.
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-500">
+              <span className="tabular-nums">
+                {missingDownloadCount} to download · {readyCount} ready
+              </span>
+              {workspace.patchRepoHealth && (
+                <span className="tabular-nums">
+                  · {workspace.patchRepoHealth.fileCount} file(s) (
+                  {formatRepoBytes(workspace.patchRepoHealth.totalBytes)})
+                </span>
+              )}
+              {savedWanBytes > 0 && (
+                <span
+                  title={`Downloading each unique file once (${formatRepoBytes(uniqueKnownBytes)}) instead of per endpoint (${formatRepoBytes(totalDirectBytes)})`}
+                  className="font-medium text-emerald-700 tabular-nums"
+                >
+                  · {formatRepoBytes(savedWanBytes)} internet download avoided
+                </span>
+              )}
+              {isReadOnly && (
+                <span className="font-medium text-amber-800">· Read-Only Mode active</span>
+              )}
               {onOpenUpdateSources && (
+                <button
+                  type="button"
+                  onClick={onOpenUpdateSources}
+                  className="font-medium text-blue-700 hover:underline"
+                >
+                  · Sources &amp; Allowlist
+                </button>
+              )}
+            </div>
+          </div>
+
+          {canOperate && (
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canMutateRepo ? (
                 <>
-                  {' '}
+                  {osRowsCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={repoBusy !== null || missingOsRows.length === 0}
+                      title={
+                        missingOsRows.length === 0
+                          ? 'All required OS patches are already in storage.'
+                          : 'Check existing files first, then download missing OS patches.'
+                      }
+                      onClick={() =>
+                        void runPrecheckedCollect(
+                          missingOsRows.map((r) => r.updateId),
+                          'OS Patches'
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                        missingOsRows.length === 0
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                          : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      {missingOsRows.length === 0 ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {repoBusy === 'collect'
+                          ? 'Downloading…'
+                          : missingOsRows.length === 0
+                            ? `OS Downloaded (${osRowsCount})`
+                            : `Download OS Patches (${missingOsRows.length})`}
+                      </span>
+                    </button>
+                  )}
+                  {driverRowsCount > 0 && (
+                    <button
+                      type="button"
+                      disabled={repoBusy !== null || missingDriverRows.length === 0}
+                      title={
+                        missingDriverRows.length === 0
+                          ? 'All required drivers are already in storage.'
+                          : 'Check existing files first, then download missing drivers.'
+                      }
+                      onClick={() =>
+                        void runPrecheckedCollect(
+                          missingDriverRows.map((r) => r.updateId),
+                          'Drivers'
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                        missingDriverRows.length === 0
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                          : 'border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      {missingDriverRows.length === 0 ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {repoBusy === 'collect'
+                          ? 'Downloading…'
+                          : missingDriverRows.length === 0
+                            ? `Drivers Downloaded (${driverRowsCount})`
+                            : `Download Drivers (${missingDriverRows.length})`}
+                      </span>
+                    </button>
+                  )}
+                  {(missingOtherRows.length > 0 || (osRowsCount === 0 && driverRowsCount === 0)) && (
+                    <button
+                      type="button"
+                      disabled={
+                        repoBusy !== null ||
+                        workspace.requiredPatchManifest.length === 0 ||
+                        missingDownloadCount === 0
+                      }
+                      title={
+                        workspace.requiredPatchManifest.length === 0
+                          ? 'Scan a device first to populate missing patches.'
+                          : missingDownloadCount === 0
+                            ? 'All required packages are already in storage.'
+                            : 'Check existing files first, then download missing updates.'
+                      }
+                      onClick={() =>
+                        void runPrecheckedCollect(
+                          missingOtherRows.length > 0
+                            ? missingOtherRows.map((r) => r.updateId)
+                            : workspace.requiredPatchManifest.map((r) => r.updateId),
+                          'Required Patches'
+                        )
+                      }
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                        workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0
+                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed'
+                      }`}
+                    >
+                      {workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0 ? (
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                      ) : (
+                        <HardDriveDownload className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {repoBusy === 'collect'
+                          ? 'Downloading…'
+                          : missingOtherRows.length > 0
+                            ? `Download Apps/FW (${missingOtherRows.length})`
+                            : missingDownloadCount === 0 && workspace.requiredPatchManifest.length > 0
+                              ? `All Downloaded (${readyCount})`
+                              : 'Collect Required'}
+                      </span>
+                    </button>
+                  )}
+                </>
+              ) : (
+                isReadOnly &&
+                isAdmin &&
+                onEnableManagedMode && (
                   <button
                     type="button"
-                    onClick={onOpenUpdateSources}
-                    className="font-medium text-blue-700 hover:underline"
+                    onClick={() => void onEnableManagedMode()}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
                   >
-                    Manage Update Sources &amp; Firewall Allowlist →
+                    <span>Enable Managed Mode</span>
                   </button>
-                </>
+                )
               )}
-            </p>
-          </div>
-          {workspace.patchRepoHealth && (
-            <div className="text-[11px] font-mono tabular-nums text-right shrink-0">
-              <div
-                className={
-                  workspace.patchRepoHealth.error || !workspace.patchRepoHealth.writable
-                    ? 'text-red-700 font-semibold'
-                    : 'text-emerald-700 font-semibold'
-                }
+              {canMutateRepo && (
+                <button
+                  type="button"
+                  disabled={repoBusy !== null}
+                  onClick={() => onOpenStageModal('')}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload / URL</span>
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={repoBusy !== null}
+                onClick={async () => {
+                  setRepoBusy('scan');
+                  try {
+                    await onScanPatchRepo();
+                  } finally {
+                    setRepoBusy(null);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
-                {workspace.patchRepoHealth.error
-                  ? 'Path Error'
-                  : workspace.patchRepoHealth.exists
-                    ? 'Verified & Writable'
-                    : 'Will Create on Save'}
-              </div>
-              <div className="text-slate-500">
-                {workspace.patchRepoHealth.fileCount} file(s) ·{' '}
-                {formatRepoBytes(workspace.patchRepoHealth.totalBytes)}
-                {workspace.patchRepoHealth.freeBytes !== null
-                  ? ` · ${formatRepoBytes(workspace.patchRepoHealth.freeBytes)} free`
-                  : ''}
-              </div>
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{repoBusy === 'scan' ? 'Scanning…' : 'Rescan'}</span>
+              </button>
             </div>
           )}
         </div>
 
-        <form
-          onSubmit={async (e) => {
-            e.preventDefault();
-            setRepoConfigError(null);
-            setRepoBusy('config');
-            try {
-              await onSavePatchRepoConfig({
-                patchRepoMode: repoModeDraft,
-                localPatchRepoPath: repoPathDraft,
-                sharedPatchFolderPath: repoModeDraft === 'shared' ? sharedUncDraft : '',
-                organizeByUpdateFolders: organizeFoldersDraft,
-                preferLocalPatchRepo: requireRepoOnlyDraft ? true : preferRepoDraft,
-                requireCentralRepoOnly: requireRepoOnlyDraft,
-                requireStagedPackageChecksum: requireShaDraft,
-              });
-            } catch (err) {
-              setRepoConfigError(
-                err instanceof Error ? err.message : 'Failed to save repository path.'
-              );
-            } finally {
-              setRepoBusy(null);
-            }
-          }}
-          className="space-y-3"
-        >
-          {/* Storage Mode Switch */}
-          <div className="space-y-1.5">
-            <div className="text-[11px] font-medium text-slate-700">Storage Mode</div>
+        {repoBusy === 'collect' && (
+          <PatchDownloadProgressBar
+            precheckingExisting={prechecking}
+            progress={downloadProgress}
+            className="border-t border-blue-200"
+          />
+        )}
+
+        {/* Collapsible Storage Settings Panel (hidden by default for a clean daily workflow) */}
+        {(showStorageSettings || healthError) && (
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setRepoConfigError(null);
+              setRepoBusy('config');
+              try {
+                await onSavePatchRepoConfig({
+                  patchRepoMode: repoModeDraft,
+                  localPatchRepoPath: repoPathDraft,
+                  sharedPatchFolderPath: repoModeDraft === 'shared' ? sharedUncDraft : '',
+                  organizeByUpdateFolders: organizeFoldersDraft,
+                  preferLocalPatchRepo: requireRepoOnlyDraft ? true : preferRepoDraft,
+                  requireCentralRepoOnly: requireRepoOnlyDraft,
+                  requireStagedPackageChecksum: requireShaDraft,
+                });
+              } catch (err) {
+                setRepoConfigError(
+                  err instanceof Error ? err.message : 'Failed to save repository path.'
+                );
+              } finally {
+                setRepoBusy(null);
+              }
+            }}
+            className="border-t border-slate-200 bg-slate-50/60 p-4 space-y-3"
+          >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button
                 type="button"
@@ -197,7 +446,7 @@ export function PatchStorageTab({
               >
                 <div className="font-semibold">Server Local Folder</div>
                 <div className="text-[11px] text-slate-500">
-                  Store packages on this server&apos;s local disk or attached volume
+                  Save patches directly on this server&apos;s disk
                 </div>
               </button>
               <button
@@ -213,20 +462,13 @@ export function PatchStorageTab({
                     : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
                 }`}
               >
-                <div className="font-semibold">Local Shared Folder (SMB / UNC / NFS)</div>
+                <div className="font-semibold">Shared Network Folder (SMB / UNC / NFS)</div>
                 <div className="text-[11px] text-slate-500">
-                  Organize patches into per-update folders on a shared network drive
+                  Organize per-update folders on a shared drive
                 </div>
               </button>
             </div>
-          </div>
 
-          <div className="space-y-1">
-            <label className="block text-[11px] font-medium text-slate-700">
-              {repoModeDraft === 'shared'
-                ? 'Server Local / Mounted Share Path'
-                : 'Central Repository Folder Path'}
-            </label>
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
@@ -236,10 +478,10 @@ export function PatchStorageTab({
                 onChange={(e) => setRepoPathDraft(e.target.value)}
                 placeholder={
                   repoModeDraft === 'shared'
-                    ? '/mnt/patch-share or \\\\FILESERVER\\PatchShare (Windows server)'
-                    : './patch-repository or /srv/patchpilot-repo or /mnt/nas/patches'
+                    ? '/mnt/patch-share or \\\\FILESERVER\\PatchShare'
+                    : './patch-repository or /srv/patchpilot-repo'
                 }
-                className="flex-1 font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-50"
+                className="flex-1 font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-100"
               />
               {isAdmin && (
                 <button
@@ -248,238 +490,142 @@ export function PatchStorageTab({
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-md bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>{repoBusy === 'config' ? 'Verifying…' : 'Save & Verify Folder'}</span>
+                  <span>{repoBusy === 'config' ? 'Saving…' : 'Save & Verify'}</span>
                 </button>
               )}
             </div>
-            {repoModeDraft === 'shared' && (
-              <p className="text-[11px] text-slate-500">
-                On Linux/macOS servers, enter the mounted SMB/NFS folder path (for example{' '}
-                <span className="font-mono">/mnt/patch-share</span>). On Windows servers, you
-                can enter a local drive or UNC path directly.
-              </p>
-            )}
-          </div>
 
-          {repoModeDraft === 'shared' && (
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-700">
-                Network Share Path for Domain Endpoints (Optional UNC Display Path)
-              </label>
+            {repoModeDraft === 'shared' && (
               <input
                 type="text"
                 disabled={!isAdmin || repoBusy !== null}
                 aria-label="Network share path UNC"
                 value={sharedUncDraft}
                 onChange={(e) => setSharedUncDraft(e.target.value)}
-                placeholder="\\\\FILESERVER\\PatchShare"
-                className="w-full font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-50"
+                placeholder="Optional UNC path for endpoints, e.g. \\\\FILESERVER\\PatchShare"
+                className="w-full font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-100"
               />
-              <p className="text-[11px] text-slate-500">
-                Shown alongside each update&apos;s subfolder so admins and scripts know the
-                exact share path (e.g.{' '}
-                <span className="font-mono">
-                  {(sharedUncDraft || '\\\\FILESERVER\\PatchShare').replace(/[\\/]+$/, '')}
-                  \OS_Patches\KB5034763
-                </span>
-                ).
-              </p>
-            </div>
-          )}
+            )}
 
-          <div className="text-[11px] font-mono text-slate-500 break-all">
-            Resolved server path: {workspace.resolvedPatchRepoPath}
-            {workspace.settings.patchRepoMode === 'shared' &&
-            workspace.settings.sharedPatchFolderPath
-              ? ` · Network share: ${workspace.settings.sharedPatchFolderPath}`
-              : ''}
-          </div>
-
-          {(repoConfigError || workspace.patchRepoHealth?.error) && (
-            <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
-              {repoConfigError || workspace.patchRepoHealth?.error}
-            </div>
-          )}
-
-          <div className="border border-slate-200 rounded-lg overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowAdvancedOptions((v) => !v)}
-              className="w-full px-3 py-2 bg-slate-50/70 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <span>Advanced repository options</span>
-              {showAdvancedOptions ? (
-                <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-              )}
-            </button>
-
-            {showAdvancedOptions && (
-              <div className="p-3 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-                  <input
-                    type="checkbox"
-                    disabled={!isAdmin}
-                    checked={organizeFoldersDraft}
-                    onChange={(e) => setOrganizeFoldersDraft(e.target.checked)}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <span className="font-medium text-slate-800 block">
-                      Organize into per-update folders
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      OS_Patches/&lt;ID&gt;/, Application_Updates/&lt;ID&gt;/, etc.
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-                  <input
-                    type="checkbox"
-                    disabled={!isAdmin}
-                    checked={requireRepoOnlyDraft || preferRepoDraft}
-                    onChange={(e) => setPreferRepoDraft(e.target.checked)}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <span className="font-medium text-slate-800 block">
-                      Deliver from this repo first
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      Avoid separate WAN downloads across devices
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-                  <input
-                    type="checkbox"
-                    disabled={!isAdmin}
-                    checked={requireRepoOnlyDraft}
-                    onChange={(e) => {
-                      setRequireRepoOnlyDraft(e.target.checked);
-                      if (e.target.checked) setPreferRepoDraft(true);
-                    }}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <span className="font-medium text-slate-800 block">
-                      Require repo artifact for all updates
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      Pause deployments if package is not staged here
-                    </span>
-                  </span>
-                </label>
-
-                <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
-                  <input
-                    type="checkbox"
-                    disabled={!isAdmin}
-                    checked={requireShaDraft}
-                    onChange={(e) => setRequireShaDraft(e.target.checked)}
-                    className="mt-0.5"
-                  />
-                  <span>
-                    <span className="font-medium text-slate-800 block">
-                      Require SHA-256 verification
-                    </span>
-                    <span className="text-[10px] text-slate-500">
-                      Block tampered or mismatched staged files
-                    </span>
-                  </span>
-                </label>
+            {healthError && (
+              <div className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded px-2.5 py-1.5">
+                {repoConfigError || workspace.patchRepoHealth?.error}
               </div>
             )}
-          </div>
-        </form>
-      </div>
 
-      {/* Central Local Patch Storage Toolbar */}
-      <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="space-y-1">
-          <div className="text-sm font-semibold text-slate-900">
-            Staged Artifacts &amp; Sync Actions
-          </div>
-          <p className="text-xs text-slate-600">
-            Scan the central folder, collect required packages, upload local installers, or
-            fetch from verified HTTPS vendor URLs.
-          </p>
-          {isReadOnly && (
-            <p className="text-[11px] font-medium text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1 inline-block">
-              Read-Only Inventory Mode is active: collecting, uploading, replacing, and deleting
-              patch files are disabled until Managed Mode is enabled in Settings.
-            </p>
-          )}
-        </div>
-        {canOperate && (
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              disabled={repoBusy !== null}
-              onClick={async () => {
-                setRepoBusy('scan');
-                try {
-                  await onScanPatchRepo();
-                } finally {
-                  setRepoBusy(null);
-                }
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{repoBusy === 'scan' ? 'Scanning...' : 'Scan Local Folder'}</span>
-            </button>
-            {canMutateRepo && (
-              <>
-                <button
-                  disabled={repoBusy !== null || workspace.requiredPatchManifest.length === 0}
-                  onClick={async () => {
-                    setRepoBusy('collect');
-                    try {
-                      await onCollectRequiredPatches();
-                    } finally {
-                      setRepoBusy(null);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 disabled:opacity-50"
-                >
-                  <HardDriveDownload className="w-3.5 h-3.5" />
-                  <span>
-                    {repoBusy === 'collect'
-                      ? folderOrgActive
-                        ? 'Downloading & Organizing...'
-                        : 'Collecting...'
-                      : folderOrgActive
-                        ? 'Download Required to Folders'
-                        : 'Collect Required Patches'}
-                  </span>
-                </button>
-                <button
-                  disabled={repoBusy !== null}
-                  onClick={() => onOpenStageModal('')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
-                >
-                  <Upload className="w-3.5 h-3.5" />
-                  <span>Stage File / URL</span>
-                </button>
-              </>
-            )}
-          </div>
+            <div className="border border-slate-200 rounded-lg bg-white overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setShowAdvancedOptions((v) => !v)}
+                className="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                <span>Advanced options (folders, offline-only, SHA-256)</span>
+                {showAdvancedOptions ? (
+                  <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+                ) : (
+                  <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+                )}
+              </button>
+
+              {showAdvancedOptions && (
+                <div className="p-3 border-t border-slate-200 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+                  <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={organizeFoldersDraft}
+                      onChange={(e) => setOrganizeFoldersDraft(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium text-slate-800 block">
+                        Per-update folders
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        Group files under OS_Patches/, Applications/, etc.
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={requireRepoOnlyDraft || preferRepoDraft}
+                      onChange={(e) => setPreferRepoDraft(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium text-slate-800 block">
+                        Prefer local files first
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        Avoid duplicate internet downloads across devices
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={requireRepoOnlyDraft}
+                      onChange={(e) => {
+                        setRequireRepoOnlyDraft(e.target.checked);
+                        if (e.target.checked) setPreferRepoDraft(true);
+                      }}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium text-slate-800 block">
+                        Local files only
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        Pause rollout if installer is not saved here
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={requireShaDraft}
+                      onChange={(e) => setRequireShaDraft(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium text-slate-800 block">
+                        Verify SHA-256 hash
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        Block tampered or mismatched installers
+                      </span>
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
+          </form>
         )}
       </div>
 
       {/* Required Patches Manifest */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-xs font-semibold text-slate-900">
-              Required Patches Manifest ({workspace.requiredPatchManifest.length})
-            </h3>
-            <p className="text-[11px] text-slate-500">
-              Windows KBs, drivers, firmware, and third-party installers required across managed
-              endpoints (Linux packages skipped during auto-download).
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-semibold text-slate-900">
+                Required Patches ({workspace.requiredPatchManifest.length})
+              </h3>
+              {uniqueKnownBytes > 0 && (
+                <span className="font-mono text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded px-2 py-0.5 tabular-nums">
+                  Total Size: {formatRepoBytes(uniqueKnownBytes)}
+                </span>
+              )}
+            </div>
+            <p className="text-[11px] text-slate-500 mt-0.5">
+              Merged by UpdateID + RevisionNumber — each unique file is downloaded once and copied to endpoints from storage.
             </p>
           </div>
         </div>
@@ -489,9 +635,9 @@ export function PatchStorageTab({
               <tr>
                 <th className="px-3 py-2 font-medium">Update ID &amp; Title</th>
                 <th className="px-3 py-2 font-medium">Severity</th>
-                <th className="px-3 py-2 font-medium">Affected Assets</th>
-                <th className="px-3 py-2 font-medium">Target Folder</th>
-                <th className="px-3 py-2 font-medium">Local Storage Status</th>
+                <th className="px-3 py-2 font-medium">Devices</th>
+                <th className="px-3 py-2 font-medium">Folder</th>
+                <th className="px-3 py-2 font-medium">Status</th>
                 <th className="px-3 py-2 font-medium text-right">Action</th>
               </tr>
             </thead>
@@ -499,8 +645,7 @@ export function PatchStorageTab({
               {workspace.requiredPatchManifest.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                    No pending updates currently require staging. Sync live feeds and discover
-                    hosts to populate the manifest.
+                    No missing patches queued yet — scan an endpoint to populate automatically.
                   </td>
                 </tr>
               ) : (
@@ -514,6 +659,15 @@ export function PatchStorageTab({
                       <div className="text-[11px] text-slate-500">
                         {row.updateType ? `${row.updateType} · ` : ''}
                         {row.vendor}
+                        {row.sourceUpdateId && (
+                          <span
+                            title={`Windows Update ID: ${row.sourceUpdateId} (Revision ${row.revisionNumber ?? 0})`}
+                            className="font-mono text-slate-400"
+                          >
+                            {' '}
+                            · {row.sourceUpdateId.slice(0, 8)}… · Rev {row.revisionNumber ?? 0}
+                          </span>
+                        )}
                       </div>
                     </td>
                     <td className="px-3 py-2.5 align-top">
@@ -525,7 +679,19 @@ export function PatchStorageTab({
                       </div>
                     </td>
                     <td className="px-3 py-2.5 align-top font-mono tabular-nums text-slate-800">
-                      {row.affectedAssets} endpoint(s)
+                      <div>{row.affectedAssets} endpoint(s)</div>
+                      {row.estimatedSizeBytes && row.estimatedSizeBytes > 0 ? (
+                        <div
+                          title={
+                            row.affectedAssets > 1
+                              ? `1× ${formatRepoBytes(row.estimatedSizeBytes)} from repo instead of ${row.affectedAssets}× (${formatRepoBytes(row.estimatedSizeBytes * row.affectedAssets)}) from internet`
+                              : `Package size: ${formatRepoBytes(row.estimatedSizeBytes)}`
+                          }
+                          className="text-[10px] text-slate-500 font-normal"
+                        >
+                          {formatRepoBytes(row.estimatedSizeBytes)} file
+                        </div>
+                      ) : null}
                     </td>
                     <td className="px-3 py-2.5 align-top font-mono text-[11px] text-slate-700">
                       <div>{row.recommendedFolder || 'Root'}</div>
@@ -569,27 +735,38 @@ export function PatchStorageTab({
                     <td className="px-3 py-2.5 align-top text-right">
                       {canMutateRepo ? (
                         <div className="inline-flex items-center justify-end gap-1.5">
-                          {!row.stagedFile && (
+                          {row.stagedFile && onScheduleDeployment ? (
                             <button
-                              disabled={repoBusy !== null}
-                              onClick={async () => {
-                                setRepoBusy('collect');
-                                try {
-                                  await onCollectRequiredPatches([row.updateId]);
-                                } finally {
-                                  setRepoBusy(null);
-                                }
-                              }}
-                              className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 font-medium disabled:opacity-50"
+                              type="button"
+                              onClick={() => onScheduleDeployment(row.updateId)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-700 text-white hover:bg-blue-800 font-medium"
                             >
-                              Download
+                              <Play className="w-3 h-3" />
+                              <span>Deploy</span>
                             </button>
+                          ) : (
+                            !row.stagedFile && (
+                              <button
+                                disabled={repoBusy !== null}
+                                onClick={async () => {
+                                  setRepoBusy('collect');
+                                  try {
+                                    await onCollectRequiredPatches([row.updateId]);
+                                  } finally {
+                                    setRepoBusy(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100 font-medium disabled:opacity-50"
+                              >
+                                Download
+                              </button>
+                            )
                           )}
                           <button
                             onClick={() => onOpenStageModal(row.updateId)}
                             className="px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
                           >
-                            {row.stagedFile ? 'Replace' : 'Stage'}
+                            {row.stagedFile ? 'Replace' : 'Upload'}
                           </button>
                         </div>
                       ) : (
@@ -606,14 +783,12 @@ export function PatchStorageTab({
 
       {/* Staged Files on Disk */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 bg-slate-50">
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50">
           <h3 className="text-xs font-semibold text-slate-900">
-            Staged Patch Files on Disk ({workspace.stagedPatches.length})
+            Downloaded Files ({workspace.stagedPatches.length})
           </h3>
           <p className="text-[11px] text-slate-500">
-            Every file in <span className="font-mono">{workspace.resolvedPatchRepoPath}</span>{' '}
-            (including update subfolders) is indexed with a live SHA-256 digest and served
-            strictly to authenticated operators and site connectors.
+            SHA-256 verified installers ready for rollout.
           </p>
         </div>
         <div className="overflow-x-auto">
@@ -624,17 +799,15 @@ export function PatchStorageTab({
                 <th className="px-3 py-2 font-medium">Linked Update</th>
                 <th className="px-3 py-2 font-medium">Size</th>
                 <th className="px-3 py-2 font-medium">SHA-256</th>
-                <th className="px-3 py-2 font-medium">Source &amp; Staged At</th>
+                <th className="px-3 py-2 font-medium">Source &amp; Added</th>
                 <th className="px-3 py-2 font-medium text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {workspace.stagedPatches.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                    No patch packages staged yet. Click Download Required to Folders, Stage
-                    File / URL, or drop packages into {workspace.resolvedPatchRepoPath} and Scan
-                    Local Folder.
+                  <td colSpan={6} className="px-4 py-5 text-center text-slate-500">
+                    No files downloaded yet — click Collect Required or Upload / URL above.
                   </td>
                 </tr>
               ) : (

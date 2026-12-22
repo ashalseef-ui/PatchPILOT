@@ -248,9 +248,9 @@ export function downloadWorkflowFlowchartPdf(options?: {
     },
     {
       title: '3. Discover & Group',
-      l1: 'Local Host · CIDR sweep',
-      l2: 'AD Scanner (auto-picks cred)',
-      l3: 'Auto-group: OS / Tier / Dept',
+      l1: 'Manual IP/name + CIDR + AD',
+      l2: 'Live % + Stop · Bind cred',
+      l3: 'Continue unlocks when done',
     },
     {
       title: '4. Threat Feeds',

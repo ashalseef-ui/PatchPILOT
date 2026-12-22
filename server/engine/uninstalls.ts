@@ -26,6 +26,7 @@ import {
 import {
   addActivityStep,
   finishActivity,
+  getActivityAbortSignal,
   isActivityCancelled,
   setActivityProgress,
   startActivity,
@@ -361,237 +362,342 @@ export async function executeUninstallJob(
         totalCount: job.targets.length,
       })
     : null;
+  const abortSignal =
+    actTenantId && actId ? getActivityAbortSignal(actTenantId, actId) ?? undefined : undefined;
   let processedTargets = 0;
   let stoppedByUser = false;
 
-  for (const target of job.targets) {
-    if (actTenantId && actId && isActivityCancelled(actTenantId, actId)) {
-      stoppedByUser = true;
-      if (target.status === 'Pending') {
+  try {
+    for (const target of job.targets) {
+      if ((actTenantId && actId && isActivityCancelled(actTenantId, actId)) || abortSignal?.aborted) {
+        stoppedByUser = true;
+        if (target.status === 'Pending' || target.status === 'Running') {
+          target.status = 'Skipped';
+          target.error = 'Stopped by user';
+          target.completedAt = new Date().toISOString();
+          processedTargets++;
+        }
+        continue;
+      }
+      if (target.status === 'Succeeded' || target.status === 'Skipped') {
+        processedTargets++;
+        continue;
+      }
+      const asset = db.assets.find((a) => a.id === target.assetId);
+      if (!asset) {
         target.status = 'Skipped';
-        target.error = 'Stopped by user';
+        target.error = 'Asset no longer exists in inventory.';
         target.completedAt = new Date().toISOString();
+        processedTargets++;
+        if (actTenantId && actId) {
+          setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+        }
+        continue;
       }
-      continue;
-    }
-    if (target.status === 'Succeeded' || target.status === 'Skipped') {
-      processedTargets++;
-      continue;
-    }
-    const asset = db.assets.find((a) => a.id === target.assetId);
-    if (!asset) {
-      target.status = 'Skipped';
-      target.error = 'Asset no longer exists in inventory.';
-      target.completedAt = now;
-      processedTargets++;
-      continue;
-    }
 
-    if (isLocalHostAsset(asset)) {
-      const adapter = resolveAdapterForAsset(asset);
-      const stepId =
-        actTenantId && actId
-          ? addActivityStep(actTenantId, actId, {
-              label: `Uninstalling on local host ${asset.hostname}`,
+      let activeStepId: string | null = null;
+      try {
+        if (isLocalHostAsset(asset)) {
+          const adapter = resolveAdapterForAsset(asset);
+          target.status = 'Running';
+          activeStepId =
+            actTenantId && actId
+              ? addActivityStep(actTenantId, actId, {
+                  label: `Uninstalling on local host ${asset.hostname}`,
+                  command: target.commandPreview,
+                })
+              : null;
+          const res = adapter.uninstall
+            ? await adapter.uninstall(asset, job.packageName, target.sourceCategory, {
+                signal: abortSignal,
+              })
+            : {
+                success: false,
+                verifiedRemoved: false,
+                adapterName: adapter.name,
+                commandExecuted: 'Unsupported',
+                logs: [],
+                error: 'Adapter does not support uninstall.',
+              };
+          target.adapterUsed = res.adapterName;
+          target.commandPreview = res.commandExecuted;
+          target.completedAt = new Date().toISOString();
+          if (res.success && res.verifiedRemoved) {
+            target.status = 'Succeeded';
+            target.verifiedRemoved = true;
+            target.error = null;
+            db.installedSoftware = db.installedSoftware.filter(
+              (sw) =>
+                !(
+                  sw.assetId === asset.id &&
+                  doesSoftwareMatchPackage(sw, job.packageName)
+                )
+            );
+            markUninstalledUpdatesPending(db, asset.id, job.packageName, target.completedAt);
+            if (res.rebootRequired) {
+              asset.pendingUpdatesRebootPending = true;
+              asset.pendingUpdatesNote = `Reboot pending on ${asset.hostname} after uninstalling "${job.packageName}" — Windows Update may not list uninstalled updates until the device restarts.`;
+            }
+            asset.lastScanAt = target.completedAt;
+          } else {
+            target.status = 'Failed';
+            target.verifiedRemoved = false;
+            target.error = res.error || 'Uninstallation failed.';
+          }
+          if (actTenantId && actId) {
+            updateActivityStep(actTenantId, actId, activeStepId, {
+              status: target.status === 'Succeeded' ? 'completed' : 'failed',
+              command: res.commandExecuted,
+              detail:
+                target.status === 'Succeeded'
+                  ? res.rebootRequired
+                    ? `Verified (${res.adapterName} · reboot required)`
+                    : `Verified removed (${res.adapterName})`
+                  : target.error,
+            });
+            processedTargets++;
+            setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+          }
+          continue;
+        }
+
+        const assignedConn =
+          asset.connectorId &&
+          asset.connectorId !== 'local-host' &&
+          asset.connectorId !== 'direct-probe'
+            ? db.connectors.find((c) => c.id === asset.connectorId)
+            : undefined;
+        const onlineConn = assignedConn?.status === 'Online' ? assignedConn : undefined;
+
+        if (onlineConn) {
+          const existingConnJob = db.jobs.find(
+            (j) =>
+              j.jobType === 'Uninstall' &&
+              j.connectorId === onlineConn.id &&
+              j.uninstallPayload?.uninstallJobId === job.id &&
+              j.targetAssetIds?.includes(asset.id) &&
+              (j.state === 'Queued' || j.state === 'Running')
+          );
+          const connJobId = existingConnJob?.id || `job-${crypto.randomUUID().slice(0, 8)}`;
+          if (!existingConnJob) {
+            db.jobs.unshift({
+              id: connJobId,
+              deploymentId: null,
+              connectorId: onlineConn.id,
+              jobType: 'Uninstall',
+              state: 'Queued',
+              targetAssetIds: [asset.id],
+              idempotencyKey: `idem-uninst-${job.id}-${asset.id}`,
+              attempts: 0,
+              maxRetries: 2,
+              timeoutSeconds: 300,
+              uninstallPayload: {
+                uninstallJobId: job.id,
+                packageName: job.packageName,
+                sourceCategory: target.sourceCategory,
+              },
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+          target.status = 'Running';
+          target.adapterUsed = `On-Premises Connector (${onlineConn.name})`;
+          target.error = null;
+          if (actTenantId && actId) {
+            activeStepId = addActivityStep(actTenantId, actId, {
+              label: `Queued on connector ${onlineConn.name} for ${asset.hostname}`,
               command: target.commandPreview,
+              status: 'completed',
+              detail: 'Awaiting connector agent execution',
+            });
+            processedTargets++;
+            setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+          }
+          continue;
+        }
+
+        if (assignedConn) {
+          target.status = 'Failed';
+          target.verifiedRemoved = false;
+          target.adapterUsed = `On-Premises Connector (${assignedConn.name})`;
+          target.error = `Assigned On-Premises Connector "${assignedConn.name}" is ${assignedConn.status}. Start the connector with --watch --execute-jobs so it is Online.`;
+          target.completedAt = new Date().toISOString();
+          if (actTenantId && actId) {
+            activeStepId = addActivityStep(actTenantId, actId, {
+              label: `Connector offline for ${asset.hostname}`,
+              command: target.commandPreview,
+              status: 'failed',
+              detail: target.error,
+            });
+            processedTargets++;
+            setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+          }
+          continue;
+        }
+
+        if (os.platform() === 'win32' && isWindowsAssetForAgentlessScan(asset)) {
+          const ctx =
+            options?.ephemeralDomainCtx ??
+            (options?.tenantId
+              ? resolveVaultedCredentialContext(
+                  db,
+                  options.tenantId,
+                  options.overrideCredentialRefId || asset.credentialRefId
+                )
+              : null);
+          target.status = 'Running';
+          activeStepId =
+            actTenantId && actId
+              ? addActivityStep(actTenantId, actId, {
+                  label: `Uninstalling on ${asset.hostname}`,
+                  command: `powershell.exe -> WinRM/CIM/DCOM -> ${target.commandPreview}`,
+                })
+              : null;
+          const res = await runRemoteWindowsUninstall(
+            asset,
+            job.packageName,
+            ctx,
+            target.sourceCategory,
+            abortSignal
+          );
+          target.adapterUsed = res.adapterName;
+          target.commandPreview = res.commandExecuted;
+          target.completedAt = new Date().toISOString();
+          if (res.success && res.verifiedRemoved) {
+            target.status = 'Succeeded';
+            target.verifiedRemoved = true;
+            target.error = null;
+            db.installedSoftware = db.installedSoftware.filter(
+              (sw) => !(sw.assetId === asset.id && doesSoftwareMatchPackage(sw, job.packageName))
+            );
+            markUninstalledUpdatesPending(db, asset.id, job.packageName, target.completedAt);
+            if (res.rebootRequired) {
+              asset.pendingUpdatesRebootPending = true;
+              asset.pendingUpdatesNote = `Reboot pending on ${asset.hostname} after uninstalling "${job.packageName}" — Windows Update may not list uninstalled updates until the device restarts.`;
+            }
+            asset.lastScanAt = target.completedAt;
+          } else {
+            target.status = 'Failed';
+            target.verifiedRemoved = false;
+            target.error = res.error || 'Remote Windows uninstall failed.';
+          }
+          if (actTenantId && actId) {
+            updateActivityStep(actTenantId, actId, activeStepId, {
+              status: target.status === 'Succeeded' ? 'completed' : 'failed',
+              command: res.commandExecuted,
+              detail:
+                target.status === 'Succeeded'
+                  ? res.rebootRequired
+                    ? `Verified (${res.adapterName} · reboot required)`
+                    : `Verified removed (${res.adapterName})`
+                  : target.error,
+            });
+            processedTargets++;
+            setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+          }
+          continue;
+        }
+
+        const adapter = resolveAdapterForAsset(asset);
+        target.status = 'Running';
+        activeStepId =
+          actTenantId && actId
+            ? addActivityStep(actTenantId, actId, {
+                label: `Checking connectivity to ${asset.hostname}`,
+                command: target.commandPreview,
+              })
+            : null;
+        const res = adapter.uninstall
+          ? await adapter.uninstall(asset, job.packageName, target.sourceCategory, {
+              signal: abortSignal,
             })
-          : null;
-      const res = adapter.uninstall
-        ? await adapter.uninstall(asset, job.packageName, target.sourceCategory)
-        : {
-            success: false,
-            verifiedRemoved: false,
-            adapterName: adapter.name,
-            commandExecuted: 'Unsupported',
-            logs: [],
-            error: 'Adapter does not support uninstall.',
-          };
-      target.adapterUsed = res.adapterName;
-      target.commandPreview = res.commandExecuted;
-      target.completedAt = new Date().toISOString();
-      if (res.success && res.verifiedRemoved) {
-        target.status = 'Succeeded';
-        target.verifiedRemoved = true;
-        target.error = null;
-        db.installedSoftware = db.installedSoftware.filter(
-          (sw) =>
-            !(
-              sw.assetId === asset.id &&
-              doesSoftwareMatchPackage(sw, job.packageName)
-            )
-        );
-        markUninstalledUpdatesPending(db, asset.id, job.packageName, target.completedAt);
-        asset.lastScanAt = target.completedAt;
-      } else {
+          : {
+              success: false,
+              verifiedRemoved: false,
+              adapterName: adapter.name,
+              commandExecuted: 'Unsupported',
+              logs: [],
+              error: 'Remote uninstall requires an Online On-Premises Connector.',
+            };
+        target.adapterUsed = res.adapterName;
+        target.commandPreview = res.commandExecuted;
         target.status = 'Failed';
         target.verifiedRemoved = false;
-        target.error = res.error || 'Uninstallation failed.';
-      }
-      if (actTenantId && actId) {
-        updateActivityStep(actTenantId, actId, stepId, {
-          status: target.status === 'Succeeded' ? 'completed' : 'failed',
-          command: res.commandExecuted,
-          detail: target.status === 'Succeeded' ? `Verified removed (${res.adapterName})` : target.error,
-        });
-        processedTargets++;
-        setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
-      }
-      continue;
-    }
-
-    const assignedConn =
-      asset.connectorId &&
-      asset.connectorId !== 'local-host' &&
-      asset.connectorId !== 'direct-probe'
-        ? db.connectors.find((c) => c.id === asset.connectorId)
-        : undefined;
-    const onlineConn = assignedConn?.status === 'Online' ? assignedConn : undefined;
-
-    if (onlineConn) {
-      const existingConnJob = db.jobs.find(
-        (j) =>
-          j.jobType === 'Uninstall' &&
-          j.connectorId === onlineConn.id &&
-          j.uninstallPayload?.uninstallJobId === job.id &&
-          j.targetAssetIds?.includes(asset.id) &&
-          (j.state === 'Queued' || j.state === 'Running')
-      );
-      const connJobId = existingConnJob?.id || `job-${crypto.randomUUID().slice(0, 8)}`;
-      if (!existingConnJob) {
-        db.jobs.unshift({
-          id: connJobId,
-          deploymentId: null,
-          connectorId: onlineConn.id,
-          jobType: 'Uninstall',
-          state: 'Queued',
-          targetAssetIds: [asset.id],
-          idempotencyKey: `idem-uninst-${job.id}-${asset.id}`,
-          attempts: 0,
-          maxRetries: 2,
-          timeoutSeconds: 300,
-          uninstallPayload: {
-            uninstallJobId: job.id,
-            packageName: job.packageName,
-            sourceCategory: target.sourceCategory,
-          },
-          createdAt: now,
-          updatedAt: now,
-        });
-      }
-      target.status = 'Running';
-      target.adapterUsed = `On-Premises Connector (${onlineConn.name})`;
-      target.error = null;
-      continue;
-    }
-
-    if (assignedConn) {
-      target.status = 'Failed';
-      target.verifiedRemoved = false;
-      target.adapterUsed = `On-Premises Connector (${assignedConn.name})`;
-      target.error = `Assigned On-Premises Connector "${assignedConn.name}" is ${assignedConn.status}. Start the connector with --watch --execute-jobs so it is Online.`;
-      target.completedAt = new Date().toISOString();
-      continue;
-    }
-
-    if (os.platform() === 'win32' && isWindowsAssetForAgentlessScan(asset)) {
-      const ctx =
-        options?.ephemeralDomainCtx ??
-        (options?.tenantId
-          ? resolveVaultedCredentialContext(
-              db,
-              options.tenantId,
-              options.overrideCredentialRefId || asset.credentialRefId
-            )
-          : null);
-      const stepId =
-        actTenantId && actId
-          ? addActivityStep(actTenantId, actId, {
-              label: `Uninstalling on ${asset.hostname}`,
-              command: `powershell.exe -> WinRM/CIM/DCOM -> ${target.commandPreview}`,
-            })
-          : null;
-      const res = await runRemoteWindowsUninstall(
-        asset,
-        job.packageName,
-        ctx,
-        target.sourceCategory
-      );
-      target.adapterUsed = res.adapterName;
-      target.commandPreview = res.commandExecuted;
-      target.completedAt = new Date().toISOString();
-      if (res.success && res.verifiedRemoved) {
-        target.status = 'Succeeded';
-        target.verifiedRemoved = true;
-        target.error = null;
-        db.installedSoftware = db.installedSoftware.filter(
-          (sw) => !(sw.assetId === asset.id && doesSoftwareMatchPackage(sw, job.packageName))
-        );
-        markUninstalledUpdatesPending(db, asset.id, job.packageName, target.completedAt);
-        asset.lastScanAt = target.completedAt;
-      } else {
+        target.error = res.error || 'Remote uninstall requires an Online On-Premises Connector.';
+        target.completedAt = new Date().toISOString();
+        if (actTenantId && actId) {
+          updateActivityStep(actTenantId, actId, activeStepId, {
+            status: 'failed',
+            command: res.commandExecuted,
+            detail: target.error,
+          });
+          processedTargets++;
+          setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+        }
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : 'Unexpected uninstall execution error.';
         target.status = 'Failed';
         target.verifiedRemoved = false;
-        target.error = res.error || 'Remote Windows uninstall failed.';
+        target.error = errMsg;
+        target.completedAt = new Date().toISOString();
+        if (actTenantId && actId) {
+          if (activeStepId) {
+            updateActivityStep(actTenantId, actId, activeStepId, {
+              status: 'failed',
+              detail: errMsg,
+            });
+          } else {
+            addActivityStep(actTenantId, actId, {
+              label: `Failed on ${asset.hostname}`,
+              status: 'failed',
+              detail: errMsg,
+            });
+          }
+          processedTargets++;
+          setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
+        }
       }
-      if (actTenantId && actId) {
-        updateActivityStep(actTenantId, actId, stepId, {
-          status: target.status === 'Succeeded' ? 'completed' : 'failed',
-          command: res.commandExecuted,
-          detail: target.status === 'Succeeded' ? `Verified removed (${res.adapterName})` : target.error,
-        });
-        processedTargets++;
-        setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
-      }
-      continue;
     }
-
-    const adapter = resolveAdapterForAsset(asset);
-    const res = adapter.uninstall
-      ? await adapter.uninstall(asset, job.packageName, target.sourceCategory)
-      : {
-          success: false,
-          verifiedRemoved: false,
-          adapterName: adapter.name,
-          commandExecuted: 'Unsupported',
-          logs: [],
-          error: 'Remote uninstall requires an Online On-Premises Connector.',
-        };
-    target.adapterUsed = res.adapterName;
-    target.commandPreview = res.commandExecuted;
-    target.status = 'Failed';
-    target.verifiedRemoved = false;
-    target.error = res.error || 'Remote uninstall requires an Online On-Premises Connector.';
-    target.completedAt = new Date().toISOString();
-  }
-
-  recomputeUninstallJobSummary(job, new Date().toISOString());
-  if (actTenantId && actId) {
-    finishActivity(
-      actTenantId,
-      actId,
-      stoppedByUser
-        ? 'warning'
-        : job.failureCount > 0 && job.successCount === 0
-          ? 'failed'
-          : job.failureCount > 0
-            ? 'warning'
-            : 'completed',
-      `${stoppedByUser ? 'Stopped by user · ' : ''}${job.successCount} removed, ${job.failureCount} failed${job.skippedCount ? `, ${job.skippedCount} skipped` : ''}`
+  } finally {
+    if (stoppedByUser) {
+      const stopNow = new Date().toISOString();
+      for (const t of job.targets) {
+        if (t.status === 'Pending' || t.status === 'Running') {
+          t.status = 'Skipped';
+          t.error = 'Stopped by user';
+          t.completedAt = stopNow;
+        }
+      }
+    }
+    recomputeUninstallJobSummary(job, new Date().toISOString());
+    if (actTenantId && actId) {
+      finishActivity(
+        actTenantId,
+        actId,
+        stoppedByUser
+          ? 'warning'
+          : job.failureCount > 0 && job.successCount === 0
+            ? 'failed'
+            : job.failureCount > 0
+              ? 'warning'
+              : 'completed',
+        `${stoppedByUser ? 'Stopped by user · ' : ''}${job.successCount} removed, ${job.failureCount} failed${job.skippedCount ? `, ${job.skippedCount} skipped` : ''}`
+      );
+    }
+    assessAllAssetsAgainstUpdates(db);
+    recordDailyTrendSnapshot(db);
+    appendAudit(
+      db,
+      actor,
+      'UNINSTALL_JOB_EXECUTED',
+      'SoftwareUninstall',
+      job.id,
+      `${job.packageName} (${job.targets.length} host${job.targets.length === 1 ? '' : 's'})`,
+      'Queued',
+      `${job.status} (${job.successCount} removed, ${job.failureCount} failed)`,
+      job.reason
     );
   }
-  assessAllAssetsAgainstUpdates(db);
-  recordDailyTrendSnapshot(db);
-  appendAudit(
-    db,
-    actor,
-    'UNINSTALL_JOB_EXECUTED',
-    'SoftwareUninstall',
-    job.id,
-    `${job.packageName} (${job.targets.length} host${job.targets.length === 1 ? '' : 's'})`,
-    'Queued',
-    `${job.status} (${job.successCount} removed, ${job.failureCount} failed)`,
-    job.reason
-  );
   return job;
 }
 

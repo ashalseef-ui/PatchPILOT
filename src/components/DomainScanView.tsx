@@ -1,8 +1,5 @@
-import { Globe, HardDrive, History, Network, Radar, RefreshCw, ShieldAlert } from 'lucide-react';
-import { useState } from 'react';
+import { Globe, HardDrive, History, Network, ShieldAlert } from 'lucide-react';
 import type { CredentialRef, DiscoveryProfile, GovernanceSettings } from '../../shared/types.ts';
-import { api } from '../api.ts';
-import { formatShortDate } from './StatusBadge.tsx';
 import { DomainScanConfigPanel } from './domain/DomainScanConfigPanel.tsx';
 import { DomainScanResultsTable } from './domain/DomainScanResultsTable.tsx';
 import { useDomainScanController } from './domain/useDomainScanController.ts';
@@ -30,9 +27,15 @@ export function DomainScanView({
   onOpenAssets: () => void;
   onSwitchToCidr?: () => void;
 }) {
-  const [autoDiscoveryBusy, setAutoDiscoveryBusy] = useState(false);
-  const [autoDiscoveryEnroll, setAutoDiscoveryEnroll] = useState(Boolean(settings?.autoImportDiscoveredHosts));
-  const c = useDomainScanController({ kind, initialProfiles, credentialRefs, onImported, onRefreshWorkspace, onNotify });
+  const c = useDomainScanController({
+    kind,
+    initialProfiles,
+    credentialRefs,
+    defaultAutoEnrollNewHosts: Boolean(settings?.autoImportDiscoveredHosts),
+    onImported,
+    onRefreshWorkspace,
+    onNotify,
+  });
 
   return (
     <div className="space-y-3">
@@ -128,58 +131,6 @@ export function DomainScanView({
         </div>
       )}
 
-      {!c.loadingContext && !c.isDomain && (
-        <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex items-start gap-2.5 min-w-0">
-            <Radar className="w-4 h-4 shrink-0 mt-0.5 text-blue-700" />
-            <div className="space-y-0.5">
-              <div className="font-semibold text-slate-900">Automatic Network Discovery Sweep (Laptops, Servers, VMs &amp; Mobile)</div>
-              <div className="text-[11px] text-slate-500">
-                {settings?.autoDiscoveryIntervalHours && settings.autoDiscoveryIntervalHours > 0
-                  ? settings.manualScanOnly
-                    ? `Schedule: Every ${settings.autoDiscoveryIntervalHours}h (paused while Manual Scan Only is enabled in Settings).`
-                    : `Schedule: Runs automatically every ${settings.autoDiscoveryIntervalHours}h.`
-                  : 'Schedule: Manual sweep only (configure interval under Settings → General).'}
-                {settings?.lastAutoDiscoveryAt && (
-                  <span className="font-mono ml-2 text-slate-600">
-                    Last sweep: {formatShortDate(settings.lastAutoDiscoveryAt)}
-                    {settings.lastAutoDiscoverySummary ? ` · ${settings.lastAutoDiscoverySummary}` : ''}
-                  </span>
-                )}
-              </div>
-            </div>
-          </div>
-          {canOperate && (
-            <div className="flex flex-wrap items-center gap-3 shrink-0">
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer whitespace-nowrap">
-                <input type="checkbox" checked={autoDiscoveryEnroll} onChange={(e) => setAutoDiscoveryEnroll(e.target.checked)} />
-                <span>Auto-enroll new endpoints</span>
-              </label>
-              <button
-                type="button"
-                disabled={autoDiscoveryBusy}
-                onClick={async () => {
-                  setAutoDiscoveryBusy(true);
-                  try {
-                    const res = await api.runAutoDiscovery({ cidrOverride: c.cidrInput.trim() || undefined, autoEnroll: autoDiscoveryEnroll });
-                    await (onRefreshWorkspace ? onRefreshWorkspace() : onImported());
-                    onNotify(res.result.summary);
-                  } catch (err) {
-                    onNotify(err instanceof Error ? err.message : 'Auto-discovery sweep failed', true);
-                  } finally {
-                    setAutoDiscoveryBusy(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${autoDiscoveryBusy ? 'animate-spin' : ''}`} />
-                <span>{autoDiscoveryBusy ? 'Sweeping…' : 'Run Auto-Discovery Sweep'}</span>
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
       <DomainScanConfigPanel
         isDomain={c.isDomain}
         isNonWindows={c.isNonWindows}
@@ -236,6 +187,8 @@ export function DomainScanView({
         scopedProfiles={c.scopedProfiles}
         onApplyProfile={c.applyProfile}
         onDeleteProfile={c.handleDeleteProfile}
+        autoEnrollNewHosts={c.autoEnrollNewHosts}
+        onAutoEnrollNewHostsChange={c.setAutoEnrollNewHosts}
         scanning={c.scanning}
         adScanBlocked={c.adScanBlocked}
         onRunScan={c.handleRunScan}
@@ -304,6 +257,8 @@ export function DomainScanView({
         onDefaultSiteChange={c.setDefaultSite}
         defaultDepartment={c.defaultDepartment}
         onDefaultDepartmentChange={c.setDefaultDepartment}
+        autoScanNewHosts={c.autoScanNewHosts}
+        onAutoScanNewHostsChange={c.setAutoScanNewHosts}
         importing={c.importing}
         onImport={c.handleImport}
       />

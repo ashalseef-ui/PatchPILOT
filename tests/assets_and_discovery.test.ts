@@ -1,18 +1,21 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { AutoGroupRule } from '../shared/types.ts';
+import type { AutoGroupRule, CredentialRef, PatchPilotDatabase } from '../shared/types.ts';
 import { buildStandaloneReadOnlyAgentScript } from '../server/connectorAgent.ts';
+import { resolveDiscoveryCredentialId } from '../server/discoveryScheduler.ts';
 import {
   buildAssetLookupIndex,
   countSpanTargets,
   expandIpv4Cidr,
   parseIpv4TargetSpans,
+  scanDomainAndNetwork,
 } from '../server/domainScan.ts';
 import {
   applyAutoGroupAssignments,
   applySavedAutoGroupRules,
   doesRuleMatchAsset,
 } from '../server/groupRules.ts';
+import { buildWinRmConnectionConfig } from '../server/remoteScan/context.ts';
 import {
   extractHostnameSeries,
   extractOsFamily,
@@ -160,5 +163,78 @@ describe('Discovery robustness (server/domainScan.ts & server/connectorAgent.ts)
     assert.match(script, /execFileAsync\('rpm'/);
     assert.match(script, /usedPercent:/);
     assert.match(script, /postHeartbeatWithRetry/);
+  });
+
+  it('resolves default, override, explicit null, and invalid credentials for CIDR discovery', () => {
+    const credA: CredentialRef = {
+      id: 'cred-a',
+      name: 'Primary Domain',
+      protocol: 'Domain User / Password',
+      category: 'Windows / AD',
+      authType: 'Password',
+      username: 'CORP\\scanner',
+      port: 445,
+      scope: 'All Windows',
+      rotatedAt: new Date().toISOString(),
+      vaultKeyId: 'vk-a',
+    };
+    const credB: CredentialRef = {
+      ...credA,
+      id: 'cred-b',
+      name: 'Secondary Override',
+    };
+    const fakeDb = { credentialRefs: [credA, credB] } as unknown as PatchPilotDatabase;
+
+    assert.deepEqual(resolveDiscoveryCredentialId(fakeDb, undefined), { credentialRefId: 'cred-a' });
+    assert.deepEqual(resolveDiscoveryCredentialId(fakeDb, null), { credentialRefId: null });
+    assert.deepEqual(resolveDiscoveryCredentialId(fakeDb, ''), { credentialRefId: null });
+    assert.deepEqual(resolveDiscoveryCredentialId(fakeDb, 'cred-b'), { credentialRefId: 'cred-b' });
+    const missing = resolveDiscoveryCredentialId(fakeDb, 'cred-missing');
+    assert.equal(missing.credentialRefId, null);
+    assert.ok(missing.error);
+  });
+
+  it('translates explicit port 445 to WinRM 5985 (or 5986 with TLS) for Windows credentials', () => {
+    const baseCred: CredentialRef = {
+      id: 'cred-win',
+      name: 'Win Domain',
+      protocol: 'Domain User / Password',
+      category: 'Windows / AD',
+      authType: 'Password',
+      username: 'admin',
+      domain: 'corp.local',
+      port: 445,
+      scope: 'Fleet',
+      rotatedAt: new Date().toISOString(),
+      vaultKeyId: 'vk-win',
+    };
+    const httpCfg = buildWinRmConnectionConfig({
+      host: 'PC-01.corp.local',
+      explicitPort: 445,
+      ctx: { cred: baseCred, secrets: { password: 'pw' }, hasSecret: true },
+    });
+    assert.equal(httpCfg.port, 5985);
+    assert.equal(httpCfg.useSsl, false);
+    assert.equal(httpCfg.username, 'admin@corp.local');
+
+    const tlsCfg = buildWinRmConnectionConfig({
+      host: 'PC-01.corp.local',
+      explicitPort: 445,
+      ctx: { cred: { ...baseCred, useTls: true }, secrets: { password: 'pw' }, hasSecret: true },
+    });
+    assert.equal(tlsCfg.port, 5986);
+    assert.equal(tlsCfg.useSsl, true);
+  });
+
+  it('aborts subnet scan immediately when AbortSignal is already aborted', async () => {
+    const ac = new AbortController();
+    ac.abort();
+    const res = await scanDomainAndNetwork(
+      { mode: 'subnet', cidr: '10.0.0.0/24', maxHosts: 0, probePorts: true, timeoutMs: 200 },
+      [],
+      ac.signal
+    );
+    assert.equal(res.aborted, true);
+    assert.equal(res.totalFound, 0);
   });
 });

@@ -16,11 +16,12 @@ export function useDomainScanController(params: {
   kind: 'ad' | 'subnet';
   initialProfiles: DiscoveryProfile[];
   credentialRefs: CredentialRef[];
+  defaultAutoEnrollNewHosts?: boolean;
   onImported: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
-  const { kind, initialProfiles, credentialRefs, onImported, onRefreshWorkspace, onNotify } = params;
+  const { kind, initialProfiles, credentialRefs, defaultAutoEnrollNewHosts = false, onImported, onRefreshWorkspace, onNotify } = params;
   const isDomain = kind === 'ad';
 
   const [context, setContext] = useState<DomainContextInfo | null>(null);
@@ -63,16 +64,32 @@ export function useDomainScanController(params: {
   const [importing, setImporting] = useState(false);
   const [defaultSite, setDefaultSite] = useState('');
   const [defaultDepartment, setDefaultDepartment] = useState('IT Operations');
+  const [autoScanNewHosts, setAutoScanNewHosts] = useState(true);
+  const [autoEnrollNewHosts, setAutoEnrollNewHosts] = useState(defaultAutoEnrollNewHosts);
+  const autoEnrollRef = useRef(autoEnrollNewHosts);
+  const autoScanRef = useRef(autoScanNewHosts);
+  const adCredRef = useRef(adCredentialRefId);
+  const defaultSiteRef = useRef(defaultSite);
+  const defaultDeptRef = useRef(defaultDepartment);
+  const autoEnrolledJobIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => { autoEnrollRef.current = autoEnrollNewHosts; }, [autoEnrollNewHosts]);
+  useEffect(() => { autoScanRef.current = autoScanNewHosts; }, [autoScanNewHosts]);
+  useEffect(() => { adCredRef.current = adCredentialRefId; }, [adCredentialRefId]);
+  useEffect(() => { defaultSiteRef.current = defaultSite; }, [defaultSite]);
+  useEffect(() => { defaultDeptRef.current = defaultDepartment; }, [defaultDepartment]);
 
   useEffect(() => setProfiles(initialProfiles), [initialProfiles]);
 
   const scopedProfiles = useMemo(() => profiles.filter((p) => p.request.mode === kind || p.request.mode === 'both'), [profiles, kind]);
   const adCredentials = useMemo(
     () =>
-      credentialRefs.filter(
-        (c) => c.protocol === 'Domain User / Password' || c.protocol === 'AD / LDAP Bind' || c.protocol === 'WinRM / Kerberos' || c.protocol === 'WinRM / NTLM'
-      ),
-    [credentialRefs]
+      isDomain
+        ? credentialRefs.filter(
+            (c) => c.protocol === 'Domain User / Password' || c.protocol === 'AD / LDAP Bind' || c.protocol === 'WinRM / Kerberos' || c.protocol === 'WinRM / NTLM'
+          )
+        : credentialRefs,
+    [credentialRefs, isDomain]
   );
   const selectedAdCred = useMemo(() => adCredentials.find((c) => c.id === adCredentialRefId) || null, [adCredentials, adCredentialRefId]);
 
@@ -167,8 +184,46 @@ export function useDomainScanController(params: {
       await refreshJobHistory();
       const label = isDomain ? 'Domain scan' : 'CIDR scan';
       if (job.status === 'Completed' && job.result) {
-        setSelectedIds(new Set(job.result.hosts.filter((h) => !h.alreadyInInventory).map((h) => h.id)));
-        onNotify(`${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable).`);
+        const newHosts = job.result.hosts.filter((h) => !h.alreadyInInventory);
+        if (!isDomain && autoEnrollRef.current && newHosts.length > 0 && !autoEnrolledJobIdsRef.current.has(job.id)) {
+          autoEnrolledJobIdsRef.current.add(job.id);
+          try {
+            const importRes = await api.importDomainHosts({
+              hosts: newHosts,
+              defaultSite: defaultSiteRef.current.trim() || undefined,
+              defaultDepartment: defaultDeptRef.current.trim() || undefined,
+              credentialRefId: adCredRef.current ? adCredRef.current : null,
+              autoScanNewHosts: autoScanRef.current,
+            });
+            await onImported();
+            const newIdSet = new Set(newHosts.map((h) => h.id));
+            setResult((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    hosts: prev.hosts.map((h) => (newIdSet.has(h.id) ? { ...h, alreadyInInventory: true } : h)),
+                    newCount: 0,
+                    existingCount: prev.hosts.length,
+                  }
+                : prev
+            );
+            setSelectedIds(new Set());
+            onNotify(
+              `${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: found ${job.result.totalFound} host(s), auto-added ${importRes.createdCount} new device(s)${
+                importRes.autoScanStarted ? ' and started full inventory scanning.' : '.'
+              }`
+            );
+          } catch (err) {
+            setSelectedIds(new Set(newHosts.map((h) => h.id)));
+            onNotify(
+              `${label} complete (${job.result.totalFound} found), but auto-add failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+              true
+            );
+          }
+        } else {
+          setSelectedIds(new Set(newHosts.map((h) => h.id)));
+          onNotify(`${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable).`);
+        }
       } else if (job.status === 'Cancelled') {
         onNotify(`${label} cancelled.`);
       } else if (job.status === 'Failed') {
@@ -338,6 +393,8 @@ export function useDomainScanController(params: {
         hosts: chosen,
         defaultSite: defaultSite.trim() || undefined,
         defaultDepartment: defaultDepartment.trim() || undefined,
+        credentialRefId: adCredentialRefId ? adCredentialRefId : null,
+        autoScanNewHosts,
       });
       await onImported();
       setResult((prev) =>
@@ -351,7 +408,13 @@ export function useDomainScanController(params: {
           : prev
       );
       setSelectedIds(new Set());
-      onNotify(`Imported ${res.createdCount} new asset(s) and updated ${res.updatedCount} existing asset(s).`);
+      onNotify(
+        `Imported ${res.createdCount} new asset(s) and updated ${res.updatedCount} existing asset(s)${
+          res.autoScanStarted
+            ? ' — full hardware/software inventory scan started in background.'
+            : '.'
+        }`
+      );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to import discovered hosts', true);
     } finally {
@@ -392,7 +455,7 @@ export function useDomainScanController(params: {
     adCredentials, selectedAdCred, scopedHistory, detectContext, loadJobDetails, startPollingJob, applyProfile,
     handleSaveProfile, handleDeleteProfile, handleStopScan, handleRunScan, searchTerm, setSearchTerm, filterScope,
     setFilterScope, selectedIds, setSelectedIds, filteredHosts, toggleHost, importing, defaultSite, setDefaultSite,
-    defaultDepartment, setDefaultDepartment, handleImport, isNonWindows, adUnavailableHere, canQueryWithVaultFromNonWindows,
-    adScanBlocked, cidrEstimate, activeSpeedPresetId,
+    defaultDepartment, setDefaultDepartment, autoScanNewHosts, setAutoScanNewHosts, autoEnrollNewHosts, setAutoEnrollNewHosts, handleImport, isNonWindows,
+    adUnavailableHere, canQueryWithVaultFromNonWindows, adScanBlocked, cidrEstimate, activeSpeedPresetId,
   };
 }

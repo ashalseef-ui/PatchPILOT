@@ -48,6 +48,8 @@ export interface UpdateItem {
   upgradePathNotes: string;
   downloadUrl?: string | null;
   expectedSha256?: string | null;
+  sourceUpdateId?: string | null;
+  revisionNumber?: number | null;
   supportStatus: SupportStatus;
   eolDate: string | null;
 }
@@ -69,6 +71,8 @@ export interface StagedPatchFile {
     | 'Manual Local File'
     | 'APT Collect';
   sourceUrl?: string | null;
+  sourceUpdateId?: string | null;
+  revisionNumber?: number | null;
   stagedAt: string;
   verified: boolean;
 }

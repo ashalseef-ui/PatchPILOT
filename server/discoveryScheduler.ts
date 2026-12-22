@@ -1,9 +1,19 @@
 import crypto from 'node:crypto';
 import type { Asset, DomainDiscoveredHost, PatchPilotDatabase, UserAccount } from '../shared/types.ts';
+import {
+  addActivityStep,
+  finishActivity,
+  getActivityAbortSignal,
+  isActivityCancelled,
+  setActivityProgress,
+  startActivity,
+  updateActivityStep,
+} from './activityTracker.ts';
 import { scanDomainAndNetwork, suggestLocalCidrs } from './domainScan.ts';
 import { appendAudit, getDatabase, persistDatabase } from './engine/context.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from './feeds.ts';
 import { applySavedAutoGroupRules } from './groupRules.ts';
+import { runInventoryScanForTargets } from './inventoryScan.ts';
 import { getPlatformState, runInTenantContext } from './storage.ts';
 
 export interface AutoDiscoveryRunResult {
@@ -12,16 +22,45 @@ export interface AutoDiscoveryRunResult {
   reachableCount: number;
   enrolledCount: number;
   updatedExistingCount: number;
+  newAssetIds: string[];
+  assignedCredentialId: string | null;
+  inventoryScannedCount: number;
+  softwareItemsCollected: number;
+  inventoryWarningCount: number;
+  stopped: boolean;
   warnings: string[];
   summary: string;
 }
 
+export function resolveDiscoveryCredentialId(
+  db: PatchPilotDatabase,
+  requestedCredId: string | null | undefined
+): { credentialRefId: string | null; error?: string } {
+  if (requestedCredId === null) {
+    return { credentialRefId: null };
+  }
+  if (typeof requestedCredId === 'string') {
+    const trimmed = requestedCredId.trim();
+    if (!trimmed) {
+      return { credentialRefId: null };
+    }
+    const found = db.credentialRefs.find((c) => c.id === trimmed);
+    if (!found) {
+      return { credentialRefId: null, error: 'Selected vaulted credential profile was not found.' };
+    }
+    return { credentialRefId: found.id };
+  }
+  // Omitted -> default to tenant's primary vaulted credential when available
+  return { credentialRefId: db.credentialRefs[0]?.id ?? null };
+}
+
 function enrollDiscoveredHost(
   db: PatchPilotDatabase,
-  tenantId: string,
+  _tenantId: string,
   host: DomainDiscoveredHost,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>
-): 'created' | 'updated' | 'skipped' {
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  credentialRefId: string | null
+): { status: 'created' | 'updated' | 'skipped'; asset: Asset } {
   const now = new Date().toISOString();
   const cleanHost = host.hostname.trim();
   const lower = cleanHost.toLowerCase();
@@ -39,6 +78,9 @@ function enrollDiscoveredHost(
     }
     if (!existing.groupTag && host.ouGroup) existing.groupTag = host.ouGroup;
     if (!existing.subGroupTag && host.subGroup) existing.subGroupTag = host.subGroup;
+    if (!existing.credentialRefId && credentialRefId) {
+      existing.credentialRefId = credentialRefId;
+    }
     if (
       host.distinguishedName ||
       host.domain ||
@@ -63,7 +105,7 @@ function enrollDiscoveredHost(
       existing.connectorHealth = 'Healthy';
       existing.discoveryError = null;
     }
-    return 'updated';
+    return { status: 'updated', asset: existing };
   }
 
   const openPorts = Array.isArray(host.openPorts) ? host.openPorts : [];
@@ -141,11 +183,11 @@ function enrollDiscoveredHost(
     connectorId: db.connectors[0]?.id || 'direct-probe',
     connectorHealth: host.reachable ? 'Healthy' : 'Stale',
     discoveryError: host.reachable
-      ? 'Auto-discovered on network — pending credentialed inventory check'
+      ? 'Auto-discovered on network — pending full hardware/software inventory scan'
       : null,
     supportStatus: 'Supported',
     eolDate: null,
-    credentialRefId: null,
+    credentialRefId,
   };
 
   db.assets.unshift(asset);
@@ -157,15 +199,29 @@ function enrollDiscoveredHost(
     assignedBy: 'Rule',
     assignedAt: now,
   });
-  return 'created';
+  return { status: 'created', asset };
 }
 
 export async function runAutoDiscoveryForCurrentTenant(
   tenantId: string,
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  opts?: { cidrOverride?: string; autoEnroll?: boolean }
+  opts?: {
+    cidrOverride?: string;
+    autoEnroll?: boolean;
+    credentialRefId?: string | null;
+    autoScanNewHosts?: boolean;
+  }
 ): Promise<AutoDiscoveryRunResult> {
   const db = getDatabase();
+  const credRes = resolveDiscoveryCredentialId(db, opts?.credentialRefId);
+  if (credRes.error) {
+    throw new Error(credRes.error);
+  }
+  const assignedCredentialId = credRes.credentialRefId;
+  const assignedCredName = assignedCredentialId
+    ? db.credentialRefs.find((c) => c.id === assignedCredentialId)?.name || null
+    : null;
+
   const configuredRaw = (opts?.cidrOverride ?? db.settings.autoDiscoveryCidrs ?? '').trim();
   const cidrs = configuredRaw
     ? configuredRaw
@@ -174,99 +230,212 @@ export async function runAutoDiscoveryForCurrentTenant(
         .filter(Boolean)
     : suggestLocalCidrs();
 
-  // Always refresh live local host telemetry first (OS, hardware, software catalog)
-  await discoverLiveLocalHost(db);
+  const targetLabel = cidrs.length > 0 ? cidrs.join(', ') : 'Local Host';
+  const actId = startActivity(tenantId, {
+    kind: 'domain-scan',
+    title: 'CIDR Discovery & Full Inventory',
+    targetLabel,
+    currentStep: 'Refreshing local host telemetry',
+    currentCommand:
+      cidrs.length > 0
+        ? `Subnet sweep -> ${targetLabel}${assignedCredName ? ` [cred: ${assignedCredName}]` : ''}`
+        : 'discoverLiveLocalHost',
+  });
+  const signal = getActivityAbortSignal(tenantId, actId) ?? undefined;
 
   let totalFound = 0;
   let reachableCount = 0;
   let enrolledCount = 0;
   let updatedExistingCount = 0;
+  let inventoryScannedCount = 0;
+  let softwareItemsCollected = 0;
+  let inventoryWarningCount = 0;
+  let stopped = false;
+  const newAssets: Asset[] = [];
   const warnings: string[] = [];
   const shouldEnroll = opts?.autoEnroll ?? Boolean(db.settings.autoImportDiscoveredHosts);
+  const shouldAutoScanNew = opts?.autoScanNewHosts !== false;
 
-  if (cidrs.length > 0) {
-    const cidrTarget = cidrs.join(', ');
-    const scanRes = await scanDomainAndNetwork(
-      {
-        mode: 'subnet',
-        cidr: cidrTarget,
-        probePorts: true,
-        ports: [445, 135, 5985, 3389, 22, 443, 548, 62078, 902, 161],
-        timeoutMs: 250,
-        concurrency: 48,
-        portProbeMode: 'parallel',
-        maxHosts: 512,
-      },
-      db.assets
-    );
-    totalFound = scanRes.totalFound;
-    reachableCount = scanRes.reachableCount;
-    warnings.push(...scanRes.warnings);
+  try {
+    // Always refresh live local host telemetry first (OS, hardware, software catalog)
+    await discoverLiveLocalHost(db);
 
-    const jobRecord = {
-      id: `dscan-auto-${crypto.randomUUID().slice(0, 8)}`,
-      status: 'Completed' as const,
-      startedAt: new Date(Date.now() - scanRes.durationMs).toISOString(),
-      completedAt: scanRes.scannedAt,
-      label: `Auto-Discovery (${cidrTarget})`,
-      request: { mode: 'subnet' as const, cidr: cidrTarget },
-      totalFound: scanRes.totalFound,
-      reachableCount: scanRes.reachableCount,
-      newCount: scanRes.newCount,
-      existingCount: scanRes.existingCount,
-      durationMs: scanRes.durationMs,
-      warnings: scanRes.warnings,
-      progress: null,
-      result: scanRes,
-    };
-    db.domainScanJobs = [jobRecord, ...(db.domainScanJobs ?? [])].slice(0, 20);
+    if (cidrs.length > 0 && !isActivityCancelled(tenantId, actId)) {
+      const cidrTarget = cidrs.join(', ');
+      const sweepStep = addActivityStep(tenantId, actId, {
+        label: `Sweeping full CIDR range ${cidrTarget}`,
+        command: `TCP probe (no 512-host cap) -> ${cidrTarget}`,
+      });
+      const scanRes = await scanDomainAndNetwork(
+        {
+          mode: 'subnet',
+          cidr: cidrTarget,
+          probePorts: true,
+          ports: [445, 135, 5985, 5986, 3389, 22, 443, 548, 62078, 902, 161],
+          timeoutMs: 250,
+          concurrency: 48,
+          portProbeMode: 'parallel',
+          maxHosts: 0,
+        },
+        db.assets,
+        signal,
+        undefined,
+        (prog) => {
+          setActivityProgress(tenantId, actId, {
+            currentStep: `Sweeping subnet: ${prog.checked.toLocaleString()} / ${prog.total.toLocaleString()} checked · ${prog.found} found`,
+            completedCount: prog.checked,
+            totalCount: prog.total,
+          });
+        }
+      );
+      totalFound = scanRes.totalFound;
+      reachableCount = scanRes.reachableCount;
+      stopped = Boolean(scanRes.aborted || isActivityCancelled(tenantId, actId));
+      warnings.push(...scanRes.warnings);
 
-    if (shouldEnroll && scanRes.hosts.length > 0) {
-      for (const host of scanRes.hosts) {
-        const outcome = enrollDiscoveredHost(db, tenantId, host, actor);
-        if (outcome === 'created') enrolledCount++;
-        else if (outcome === 'updated') updatedExistingCount++;
+      updateActivityStep(tenantId, actId, sweepStep, {
+        status: stopped ? 'warning' : 'completed',
+        detail: `${scanRes.totalTargetsChecked ?? 0} checked · ${totalFound} found (${reachableCount} reachable)${stopped ? ' · stopped early' : ''}`,
+      });
+
+      const jobRecord = {
+        id: `dscan-auto-${crypto.randomUUID().slice(0, 8)}`,
+        status: (stopped ? 'Cancelled' : 'Completed') as 'Cancelled' | 'Completed',
+        startedAt: new Date(Date.now() - scanRes.durationMs).toISOString(),
+        completedAt: scanRes.scannedAt,
+        label: `CIDR Sweep (${cidrTarget})`,
+        request: { mode: 'subnet' as const, cidr: cidrTarget, maxHosts: 0 },
+        totalFound: scanRes.totalFound,
+        reachableCount: scanRes.reachableCount,
+        newCount: scanRes.newCount,
+        existingCount: scanRes.existingCount,
+        durationMs: scanRes.durationMs,
+        warnings: scanRes.warnings,
+        progress: null,
+        result: scanRes,
+      };
+      db.domainScanJobs = [jobRecord, ...(db.domainScanJobs ?? [])].slice(0, 20);
+
+      if (shouldEnroll && scanRes.hosts.length > 0) {
+        const enrollStep = addActivityStep(tenantId, actId, {
+          label: `Enrolling endpoints${assignedCredName ? ` & assigning "${assignedCredName}"` : ''}`,
+          command: `enrollDiscoveredHost (${scanRes.hosts.length} host(s))`,
+        });
+        for (const host of scanRes.hosts) {
+          const outcome = enrollDiscoveredHost(db, tenantId, host, actor, assignedCredentialId);
+          if (outcome.status === 'created') {
+            enrolledCount++;
+            newAssets.push(outcome.asset);
+          } else if (outcome.status === 'updated') {
+            updatedExistingCount++;
+          }
+        }
+        updateActivityStep(tenantId, actId, enrollStep, {
+          status: 'completed',
+          detail: `${enrolledCount} added, ${updatedExistingCount} refreshed${assignedCredName ? ` · cred: ${assignedCredName}` : ''}`,
+        });
+        persistDatabase();
       }
+    } else if (cidrs.length === 0) {
+      warnings.push('No routable local subnets detected and no automatic discovery CIDRs configured.');
     }
-  } else {
-    warnings.push('No routable local subnets detected and no automatic discovery CIDRs configured.');
+
+    // Automatically scan all newly added endpoints for full hardware/software/3rd-party/KB/driver inventory
+    if (shouldEnroll && shouldAutoScanNew && !stopped && newAssets.length > 0) {
+      setActivityProgress(tenantId, actId, {
+        currentStep: `Scanning full inventory on ${newAssets.length} newly added endpoint(s)`,
+        completedCount: 0,
+        totalCount: newAssets.length,
+      });
+      const invOutcome = await runInventoryScanForTargets({
+        db,
+        tenantId,
+        actor,
+        targets: newAssets,
+        overrideCredId: null, // Uses each asset's newly bound credentialRefId
+        activityId: actId,
+        ownActivity: false,
+        auditAction: 'CIDR_AUTO_INVENTORY_EXECUTED',
+        auditReason: 'Automatic hardware, software, 3rd-party & update scan after CIDR discovery',
+        signal,
+      });
+      inventoryScannedCount = invOutcome.discoveredCount;
+      softwareItemsCollected = invOutcome.softwareItemsCollected;
+      inventoryWarningCount = invOutcome.inventoryWarningCount;
+      if (invOutcome.stopped) stopped = true;
+      if (invOutcome.lastInventoryWarning) warnings.push(invOutcome.lastInventoryWarning);
+    } else {
+      assessAllAssetsAgainstUpdates(db);
+    }
+
+    const now = new Date().toISOString();
+    const parts: string[] = [];
+    if (cidrs.length > 0) {
+      parts.push(
+        `${stopped ? 'Stopped early · ' : ''}Scanned ${cidrs.join(', ')}: ${totalFound} endpoint(s) detected (${reachableCount} reachable)`
+      );
+      if (shouldEnroll) {
+        parts.push(
+          `${enrolledCount} added, ${updatedExistingCount} refreshed${assignedCredName ? ` (credential: ${assignedCredName})` : ''}`
+        );
+      }
+      if (inventoryScannedCount > 0 || softwareItemsCollected > 0) {
+        parts.push(
+          `${inventoryScannedCount} inventoried (${softwareItemsCollected} software/KB items collected)`
+        );
+      }
+    } else {
+      parts.push('Refreshed local host inventory (no network CIDR configured)');
+    }
+    const summary = parts.join(' · ');
+
+    db.settings.lastAutoDiscoveryAt = now;
+    db.settings.lastAutoDiscoverySummary = summary;
+
+    appendAudit(
+      db,
+      actor,
+      'AUTO_DISCOVERY_EXECUTED',
+      'Discovery',
+      'auto-discovery',
+      cidrs.join(', ') || 'Local Host',
+      'Scheduled / automatic endpoint discovery',
+      summary,
+      'Multi-OS & endpoint auto-discovery cycle'
+    );
+    persistDatabase();
+
+    finishActivity(
+      tenantId,
+      actId,
+      stopped ? 'warning' : inventoryWarningCount > 0 ? 'warning' : 'completed',
+      summary
+    );
+
+    return {
+      cidrsScanned: cidrs,
+      totalFound,
+      reachableCount,
+      enrolledCount,
+      updatedExistingCount,
+      newAssetIds: newAssets.map((a) => a.id),
+      assignedCredentialId,
+      inventoryScannedCount,
+      softwareItemsCollected,
+      inventoryWarningCount,
+      stopped,
+      warnings,
+      summary,
+    };
+  } catch (err) {
+    finishActivity(
+      tenantId,
+      actId,
+      'failed',
+      err instanceof Error ? err.message : 'Auto-discovery sweep failed.'
+    );
+    throw err;
   }
-
-  assessAllAssetsAgainstUpdates(db);
-
-  const now = new Date().toISOString();
-  const summary =
-    cidrs.length > 0
-      ? `Scanned ${cidrs.join(', ')}: ${totalFound} endpoint(s) detected (${reachableCount} reachable)${
-          shouldEnroll ? `, ${enrolledCount} enrolled, ${updatedExistingCount} refreshed` : ''
-        }`
-      : 'Refreshed local host inventory (no network CIDR configured)';
-
-  db.settings.lastAutoDiscoveryAt = now;
-  db.settings.lastAutoDiscoverySummary = summary;
-
-  appendAudit(
-    db,
-    actor,
-    'AUTO_DISCOVERY_EXECUTED',
-    'Discovery',
-    'auto-discovery',
-    cidrs.join(', ') || 'Local Host',
-    'Scheduled / automatic endpoint discovery',
-    summary,
-    'Multi-OS & endpoint auto-discovery cycle'
-  );
-  persistDatabase();
-
-  return {
-    cidrsScanned: cidrs,
-    totalFound,
-    reachableCount,
-    enrolledCount,
-    updatedExistingCount,
-    warnings,
-    summary,
-  };
 }
 
 export function startDiscoveryScheduler(): void {

@@ -18,6 +18,8 @@ import { isWindowsAssetForAgentlessScan } from './windowsInventory.ts';
 export interface RawWuaUpdateItem {
   title?: string | null;
   updateId?: string | null;
+  revisionNumber?: number | null;
+  maxDownloadSizeBytes?: number | null;
   type?: number | null;
   kbIds?: string[] | null;
   severity?: string | null;
@@ -33,6 +35,8 @@ interface RawPendingUpdatesPayload {
   transport?: string | null;
   wua?: RawWuaUpdateItem[] | null;
   wuaError?: string | null;
+  wuaCached?: boolean | null;
+  rebootPending?: boolean | null;
   wingetText?: string | null;
   wingetError?: string | null;
   error?: string | null;
@@ -71,11 +75,22 @@ export function normalizeRawWindowsPendingUpdates(
       category = 'Driver';
     }
 
-    const updateId = cleanStr(item.updateId);
-    const id = updateId
-      ? `wua-${updateId.toLowerCase()}`
+    const sourceUpdateId = cleanStr(item.updateId) || null;
+    const rawRev = Number(item.revisionNumber);
+    const revisionNumber =
+      sourceUpdateId && Number.isFinite(rawRev) && rawRev >= 0 ? Math.trunc(rawRev) : null;
+    const rawSize = Number(item.maxDownloadSizeBytes);
+    const maxDownloadSizeBytes =
+      Number.isFinite(rawSize) && rawSize > 0 ? Math.round(rawSize) : null;
+
+    const id = sourceUpdateId
+      ? revisionNumber !== null && revisionNumber > 0
+        ? `wua-${sourceUpdateId.toLowerCase()}-r${revisionNumber}`
+        : `wua-${sourceUpdateId.toLowerCase()}`
       : `wua-${title.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 64)}-${(kbId || '').toLowerCase()}`;
-    const dedupeKey = `${category}|${kbId || ''}|${title.toLowerCase()}`;
+    const dedupeKey = sourceUpdateId
+      ? `uid::${sourceUpdateId.toLowerCase()}::${revisionNumber ?? 0}`
+      : `${category}|${kbId || ''}|${title.toLowerCase()}`;
     if (seen.has(id) || seen.has(dedupeKey)) continue;
     seen.add(id);
     seen.add(dedupeKey);
@@ -94,6 +109,9 @@ export function normalizeRawWindowsPendingUpdates(
       severity,
       source: 'Windows Update',
       rebootRequired: Boolean(item.rebootRequired),
+      sourceUpdateId,
+      revisionNumber,
+      maxDownloadSizeBytes,
     });
   }
 
@@ -218,13 +236,30 @@ export function buildPendingUpdatesPowerShellScript(): string {
 $ErrorActionPreference='Stop'
 $in=[Console]::In.ReadToEnd()|ConvertFrom-Json
 function Short-Err($m){if(-not $m){return 'unknown'};$s=($m -replace '[\r\n\s]+',' ').Trim();if($s.Length -gt 240){return $s.Substring(0,240)};return $s}
-function Get-LocalPending{
-  $wua=@()
-  $wuaErr=$null
+function Search-WuaSession($ses){
+  $w=@();$wErr=$null;$cached=$false
+  $srch=$ses.CreateUpdateSearcher()
   try{
-    $ses=New-Object -ComObject Microsoft.Update.Session
-    $srch=$ses.CreateUpdateSearcher()
+    $sm=$ses.CreateUpdateServiceManager()
+    $hasWsus=$false;$hasMu=$false
+    foreach($svc in $sm.Services){
+      if($svc.IsManaged){$hasWsus=$true}
+      if($svc.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d'){$hasMu=$true}
+    }
+    if($hasMu -and -not $hasWsus){$srch.ServerSelection=3;$srch.ServiceID='7971f918-a847-4430-9279-4a52d1efe18d'}
+  }catch{}
+  $res=$null
+  try{
     $res=$srch.Search('IsInstalled=0 and IsHidden=0')
+  }catch{
+    $onErr=Short-Err $_.Exception.Message
+    try{
+      $srch.Online=$false
+      $res=$srch.Search('IsInstalled=0 and IsHidden=0')
+      $cached=$true
+    }catch{$wErr=$onErr}
+  }
+  if($res -and $res.Updates){
     foreach($u in $res.Updates){
       $kbs=@(foreach($k in $u.KBArticleIDs){[string]$k})
       $cats=@(foreach($c in $u.Categories){[string]$c.Name})
@@ -234,24 +269,68 @@ function Get-LocalPending{
         try{$dClass=[string]$u.DriverClass}catch{}
         try{$dModel=[string]$u.DriverModel}catch{}
       }
-      $uid=$null
+      $uid=$null;$rev=$null;$maxSz=$null
       try{$uid=[string]$u.Identity.UpdateID}catch{}
-      $wua+=[PSCustomObject]@{
-        title=[string]$u.Title
-        updateId=$uid
-        type=[int]$u.Type
-        kbIds=$kbs
-        severity=[string]$u.MsrcSeverity
-        categories=$cats
-        rebootRequired=[bool]$u.RebootRequired
-        driverVerDate=$dDate
-        driverClass=$dClass
-        driverModel=$dModel
+      try{$rev=[int]$u.Identity.RevisionNumber}catch{}
+      try{$maxSz=[double]$u.MaxDownloadSize}catch{}
+      $w+=[PSCustomObject]@{
+        title=[string]$u.Title;updateId=$uid;revisionNumber=$rev;maxDownloadSizeBytes=$maxSz
+        type=[int]$u.Type;kbIds=$kbs;severity=[string]$u.MsrcSeverity;categories=$cats
+        rebootRequired=[bool]$u.RebootRequired;driverVerDate=$dDate;driverClass=$dClass;driverModel=$dModel
       }
     }
-  }catch{$wuaErr=Short-Err $_.Exception.Message}
-  $wgText=$null
-  $wgErr=$null
+  }
+  return @{wua=$w;wuaError=$wErr;wuaCached=$cached}
+}
+function Get-LocalPending{
+  function Tr($m){if(-not $m){return 'unknown'};$s=($m -replace '[\r\n\s]+',' ').Trim();if($s.Length -gt 240){return $s.Substring(0,240)};return $s}
+  $rb=$false
+  foreach($rp in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\PackagesPending','HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')){
+    if(Test-Path $rp -ErrorAction SilentlyContinue){$rb=$true;break}
+  }
+  $wua=@();$wuaErr=$null;$wuaCached=$false
+  try{
+    $ses=New-Object -ComObject Microsoft.Update.Session
+    $srch=$ses.CreateUpdateSearcher()
+    try{
+      $sm=$ses.CreateUpdateServiceManager()
+      $hasWsus=$false;$hasMu=$false
+      foreach($svc in $sm.Services){
+        if($svc.IsManaged){$hasWsus=$true}
+        if($svc.ServiceID -eq '7971f918-a847-4430-9279-4a52d1efe18d'){$hasMu=$true}
+      }
+      if($hasMu -and -not $hasWsus){$srch.ServerSelection=3;$srch.ServiceID='7971f918-a847-4430-9279-4a52d1efe18d'}
+    }catch{}
+    $res=$null
+    try{
+      $res=$srch.Search('IsInstalled=0 and IsHidden=0')
+    }catch{
+      $onErr=Tr $_.Exception.Message
+      try{$srch.Online=$false;$res=$srch.Search('IsInstalled=0 and IsHidden=0');$wuaCached=$true}catch{$wuaErr=$onErr}
+    }
+    if($res -and $res.Updates){
+      foreach($u in $res.Updates){
+        $kbs=@(foreach($k in $u.KBArticleIDs){[string]$k})
+        $cats=@(foreach($c in $u.Categories){[string]$c.Name})
+        $dDate=$null;$dClass=$null;$dModel=$null
+        if($u.Type -eq 2){
+          try{if($u.DriverVerDate){$dDate=$u.DriverVerDate.ToString('yyyy-MM-dd')}}catch{}
+          try{$dClass=[string]$u.DriverClass}catch{}
+          try{$dModel=[string]$u.DriverModel}catch{}
+        }
+        $uid=$null;$rev=$null;$maxSz=$null
+        try{$uid=[string]$u.Identity.UpdateID}catch{}
+        try{$rev=[int]$u.Identity.RevisionNumber}catch{}
+        try{$maxSz=[double]$u.MaxDownloadSize}catch{}
+        $wua+=[PSCustomObject]@{
+          title=[string]$u.Title;updateId=$uid;revisionNumber=$rev;maxDownloadSizeBytes=$maxSz
+          type=[int]$u.Type;kbIds=$kbs;severity=[string]$u.MsrcSeverity;categories=$cats
+          rebootRequired=[bool]$u.RebootRequired;driverVerDate=$dDate;driverClass=$dClass;driverModel=$dModel
+        }
+      }
+    }
+  }catch{$wuaErr=Tr $_.Exception.Message}
+  $wgText=$null;$wgErr=$null
   try{
     $wgCmd=Get-Command 'winget.exe' -ErrorAction SilentlyContinue
     if(-not $wgCmd){
@@ -262,38 +341,44 @@ function Get-LocalPending{
       $psi=New-Object System.Diagnostics.ProcessStartInfo
       $psi.FileName=$wgCmd
       $psi.Arguments='upgrade --accept-source-agreements --disable-interactivity'
-      $psi.UseShellExecute=$false
-      $psi.RedirectStandardOutput=$true
-      $psi.RedirectStandardError=$true
-      $psi.CreateNoWindow=$true
+      $psi.UseShellExecute=$false;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.CreateNoWindow=$true
       $p=[System.Diagnostics.Process]::Start($psi)
-      $soTask=$p.StandardOutput.ReadToEndAsync()
-      $seTask=$p.StandardError.ReadToEndAsync()
+      $soTask=$p.StandardOutput.ReadToEndAsync();$seTask=$p.StandardError.ReadToEndAsync()
       $null=$p.WaitForExit(35000)
       if(-not $p.HasExited){try{$p.Kill()}catch{};$wgErr='winget timed out'}else{$wgText=$soTask.GetAwaiter().GetResult()}
     }
-  }catch{$wgErr=Short-Err $_.Exception.Message}
-  return [PSCustomObject]@{wua=$wua;wuaError=$wuaErr;wingetText=$wgText;wingetError=$wgErr}
+  }catch{$wgErr=Tr $_.Exception.Message}
+  return [PSCustomObject]@{wua=$wua;wuaError=$wuaErr;wuaCached=$wuaCached;rebootPending=$rb;wingetText=$wgText;wingetError=$wgErr}
 }
 if($in.local){
   $r=Get-LocalPending
-  [PSCustomObject]@{ok=$true;transport='Local Host';wua=$r.wua;wuaError=$r.wuaError;wingetText=$r.wingetText;wingetError=$r.wingetError;error=$null}|ConvertTo-Json -Depth 6 -Compress
+  [PSCustomObject]@{ok=$true;transport='Local Host';wua=$r.wua;wuaError=$r.wuaError;wuaCached=[bool]$r.wuaCached;rebootPending=[bool]$r.rebootPending;wingetText=$r.wingetText;wingetError=$r.wingetError;error=$null}|ConvertTo-Json -Depth 6 -Compress
   exit 0
 }
 $targets=@([string]$in.host)
 if($in.fallbackIp -and [string]$in.fallbackIp -ne [string]$in.host){$targets+=[string]$in.fallbackIp}
-$tPort=[int]$in.port
-$ssl=[bool]$in.useSsl
-$cred=$null
+$tPort=[int]$in.port;$ssl=[bool]$in.useSsl;$cred=$null
 if($in.username -and $in.password){
   $sec=ConvertTo-SecureString ([string]$in.password) -AsPlainText -Force
   $cred=New-Object System.Management.Automation.PSCredential([string]$in.username,$sec)
+}
+function Test-RemoteReboot($h){
+  if($cred){return $false}
+  try{
+    $rk=[Microsoft.Win32.RegistryKey]::OpenRemoteBaseKey('LocalMachine',$h)
+    try{
+      foreach($p in @('SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending','SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\PackagesPending','SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')){
+        $sk=$rk.OpenSubKey($p);if($sk){$sk.Close();return $true}
+      }
+    }finally{$rk.Close()}
+  }catch{}
+  return $false
 }
 $errs=@()
 foreach($t in $targets){
   $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
   $authList=if($isIp){@('Negotiate','Default')}elseif([string]$in.authMode -eq 'Kerberos'){@('Kerberos','Default')}elseif([string]$in.authMode -eq 'Negotiate'){@('Negotiate','Default')}else{@('Kerberos','Negotiate','Default')}
-  $wsManDown=$false
+  $wsManDown=$false;$winrmRes=$null
   foreach($am in $authList){
     if($am -eq 'Kerberos' -and $isIp){continue}
     try{
@@ -302,16 +387,19 @@ foreach($t in $targets){
       if($ssl){$ia['UseSSL']=$true}
       $r=Invoke-Command @ia
       if($r){
-        [PSCustomObject]@{ok=$true;transport='WinRM';wua=$r.wua;wuaError=$r.wuaError;wingetText=$r.wingetText;wingetError=$r.wingetError;error=$null}|ConvertTo-Json -Depth 6 -Compress
-        exit 0
+        $winrmRes=$r
+        if(-not $r.wuaError -or ($r.wua -and @($r.wua).Count -gt 0)){
+          [PSCustomObject]@{ok=$true;transport='WinRM';wua=$r.wua;wuaError=$r.wuaError;wuaCached=[bool]$r.wuaCached;rebootPending=[bool]$r.rebootPending;wingetText=$r.wingetText;wingetError=$r.wingetError;error=$null}|ConvertTo-Json -Depth 6 -Compress
+          exit 0
+        }
+        break
       }
       $errs+="WinRM/$am($t): empty result"
     }catch{
       $sm=Short-Err $_.Exception.Message
       $errs+="WinRM/$am($t): $sm"
       if($sm -match 'cannot connect to the destination|WinRM service|connection.*refused|timed out'){
-        $wsManDown=$true
-        break
+        $wsManDown=$true;break
       }
     }
   }
@@ -319,53 +407,48 @@ foreach($t in $targets){
     $typ=[type]::GetTypeFromProgID('Microsoft.Update.Session',$t)
     if($typ){
       $ses=[activator]::CreateInstance($typ)
-      $srch=$ses.CreateUpdateSearcher()
-      $res=$srch.Search('IsInstalled=0 and IsHidden=0')
-      $wua=@()
-      foreach($u in $res.Updates){
-        $kbs=@(foreach($k in $u.KBArticleIDs){[string]$k})
-        $cats=@(foreach($c in $u.Categories){[string]$c.Name})
-        $dDate=$null;$dClass=$null;$dModel=$null
-        if($u.Type -eq 2){
-          try{if($u.DriverVerDate){$dDate=$u.DriverVerDate.ToString('yyyy-MM-dd')}}catch{}
-          try{$dClass=[string]$u.DriverClass}catch{}
-          try{$dModel=[string]$u.DriverModel}catch{}
-        }
-        $uid=$null
-        try{$uid=[string]$u.Identity.UpdateID}catch{}
-        $wua+=[PSCustomObject]@{
-          title=[string]$u.Title
-          updateId=$uid
-          type=[int]$u.Type
-          kbIds=$kbs
-          severity=[string]$u.MsrcSeverity
-          categories=$cats
-          rebootRequired=[bool]$u.RebootRequired
-          driverVerDate=$dDate
-          driverClass=$dClass
-          driverModel=$dModel
-        }
+      $dw=Search-WuaSession $ses
+      $rb=(Test-RemoteReboot $t) -or ($winrmRes -and [bool]$winrmRes.rebootPending)
+      if(-not $dw.wuaError -or @($dw.wua).Count -gt 0){
+        $tr=if($winrmRes){'WinRM + DCOM'}else{'DCOM'}
+        $wt=if($winrmRes){$winrmRes.wingetText}else{$null}
+        $we=if($winrmRes){$winrmRes.wingetError}else{'WinGet check requires WinRM'}
+        [PSCustomObject]@{ok=$true;transport=$tr;wua=$dw.wua;wuaError=$dw.wuaError;wuaCached=[bool]$dw.wuaCached;rebootPending=$rb;wingetText=$wt;wingetError=$we;error=$null}|ConvertTo-Json -Depth 6 -Compress
+        exit 0
       }
-      [PSCustomObject]@{ok=$true;transport='DCOM';wua=$wua;wuaError=$null;wingetText=$null;wingetError='WinGet check requires WinRM';error=$null}|ConvertTo-Json -Depth 6 -Compress
-      exit 0
+      $errs+="DCOM($t): $($dw.wuaError)"
     }
   }catch{$errs+="DCOM($t): $(Short-Err $_.Exception.Message)"}
+  if($winrmRes){
+    [PSCustomObject]@{ok=$true;transport='WinRM';wua=$winrmRes.wua;wuaError=$winrmRes.wuaError;wuaCached=[bool]$winrmRes.wuaCached;rebootPending=[bool]$winrmRes.rebootPending;wingetText=$winrmRes.wingetText;wingetError=$winrmRes.wingetError;error=$null}|ConvertTo-Json -Depth 6 -Compress
+    exit 0
+  }
 }
-[PSCustomObject]@{ok=$false;transport=$null;wua=@();wuaError=$null;wingetText=$null;wingetError=$null;error=($errs -join ' | ')}|ConvertTo-Json -Depth 4 -Compress
+[PSCustomObject]@{ok=$false;transport=$null;wua=@();wuaError=$null;wuaCached=$false;rebootPending=$false;wingetText=$null;wingetError=$null;error=($errs -join ' | ')}|ConvertTo-Json -Depth 4 -Compress
 `.trim();
 }
 
 export async function runWindowsPendingUpdatesScan(
   asset: Asset,
   ctx: VaultedCredentialContext | null,
-  isLocal = false
-): Promise<{ items: AssetPendingUpdate[]; scannedAt: string; note: string | null }> {
+  isLocal = false,
+  signal?: AbortSignal
+): Promise<{
+  items: AssetPendingUpdate[];
+  scannedAt: string;
+  note: string | null;
+  wuaSucceeded: boolean;
+  rebootPending: boolean;
+}> {
   const scannedAt = new Date().toISOString();
+  if (signal?.aborted) {
+    return { items: [], scannedAt, note: 'Stopped by user.', wuaSucceeded: false, rebootPending: false };
+  }
   if (os.platform() !== 'win32') {
-    return { items: [], scannedAt, note: null };
+    return { items: [], scannedAt, note: null, wuaSucceeded: false, rebootPending: false };
   }
   if (!isLocal && !isWindowsAssetForAgentlessScan(asset)) {
-    return { items: [], scannedAt, note: null };
+    return { items: [], scannedAt, note: null, wuaSucceeded: false, rebootPending: false };
   }
 
   let stdinPayload: string;
@@ -383,7 +466,13 @@ export async function runWindowsPendingUpdatesScan(
   } else {
     const { host, explicitPort, fallbackIp } = extractPrimaryTargetHost(asset, true);
     if (!isSafeRemoteHost(host)) {
-      return { items: [], scannedAt, note: `Skipped live update check for invalid host "${host}".` };
+      return {
+        items: [],
+        scannedAt,
+        note: `Skipped live update check for invalid host "${host}".`,
+        wuaSucceeded: false,
+        rebootPending: false,
+      };
     }
     const winRmCfg = buildWinRmConnectionConfig({ host, explicitPort, fallbackIp, ctx });
     stdinPayload = JSON.stringify({
@@ -393,10 +482,10 @@ export async function runWindowsPendingUpdatesScan(
   }
 
   const psScript = buildPendingUpdatesPowerShellScript();
-  let psRes = await runPowerShellPlain('powershell.exe', psScript, 90_000, 4 * 1024 * 1024, undefined, stdinPayload);
+  let psRes = await runPowerShellPlain('powershell.exe', psScript, 90_000, 4 * 1024 * 1024, undefined, stdinPayload, signal);
   let parsed = parseJsonSafe<RawPendingUpdatesPayload>(psRes.stdout);
-  if (!parsed) {
-    psRes = await runPowerShellPlain('pwsh.exe', psScript, 90_000, 4 * 1024 * 1024, undefined, stdinPayload);
+  if (!parsed && !signal?.aborted) {
+    psRes = await runPowerShellPlain('pwsh.exe', psScript, 90_000, 4 * 1024 * 1024, undefined, stdinPayload, signal);
     parsed = parseJsonSafe<RawPendingUpdatesPayload>(psRes.stdout);
   }
 
@@ -407,6 +496,8 @@ export async function runWindowsPendingUpdatesScan(
       note:
         psRes.stderr?.trim().slice(0, 220) ||
         'Live Windows Update / WinGet check returned no response.',
+      wuaSucceeded: false,
+      rebootPending: false,
     };
   }
 
@@ -420,13 +511,28 @@ export async function runWindowsPendingUpdatesScan(
         hasCredentials: Boolean(ctx?.hasSecret),
         purpose: 'updates',
       }),
+      wuaSucceeded: false,
+      rebootPending: false,
     };
   }
 
   const wuaItems = normalizeRawWindowsPendingUpdates(parsed.wua);
   const wgItems = parseWinGetUpgradeOutput(parsed.wingetText);
   const targetHost = isLocal ? 'localhost' : extractPrimaryTargetHost(asset, true).host;
+  const rebootPending = Boolean(parsed.rebootPending);
+  const wuaSucceeded = !parsed.wuaError;
   const notes: string[] = [];
+
+  if (rebootPending) {
+    notes.push(
+      wuaItems.length === 0
+        ? `Reboot pending on ${targetHost} — Windows Update may not list recently uninstalled updates until the device restarts.`
+        : `Reboot pending on ${targetHost}.`
+    );
+  }
+  if (parsed.wuaCached && wuaSucceeded) {
+    notes.push(`Using cached local Windows Update scan on ${targetHost} (online check was unavailable).`);
+  }
   if (parsed.wuaError) {
     notes.push(
       /access is denied|unauthorized|0x80070005/i.test(parsed.wuaError)
@@ -442,5 +548,7 @@ export async function runWindowsPendingUpdatesScan(
     items: [...wuaItems, ...wgItems],
     scannedAt,
     note: notes.length > 0 ? notes.join(' · ') : null,
+    wuaSucceeded,
+    rebootPending,
   };
 }

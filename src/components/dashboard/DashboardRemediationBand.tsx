@@ -1,4 +1,4 @@
-import { ArrowRight, RotateCw, Search, ShieldCheck } from 'lucide-react';
+import { ArrowRight, RotateCw, Search } from 'lucide-react';
 import { useState } from 'react';
 import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
 import { formatCapacityGb } from '../../utils/dashboardAnalytics.ts';
@@ -33,8 +33,6 @@ export function DashboardRemediationBand({
   filteredDeploymentsForQueue,
   rolloutActionCount,
   endpointsAttentionTotal,
-  runningFullCheck = false,
-  onRunFullCheck,
   onRetryFailedDeployment,
   onNavigate,
   onSelectAsset,
@@ -57,8 +55,6 @@ export function DashboardRemediationBand({
   filteredDeploymentsForQueue: Deployment[];
   rolloutActionCount: number;
   endpointsAttentionTotal: number;
-  runningFullCheck?: boolean;
-  onRunFullCheck?: () => void;
   onRetryFailedDeployment?: (dep: Deployment) => void;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
   onSelectAsset: (asset: Asset) => void;
@@ -171,17 +167,6 @@ export function DashboardRemediationBand({
                     ? 'No missing security fixes found in this view.'
                     : 'No fixes match your search.'}
                 </div>
-                {analytics.topRiskPriorities.length === 0 && canOperate && onRunFullCheck && (
-                  <button
-                    type="button"
-                    disabled={runningFullCheck}
-                    onClick={onRunFullCheck}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50"
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>{runningFullCheck ? 'Checking…' : 'Run Full Check'}</span>
-                  </button>
-                )}
                 {analytics.topRiskPriorities.length > 0 && (
                   <button
                     type="button"
