@@ -4,7 +4,8 @@ import type { ApprovalRequest, DeploymentTarget } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import {
-  rollbackDeployment,
+  cancelDeferredInstallRetries,
+  executeDeploymentRollback,
   runDeploymentExecution,
   verifyRebootedDeployment,
 } from '../engine/deployments.ts';
@@ -59,10 +60,14 @@ export function createDeploymentsRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { decision, comment } = req.body as {
-        decision: 'Approved' | 'Rejected';
+      const { decision, comment } = (req.body || {}) as {
+        decision?: 'Approved' | 'Rejected';
         comment?: string;
       };
+      if (decision !== 'Approved' && decision !== 'Rejected') {
+        res.status(400).json({ error: 'decision must be "Approved" or "Rejected".' });
+        return;
+      }
       const approval = db.approvals.find((a) => a.id === req.params.id);
       if (!approval) {
         res.status(404).json({ error: 'Approval request not found.' });
@@ -96,6 +101,7 @@ export function createDeploymentsRouter(): Router {
       deployment.status = 'Cancelled';
       deployment.completedAt = nowCancel;
       deployment.pausedReason = `Cancelled by ${actor.name} without marking pending targets successful.`;
+      cancelDeferredInstallRetries(deployment.id);
 
       for (const j of db.jobs) {
         if (j.deploymentId === deployment.id && (j.state === 'Queued' || j.state === 'Running')) {
@@ -139,7 +145,7 @@ export function createDeploymentsRouter(): Router {
   router.post('/backups/capture', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const { assetIds } = req.body as { assetIds: string[] };
+    const { assetIds } = (req.body || {}) as { assetIds?: string[] };
     if (!Array.isArray(assetIds) || assetIds.length === 0) {
       res.status(400).json({ error: 'assetIds required.' });
       return;
@@ -182,7 +188,7 @@ export function createDeploymentsRouter(): Router {
   router.post('/maintenance-windows', ...requireWritableOp, (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const body = req.body as Partial<(typeof db.maintenanceWindows)[number]>;
+    const body = (req.body || {}) as Partial<(typeof db.maintenanceWindows)[number]>;
     if (!body.name || !body.assetGroup || !body.startTime || !body.endTime) {
       res.status(400).json({ error: 'name, assetGroup, startTime, and endTime are required.' });
       return;
@@ -230,7 +236,7 @@ export function createDeploymentsRouter(): Router {
       res.status(404).json({ error: 'Maintenance window not found.' });
       return;
     }
-    const { active, blackoutDates, maxConcurrentJobs, sequencingStrategy } = req.body as {
+    const { active, blackoutDates, maxConcurrentJobs, sequencingStrategy } = (req.body || {}) as {
       active?: boolean;
       blackoutDates?: string[];
       maxConcurrentJobs?: number;
@@ -281,9 +287,9 @@ export function createDeploymentsRouter(): Router {
       outsideWindowOverride,
       overrideReason,
       rollbackPlan,
-    } = req.body as {
+    } = (req.body || {}) as {
       name?: string;
-      updateId: string;
+      updateId?: string;
       targetAssetIds?: string[];
       maintenanceWindowId?: string | null;
       outsideWindowOverride?: boolean;
@@ -291,7 +297,7 @@ export function createDeploymentsRouter(): Router {
       rollbackPlan?: string;
     };
 
-    const update = db.updates.find((u) => u.id === updateId);
+    const update = updateId ? db.updates.find((u) => u.id === updateId) : undefined;
     if (!update) {
       res.status(400).json({ error: 'Valid updateId is required.' });
       return;
@@ -399,7 +405,7 @@ export function createDeploymentsRouter(): Router {
 
     const { riskLevel, requiredApprovals } = determineApprovalRequirement(
       db,
-      updateId,
+      update.id,
       candidateAssets
     );
     const eligibleApproverCount = countActiveEligibleApprovers(db);
@@ -429,7 +435,7 @@ export function createDeploymentsRouter(): Router {
     const deployment = {
       id: depId,
       name: depName,
-      updateId,
+      updateId: update.id,
       maintenanceWindowId: mw?.id ?? null,
       status: dualControlPending ? ('Paused' as const) : ('Queued' as const),
       requestedByUserId: actor.id,
@@ -473,7 +479,7 @@ export function createDeploymentsRouter(): Router {
       };
       db.deploymentTargets.push(target);
 
-      const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === updateId);
+      const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === update.id);
       if (au && au.status === 'Pending') {
         au.status = 'Scheduled';
         au.updatedAt = nowIso;
@@ -483,7 +489,7 @@ export function createDeploymentsRouter(): Router {
     const approval: ApprovalRequest = {
       id: `apr-${crypto.randomUUID().slice(0, 8)}`,
       deploymentId: depId,
-      updateId,
+      updateId: update.id,
       targetCount: candidateAssets.length,
       riskLevel,
       requiredApprovals: effectiveRequiredApprovals,
@@ -533,11 +539,29 @@ export function createDeploymentsRouter(): Router {
   router.post('/deployments/:id/execute', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const { credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+    const { credentialRefId, domainUsername, domainPassword, targetAssetIds } = (req.body || {}) as {
       credentialRefId?: string;
       domainUsername?: string;
       domainPassword?: string;
+      targetAssetIds?: unknown;
     };
+
+    let validatedTargetAssetIds: string[] | undefined;
+    if (targetAssetIds !== undefined) {
+      if (
+        !Array.isArray(targetAssetIds) ||
+        !targetAssetIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 128)
+      ) {
+        res.status(400).json({ error: 'targetAssetIds must be an array of valid asset IDs.' });
+        return;
+      }
+      validatedTargetAssetIds = Array.from(new Set(targetAssetIds.map((id) => id.trim())));
+      if (validatedTargetAssetIds.length === 0) {
+        res.status(400).json({ error: 'Select at least one target device to install.' });
+        return;
+      }
+    }
+
     const overrideCredId = typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
     if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
       res.status(400).json({ error: 'Selected credential profile was not found.' });
@@ -553,6 +577,7 @@ export function createDeploymentsRouter(): Router {
         tenantId: req.tenantId!,
         overrideCredentialRefId: overrideCredId,
         ephemeralDomainCtx,
+        targetAssetIds: validatedTargetAssetIds,
       });
       if (
         result.deployment.status === 'Failed' ||
@@ -566,7 +591,10 @@ export function createDeploymentsRouter(): Router {
           actor
         );
       }
-      res.json(result);
+      res.json({
+        ...result,
+        executionSummary: result.deployment.executionSummary ?? null,
+      });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
     }
@@ -602,17 +630,84 @@ export function createDeploymentsRouter(): Router {
     }
   }));
 
-  router.post('/deployments/:id/rollback', ...requireWritableOp, (req: AuthedRequest, res) => {
+  router.post('/deployments/:id/rollback', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const { reason } = (req.body || {}) as { reason?: string };
+    const {
+      reason,
+      targetAssetIds,
+      recordOnly,
+      credentialRefId,
+      domainUsername,
+      domainPassword,
+    } = (req.body || {}) as {
+      reason?: string;
+      targetAssetIds?: unknown;
+      recordOnly?: boolean;
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    };
+
+    if (reason !== undefined && typeof reason !== 'string') {
+      res.status(400).json({ error: 'reason must be a string.' });
+      return;
+    }
+    const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 500) : undefined;
+
+    let validatedTargetAssetIds: string[] | undefined;
+    if (targetAssetIds !== undefined) {
+      if (
+        !Array.isArray(targetAssetIds) ||
+        !targetAssetIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 128)
+      ) {
+        res.status(400).json({ error: 'targetAssetIds must be an array of valid asset IDs.' });
+        return;
+      }
+      validatedTargetAssetIds = Array.from(new Set(targetAssetIds.map((id) => id.trim())));
+      if (validatedTargetAssetIds.length === 0) {
+        res.status(400).json({ error: 'Select at least one target device to roll back.' });
+        return;
+      }
+    }
+
+    const overrideCredId =
+      typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
+    if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
+      res.status(400).json({ error: 'Selected credential profile was not found.' });
+      return;
+    }
+    const { ctx: ephemeralDomainCtx, error: ephemeralErr } =
+      buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
+    if (ephemeralErr) {
+      res.status(400).json({ error: ephemeralErr });
+      return;
+    }
+
     try {
-      const result = rollbackDeployment(db, req.params.id, actor, reason);
+      const result = await executeDeploymentRollback(db, req.params.id, actor, cleanReason, {
+        targetAssetIds: validatedTargetAssetIds,
+        recordOnly: Boolean(recordOnly),
+        tenantId: req.tenantId!,
+        overrideCredentialRefId: overrideCredId,
+        ephemeralDomainCtx,
+      });
+      if (
+        result.failedCount > 0 ||
+        result.rollbackSummary.overallStatus === 'Partially Completed'
+      ) {
+        triggerAlertWebhookAsync(
+          req.tenantId!,
+          `Rollback ${result.rollbackSummary.overallStatus}: ${result.deployment.name}`,
+          'Deployment',
+          actor
+        );
+      }
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Rollback failed' });
     }
-  });
+  }));
 
   return router;
 }

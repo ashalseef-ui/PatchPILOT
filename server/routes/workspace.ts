@@ -309,12 +309,12 @@ export function createWorkspaceRouter(): Router {
     requireRole(['Administrator', 'Operator']),
     (req: AuthedRequest, res) => {
       const db = getDatabase();
-      const { view, name, criteria } = req.body as {
-        view?: string;
-        name?: string;
+      const { view, name, criteria } = (req.body || {}) as {
+        view?: unknown;
+        name?: unknown;
         criteria?: Record<string, string>;
       };
-      if (!view?.trim() || !name?.trim()) {
+      if (typeof view !== 'string' || !view.trim() || typeof name !== 'string' || !name.trim()) {
         res.status(400).json({ error: 'view and name are required.' });
         return;
       }

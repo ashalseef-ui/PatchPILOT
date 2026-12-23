@@ -16,6 +16,8 @@ export {
 
 export {
   applyConnectorJobResult,
+  cancelDeferredInstallRetries,
+  executeDeploymentRollback,
   rollbackDeployment,
   runDeploymentExecution,
   verifyRebootedDeployment,

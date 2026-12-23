@@ -54,6 +54,18 @@ interface QueuedConnectorJob {
     packageName: string;
     sourceCategory: SoftwareSourceCategory;
   };
+  rollbackPayload?: {
+    deploymentId: string;
+    updateId: string;
+    externalId: string;
+    packageName: string;
+    kbId?: string | null;
+    previousVersion?: string | null;
+    sourceCategory?: SoftwareSourceCategory;
+    preBackupId?: string | null;
+    preBackupChecksumSha256?: string | null;
+    reason?: string;
+  } | null;
 }
 
 async function apiRequest<T>(reqPath: string, method = 'GET', body?: unknown): Promise<T> {
@@ -103,7 +115,7 @@ async function uploadHeartbeat(): Promise<Awaited<ReturnType<typeof collectLocal
     'Registry + On-Device Software',
   ];
   if (CONNECTOR_SIGNING_KEY) {
-    capabilities.push('Uninstall');
+    capabilities.push('Uninstall', 'Rollback');
   }
 
   await apiRequest('/api/connector/heartbeat', 'POST', {
@@ -164,6 +176,27 @@ async function processQueuedJobs(hostname: string): Promise<void> {
         signature,
       });
       console.log(`Job ${job.id} -> ${status}: ${summary}`);
+      if (status === 'Completed') anyUninstalled = true;
+    } else if (job.jobType === 'Rollback' && job.rollbackPayload?.packageName) {
+      const pkg = job.rollbackPayload.packageName;
+      const cat = job.rollbackPayload.sourceCategory;
+      console.log(`Executing queued Rollback job ${job.id} for "${pkg}" (${job.rollbackPayload.externalId}) on ${hostname}...`);
+      const res = await executeLocalOsUninstall(hostname, pkg, cat);
+      const status: 'Completed' | 'Failed' =
+        res.success && res.verifiedRemoved ? 'Completed' : 'Failed';
+      const rebootSuffix = res.rebootRequired ? ' (reboot required to finalize removal)' : '';
+      const summary =
+        status === 'Completed'
+          ? `${res.commandExecuted}: reverted "${pkg}" and verified absence on ${hostname}${rebootSuffix}.`
+          : res.error || `Failed to roll back "${pkg}" on ${hostname}.`;
+      const signature = signJobResult(job.id, status, completedAt, summary);
+      await apiRequest(`/api/connector/jobs/${encodeURIComponent(job.id)}/result`, 'POST', {
+        status,
+        completedAt,
+        summary,
+        signature,
+      });
+      console.log(`Rollback job ${job.id} -> ${status}: ${summary}`);
       if (status === 'Completed') anyUninstalled = true;
     } else if (job.jobType === 'Discovery') {
       await uploadHeartbeat();

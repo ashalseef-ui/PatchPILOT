@@ -169,9 +169,6 @@ export function SetupWizardModal({
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
-                    {completedCount}/{steps.length}
-                  </span>
                   <button
                     type="button"
                     disabled={navLocked}

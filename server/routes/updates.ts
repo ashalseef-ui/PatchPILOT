@@ -54,8 +54,8 @@ export function createUpdatesRouter(): Router {
     asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const body = req.body as Partial<UpdateItem>;
-      if (!body.externalId || !body.title || !body.updateType) {
+      const body = (req.body || {}) as Partial<UpdateItem>;
+      if (!body.externalId?.trim() || !body.title?.trim() || !body.updateType) {
         res.status(400).json({ error: 'externalId, title, and updateType are required.' });
         return;
       }
@@ -228,17 +228,32 @@ export function createUpdatesRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { assetId, updateId, reason, owner, expiresAt } = req.body as {
-        assetId?: string;
-        updateId?: string;
-        reason?: string;
-        owner?: string;
-        expiresAt?: string;
+      const { assetId, updateId, reason, owner, expiresAt } = (req.body || {}) as {
+        assetId?: unknown;
+        updateId?: unknown;
+        reason?: unknown;
+        owner?: unknown;
+        expiresAt?: unknown;
       };
-      if (!assetId || !updateId || !reason || !owner || !expiresAt) {
+      if (
+        typeof assetId !== 'string' ||
+        typeof updateId !== 'string' ||
+        typeof reason !== 'string' ||
+        typeof owner !== 'string' ||
+        typeof expiresAt !== 'string' ||
+        !assetId.trim() ||
+        !updateId.trim() ||
+        !reason.trim() ||
+        !owner.trim() ||
+        !expiresAt.trim()
+      ) {
         res.status(400).json({
           error: 'assetId, updateId, reason, owner, and expiresAt are all required for exclusions.',
         });
+        return;
+      }
+      if (!Number.isFinite(Date.parse(expiresAt.trim()))) {
+        res.status(400).json({ error: 'expiresAt must be a valid date.' });
         return;
       }
 

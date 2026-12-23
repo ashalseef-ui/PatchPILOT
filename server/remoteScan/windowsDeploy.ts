@@ -769,7 +769,7 @@ export async function runRemoteWindowsDeploy(
   let psRes = await runPowerShellPlain(
     'powershell.exe',
     psScript,
-    420_000,
+    300_000,
     4 * 1024 * 1024,
     undefined,
     stdinPayload,
@@ -781,7 +781,7 @@ export async function runRemoteWindowsDeploy(
     const pwshRes = await runPowerShellPlain(
       'pwsh.exe',
       psScript,
-      420_000,
+      300_000,
       4 * 1024 * 1024,
       undefined,
       stdinPayload,

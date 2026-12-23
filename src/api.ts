@@ -392,12 +392,27 @@ export const api = {
     sendJson<{ deployment: Deployment; approval: ApprovalRequest }>('POST', '/api/deployments', payload),
   executeDeployment: (
     id: string,
-    creds?: { credentialRefId?: string; domainUsername?: string; domainPassword?: string }
+    payload?: {
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+      targetAssetIds?: string[];
+    }
   ) =>
-    sendJson<{ deployment: Deployment; pausedDueToThreshold: boolean }>(
+    sendJson<{
+      deployment: Deployment;
+      pausedDueToThreshold: boolean;
+      executionSummary?: Deployment['executionSummary'];
+    }>(
       'POST',
       `/api/deployments/${id}/execute`,
-      creds && (creds.credentialRefId || creds.domainUsername || creds.domainPassword) ? creds : undefined
+      payload &&
+        (payload.credentialRefId ||
+          payload.domainUsername ||
+          payload.domainPassword ||
+          payload.targetAssetIds?.length)
+        ? payload
+        : undefined
     ),
   cancelDeployment: (id: string) => sendJson<{ deployment: Deployment }>('POST', `/api/deployments/${id}/cancel`),
   verifyRebootedDeployment: (
@@ -409,7 +424,25 @@ export const api = {
       `/api/deployments/${id}/reboot-verify`,
       creds && (creds.credentialRefId || creds.domainUsername || creds.domainPassword) ? creds : undefined
     ),
-  rollbackDeployment: (id: string, reason?: string) => sendJson<{ deployment: Deployment; rolledBackCount: number }>('POST', `/api/deployments/${id}/rollback`, { reason }),
+  rollbackDeployment: (
+    id: string,
+    payload?: {
+      reason?: string;
+      targetAssetIds?: string[];
+      recordOnly?: boolean;
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    }
+  ) =>
+    sendJson<{
+      deployment: Deployment;
+      rolledBackCount: number;
+      queuedCount: number;
+      rebootRequiredCount: number;
+      failedCount: number;
+      rollbackSummary: Deployment['rollbackSummary'];
+    }>('POST', `/api/deployments/${encodeURIComponent(id)}/rollback`, payload ?? {}),
 
   getUninstallJob: (id: string) =>
     apiFetch<{ uninstallJob: UninstallJob }>(`/api/uninstalls/${encodeURIComponent(id)}`),

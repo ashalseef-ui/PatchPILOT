@@ -73,6 +73,7 @@ export type DeploymentStatus =
   | 'Paused'
   | 'Completed'
   | 'Partially Completed'
+  | 'Rolled Back'
   | 'Failed'
   | 'Cancelled';
 

@@ -663,9 +663,9 @@ export default function App() {
         workspace={workspace}
         canOperate={canOperate}
         onClose={() => setSelectedDeploymentId(null)}
-        onExecute={(depId) => h.handleExecuteDeployment(depId)}
+        onExecute={(depId, options) => h.handleExecuteDeployment(depId, options)}
         onRebootVerify={(depId) => h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed')}
-        onRollback={(depId, reason) => h.handleRollbackDeployment(depId, reason)}
+        onRollback={(depId, reason, options) => h.handleRollbackDeployment(depId, reason, options)}
         onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
       />
 

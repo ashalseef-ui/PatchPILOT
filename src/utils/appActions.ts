@@ -209,28 +209,46 @@ export function buildAppHandlers(ctx: {
 
   const authorizeDeploymentAction = async (
     deploymentId: string,
-    action: 'execute' | 'rollback'
+    action: 'execute' | 'rollback',
+    rollbackMeta?: { targetAssetIds?: string[]; recordOnly?: boolean }
   ): Promise<{ credentialRefId?: string; domainUsername?: string; domainPassword?: string } | null> => {
     const dep = workspace.deployments.find((d) => d.id === deploymentId);
-    const depTargets = workspace.deploymentTargets.filter((t) => t.deploymentId === deploymentId);
+    const allDepTargets = workspace.deploymentTargets.filter((t) => t.deploymentId === deploymentId);
+    const depTargets =
+      action === 'rollback' && rollbackMeta?.targetAssetIds?.length
+        ? allDepTargets.filter((t) => rollbackMeta.targetAssetIds!.includes(t.assetId))
+        : allDepTargets;
     const depAssetIds = depTargets.map((t) => t.assetId);
     const failedCount = depTargets.filter((t) => t.status === 'Failed' && t.attempts < 3).length;
     const singleAsset = depAssetIds.length === 1 ? workspace.assets.find((a) => a.id === depAssetIds[0]) : undefined;
     const isRollback = action === 'rollback';
+    const isRecordOnly = isRollback && Boolean(rollbackMeta?.recordOnly);
     const isRetry =
       !isRollback &&
       (dep?.status === 'Failed' || dep?.status === 'Partially Completed' || dep?.status === 'Paused') &&
       failedCount > 0;
     const choice = await promptForActionCredentials({
-      actionLabel: isRollback ? 'Rollback Deployment' : isRetry ? 'Retry Failed Targets' : 'Execute Update Deployment',
+      actionLabel: isRollback
+        ? isRecordOnly
+          ? 'Record Rollback Only'
+          : 'Rollback Deployment'
+        : isRetry
+          ? 'Retry Failed Targets'
+          : 'Execute Update Deployment',
       title: dep ? (isRollback ? `Rollback ${dep.name}` : isRetry ? `Retry ${dep.name}` : dep.name) : `${isRollback ? 'Rollback' : 'Deployment'} ${deploymentId}`,
       targetLabel: depAssetIds.length === 1 ? singleAsset?.hostname || '1 device' : `${isRetry ? failedCount : depAssetIds.length} device(s)`,
       summaryLines: isRollback
-        ? [
-            `Reverts this rollout across ${depAssetIds.length} device${depAssetIds.length === 1 ? '' : 's'}`,
-            'Cancels any queued jobs and clears verified status',
-            'Backup reference is attached when available',
-          ]
+        ? isRecordOnly
+          ? [
+              `Records rollback across ${depAssetIds.length} device${depAssetIds.length === 1 ? '' : 's'} in PatchPilot only`,
+              'Does not run uninstall commands on target devices',
+              'Clears verified compliance status and writes audit log',
+            ]
+          : [
+              `Reverts the update on ${depAssetIds.length} device${depAssetIds.length === 1 ? '' : 's'} and verifies removal`,
+              'Uses local/WinRM execution or queues an On-Premises Connector Rollback job',
+              'Cancels pending rollout jobs and attaches verified pre-change backups',
+            ]
         : isRetry
           ? [
               `Re-runs only the ${failedCount} failed device${failedCount === 1 ? '' : 's'}`,
@@ -243,33 +261,78 @@ export function buildAppHandlers(ctx: {
               'A restart may be required to finish',
             ],
       preferredCredentialRefId: singleAsset?.credentialRefId || null,
-      confirmLabel: isRollback ? 'Authorize & Rollback' : isRetry ? 'Retry Failed Only' : 'Authorize & Run',
+      confirmLabel: isRollback
+        ? isRecordOnly
+          ? 'Confirm Record-Only Rollback'
+          : 'Authorize & Rollback'
+        : isRetry
+          ? 'Retry Failed Only'
+          : 'Authorize & Run',
       tone: isRollback ? 'danger' : 'primary',
     });
     if (!choice) return null;
+    if (isRecordOnly) return {};
     return await resolveActionCredPayload(choice, depAssetIds);
   };
 
-  const handleExecuteDeployment = async (deploymentId: string) => {
+  const handleExecuteDeployment = async (
+    deploymentId: string,
+    options?: { targetAssetIds?: string[] }
+  ) => {
     const credsPayload = await authorizeDeploymentAction(deploymentId, 'execute');
     if (!credsPayload) return;
     await runAndRefresh(async () => {
-      const res = await api.executeDeployment(deploymentId, credsPayload);
+      const res = await api.executeDeployment(deploymentId, {
+        ...credsPayload,
+        ...(options?.targetAssetIds?.length ? { targetAssetIds: options.targetAssetIds } : {}),
+      });
+      const sum = res.executionSummary ?? res.deployment.executionSummary;
+      const details: string[] = [
+        `${res.deployment.successCount} ok`,
+        `${res.deployment.failureCount} failed`,
+      ];
+      if (sum?.deferredCount) details.push(`${sum.deferredCount} deferred (auto-retry in 3 min)`);
+      if (sum?.retriedCount) details.push(`${sum.retriedCount} auto-retried`);
+      if (sum?.skippedCount) details.push(`${sum.skippedCount} skipped`);
       return {
         msg: res.pausedDueToThreshold
           ? `Rollout paused automatically: ${res.deployment.pausedReason}`
-          : `Rollout finished with status: ${res.deployment.status} (${res.deployment.successCount} ok, ${res.deployment.failureCount} failed)`,
+          : `Rollout status: ${res.deployment.status} (${details.join(', ')})`,
         err: res.pausedDueToThreshold || res.deployment.status === 'Failed',
       };
     }, 'Execution blocked');
   };
 
-  const handleRollbackDeployment = async (deploymentId: string, reason = 'Rollback initiated from Installed Patches & Updates') => {
-    const credsPayload = await authorizeDeploymentAction(deploymentId, 'rollback');
+  const handleRollbackDeployment = async (
+    deploymentId: string,
+    reason = 'Rollback initiated from Installed Patches & Updates',
+    options?: { targetAssetIds?: string[]; recordOnly?: boolean }
+  ) => {
+    const credsPayload = await authorizeDeploymentAction(deploymentId, 'rollback', options);
     if (!credsPayload) return;
     await runAndRefresh(async () => {
-      const res = await api.rollbackDeployment(deploymentId, reason);
-      return { msg: `Rollback recorded across ${res.rolledBackCount} target(s) (audit logged).` };
+      const res = await api.rollbackDeployment(deploymentId, {
+        reason,
+        ...(options?.targetAssetIds?.length ? { targetAssetIds: options.targetAssetIds } : {}),
+        ...(options?.recordOnly ? { recordOnly: true } : {}),
+        ...credsPayload,
+      });
+      const parts: string[] = [];
+      if (res.rolledBackCount > 0) parts.push(`${res.rolledBackCount} reverted`);
+      if (res.rebootRequiredCount > 0) parts.push(`${res.rebootRequiredCount} awaiting reboot`);
+      if (res.queuedCount > 0) parts.push(`${res.queuedCount} queued on connector`);
+      if (res.failedCount > 0) parts.push(`${res.failedCount} failed`);
+      const modeTag = res.rollbackSummary?.mode === 'record-only'
+        ? ' (record-only)'
+        : res.rollbackSummary?.mode === 'live'
+          ? ' (live verified)'
+          : res.rollbackSummary?.mode === 'queued'
+            ? ' (awaiting connector check-in)'
+            : '';
+      return {
+        msg: `Rollback ${res.rollbackSummary?.overallStatus?.toLowerCase() || 'completed'}${modeTag}: ${parts.join(', ') || 'targets updated'} (audit logged).`,
+        err: res.failedCount > 0 && res.rolledBackCount === 0 && res.queuedCount === 0,
+      };
     }, 'Rollback failed');
   };
 

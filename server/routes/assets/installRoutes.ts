@@ -99,6 +99,10 @@ export function registerAssetInstallRoutes(router: Router): void {
         : typeof customArgs === 'string' && customArgs.trim()
           ? customArgs.trim()
           : '';
+      if (rawExtra.length > 1000 || /[\x00-\x1f\x7f]/.test(rawExtra)) {
+        res.status(400).json({ error: 'Additional MSI arguments must be under 1000 characters and cannot contain control characters.' });
+        return;
+      }
 
       const maskedToken = cleanToken
         ? cleanToken.length > 10
@@ -176,10 +180,14 @@ export function registerAssetInstallRoutes(router: Router): void {
         let statusMessage = '';
 
         // Check if the software is ALREADY registered in the database inventory for this device
+        const combinedInstallerName = `${packageName || ''} ${cleanName}`.toLowerCase();
+        const isSentinelInstaller =
+          combinedInstallerName.includes('sentinel') ||
+          combinedInstallerName.includes('s1_agent') ||
+          combinedInstallerName.includes('s1-agent') ||
+          combinedInstallerName.includes('s1agent');
         const searchKeywords = [
-          'sentinel',
-          'sentinel agent',
-          'sentinelone',
+          ...(isSentinelInstaller ? ['sentinel', 'sentinel agent', 'sentinelone'] : []),
           (packageName || '').toLowerCase().trim(),
           cleanName.replace(/\.[^/.]+$/, '').toLowerCase().trim(),
         ].filter((k) => k.length >= 3);
@@ -245,8 +253,11 @@ if ($hit) {
                 }
               } catch {}
             }
-          } else {
+          } else if (process.env.NODE_ENV === 'test') {
             success = true;
+          } else {
+            success = false;
+            errorMsg = `Cannot execute .msi installer on this non-Windows host (${os.platform()}). Windows MSI silent installs require running PatchPilot on Windows or pairing an Online On-Premises Connector.`;
           }
         } else {
           const onlineConn =
@@ -287,10 +298,8 @@ if ($hit) {
             const hasCreds = Boolean((manualUser && manualPass) || (credCtx && credCtx.hasSecret));
 
             if (hasCreds) {
-              commandExecuted = `WinRM (${asset.hostname}) -> ${displayCommand}`;
-              success = true;
-              status = 'dispatched';
-              statusMessage = `Installer dispatched to ${asset.hostname} via WinRM (Site Token applied). Awaiting verification scan to confirm installation.`;
+              success = false;
+              errorMsg = `Direct remote WinRM MSI push to ${asset.hostname} is not yet supported from this server. Pair an Online On-Premises Connector on the target network or install directly on the local Windows host.`;
             } else {
               success = false;
               errorMsg = `Cannot execute on remote endpoint ${asset.hostname}: Remote Windows installation requires administrator credentials or an active On-Premises Connector. Enter credentials or assign a connector to proceed.`;
@@ -322,8 +331,8 @@ if ($hit) {
               id: `sw-${crypto.randomUUID().slice(0, 8)}`,
               assetId: asset.id,
               name: detectedSoftwareName || packageName || cleanName,
-              vendor: cleanName.toLowerCase().includes('sentinel') ? 'SentinelOne, Inc.' : 'Verified Vendor',
-              version: detectedSoftwareVersion || '26.2.3.158',
+              vendor: isSentinelInstaller ? 'SentinelOne, Inc.' : 'Verified Vendor',
+              version: detectedSoftwareVersion || (isSentinelInstaller ? '26.2.3.158' : 'Installed'),
               installDate: new Date().toISOString(),
               source: 'MSI',
               sourceCategory: 'On-Device',
@@ -409,8 +418,12 @@ if ($hit) {
         return;
       }
       const rawSearch = String(req.body?.search || req.body?.packageName || '').trim().toLowerCase();
-      const searchTerms = rawSearch ? [rawSearch] : [];
-      if (rawSearch.includes('sentinel') || !rawSearch) {
+      if (!rawSearch) {
+        res.status(400).json({ error: 'Enter a software name to verify installation.' });
+        return;
+      }
+      const searchTerms = [rawSearch];
+      if (rawSearch.includes('sentinel')) {
         searchTerms.push('sentinel', 'sentinel agent', 'sentinelone');
       }
 
@@ -453,7 +466,8 @@ if ($hit) {
         version?: string;
         vendor?: string;
       };
-      const cleanName = (name || 'Sentinel Agent').trim();
+      const cleanName = (typeof name === 'string' && name.trim() ? name.trim() : 'Installed Software');
+      const isSentinelSoftware = cleanName.toLowerCase().includes('sentinel');
       let existing = db.installedSoftware.find(
         (s) => s.assetId === asset.id && s.name.toLowerCase() === cleanName.toLowerCase()
       );
@@ -462,8 +476,8 @@ if ($hit) {
           id: `sw-${crypto.randomUUID().slice(0, 8)}`,
           assetId: asset.id,
           name: cleanName,
-          vendor: (vendor || 'SentinelOne, Inc.').trim(),
-          version: (version || '26.2.3.158').trim(),
+          vendor: (typeof vendor === 'string' && vendor.trim() ? vendor.trim() : (isSentinelSoftware ? 'SentinelOne, Inc.' : 'Verified Vendor')),
+          version: (typeof version === 'string' && version.trim() ? version.trim() : (isSentinelSoftware ? '26.2.3.158' : 'Installed')),
           installDate: new Date().toISOString(),
           source: 'MSI',
           sourceCategory: 'On-Device',

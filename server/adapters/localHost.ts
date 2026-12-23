@@ -106,7 +106,13 @@ export class LocalHostAdapter implements DeviceAdapter {
     };
   }
 
-  async deploy(asset: Asset, update: UpdateItem, stagedPatch?: StagedLocalPatchRef | null): Promise<DeploymentExecutionResult> {
+  async deploy(
+    asset: Asset,
+    update: UpdateItem,
+    stagedPatch?: StagedLocalPatchRef | null,
+    options?: { signal?: AbortSignal }
+  ): Promise<DeploymentExecutionResult> {
+    const signal = options?.signal;
     const logs: AdapterLog[] = [
       { level: 'INFO', message: `Inspecting local host ${asset.hostname} (${readOsReleasePretty()}) for ${update.externalId}` },
     ];
@@ -126,7 +132,7 @@ export class LocalHostAdapter implements DeviceAdapter {
       logs.push({ level: 'INFO', message: `Staged local repository file verified: ${stagedPatch.filename} (SHA-256 ${liveSha.slice(0, 12)}...)` });
       if (stagedPatch.filename.toLowerCase().endsWith('.deb')) {
         try {
-          await execFileAsync('dpkg', ['-i', stagedPatch.absolutePath], { timeout: 30000 });
+          await execFileAsync('dpkg', ['-i', stagedPatch.absolutePath], { timeout: 290_000, signal });
           logs.push({ level: 'INFO', message: `Installed ${stagedPatch.filename} directly from local repository without WAN download.` });
           return { success: true, rebootTriggered: update.rebootRequired, verifiedInstalled: false, adapterName: this.name, logs };
         } catch (err) {
@@ -160,7 +166,11 @@ export class LocalHostAdapter implements DeviceAdapter {
       return failDeploy(this.name, logs, `Refused automatic remediation: package name "${matchedPkg.name}" failed strict Debian package validation.`);
     }
     try {
-      await execFileAsync('apt-get', ['install', '-y', '--', matchedPkg.name], { timeout: 30000 });
+      await execFileAsync('apt-get', ['install', '-y', '--', matchedPkg.name], {
+        timeout: 290_000,
+        env: { ...process.env, DEBIAN_FRONTEND: 'noninteractive' },
+        signal,
+      });
       logs.push({ level: 'INFO', message: `Executed apt-get install -y -- ${matchedPkg.name}; proceeding to verification scan.` });
       return { success: true, rebootTriggered: update.rebootRequired, verifiedInstalled: false, adapterName: this.name, logs };
     } catch (err) {
@@ -168,7 +178,11 @@ export class LocalHostAdapter implements DeviceAdapter {
     }
   }
 
-  async verify(asset: Asset, update: UpdateItem): Promise<VerificationResult> {
+  async verify(
+    asset: Asset,
+    update: UpdateItem,
+    _options?: { signal?: AbortSignal }
+  ): Promise<VerificationResult> {
     const packages = await queryLocalInstalledPackages();
     const matchedPkg = findExactInstalledPackage(packages, update);
     if (!matchedPkg) {

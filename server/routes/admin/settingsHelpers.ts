@@ -45,6 +45,30 @@ export function normalizeSettingsPatch(
   if (safePatch.autoImportDiscoveredHosts !== undefined) {
     safePatch.autoImportDiscoveredHosts = Boolean(safePatch.autoImportDiscoveredHosts);
   }
+  if (safePatch.defaultFailureThresholdPercent !== undefined) {
+    const pct = Number(safePatch.defaultFailureThresholdPercent);
+    safePatch.defaultFailureThresholdPercent = Number.isFinite(pct)
+      ? Math.min(100, Math.max(1, Math.round(pct)))
+      : existingSettings.defaultFailureThresholdPercent;
+  }
+  if (safePatch.staleAssetHours !== undefined) {
+    const hrs = Number(safePatch.staleAssetHours);
+    safePatch.staleAssetHours = Number.isFinite(hrs)
+      ? Math.min(8760, Math.max(1, Math.round(hrs)))
+      : existingSettings.staleAssetHours;
+  }
+  if (safePatch.connectorTokenTtlMinutes !== undefined) {
+    const mins = Number(safePatch.connectorTokenTtlMinutes);
+    safePatch.connectorTokenTtlMinutes = Number.isFinite(mins)
+      ? Math.min(10080, Math.max(5, Math.round(mins)))
+      : existingSettings.connectorTokenTtlMinutes;
+  }
+  if (safePatch.auditRetentionDays !== undefined) {
+    const days = Number(safePatch.auditRetentionDays);
+    safePatch.auditRetentionDays = Number.isFinite(days)
+      ? Math.min(3650, Math.max(1, Math.round(days)))
+      : existingSettings.auditRetentionDays;
+  }
   if (safePatch.riskSlaDays !== undefined) {
     safePatch.riskSlaDays = resolveRiskSlaTargets({
       ...existingSettings.riskSlaDays,

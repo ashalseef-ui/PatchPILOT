@@ -393,7 +393,7 @@ export function CredentialsView({
           {isAdmin && (
             <button
               type="button"
-              onClick={() => openCreateForm('WinRM / Kerberos')}
+              onClick={() => openCreateForm()}
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 self-start xl:self-auto"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -410,7 +410,7 @@ export function CredentialsView({
             canOperate={canOperate}
             confirmDeleteId={confirmDeleteId}
             onSetConfirmDeleteId={setConfirmDeleteId}
-            onCreateFirst={() => openCreateForm('WinRM / Kerberos')}
+            onCreateFirst={() => openCreateForm()}
             onTest={setTestTarget}
             onAssign={setAssignTarget}
             onRotate={setRotateTarget}

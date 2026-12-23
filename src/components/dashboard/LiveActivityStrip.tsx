@@ -215,7 +215,11 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
                     ? 'Stop Download'
                     : primaryTask.kind === 'uninstall'
                       ? 'Stop Uninstall'
-                      : 'Stop Scanning'}
+                      : primaryTask.kind === 'rollback'
+                        ? 'Stop Rollback'
+                        : primaryTask.kind === 'deployment'
+                          ? 'Stop Install'
+                          : 'Stop Scanning'}
               </span>
             </button>
           )}

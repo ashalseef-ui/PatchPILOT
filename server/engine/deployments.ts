@@ -3,12 +3,21 @@ import os from 'node:os';
 import type {
   Asset,
   Deployment,
+  DeploymentExecutionSummary,
   DeploymentTarget,
+  DeploymentTargetExecutionReport,
   MaintenanceWindow,
   PatchPilotDatabase,
+  PreInstallSafetyCheck,
+  UpdateItem,
   UserAccount,
 } from '../../shared/types.ts';
-import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
+import {
+  isLocalHostAsset,
+  resolveAdapterForAsset,
+  type DeploymentExecutionResult,
+  type VerificationResult,
+} from '../adapters.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
 import {
   type VaultedCredentialContext,
@@ -16,11 +25,19 @@ import {
   runRemoteWindowsDeploy,
   verifyRemoteWindowsUpdate,
 } from '../remoteScan.ts';
-import { getCurrentTenantId } from '../storage.ts';
+import {
+  addActivityStep,
+  finishActivity,
+  getActivityAbortSignal,
+  isActivityCancelled,
+  setActivityProgress,
+  startActivity,
+  updateActivityStep,
+} from '../services/activityTracker.ts';
+import { getCurrentTenantId, getTenantDatabase, runInTenantContext } from '../storage.ts';
 import { appendAudit, persistDatabase } from './context.ts';
 import {
   applyTargetVerifiedSuccess,
-  checkAssetDiskPreHealth,
   maybePauseForFailureThreshold,
   orderAndBatchTargets,
   pushJobEvent,
@@ -28,23 +45,202 @@ import {
   resolveWindowsDeployCredentialContext,
 } from './deploymentHelpers.ts';
 import { hasRecentVerifiedBackup, validateMaintenanceWindowEligibility } from './gates.ts';
+import {
+  abortableSleep,
+  DEFERRED_RETRY_DELAY_MS,
+  DEVICE_INSTALL_TIMEOUT_MS,
+  isTransientInstallError,
+  runPreInstallSafetyCheck,
+  withTimeoutAbort,
+} from './preInstallChecks.ts';
+
 export {
   applyConnectorJobResult,
+  executeDeploymentRollback,
   rollbackDeployment,
   verifyRebootedDeployment,
 } from './connectorResults.ts';
+
+export type SafetyCheckerFn = (
+  asset: Asset,
+  update: UpdateItem,
+  options: {
+    isLocal: boolean;
+    credCtx: VaultedCredentialContext | null;
+    signal?: AbortSignal;
+    checkDisk?: boolean;
+  }
+) => Promise<PreInstallSafetyCheck>;
+
+export type DeployExecutorFn = (params: {
+  asset: Asset;
+  update: UpdateItem;
+  stagedPayload: { filename: string; sha256: string; absolutePath: string } | null;
+  credCtx: VaultedCredentialContext | null;
+  isLocal: boolean;
+  signal: AbortSignal;
+}) => Promise<{ deployRes: DeploymentExecutionResult; verifyRes: VerificationResult | null; adapterName: string }>;
+
+export interface RunDeploymentExecutionOptions {
+  referenceIsoDate?: string;
+  skipPersist?: boolean;
+  tenantId?: string;
+  ephemeralDomainCtx?: VaultedCredentialContext | null;
+  overrideCredentialRefId?: string | null;
+  targetAssetIds?: string[];
+  perDeviceTimeoutMs?: number;
+  deferredRetryDelayMs?: number;
+  isDeferredRetryPass?: boolean;
+  skipPreInstallCheck?: boolean;
+  safetyChecker?: SafetyCheckerFn;
+  deployExecutor?: DeployExecutorFn;
+}
+
+const deferredRetryTimers = new Map<string, NodeJS.Timeout>();
+
+function deferredTimerKey(deploymentId: string, assetId: string): string {
+  return `${deploymentId}:${assetId}`;
+}
+
+/**
+ * Cancels scheduled 3-minute deferred install retry timers for a deployment (or single asset).
+ * Returns the number of pending timers cleared.
+ */
+export function cancelDeferredInstallRetries(deploymentId: string, assetId?: string): number {
+  let cleared = 0;
+  if (assetId) {
+    const key = deferredTimerKey(deploymentId, assetId);
+    const timer = deferredRetryTimers.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      deferredRetryTimers.delete(key);
+      cleared++;
+    }
+    return cleared;
+  }
+  const prefix = `${deploymentId}:`;
+  for (const [key, timer] of Array.from(deferredRetryTimers.entries())) {
+    if (key.startsWith(prefix)) {
+      clearTimeout(timer);
+      deferredRetryTimers.delete(key);
+      cleared++;
+    }
+  }
+  return cleared;
+}
+
+function scheduleDeferredInstallRetry(params: {
+  tenantId: string;
+  deploymentId: string;
+  assetId: string;
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>;
+  delayMs: number;
+  options: RunDeploymentExecutionOptions;
+  directDbForTest?: PatchPilotDatabase;
+}): void {
+  const { tenantId, deploymentId, assetId, actor, delayMs, options, directDbForTest } = params;
+  cancelDeferredInstallRetries(deploymentId, assetId);
+  const key = deferredTimerKey(deploymentId, assetId);
+
+  const timer = setTimeout(() => {
+    deferredRetryTimers.delete(key);
+    const runPass = async () => {
+      try {
+        const db = directDbForTest ?? getTenantDatabase(tenantId);
+        const dep = db.deployments.find((d) => d.id === deploymentId);
+        if (!dep) return;
+        if (dep.status === 'Cancelled' || dep.status === 'Rolled Back' || dep.status === 'Running') {
+          return;
+        }
+        await runDeploymentExecution(db, deploymentId, actor, {
+          ...options,
+          tenantId,
+          targetAssetIds: [assetId],
+          isDeferredRetryPass: true,
+        });
+      } catch (err) {
+        try {
+          const db = directDbForTest ?? getTenantDatabase(tenantId);
+          const dep = db.deployments.find((d) => d.id === deploymentId);
+          if (dep) {
+            pushJobEvent(
+              db,
+              dep.executionSummary?.jobId || `job-retry-${deploymentId}`,
+              deploymentId,
+              assetId,
+              'WARN',
+              `Deferred background retry skipped: ${err instanceof Error ? err.message : 'Unable to resume install'}`
+            );
+            if (!options.skipPersist) persistDatabase();
+          }
+        } catch {
+          // ignore cleanup logging error
+        }
+      }
+    };
+
+    if (tenantId) {
+      void runInTenantContext(tenantId, runPass);
+    } else {
+      void runPass();
+    }
+  }, Math.max(10, delayMs));
+
+  if (typeof timer.unref === 'function') {
+    timer.unref();
+  }
+  deferredRetryTimers.set(key, timer);
+}
+
+function formatDelayLabel(delayMs: number): string {
+  if (delayMs >= 60_000) {
+    const mins = Math.round(delayMs / 60_000);
+    return `${mins} min`;
+  }
+  return `${Math.max(1, Math.round(delayMs / 1000))} sec`;
+}
+
+function finalizeExecutionSummary(
+  summary: DeploymentExecutionSummary,
+  nowEnd: string,
+  stoppedByUser: boolean,
+  pausedDueToThreshold: boolean
+): void {
+  summary.succeededCount = summary.targets.filter((t) => t.status === 'Succeeded').length;
+  summary.rebootRequiredCount = summary.targets.filter((t) => t.status === 'Reboot Required').length;
+  summary.deferredCount = summary.targets.filter((t) => t.status === 'Deferred').length;
+  summary.skippedCount = summary.targets.filter((t) => t.status === 'Skipped').length;
+  summary.failedCount = summary.targets.filter((t) => t.status === 'Failed').length;
+  summary.queuedCount = summary.targets.filter((t) => t.status === 'Queued').length;
+  summary.retriedCount = summary.targets.filter((t) => t.retriedTransientError).length;
+  summary.completedAt = summary.deferredCount > 0 || summary.queuedCount > 0 ? null : nowEnd;
+
+  if (stoppedByUser) {
+    summary.overallStatus = 'Stopped';
+  } else if (pausedDueToThreshold) {
+    summary.overallStatus = 'Paused';
+  } else if (summary.queuedCount > 0 && summary.succeededCount === 0 && summary.failedCount === 0) {
+    summary.overallStatus = 'Running';
+  } else if (summary.deferredCount > 0 && summary.failedCount === 0 && summary.succeededCount === 0) {
+    summary.overallStatus = 'Deferred';
+  } else if (summary.deferredCount > 0 || summary.rebootRequiredCount > 0) {
+    summary.overallStatus = 'Paused';
+  } else if (summary.failedCount > 0 && summary.succeededCount > 0) {
+    summary.overallStatus = 'Partially Completed';
+  } else if (summary.failedCount > 0) {
+    summary.overallStatus = 'Failed';
+  } else if (summary.skippedCount > 0 || summary.queuedCount > 0) {
+    summary.overallStatus = 'Partially Completed';
+  } else {
+    summary.overallStatus = 'Completed';
+  }
+}
 
 export async function runDeploymentExecution(
   db: PatchPilotDatabase,
   deploymentId: string,
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  options?: {
-    referenceIsoDate?: string;
-    skipPersist?: boolean;
-    tenantId?: string;
-    ephemeralDomainCtx?: VaultedCredentialContext | null;
-    overrideCredentialRefId?: string | null;
-  }
+  options?: RunDeploymentExecutionOptions
 ): Promise<{ deployment: Deployment; pausedDueToThreshold: boolean }> {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -68,9 +264,29 @@ export async function runDeploymentExecution(
   const failureThresholdPct = mw?.failureThresholdPercent ?? db.settings.defaultFailureThresholdPercent ?? 20;
   const maxConcurrentJobs = mw?.maxConcurrentJobs ?? 5;
   const sequencingStrategy: MaintenanceWindow['sequencingStrategy'] = mw?.sequencingStrategy ?? 'Rolling';
+  const perDeviceTimeoutMs = options?.perDeviceTimeoutMs ?? DEVICE_INSTALL_TIMEOUT_MS;
+  const deferredRetryDelayMs = options?.deferredRetryDelayMs ?? DEFERRED_RETRY_DELAY_MS;
+  const isDeferredRetryPass = Boolean(options?.isDeferredRetryPass);
+  const delayLabel = formatDelayLabel(deferredRetryDelayMs);
 
-  const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
-  if (targets.length === 0) throw new Error('No deployment targets configured');
+  const allTargets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
+  if (allTargets.length === 0) throw new Error('No deployment targets configured');
+
+  const selectedIds =
+    options?.targetAssetIds && options.targetAssetIds.length > 0
+      ? new Set(options.targetAssetIds.map((id) => id.trim()).filter(Boolean))
+      : null;
+  const targets = selectedIds
+    ? allTargets.filter((t) => selectedIds.has(t.assetId))
+    : allTargets;
+  if (targets.length === 0) {
+    throw new Error('No matching deployment targets found.');
+  }
+
+  // Cancel any pending deferred retry timers for targets about to execute immediately.
+  for (const t of targets) {
+    cancelDeferredInstallRetries(deployment.id, t.assetId);
+  }
 
   const assetById = new Map(db.assets.map((a) => [a.id, a]));
   const updateByExternalId = new Map(db.updates.map((u) => [u.externalId, u]));
@@ -103,6 +319,17 @@ export async function runDeploymentExecution(
   const jobId = `job-${crypto.randomUUID().slice(0, 8)}`;
   const nowStart = new Date().toISOString();
 
+  const reportByAssetId = new Map<string, DeploymentTargetExecutionReport>();
+  if (deployment.executionSummary?.targets) {
+    for (const existing of deployment.executionSummary.targets) {
+      reportByAssetId.set(existing.assetId, { ...existing });
+    }
+  }
+
+  const setReport = (entry: DeploymentTargetExecutionReport) => {
+    reportByAssetId.set(entry.assetId, entry);
+  };
+
   if (primaryConnector && primaryConnector.status === 'Offline') {
     deployment.status = 'Paused';
     deployment.pausedReason = `Assigned connector ${primaryConnector.name} (${primaryConnector.site}) is Offline; deployment paused before dispatch.`;
@@ -115,7 +342,7 @@ export async function runDeploymentExecution(
       idempotencyKey: `idem-${deployment.id}-r${priorJobCount + 1}`,
       attempts: priorJobCount + 1,
       maxRetries: 3,
-      timeoutSeconds: 900,
+      timeoutSeconds: Math.round(perDeviceTimeoutMs / 1000),
       targetAssetIds: targets.map((t) => t.assetId),
       createdAt: nowStart,
       updatedAt: nowStart,
@@ -160,18 +387,56 @@ export async function runDeploymentExecution(
       }
     : null;
 
-  if (hasRemoteTargets && primaryConnector && primaryConnector.status === 'Online') {
+  if (!options?.deployExecutor && hasRemoteTargets && primaryConnector && primaryConnector.status === 'Online') {
     deployment.status = 'Running';
     deployment.startedAt = deployment.startedAt ?? nowStart;
     deployment.pausedReason = `Dispatched job ${jobId} to online connector ${primaryConnector.name}; awaiting HMAC-SHA256 signed execution result.`;
 
     for (const target of targets) {
-      if (target.status === 'Queued' || target.status === 'Paused') {
+      const asset = assetById.get(target.assetId);
+      if (target.status === 'Queued' || target.status === 'Paused' || target.status === 'Failed' || target.status === 'Skipped') {
         target.status = 'Downloading';
         target.progressPercent = 25;
         target.attempts += 1;
+        target.lastError = null;
       }
+      setReport({
+        assetId: target.assetId,
+        hostname: asset?.hostname ?? target.assetId,
+        status: 'Queued',
+        adapterUsed: `On-Premises Connector (${primaryConnector.name})`,
+        attemptsMade: target.attempts,
+        retriedTransientError: false,
+        deferredRetryScheduledAt: null,
+        deferredRetryAttempted: isDeferredRetryPass,
+        safetyCheck: null,
+        verifiedInstalled: false,
+        durationMs: 0,
+        error: null,
+        completedAt: null,
+      });
     }
+
+    const summary: DeploymentExecutionSummary = {
+      jobId,
+      initiatedByUserId: actor.id,
+      initiatedByName: actor.name,
+      initiatedAt: nowStart,
+      completedAt: null,
+      timeoutPerDeviceMs: perDeviceTimeoutMs,
+      deferredRetryDelayMs,
+      overallStatus: 'Running',
+      succeededCount: 0,
+      rebootRequiredCount: 0,
+      deferredCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      queuedCount: 0,
+      retriedCount: 0,
+      targets: Array.from(reportByAssetId.values()),
+    };
+    finalizeExecutionSummary(summary, nowStart, false, false);
+    deployment.executionSummary = summary;
 
     db.jobs.unshift({
       id: jobId,
@@ -182,7 +447,7 @@ export async function runDeploymentExecution(
       idempotencyKey: `idem-${deployment.id}-r${priorJobCount + 1}`,
       attempts: priorJobCount + 1,
       maxRetries: 3,
-      timeoutSeconds: 900,
+      timeoutSeconds: Math.round(perDeviceTimeoutMs / 1000),
       targetAssetIds: targets.map((t) => t.assetId),
       stagedPatch: jobStagedPatch,
       createdAt: nowStart,
@@ -228,7 +493,7 @@ export async function runDeploymentExecution(
     idempotencyKey: `idem-${deployment.id}-r${priorJobCount + 1}`,
     attempts: priorJobCount + 1,
     maxRetries: 3,
-    timeoutSeconds: 900,
+    timeoutSeconds: Math.round(perDeviceTimeoutMs / 1000),
     targetAssetIds: targets.map((t) => t.assetId),
     stagedPatch: jobStagedPatch,
     createdAt: nowStart,
@@ -246,212 +511,774 @@ export async function runDeploymentExecution(
     );
   }
 
-  let successCount = 0;
-  let failureCount = 0;
+  const actId = effectiveTenantId
+    ? startActivity(effectiveTenantId, {
+        kind: 'deployment',
+        title: isDeferredRetryPass
+          ? `Retry Install: ${deployment.name}`
+          : `Installing: ${deployment.name}`,
+        targetLabel:
+          targets.length === 1
+            ? assetById.get(targets[0].assetId)?.hostname || targets[0].assetId
+            : `${targets.length} device(s)`,
+        currentStep: `Preparing pre-install safety checks for ${update.externalId}`,
+        currentCommand: null,
+        totalCount: targets.length,
+      })
+    : null;
+  const abortSignal =
+    effectiveTenantId && actId
+      ? getActivityAbortSignal(effectiveTenantId, actId) ?? undefined
+      : undefined;
+
+  let failureCountThisRun = 0;
   let pausedDueToThreshold = false;
+  let stoppedByUser = false;
+  let processed = 0;
 
-  const runnableTargets: DeploymentTarget[] = [];
-  for (const target of targets) {
-    if (target.status === 'Succeeded') {
-      successCount++;
-    } else if (target.status === 'Cancelled' || target.status === 'Reboot Required' || target.status === 'Rolled Back') {
-      continue;
-    } else if (target.attempts >= 3 && target.status === 'Failed') {
-      failureCount++;
-      pushJobEvent(db, jobId, deployment.id, target.assetId, 'ERROR', `Max retry limit (3/3) reached for target ${target.assetId}; manual remediation required.`);
-    } else {
-      runnableTargets.push(target);
-    }
-  }
-
-  const batches = orderAndBatchTargets(runnableTargets, db.assets, sequencingStrategy, maxConcurrentJobs);
-  if (batches.length > 0) {
-    pushJobEvent(db, jobId, deployment.id, null, 'INFO', `Dispatched via ${primaryConnectorId} | Strategy: ${sequencingStrategy} | Max concurrent: ${maxConcurrentJobs} | Waves: ${batches.length}`);
-  }
-
-  const runDiskPreCheck = (mw?.preHealthChecks ?? ['Disk space check']).some((h) => h.toLowerCase().includes('disk'));
-
-  for (let bIdx = 0; bIdx < batches.length; bIdx++) {
-    const batch = batches[bIdx];
-    if (pausedDueToThreshold) {
-      for (const target of batch) {
-        const asset = assetById.get(target.assetId);
-        target.status = 'Paused';
-        pushJobEvent(db, jobId, deployment.id, target.assetId, 'WARN', `Skipped ${asset?.hostname ?? target.assetId} (wave ${bIdx + 1}) — rollout automatically paused after reaching failure threshold (${failureThresholdPct}%)`);
+  try {
+    const runnableTargets: DeploymentTarget[] = [];
+    for (const target of targets) {
+      if (target.status === 'Succeeded' && !selectedIds) {
+        continue;
+      } else if (
+        (target.status === 'Cancelled' || target.status === 'Reboot Required' || target.status === 'Rolled Back') &&
+        !selectedIds
+      ) {
+        continue;
+      } else if (target.attempts >= 3 && target.status === 'Failed' && !selectedIds) {
+        failureCountThisRun++;
+        pushJobEvent(db, jobId, deployment.id, target.assetId, 'ERROR', `Max retry limit (3/3) reached for target ${target.assetId}; manual remediation required.`);
+      } else {
+        runnableTargets.push(target);
       }
-      continue;
     }
 
-    pushJobEvent(db, jobId, deployment.id, null, 'INFO', `Starting wave ${bIdx + 1}/${batches.length} (${batch.length} target(s)) under ${sequencingStrategy} sequencing`);
+    const batches = orderAndBatchTargets(runnableTargets, db.assets, sequencingStrategy, maxConcurrentJobs);
+    if (batches.length > 0) {
+      pushJobEvent(
+        db,
+        jobId,
+        deployment.id,
+        null,
+        'INFO',
+        `${isDeferredRetryPass ? 'Background retry pass' : 'Dispatched'} via ${primaryConnectorId} | Strategy: ${sequencingStrategy} | Max concurrent: ${maxConcurrentJobs} | Waves: ${batches.length} | Timeout: ${formatDelayLabel(perDeviceTimeoutMs)}/device`
+      );
+    }
 
-    const activeBatch: Array<{ target: DeploymentTarget; asset: Asset }> = [];
-    for (const target of batch) {
-      const asset = assetById.get(target.assetId);
-      if (!asset) continue;
-      if (asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale') {
-        target.status = 'Skipped';
-        target.progressPercent = 0;
-        target.lastError = asset.discoveryError || `Asset ${asset.connectorHealth}; left unresolved`;
-        pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname} is ${asset.connectorHealth} — remains unresolved and excluded from Compliant count.`);
+    const runDiskPreCheck = (mw?.preHealthChecks ?? ['Disk space check']).some((h) => h.toLowerCase().includes('disk'));
+    const safetyChecker = options?.safetyChecker ?? runPreInstallSafetyCheck;
+    const retryBackoffMs = perDeviceTimeoutMs < 5_000 ? 25 : 2_000;
+
+    for (let bIdx = 0; bIdx < batches.length; bIdx++) {
+      const batch = batches[bIdx];
+
+      if (
+        (effectiveTenantId && actId && isActivityCancelled(effectiveTenantId, actId)) ||
+        abortSignal?.aborted
+      ) {
+        stoppedByUser = true;
+        for (const target of batch) {
+          const asset = assetById.get(target.assetId);
+          setReport({
+            assetId: target.assetId,
+            hostname: asset?.hostname ?? target.assetId,
+            status: 'Stopped',
+            adapterUsed: 'Stopped by user',
+            attemptsMade: target.attempts,
+            retriedTransientError: false,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck: null,
+            verifiedInstalled: false,
+            durationMs: 0,
+            error: 'Install stopped by user before processing this device.',
+            completedAt: new Date().toISOString(),
+          });
+          processed++;
+        }
+        if (effectiveTenantId && actId) {
+          setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+        }
         continue;
       }
-      if (runDiskPreCheck) {
-        const diskCheck = checkAssetDiskPreHealth(asset, update.downloadSizeMb);
-        if (!diskCheck.ok) {
-          target.status = 'Failed';
-          target.progressPercent = 5;
-          target.lastError = diskCheck.reason;
-          failureCount++;
-          const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
-          if (au) {
-            au.status = 'Failed';
-            au.evidence = diskCheck.reason;
-            au.updatedAt = new Date().toISOString();
-          }
-          pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', diskCheck.reason);
-          pausedDueToThreshold = maybePauseForFailureThreshold(db, deployment, jobId, asset, failureCount, targets.length, failureThresholdPct, pausedDueToThreshold, 'pre-health check');
+
+      if (pausedDueToThreshold) {
+        for (const target of batch) {
+          const asset = assetById.get(target.assetId);
+          target.status = 'Paused';
+          setReport({
+            assetId: target.assetId,
+            hostname: asset?.hostname ?? target.assetId,
+            status: 'Skipped',
+            adapterUsed: 'Threshold Guard',
+            attemptsMade: target.attempts,
+            retriedTransientError: false,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck: null,
+            verifiedInstalled: false,
+            durationMs: 0,
+            error: `Paused after failure threshold (${failureThresholdPct}%) was reached.`,
+            completedAt: new Date().toISOString(),
+          });
+          pushJobEvent(db, jobId, deployment.id, target.assetId, 'WARN', `Skipped ${asset?.hostname ?? target.assetId} (wave ${bIdx + 1}) — rollout automatically paused after reaching failure threshold (${failureThresholdPct}%)`);
+          processed++;
+        }
+        if (effectiveTenantId && actId) {
+          setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+        }
+        continue;
+      }
+
+      pushJobEvent(db, jobId, deployment.id, null, 'INFO', `Starting wave ${bIdx + 1}/${batches.length} (${batch.length} target(s)) under ${sequencingStrategy} sequencing`);
+
+      const activeBatch: Array<{
+        target: DeploymentTarget;
+        asset: Asset;
+        safetyCheck: PreInstallSafetyCheck | null;
+        startedAtMs: number;
+      }> = [];
+
+      for (const target of batch) {
+        const asset = assetById.get(target.assetId);
+        if (!asset) {
+          processed++;
           continue;
         }
-      }
-      target.attempts += 1;
-      target.status = 'Installing';
-      target.progressPercent = 50;
-      activeBatch.push({ target, asset });
-    }
+        const targetStartMs = Date.now();
+        if (asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale') {
+          const offlineReason = isDeferredRetryPass
+            ? `Skipped after ${delayLabel} background retry — device remained ${asset.connectorHealth}.`
+            : asset.discoveryError || `Asset ${asset.connectorHealth}; left unresolved`;
+          target.status = 'Skipped';
+          target.progressPercent = 0;
+          target.lastError = offlineReason;
+          setReport({
+            assetId: asset.id,
+            hostname: asset.hostname,
+            status: 'Skipped',
+            adapterUsed: 'Reachability Check',
+            attemptsMade: target.attempts,
+            retriedTransientError: false,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck: null,
+            verifiedInstalled: false,
+            durationMs: Date.now() - targetStartMs,
+            error: offlineReason,
+            completedAt: new Date().toISOString(),
+          });
+          pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname}: ${offlineReason}`);
+          processed++;
+          if (effectiveTenantId && actId) {
+            setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+          }
+          continue;
+        }
 
-    const batchOutcomes = await Promise.all(
-      activeBatch.map(async ({ target, asset }) => {
         const isLocal = isLocalHostAsset(asset);
-        const stagedPayload = stagedMatch
-          ? {
-              filename: stagedMatch.record.filename,
-              sha256: stagedMatch.record.sha256,
-              absolutePath: stagedMatch.absolutePath,
-            }
-          : null;
+        const credCtx = isLocal
+          ? null
+          : resolveWindowsDeployCredentialContext(db, effectiveTenantId, asset, options);
 
-        if (os.platform() === 'win32' && (isLocal || isWindowsAssetForAgentlessScan(asset))) {
+        let safetyCheck: PreInstallSafetyCheck | null = null;
+        if (!options?.skipPreInstallCheck) {
+          const preStepId =
+            effectiveTenantId && actId
+              ? addActivityStep(effectiveTenantId, actId, {
+                  label: `Checking shutdown, reboot, locks & disk on ${asset.hostname}`,
+                })
+              : null;
+          safetyCheck = await safetyChecker(asset, update, {
+            isLocal,
+            credCtx,
+            signal: abortSignal,
+            checkDisk: runDiskPreCheck,
+          });
+          if (effectiveTenantId && actId) {
+            updateActivityStep(effectiveTenantId, actId, preStepId, {
+              status: safetyCheck.safe ? 'completed' : 'warning',
+              detail: safetyCheck.safe ? 'Clear to install' : safetyCheck.reason || 'Pre-install check blocked',
+            });
+          }
+
+          if (safetyCheck.deferrable) {
+            const blockerMsg =
+              safetyCheck.reason ||
+              'Device has a pending shutdown, pending reboot, or active installer lock.';
+            if (!isDeferredRetryPass) {
+              const scheduledAt = new Date(Date.now() + deferredRetryDelayMs).toISOString();
+              target.status = 'Paused';
+              target.progressPercent = 10;
+              target.lastError = `Deferred (auto-retry in ${delayLabel}): ${blockerMsg}`;
+              setReport({
+                assetId: asset.id,
+                hostname: asset.hostname,
+                status: 'Deferred',
+                adapterUsed: 'Pre-Install Safety Check',
+                attemptsMade: target.attempts,
+                retriedTransientError: false,
+                deferredRetryScheduledAt: scheduledAt,
+                deferredRetryAttempted: false,
+                safetyCheck,
+                verifiedInstalled: false,
+                durationMs: Date.now() - targetStartMs,
+                error: target.lastError,
+                completedAt: null,
+              });
+              pushJobEvent(
+                db,
+                jobId,
+                deployment.id,
+                asset.id,
+                'WARN',
+                `Deferred ${asset.hostname}: ${blockerMsg} Automatic retry scheduled in ${delayLabel} (${scheduledAt}).`
+              );
+              scheduleDeferredInstallRetry({
+                tenantId: effectiveTenantId,
+                deploymentId: deployment.id,
+                assetId: asset.id,
+                actor,
+                delayMs: deferredRetryDelayMs,
+                options: {
+                  ...options,
+                  targetAssetIds: [asset.id],
+                },
+                directDbForTest: options?.skipPersist ? db : undefined,
+              });
+            } else {
+              const skipMsg = `Skipped after ${delayLabel} background retry — device is still busy/blocked: ${blockerMsg}`;
+              target.status = 'Skipped';
+              target.progressPercent = 0;
+              target.lastError = skipMsg;
+              setReport({
+                assetId: asset.id,
+                hostname: asset.hostname,
+                status: 'Skipped',
+                adapterUsed: 'Pre-Install Safety Check',
+                attemptsMade: target.attempts,
+                retriedTransientError: false,
+                deferredRetryScheduledAt: null,
+                deferredRetryAttempted: true,
+                safetyCheck,
+                verifiedInstalled: false,
+                durationMs: Date.now() - targetStartMs,
+                error: skipMsg,
+                completedAt: new Date().toISOString(),
+              });
+              pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname}: ${skipMsg}`);
+            }
+            processed++;
+            if (effectiveTenantId && actId) {
+              setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+            }
+            continue;
+          }
+
+          if (!safetyCheck.diskOk) {
+            const diskErr = safetyCheck.diskReason || safetyCheck.reason || `Insufficient disk space on ${asset.hostname}.`;
+            target.status = 'Failed';
+            target.progressPercent = 5;
+            target.lastError = diskErr;
+            failureCountThisRun++;
+            const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
+            if (au) {
+              au.status = 'Failed';
+              au.evidence = diskErr;
+              au.updatedAt = new Date().toISOString();
+            }
+            setReport({
+              assetId: asset.id,
+              hostname: asset.hostname,
+              status: 'Failed',
+              adapterUsed: 'Pre-Install Safety Check',
+              attemptsMade: target.attempts,
+              retriedTransientError: false,
+              deferredRetryScheduledAt: null,
+              deferredRetryAttempted: isDeferredRetryPass,
+              safetyCheck,
+              verifiedInstalled: false,
+              durationMs: Date.now() - targetStartMs,
+              error: diskErr,
+              completedAt: new Date().toISOString(),
+            });
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', diskErr);
+            pausedDueToThreshold = maybePauseForFailureThreshold(
+              db,
+              deployment,
+              jobId,
+              asset,
+              failureCountThisRun,
+              allTargets.length,
+              failureThresholdPct,
+              pausedDueToThreshold,
+              'pre-health check'
+            );
+            processed++;
+            if (effectiveTenantId && actId) {
+              setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+            }
+            continue;
+          }
+        }
+
+        target.status = 'Installing';
+        target.progressPercent = 50;
+        activeBatch.push({ target, asset, safetyCheck, startedAtMs: targetStartMs });
+      }
+
+      const batchOutcomes = await Promise.all(
+        activeBatch.map(async ({ target, asset, safetyCheck, startedAtMs }) => {
+          const isLocal = isLocalHostAsset(asset);
+          const stagedPayload = stagedMatch
+            ? {
+                filename: stagedMatch.record.filename,
+                sha256: stagedMatch.record.sha256,
+                absolutePath: stagedMatch.absolutePath,
+              }
+            : null;
           const credCtx = isLocal
             ? null
             : resolveWindowsDeployCredentialContext(db, effectiveTenantId, asset, options);
-          const deployRes = await runRemoteWindowsDeploy(asset, update, stagedPayload, credCtx, {
-            isLocal,
-          });
-          const verifyRes =
-            deployRes.success && !deployRes.rebootTriggered
-              ? await verifyRemoteWindowsUpdate(asset, update, credCtx, { isLocal })
+
+          const stepId =
+            effectiveTenantId && actId
+              ? addActivityStep(effectiveTenantId, actId, {
+                  label: `Installing ${update.externalId} on ${asset.hostname}`,
+                  command: stagedPayload?.filename || update.externalId,
+                })
               : null;
-          return { target, asset, deployRes, verifyRes };
+
+          const runOnce = async (signal: AbortSignal) => {
+            if (options?.deployExecutor) {
+              return options.deployExecutor({
+                asset,
+                update,
+                stagedPayload,
+                credCtx,
+                isLocal,
+                signal,
+              });
+            }
+            if (os.platform() === 'win32' && (isLocal || isWindowsAssetForAgentlessScan(asset))) {
+              const deployRes = await runRemoteWindowsDeploy(asset, update, stagedPayload, credCtx, {
+                isLocal,
+                signal,
+              });
+              const verifyRes =
+                deployRes.success && !deployRes.rebootTriggered
+                  ? await verifyRemoteWindowsUpdate(asset, update, credCtx, { isLocal, signal })
+                  : null;
+              return { deployRes, verifyRes, adapterName: deployRes.adapterName };
+            }
+            const adapter = resolveAdapterForAsset(asset);
+            const deployRes = await adapter.deploy(asset, update, stagedPayload, { signal });
+            const verifyRes =
+              deployRes.success && !deployRes.rebootTriggered
+                ? await adapter.verify(asset, update, { signal })
+                : null;
+            return { deployRes, verifyRes, adapterName: deployRes.adapterName };
+          };
+
+          let attemptsMade = 0;
+          let retriedTransientError = false;
+          let adapterName = 'Unknown Adapter';
+          let deployRes: DeploymentExecutionResult | null = null;
+          let verifyRes: VerificationResult | null = null;
+          let thrownError: string | null = null;
+          let stopped = false;
+
+          for (let attempt = 1; attempt <= 2; attempt++) {
+            if (abortSignal?.aborted || (effectiveTenantId && actId && isActivityCancelled(effectiveTenantId, actId))) {
+              stopped = true;
+              thrownError = 'Stopped by user.';
+              break;
+            }
+            attemptsMade++;
+            target.attempts += 1;
+            if (attempt === 2) {
+              retriedTransientError = true;
+              pushJobEvent(
+                db,
+                jobId,
+                deployment.id,
+                asset.id,
+                'WARN',
+                `Transient error on ${asset.hostname} — retrying installation once automatically.`
+              );
+              if (effectiveTenantId && actId) {
+                updateActivityStep(effectiveTenantId, actId, stepId, {
+                  label: `Retrying ${update.externalId} on ${asset.hostname} (attempt 2/2)`,
+                  status: 'running',
+                });
+              }
+            }
+
+            try {
+              const out = await withTimeoutAbort(
+                runOnce,
+                perDeviceTimeoutMs,
+                abortSignal,
+                `${update.externalId} on ${asset.hostname}`
+              );
+              deployRes = out.deployRes;
+              verifyRes = out.verifyRes;
+              adapterName = out.adapterName;
+              thrownError = null;
+
+              if (deployRes.success) break;
+              const errMsg = deployRes.error || 'Deployment execution failed';
+              if (attempt === 1 && !abortSignal?.aborted && isTransientInstallError(errMsg)) {
+                const slept = await abortableSleep(retryBackoffMs, abortSignal);
+                if (!slept) {
+                  stopped = true;
+                  thrownError = 'Stopped by user.';
+                  break;
+                }
+                continue;
+              }
+              break;
+            } catch (err) {
+              const msg = err instanceof Error ? err.message : 'Unexpected deployment error';
+              if (abortSignal?.aborted || /stopped by user/i.test(msg)) {
+                stopped = true;
+                thrownError = 'Stopped by user.';
+                break;
+              }
+              thrownError = msg;
+              deployRes = null;
+              verifyRes = null;
+              if (attempt === 1 && isTransientInstallError(msg)) {
+                const slept = await abortableSleep(retryBackoffMs, abortSignal);
+                if (!slept) {
+                  stopped = true;
+                  thrownError = 'Stopped by user.';
+                  break;
+                }
+                continue;
+              }
+              break;
+            }
+          }
+
+          if (effectiveTenantId && actId) {
+            const ok = Boolean(deployRes?.success && (deployRes.rebootTriggered || verifyRes?.verified));
+            updateActivityStep(effectiveTenantId, actId, stepId, {
+              status: stopped ? 'warning' : ok ? 'completed' : 'failed',
+              detail: stopped
+                ? 'Stopped by user'
+                : ok
+                  ? deployRes?.rebootTriggered
+                    ? 'Reboot required'
+                    : 'Verified installed'
+                  : thrownError || deployRes?.error || verifyRes?.error || 'Install failed',
+            });
+          }
+
+          return {
+            target,
+            asset,
+            safetyCheck,
+            startedAtMs,
+            attemptsMade,
+            retriedTransientError,
+            adapterName,
+            deployRes,
+            verifyRes,
+            thrownError,
+            stopped,
+          };
+        })
+      );
+
+      for (const outcome of batchOutcomes) {
+        const {
+          target,
+          asset,
+          safetyCheck,
+          startedAtMs,
+          attemptsMade,
+          retriedTransientError,
+          adapterName,
+          deployRes,
+          verifyRes,
+          thrownError,
+          stopped,
+        } = outcome;
+        const durationMs = Math.max(0, Date.now() - startedAtMs);
+        const doneAt = new Date().toISOString();
+        const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
+
+        if (deployRes?.logs) {
+          for (const l of deployRes.logs) pushJobEvent(db, jobId, deployment.id, asset.id, l.level, l.message);
         }
 
-        const adapter = resolveAdapterForAsset(asset);
-        const deployRes = await adapter.deploy(asset, update, stagedPayload);
-        const verifyRes =
-          deployRes.success && !deployRes.rebootTriggered
-            ? await adapter.verify(asset, update)
-            : null;
-        return { target, asset, deployRes, verifyRes };
-      })
-    );
-
-    for (const { target, asset, deployRes, verifyRes } of batchOutcomes) {
-      for (const l of deployRes.logs) pushJobEvent(db, jobId, deployment.id, asset.id, l.level, l.message);
-      const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
-
-      if (!deployRes.success) {
-        target.status = 'Failed';
-        target.progressPercent = 45;
-        target.lastError = deployRes.error || 'Deployment execution failed';
-        failureCount++;
-        if (au) {
-          au.status = 'Failed';
-          au.evidence = deployRes.error || 'Live adapter execution failed';
-          au.updatedAt = new Date().toISOString();
+        if (stopped) {
+          stoppedByUser = true;
+          target.status = 'Paused';
+          target.lastError = 'Install stopped by user.';
+          setReport({
+            assetId: asset.id,
+            hostname: asset.hostname,
+            status: 'Stopped',
+            adapterUsed: adapterName,
+            attemptsMade,
+            retriedTransientError,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck,
+            verifiedInstalled: false,
+            durationMs,
+            error: 'Install stopped by user.',
+            completedAt: doneAt,
+          });
+          pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `Stopped installation on ${asset.hostname} at user request.`);
+        } else if (!deployRes || !deployRes.success) {
+          const err = thrownError || deployRes?.error || 'Deployment execution failed';
+          target.status = 'Failed';
+          target.progressPercent = 45;
+          target.lastError = err;
+          failureCountThisRun++;
+          if (au) {
+            au.status = 'Failed';
+            au.evidence = err;
+            au.updatedAt = doneAt;
+          }
+          setReport({
+            assetId: asset.id,
+            hostname: asset.hostname,
+            status: 'Failed',
+            adapterUsed: adapterName,
+            attemptsMade,
+            retriedTransientError,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck,
+            verifiedInstalled: false,
+            durationMs,
+            error: err,
+            completedAt: doneAt,
+          });
+          pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', err);
+          pausedDueToThreshold = maybePauseForFailureThreshold(
+            db,
+            deployment,
+            jobId,
+            asset,
+            failureCountThisRun,
+            allTargets.length,
+            failureThresholdPct,
+            pausedDueToThreshold,
+            ''
+          );
+        } else if (deployRes.rebootTriggered) {
+          target.status = 'Reboot Required';
+          target.progressPercent = 70;
+          target.lastError = null;
+          if (au) {
+            au.status = 'Reboot required';
+            au.evidence = 'Package staged; reboot pending before post-reboot verification scan can confirm compliance.';
+            au.updatedAt = doneAt;
+          }
+          setReport({
+            assetId: asset.id,
+            hostname: asset.hostname,
+            status: 'Reboot Required',
+            adapterUsed: adapterName,
+            attemptsMade,
+            retriedTransientError,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck,
+            verifiedInstalled: false,
+            durationMs,
+            error: null,
+            completedAt: doneAt,
+          });
+          pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname} staged ${update.externalId} and requires a controlled reboot + fresh verification scan before marking Compliant.`);
+        } else {
+          target.status = 'Verifying';
+          target.progressPercent = 85;
+          if (verifyRes?.verified) {
+            applyTargetVerifiedSuccess(db, target, asset, update, au, verifyRes.detectedVersion, verifyRes.evidence);
+            setReport({
+              assetId: asset.id,
+              hostname: asset.hostname,
+              status: 'Succeeded',
+              adapterUsed: adapterName,
+              attemptsMade,
+              retriedTransientError,
+              deferredRetryScheduledAt: null,
+              deferredRetryAttempted: isDeferredRetryPass,
+              safetyCheck,
+              verifiedInstalled: true,
+              durationMs,
+              error: null,
+              completedAt: doneAt,
+            });
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'INFO', verifyRes.evidence);
+          } else {
+            const verifyErr = verifyRes?.error || 'Post-install verification failed';
+            target.status = 'Failed';
+            target.lastError = verifyErr;
+            failureCountThisRun++;
+            if (au) {
+              au.status = 'Verification pending';
+              au.evidence = verifyRes?.evidence || verifyErr;
+              au.updatedAt = doneAt;
+            }
+            setReport({
+              assetId: asset.id,
+              hostname: asset.hostname,
+              status: 'Failed',
+              adapterUsed: adapterName,
+              attemptsMade,
+              retriedTransientError,
+              deferredRetryScheduledAt: null,
+              deferredRetryAttempted: isDeferredRetryPass,
+              safetyCheck,
+              verifiedInstalled: false,
+              durationMs,
+              error: verifyErr,
+              completedAt: doneAt,
+            });
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', verifyRes?.evidence || verifyErr);
+            pausedDueToThreshold = maybePauseForFailureThreshold(
+              db,
+              deployment,
+              jobId,
+              asset,
+              failureCountThisRun,
+              allTargets.length,
+              failureThresholdPct,
+              pausedDueToThreshold,
+              'post-install verification'
+            );
+          }
         }
-        pausedDueToThreshold = maybePauseForFailureThreshold(db, deployment, jobId, asset, failureCount, targets.length, failureThresholdPct, pausedDueToThreshold, '');
-        continue;
+
+        processed++;
       }
 
-      if (deployRes.rebootTriggered) {
-        target.status = 'Reboot Required';
-        target.progressPercent = 70;
-        target.lastError = null;
-        if (au) {
-          au.status = 'Reboot required';
-          au.evidence = 'Package staged; reboot pending before post-reboot verification scan can confirm compliance.';
-          au.updatedAt = new Date().toISOString();
-        }
-        pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname} staged ${update.externalId} and requires a controlled reboot + fresh verification scan before marking Compliant.`);
-        continue;
-      }
-
-      target.status = 'Verifying';
-      target.progressPercent = 85;
-      if (verifyRes?.verified) {
-        applyTargetVerifiedSuccess(db, target, asset, update, au, verifyRes.detectedVersion, verifyRes.evidence);
-        successCount++;
-        pushJobEvent(db, jobId, deployment.id, asset.id, 'INFO', verifyRes.evidence);
-      } else {
-        target.status = 'Failed';
-        target.lastError = verifyRes?.error || 'Post-install verification failed';
-        failureCount++;
-        if (au) {
-          au.status = 'Verification pending';
-          au.evidence = verifyRes?.evidence || 'Post-install verification failed';
-          au.updatedAt = new Date().toISOString();
-        }
-        pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', verifyRes?.evidence || 'Post-install verification failed');
-        pausedDueToThreshold = maybePauseForFailureThreshold(db, deployment, jobId, asset, failureCount, targets.length, failureThresholdPct, pausedDueToThreshold, 'post-install verification');
+      if (effectiveTenantId && actId) {
+        setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
       }
     }
+  } finally {
+    const nowEnd = new Date().toISOString();
+
+    const summary: DeploymentExecutionSummary = {
+      jobId,
+      initiatedByUserId: actor.id,
+      initiatedByName: actor.name,
+      initiatedAt: nowStart,
+      completedAt: nowEnd,
+      timeoutPerDeviceMs: perDeviceTimeoutMs,
+      deferredRetryDelayMs,
+      overallStatus: 'Completed',
+      succeededCount: 0,
+      rebootRequiredCount: 0,
+      deferredCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      queuedCount: 0,
+      retriedCount: 0,
+      targets: Array.from(reportByAssetId.values()),
+    };
+    finalizeExecutionSummary(summary, nowEnd, stoppedByUser, pausedDueToThreshold);
+    deployment.executionSummary = summary;
+
+    // Recompute deployment-level counters across ALL targets so selective retries stay accurate.
+    const totalSuccess = allTargets.filter((t) => t.status === 'Succeeded').length;
+    const totalFailure = allTargets.filter((t) => t.status === 'Failed').length;
+    const totalRebootPending = allTargets.filter((t) => t.status === 'Reboot Required').length;
+    const totalSkipped = allTargets.filter((t) => t.status === 'Skipped').length;
+    const totalDeferred = summary.deferredCount;
+    const totalStillPending = allTargets.filter((t) => t.status === 'Queued' || t.status === 'Paused').length;
+
+    deployment.successCount = totalSuccess;
+    deployment.failureCount = totalFailure;
+
+    if (stoppedByUser) {
+      deployment.status = 'Paused';
+      deployment.pausedReason = 'Installation stopped by user. Review the Install Verification Report and retry remaining devices when ready.';
+      deployment.completedAt = null;
+    } else if (pausedDueToThreshold) {
+      deployment.status = 'Paused';
+      deployment.completedAt = null;
+    } else if (totalDeferred > 0) {
+      deployment.status = 'Paused';
+      deployment.pausedReason = `${totalDeferred} target(s) deferred due to pending shutdown, reboot, or active installer lock. Automatic retry scheduled in ${delayLabel}.`;
+      deployment.completedAt = null;
+    } else if (totalRebootPending > 0) {
+      deployment.status = 'Paused';
+      deployment.pausedReason = `Awaiting controlled reboot and post-reboot verification scan on ${totalRebootPending} target(s). Targets are NOT Compliant until verified.`;
+      deployment.completedAt = null;
+    } else if (totalFailure > 0 && totalSuccess > 0) {
+      deployment.status = 'Partially Completed';
+      deployment.completedAt = nowEnd;
+      deployment.pausedReason = `${totalSuccess} succeeded, ${totalFailure} failed${totalSkipped > 0 ? `, ${totalSkipped} skipped` : ''}. Use per-device Retry to finish remaining targets.`;
+    } else if (totalFailure > 0) {
+      deployment.status = 'Failed';
+      deployment.completedAt = nowEnd;
+      deployment.pausedReason = allTargets.find((t) => t.lastError)?.lastError || 'Deployment failed on target device(s).';
+    } else if (totalSkipped > 0 || totalStillPending > 0) {
+      deployment.status = 'Partially Completed';
+      deployment.completedAt = nowEnd;
+      deployment.pausedReason =
+        totalSkipped > 0
+          ? 'Completed ready targets; blocked/offline targets were skipped and remain unresolved.'
+          : 'Selected targets completed; remaining devices are still queued or paused.';
+    } else {
+      deployment.status = 'Completed';
+      deployment.completedAt = nowEnd;
+      deployment.pausedReason = null;
+    }
+
+    const job = db.jobs.find((j) => j.id === jobId);
+    if (job) {
+      job.state = deployment.status;
+      job.updatedAt = nowEnd;
+    }
+
+    if (effectiveTenantId && actId) {
+      finishActivity(
+        effectiveTenantId,
+        actId,
+        stoppedByUser || totalDeferred > 0 || totalFailure > 0 || totalSkipped > 0 || totalRebootPending > 0
+          ? totalFailure > 0 && totalSuccess === 0
+            ? 'failed'
+            : 'warning'
+          : 'completed',
+        `${summary.succeededCount} verified, ${summary.deferredCount} deferred, ${summary.skippedCount} skipped, ${summary.failedCount} failed`
+      );
+    }
+
+    appendAudit(
+      db,
+      actor,
+      pausedDueToThreshold
+        ? 'DEPLOYMENT_AUTO_PAUSED'
+        : totalDeferred > 0
+          ? 'DEPLOYMENT_DEFERRED_RETRY'
+          : totalRebootPending > 0
+            ? 'DEPLOYMENT_AWAITING_REBOOT'
+            : stoppedByUser
+              ? 'DEPLOYMENT_STOPPED'
+              : isDeferredRetryPass
+                ? 'DEPLOYMENT_DEFERRED_RETRY_COMPLETED'
+                : 'DEPLOYMENT_EXECUTED',
+      'Deployment',
+      deployment.id,
+      deployment.name,
+      'Approved / Running',
+      `${deployment.status} (${totalSuccess} verified, ${totalDeferred} deferred, ${totalRebootPending} reboot pending, ${totalSkipped} skipped, ${totalFailure} failed)`,
+      deployment.pausedReason || 'Live adapter execution completed.'
+    );
+
+    if (!options?.skipPersist) persistDatabase();
   }
 
-  deployment.successCount = successCount;
-  deployment.failureCount = failureCount;
-
-  const hasSkippedUnreachable = targets.some((t) => t.status === 'Skipped');
-  const rebootPendingCount = targets.filter((t) => t.status === 'Reboot Required').length;
-  const nowEnd = new Date().toISOString();
-
-  if (pausedDueToThreshold) {
-    deployment.status = 'Paused';
-  } else if (rebootPendingCount > 0) {
-    deployment.status = 'Paused';
-    deployment.pausedReason = `Awaiting controlled reboot and post-reboot verification scan on ${rebootPendingCount} target(s). Targets are NOT Compliant until verified.`;
-  } else if (failureCount > 0 && successCount > 0) {
-    deployment.status = 'Partially Completed';
-    deployment.completedAt = nowEnd;
-  } else if (failureCount > 0) {
-    deployment.status = 'Failed';
-    deployment.completedAt = nowEnd;
-    deployment.pausedReason = targets.find((t) => t.lastError)?.lastError || 'Deployment failed on target device(s).';
-  } else if (hasSkippedUnreachable) {
-    deployment.status = 'Partially Completed';
-    deployment.completedAt = nowEnd;
-    deployment.pausedReason = 'Completed reachable targets; unreachable/stale targets remain unresolved.';
-  } else {
-    deployment.status = 'Completed';
-    deployment.completedAt = nowEnd;
-  }
-
-  const job = db.jobs.find((j) => j.id === jobId);
-  if (job) {
-    job.state = deployment.status;
-    job.updatedAt = nowEnd;
-  }
-
-  appendAudit(
-    db,
-    actor,
-    pausedDueToThreshold ? 'DEPLOYMENT_AUTO_PAUSED' : rebootPendingCount > 0 ? 'DEPLOYMENT_AWAITING_REBOOT' : 'DEPLOYMENT_EXECUTED',
-    'Deployment',
-    deployment.id,
-    deployment.name,
-    'Approved / Running',
-    `${deployment.status} (${successCount} verified, ${rebootPendingCount} reboot pending, ${failureCount} failed)`,
-    deployment.pausedReason || 'Live adapter execution completed.'
-  );
-
-  if (!options?.skipPersist) persistDatabase();
   return { deployment, pausedDueToThreshold };
 }

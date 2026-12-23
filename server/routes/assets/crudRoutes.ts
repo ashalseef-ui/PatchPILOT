@@ -70,7 +70,7 @@ export function registerAssetCrudRoutes(router: Router): void {
   router.post('/assets', requireRole(['Administrator', 'Operator']), (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const body = req.body as Partial<Asset>;
+    const body = (req.body || {}) as Partial<Asset>;
     if (!body.hostname || !body.ipAddresses?.length || !body.assetType) {
       res.status(400).json({ error: 'hostname, ipAddresses, and assetType are required.' });
       return;
@@ -149,7 +149,7 @@ export function registerAssetCrudRoutes(router: Router): void {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { rows } = req.body as {
+      const { rows } = (req.body || {}) as {
         rows: Array<{
           hostname: string;
           ip: string;

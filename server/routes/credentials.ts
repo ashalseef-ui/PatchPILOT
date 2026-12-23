@@ -3,6 +3,7 @@ import { Router } from 'express';
 import {
   buildVaultedSecretPayload,
   CREDENTIAL_PROTOCOL_CATALOG,
+  doesAssetMatchCredential,
   getProtocolDefinition,
   hasRequiredSecretsForProtocol,
   isValidCredentialProtocol,
@@ -161,15 +162,20 @@ export function createCredentialsRouter(): Router {
     db.credentialRefs.unshift(ref);
 
     let boundCount = 0;
-    const bindIds =
-      Array.isArray(body.bindAssetIds) && body.bindAssetIds.length > 0
-        ? body.bindAssetIds.map((x) => String(x).trim()).filter(Boolean)
-        : db.assets.map((a) => a.id); // Default to all fleet assets when saving from wizard or manually
-
-    for (const a of db.assets) {
-      if (bindIds.includes(a.id)) {
-        a.credentialRefId = ref.id;
-        boundCount++;
+    if (Array.isArray(body.bindAssetIds)) {
+      const explicitIds = new Set(body.bindAssetIds.map((x) => String(x).trim()).filter(Boolean));
+      for (const a of db.assets) {
+        if (explicitIds.has(a.id)) {
+          a.credentialRefId = ref.id;
+          boundCount++;
+        }
+      }
+    } else {
+      for (const a of db.assets) {
+        if (!a.credentialRefId && doesAssetMatchCredential(a, ref)) {
+          a.credentialRefId = ref.id;
+          boundCount++;
+        }
       }
     }
 

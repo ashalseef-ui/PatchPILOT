@@ -246,7 +246,7 @@ export function createUninstallsRouter(): Router {
       }
       const job = (db.uninstallJobs ?? []).find((j) => j.id === req.params.id);
       if (!job) {
-        res.status(400).json({ error: 'Uninstall job not found.' });
+        res.status(404).json({ error: 'Uninstall job not found.' });
         return;
       }
       try {

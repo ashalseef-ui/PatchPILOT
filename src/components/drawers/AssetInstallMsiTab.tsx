@@ -207,7 +207,7 @@ export function AssetInstallMsiTab({
     try {
       const res = await api.confirmAssetSoftware(asset.id, {
         name: packageName.trim() || (isSentinelOne ? 'Sentinel Agent' : 'Installed Software'),
-        version: '26.2.3.158',
+        version: isSentinelOne ? '26.2.3.158' : 'Installed',
         vendor: isSentinelOne ? 'SentinelOne, Inc.' : 'Verified Vendor',
       });
       setInstallResult({

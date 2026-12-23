@@ -29,4 +29,44 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 ## Documentation Updated
 - `README.md`: Updated modular architecture tree (including `server/security/`, `server/services/`, `server/storage/`, `server/patchRepo/`, `server/engine/`, `src/hooks/`, and 4-step wizard) and mandatory timestamp rule.
 - `AGENTS.md`: Added the mandatory `LAST_CODE_UPDATED` rule and synchronized Quick File Map with every rearranged folder and module.
-- `walkthrough.md`: Updated to reflect v1.0.0 domain consolidation, constrained exports, and build timestamping.
+- `walkthrough.md`: Updated to reflect v1.0.0 domain consolidation, constrained exports, build timestamping, and the pre-production audit.
+
+# Security Summary
+
+## Reviewed Files
+- `server.ts`, `server/security/middleware.ts`, `server/security/vault.ts`, `server/security/sso.ts`
+- `server/storage/sqliteDb.ts`
+- `server/routes/admin.ts`, `server/routes/admin/settingsHelpers.ts`, `server/routes/admin/userRoutes.ts`, `server/routes/admin/reportExport.ts`
+- `server/routes/assets/crudRoutes.ts`, `server/routes/assets/installRoutes.ts`, `server/routes/assets/scanRoutes.ts`, `server/routes/assets/domainDiscoveryRoutes.ts`, `server/routes/assets/groupRoutes.ts`, `server/routes/assets/helpers.ts`
+- `server/routes/credentials.ts`, `server/routes/credentials/actionRoutes.ts`, `server/routes/credentials/helpers.ts`
+- `server/routes/deployments.ts`, `server/routes/uninstalls.ts`, `server/routes/updates.ts`, `server/routes/workspace.ts`, `server/routes/patchRepo.ts`, `server/routes/auth.ts`
+- `shared/buildInfo.ts`, `src/components/drawers/AssetInstallMsiTab.tsx`, `src/components/credentials/CredentialsView.tsx`, `src/components/settings/SettingsSafetyModals.tsx`, `src/components/modals/GlobalSearchModal.tsx`
+
+## Issues Resolved
+| Area | Finding | Resolution |
+| --- | --- | --- |
+| Reporting (`server/routes/admin.ts`) | `POST /api/reports/export-csv` with an empty or invalid body crashed with HTTP `500` and exposed a raw SQLite parameter error message. | Guarded `req.body`, required and sanitized a non-empty string `reportType`, verified `filters` is a plain object, and returned HTTP `400` cleanly. |
+| Production Error Handling (`server.ts`) | Global Express error handlers returned raw internal `5xx` error messages directly to clients. | Masked unexpected `5xx` messages to `'Internal server error.'` when `NODE_ENV === 'production'`, while preserving explicit `4xx` messages. |
+| Credential Binding (`server/routes/credentials.ts`) | Creating a credential without `bindAssetIds` overwrote existing credential bindings across every asset in the fleet. | Restricted omitted `bindAssetIds` to unassigned compatible assets only (`!a.credentialRefId && doesAssetMatchCredential(...)`), and honored explicit arrays verbatim. |
+| Patch Repository Reset (`server/routes/admin.ts`) | `POST /api/admin/clear-all` attempted deletion using flat `filename` instead of `relativePath`, leaving nested patch artifacts orphaned on disk. | Switched to `resolveSafeRepoRelativeFile(repoDir, patchFile.relativePath || patchFile.filename)`. |
+| Governance Settings (`server/routes/admin/settingsHelpers.ts`) | Numeric thresholds accepted unbounded or invalid values. | Clamped `defaultFailureThresholdPercent` (1–100), `staleAssetHours` (1–8760), `connectorTokenTtlMinutes` (5–10080), and `auditRetentionDays` (1–3650). |
+| MSI Install & Verification (`server/routes/assets/installRoutes.ts`, `AssetInstallMsiTab.tsx`) | Unvalidated control chars / length in extra args; SentinelOne aliases and version `26.2.3.158` applied to unrelated software; non-Windows local and unimplemented remote WinRM branches reported `success = true`. | Rejected extra args > 1000 chars or with control chars; scoped SentinelOne aliases and default version strictly to Sentinel packages; returned honest failures when executing `.msi` on non-Windows hosts or unsupported direct WinRM pushes; required a non-empty search term in `verify-software`. |
+| Input Validation & Status Codes (`updates.ts`, `workspace.ts`, `deployments.ts`, `crudRoutes.ts`, `uninstalls.ts`) | Several `POST`/`PATCH` routes lacked null-body guards or type checks; missing uninstall jobs returned `400` instead of `404`. | Added `req.body || {}` guards and strict field/date validation across all affected routes; returned `404` when an uninstall job does not exist. |
+| UX Consistency (`CredentialsView.tsx`, `shared/buildInfo.ts`) | Credential creation buttons preselected `WinRM / Kerberos` instead of `Domain User / Password`; build timestamp was hardcoded to Kuwait time. | Defaulted creation buttons to `Domain User / Password` via `openCreateForm()`; switched `shared/buildInfo.ts` to format `LAST_CODE_UPDATED_ISO` dynamically in the viewer's local timezone without a timezone label. |
+
+## Safeguards Verified
+- Production auth enforcement: `isAuthBypassed()` returns `false` unconditionally when `NODE_ENV === 'production'`.
+- Session and password hardening: `scrypt` hashing, `timingSafeEqual` verification, token revocation (`jti` + `tokenVersion`), and login rate limiting.
+- Secret vaulting: AES-256-GCM encryption with tenant AAD, atomic `0600` writes, and secret masking in activity and audit logs.
+- Network and file protection: DNS-pinned SSRF guards for SSO/feeds, path-traversal confinement on staged MSIs and patch repository files, and SHA-256 verification before serving or deploying staged patches.
+- Destructive action safety: Single-use Excel export receipt gating for `POST /api/admin/clear-all`, dual-control approvals on critical production rollouts, and Admin-only outside-window overrides with justification.
+- Connector authentication: Derived HMAC keys with timestamp/replay protection.
+
+## PoC Verification
+1. **Report Export Crash Fix:** Sent `POST /api/reports/export-csv` with `{}` against `http://127.0.0.1:3000`. Before fix: HTTP `500` exposing `"Storage persistence error: Provided value cannot be bound to SQLite parameter 7."`. After fix: HTTP `400` returning `{"error":"A valid reportType is required."}`.
+2. **Malformed JSON Handling:** Sent `POST /api/reports/export-csv` with `{bad-json`. Returned HTTP `400` JSON error without crashing or exposing a stack trace.
+3. **Missing Uninstall Job Status Code:** Sent `POST /api/uninstalls/missing/execute` with `{}`. Before fix: HTTP `400`. After fix: HTTP `404` returning `{"error":"Uninstall job not found."}`.
+4. **Empty Body Guards:** Sent `{}` to `POST /api/exclusions`, `POST /api/saved-filters`, `POST /api/approvals/fake/decide`, `POST /api/deployments`, `POST /api/assets`, `POST /api/updates/import`, `POST /api/assets/import-csv`, and `POST /api/credentials`. All returned clean HTTP `400` validation errors.
+5. **MSI Argument & Host Honesty Checks:** On the live Linux host, `POST /api/assets/:id/install-msi` with a newline in `additionalArgs` returned HTTP `400` (`"Additional MSI arguments must be under 1000 characters and cannot contain control characters."`), a normal `.msi` upload returned HTTP `400` honestly explaining Windows/Connector requirement, and `POST /api/assets/:id/verify-software` with `{}` returned HTTP `400` (`"Enter a software name to verify installation."`).
+6. **Build & Automated Regression Suite:** `tsc --noEmit` (`npm run lint`) passed with 0 errors, `compile_applet` succeeded, and `npm test` passed `121/121` tests across 20 suites.
+

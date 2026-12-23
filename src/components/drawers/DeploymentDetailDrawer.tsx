@@ -1,4 +1,4 @@
-import { CheckCircle2, Play, RefreshCw, RotateCcw, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Clock, Play, RefreshCw, RotateCcw, ShieldCheck, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { Deployment } from '../../../shared/types.ts';
@@ -19,16 +19,23 @@ export function DeploymentDetailDrawer({
   workspace: WorkspacePayload;
   canOperate: boolean;
   onClose: () => void;
-  onExecute: (deploymentId: string) => Promise<void>;
+  onExecute: (deploymentId: string, options?: { targetAssetIds?: string[] }) => Promise<void>;
   onRebootVerify: (deploymentId: string) => Promise<void>;
-  onRollback: (deploymentId: string, reason?: string) => Promise<void>;
+  onRollback: (
+    deploymentId: string,
+    reason?: string,
+    options?: { targetAssetIds?: string[]; recordOnly?: boolean }
+  ) => Promise<void>;
   onCancel: (deploymentId: string) => Promise<void>;
 }) {
   const [rollbackReason, setRollbackReason] = useState<string>('');
+  const [recordOnly, setRecordOnly] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setRollbackReason('');
+    setRecordOnly(false);
+    setBusy(false);
   }, [deployment?.id]);
 
   if (!deployment) return null;
@@ -49,9 +56,11 @@ export function DeploymentDetailDrawer({
         t.status === 'Succeeded' ||
         t.status === 'Failed' ||
         t.status === 'Reboot Required' ||
-        t.status === 'Paused'
+        t.status === 'Paused' ||
+        t.status === 'Rolled Back'
     ) &&
-    deployment.status !== 'Cancelled';
+    deployment.status !== 'Cancelled' &&
+    deployment.status !== 'Running';
 
   const canRun = canOperate && (deployment.status === 'Queued' || deployment.status === 'Paused');
 
@@ -194,15 +203,203 @@ export function DeploymentDetailDrawer({
               </div>
             )}
 
+          {deployment.executionSummary && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-3.5 h-3.5 text-blue-700" />
+                  <span className="font-semibold text-slate-900">
+                    Install Verification Report
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] text-slate-500">
+                    {Math.max(1, Math.round(deployment.executionSummary.timeoutPerDeviceMs / 60_000))}m timeout cap
+                  </span>
+                  <StatusBadge label={deployment.executionSummary.overallStatus} compact />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-slate-700">
+                <span className="text-emerald-700">
+                  {deployment.executionSummary.succeededCount} verified
+                </span>
+                {deployment.executionSummary.rebootRequiredCount > 0 && (
+                  <span className="text-amber-700">
+                    {deployment.executionSummary.rebootRequiredCount} reboot req
+                  </span>
+                )}
+                {deployment.executionSummary.deferredCount > 0 && (
+                  <span className="text-amber-700 font-semibold inline-flex items-center gap-1">
+                    <Clock className="w-3 h-3" />
+                    {deployment.executionSummary.deferredCount} deferred (auto-retry in 3m)
+                  </span>
+                )}
+                {deployment.executionSummary.retriedCount > 0 && (
+                  <span className="text-blue-700">
+                    {deployment.executionSummary.retriedCount} auto-retried
+                  </span>
+                )}
+                {deployment.executionSummary.skippedCount > 0 && (
+                  <span className="text-slate-600">
+                    {deployment.executionSummary.skippedCount} skipped
+                  </span>
+                )}
+                {deployment.executionSummary.failedCount > 0 && (
+                  <span className="text-red-700 font-semibold">
+                    {deployment.executionSummary.failedCount} failed
+                  </span>
+                )}
+              </div>
+              <div className="border border-slate-200 rounded bg-white divide-y divide-slate-100">
+                {deployment.executionSummary.targets.map((et) => (
+                  <div key={`${deployment.executionSummary!.jobId}-${et.assetId}`} className="p-2.5 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-slate-800 truncate">
+                        {et.hostname}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="font-mono text-[10px] text-slate-500 tabular-nums">
+                          {et.durationMs >= 1000
+                            ? `${(et.durationMs / 1000).toFixed(1)}s`
+                            : `${et.durationMs}ms`}
+                          {et.attemptsMade > 1 ? ` · ${et.attemptsMade} tries` : ''}
+                        </span>
+                        <StatusBadge label={et.status} compact />
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-600">
+                      <span>{et.adapterUsed}</span>
+                      {et.verifiedInstalled && (
+                        <span className="text-emerald-700 font-medium">Post-install verified</span>
+                      )}
+                      {et.retriedTransientError && (
+                        <span className="text-blue-700">Retried once on transient error</span>
+                      )}
+                      {et.safetyCheck && (
+                        <span className={et.safetyCheck.safe ? 'text-emerald-700' : 'text-amber-800'}>
+                          Pre-check: {et.safetyCheck.safe ? 'Clear' : et.safetyCheck.reason || 'Blocked'}
+                        </span>
+                      )}
+                      {et.deferredRetryScheduledAt && (
+                        <span className="text-amber-800 font-medium">
+                          Auto-retry at {formatShortDate(et.deferredRetryScheduledAt)}
+                        </span>
+                      )}
+                      {et.deferredRetryAttempted && !et.verifiedInstalled && (
+                        <span className="text-slate-600">3m background retry already attempted</span>
+                      )}
+                    </div>
+                    {et.error && (
+                      <div className="text-[10px] text-red-700 break-words">{et.error}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {deployment.rollbackSummary && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <RotateCcw className="w-3.5 h-3.5 text-slate-700" />
+                  <span className="font-semibold text-slate-900">
+                    Rollback Verification Report
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                    {deployment.rollbackSummary.mode}
+                  </span>
+                  <StatusBadge label={deployment.rollbackSummary.overallStatus} compact />
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono tabular-nums text-slate-700">
+                <span className="text-emerald-700">
+                  {deployment.rollbackSummary.revertedCount} reverted
+                </span>
+                {deployment.rollbackSummary.rebootRequiredCount > 0 && (
+                  <span className="text-amber-700">
+                    {deployment.rollbackSummary.rebootRequiredCount} reboot req
+                  </span>
+                )}
+                {deployment.rollbackSummary.queuedCount > 0 && (
+                  <span className="text-blue-700">
+                    {deployment.rollbackSummary.queuedCount} queued
+                  </span>
+                )}
+                {deployment.rollbackSummary.cancelledCount > 0 && (
+                  <span className="text-slate-600">
+                    {deployment.rollbackSummary.cancelledCount} cancelled
+                  </span>
+                )}
+                {deployment.rollbackSummary.failedCount > 0 && (
+                  <span className="text-red-700 font-semibold">
+                    {deployment.rollbackSummary.failedCount} failed
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-600">
+                Initiated by <span className="font-medium text-slate-800">{deployment.rollbackSummary.initiatedByName}</span>{' '}
+                at {formatShortDate(deployment.rollbackSummary.initiatedAt)} · {deployment.rollbackSummary.reason}
+              </p>
+              <div className="border border-slate-200 rounded bg-white divide-y divide-slate-100">
+                {deployment.rollbackSummary.targets.map((rt) => (
+                  <div key={`${deployment.rollbackSummary!.jobId}-${rt.assetId}`} className="p-2.5 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-semibold text-slate-800 truncate">
+                        {rt.hostname}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[10px] text-slate-500">
+                          {rt.verifiedReverted
+                            ? 'Verified'
+                            : rt.mode === 'connector-queued'
+                              ? 'Awaiting connector'
+                              : rt.mode === 'control-plane-only'
+                                ? 'Record only'
+                                : rt.adapterUsed}
+                        </span>
+                        <StatusBadge label={rt.status} compact />
+                      </div>
+                    </div>
+                    {rt.commandExecuted && (
+                      <div className="font-mono text-[10px] text-slate-500 break-words">
+                        {rt.commandExecuted}
+                      </div>
+                    )}
+                    {rt.preBackupId && (
+                      <div className="text-[10px] text-slate-600">
+                        Pre-change backup attached: <span className="font-mono">{rt.preBackupId}</span>
+                      </div>
+                    )}
+                    {rt.error && (
+                      <div className="text-[10px] text-red-700 break-words">{rt.error}</div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {canRollback && (
-            <div className="border border-slate-200 rounded-lg p-3.5 space-y-2 text-xs">
+            <div className="border border-slate-200 rounded-lg p-3.5 space-y-2.5 text-xs">
               <div className="font-semibold text-slate-800">Rollback Controls</div>
               <p className="text-slate-600">{deployment.rollbackPlan}</p>
               <p className="text-[11px] text-slate-500">
-                Cancels queued jobs, clears compliance verification timestamps, and attaches any
-                verified pre-change backup ref; confirm live package/firmware downgrade on the host
-                via connector or console.
+                Executes live patch/package removal and post-rollback verification via local host,
+                WinRM/CIM (with your authorized credentials), or an Online On-Premises Connector.
+                Pre-change backups are attached automatically when available.
               </p>
+              <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={recordOnly}
+                  onChange={(e) => setRecordOnly(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                <span>Record rollback only (skip live device uninstall command)</span>
+              </label>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={rollbackReason}
@@ -215,8 +412,11 @@ export function DeploymentDetailDrawer({
                   onClick={async () => {
                     setBusy(true);
                     try {
-                      await onRollback(deployment.id, rollbackReason || undefined);
+                      await onRollback(deployment.id, rollbackReason || undefined, {
+                        recordOnly,
+                      });
                       setRollbackReason('');
+                      setRecordOnly(false);
                     } finally {
                       setBusy(false);
                     }
@@ -224,7 +424,7 @@ export function DeploymentDetailDrawer({
                   className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-lg border border-red-300 bg-red-50 text-red-800 font-medium hover:bg-red-100 disabled:opacity-50 whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Rollback Deployment</span>
+                  <span>{busy ? 'Rolling back…' : recordOnly ? 'Record Rollback' : 'Rollback Deployment'}</span>
                 </button>
               </div>
             </div>
@@ -246,11 +446,67 @@ export function DeploymentDetailDrawer({
                         </span>
                         <span className="text-slate-500">{asset?.site}</span>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-2 shrink-0">
                         <span className="font-mono text-[11px] text-slate-600 tabular-nums">
                           {t.progressPercent}%
                         </span>
                         <StatusBadge label={t.status} compact />
+                        {canOperate &&
+                          targets.length > 1 &&
+                          deployment.status !== 'Cancelled' &&
+                          deployment.status !== 'Running' &&
+                          (t.status === 'Queued' ||
+                            t.status === 'Paused' ||
+                            t.status === 'Failed' ||
+                            t.status === 'Skipped') && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await onExecute(deployment.id, { targetAssetIds: [t.assetId] });
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[10px] font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50"
+                            >
+                              {t.status === 'Failed' || t.status === 'Skipped' ? (
+                                <RefreshCw className="w-2.5 h-2.5" />
+                              ) : (
+                                <Play className="w-2.5 h-2.5" />
+                              )}
+                              <span>{t.status === 'Failed' || t.status === 'Skipped' ? 'Retry' : 'Install'}</span>
+                            </button>
+                          )}
+                        {canRollback &&
+                          targets.length > 1 &&
+                          (t.status === 'Succeeded' ||
+                            t.status === 'Failed' ||
+                            t.status === 'Reboot Required' ||
+                            t.status === 'Paused') && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await onRollback(
+                                    deployment.id,
+                                    rollbackReason || `Selective rollback of ${asset?.hostname ?? t.assetId}`,
+                                    { targetAssetIds: [t.assetId], recordOnly }
+                                  );
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-red-200 bg-red-50 text-[10px] font-medium text-red-800 hover:bg-red-100 disabled:opacity-50"
+                            >
+                              <RotateCcw className="w-2.5 h-2.5" />
+                              <span>Revert</span>
+                            </button>
+                          )}
                       </div>
                     </div>
                     {t.lastError && (() => {

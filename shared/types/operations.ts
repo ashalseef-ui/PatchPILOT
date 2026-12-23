@@ -44,7 +44,7 @@ export interface Job {
   id: string;
   deploymentId: string | null;
   connectorId: string;
-  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification' | 'Uninstall';
+  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification' | 'Uninstall' | 'Rollback';
   state: DeploymentStatus;
   idempotencyKey: string;
   attempts: number;
@@ -61,6 +61,18 @@ export interface Job {
     uninstallJobId: string;
     packageName: string;
     sourceCategory?: SoftwareSourceCategory;
+  } | null;
+  rollbackPayload?: {
+    deploymentId: string;
+    updateId: string;
+    externalId: string;
+    packageName: string;
+    kbId?: string | null;
+    previousVersion?: string | null;
+    sourceCategory?: SoftwareSourceCategory;
+    preBackupId?: string | null;
+    preBackupChecksumSha256?: string | null;
+    reason?: string;
   } | null;
   createdAt: string;
   updatedAt: string;
@@ -373,7 +385,14 @@ export interface PatchPilotDatabase {
 
 export type ActivityStatus = 'running' | 'completed' | 'warning' | 'failed';
 
-export type ActivityKind = 'manual-scan' | 'local-scan' | 'domain-scan' | 'uninstall' | 'patch-collect';
+export type ActivityKind =
+  | 'manual-scan'
+  | 'local-scan'
+  | 'domain-scan'
+  | 'uninstall'
+  | 'patch-collect'
+  | 'rollback'
+  | 'deployment';
 
 export interface ActivityStep {
   id: string;

@@ -653,7 +653,7 @@ function signJobPayload(jobId, status, completedAt, summary) {
 async function runSinglePass() {
   const hostTelemetry = await collectTelemetry();
   const caps = ['Manual Inventory Scan', 'Full Hardware Inventory', 'Registry + On-Device Software', 'RPM + DEB Support'];
-  if (EXECUTE_JOBS && CONNECTOR_SIGNING_KEY) caps.push('Uninstall');
+  if (EXECUTE_JOBS && CONNECTOR_SIGNING_KEY) caps.push('Uninstall', 'Rollback');
 
   await postHeartbeatWithRetry({
     connectorId: CONNECTOR_ID,
@@ -683,6 +683,16 @@ async function runSinglePass() {
       const signature = signJobPayload(job.id, status, completedAt, res.summary);
       await apiRequest(\`/api/connector/jobs/\${encodeURIComponent(job.id)}/result\`, 'POST', { status, completedAt, summary: res.summary, signature });
       console.log(\`Job \${job.id} -> \${status}: \${res.summary}\`);
+      if (res.ok) refreshed = true;
+    } else if (job.jobType === 'Rollback' && job.rollbackPayload && job.rollbackPayload.packageName) {
+      const pkg = job.rollbackPayload.packageName;
+      console.log(\`Executing queued Rollback job \${job.id} for "\${pkg}"...\`);
+      const res = await executeAgentUninstall(pkg, hostTelemetry.hostname);
+      const status = res.ok ? 'Completed' : 'Failed';
+      const summary = res.ok ? \`Rollback verified: \${res.summary}\` : \`Rollback failed: \${res.summary}\`;
+      const signature = signJobPayload(job.id, status, completedAt, summary);
+      await apiRequest(\`/api/connector/jobs/\${encodeURIComponent(job.id)}/result\`, 'POST', { status, completedAt, summary, signature });
+      console.log(\`Rollback job \${job.id} -> \${status}: \${summary}\`);
       if (res.ok) refreshed = true;
     } else if (job.jobType === 'Discovery') {
       const updated = await collectTelemetry();

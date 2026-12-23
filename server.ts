@@ -81,8 +81,11 @@ export function createApiApp(): express.Express {
         : typeof (err as { statusCode?: number })?.statusCode === 'number'
           ? (err as { statusCode?: number }).statusCode!
           : 500;
+    const isProdServerErr = status >= 500 && process.env.NODE_ENV === 'production';
     const message =
-      err instanceof Error && err.message ? err.message : 'Internal server error.';
+      !isProdServerErr && err instanceof Error && err.message
+        ? err.message
+        : 'Internal server error.';
     res.status(status).json({ error: message });
   });
 
@@ -218,8 +221,11 @@ async function createServer(): Promise<void> {
         : typeof (err as { statusCode?: number })?.statusCode === 'number'
           ? (err as { statusCode?: number }).statusCode!
           : 500;
+    const isProdServerErr = status >= 500 && process.env.NODE_ENV === 'production';
     const message =
-      err instanceof Error && err.message ? err.message : 'Internal server error.';
+      !isProdServerErr && err instanceof Error && err.message
+        ? err.message
+        : 'Internal server error.';
     res.status(status).json({ error: message });
   });
 

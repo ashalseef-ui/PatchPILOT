@@ -46,6 +46,7 @@ export function DeploymentsJobsTable({
           <option value="Paused">Paused</option>
           <option value="Completed">Completed</option>
           <option value="Partially Completed">Partially Completed</option>
+          <option value="Rolled Back">Rolled Back</option>
           <option value="Failed">Failed</option>
           <option value="Cancelled">Cancelled</option>
         </select>

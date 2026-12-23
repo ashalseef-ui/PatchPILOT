@@ -21,6 +21,8 @@ import {
   markUninstalledUpdatesPending,
   recomputeUninstallJobSummary,
 } from './uninstalls.ts';
+import { applyConnectorRollbackResult } from './rollback.ts';
+export { executeDeploymentRollback, rollbackDeployment } from './rollback.ts';
 
 export function applyConnectorJobResult(
   db: PatchPilotDatabase,
@@ -90,6 +92,11 @@ export function applyConnectorJobResult(
 
   const deployment = db.deployments.find((d) => d.id === job.deploymentId);
   if (!deployment) return;
+
+  if (job.jobType === 'Rollback') {
+    applyConnectorRollbackResult(db, job, status, summary, now);
+    return;
+  }
 
   const targets = db.deploymentTargets.filter(
     (t) => t.deploymentId === deployment.id && (!job.targetAssetIds || job.targetAssetIds.includes(t.assetId))
@@ -258,88 +265,4 @@ export async function verifyRebootedDeployment(
   appendAudit(db, actor, 'DEPLOYMENT_REBOOT_VERIFIED', 'Deployment', deployment.id, deployment.name, 'Reboot Required / Paused', `${deployment.status} (${verifiedCount} newly verified post-reboot)`, 'Controlled reboot & post-installation verification scan completed.');
   if (!options?.skipPersist) persistDatabase();
   return { deployment, verifiedCount };
-}
-
-export function rollbackDeployment(
-  db: PatchPilotDatabase,
-  deploymentId: string,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  reason?: string,
-  options?: { skipPersist?: boolean }
-): { deployment: Deployment; rolledBackCount: number } {
-  const deployment = db.deployments.find((d) => d.id === deploymentId);
-  if (!deployment) throw new Error('Deployment not found');
-  const update = db.updates.find((u) => u.id === deployment.updateId);
-  if (!update) throw new Error('Update not found');
-
-  const assetById = new Map(db.assets.map((a) => [a.id, a]));
-  const targets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
-  const primaryConnectorId = resolveConnectorForTargets(db, targets, assetById);
-  const jobId = `job-${crypto.randomUUID().slice(0, 8)}`;
-  const now = new Date().toISOString();
-  const prevStatus = deployment.status;
-
-  for (const j of db.jobs) {
-    if (j.deploymentId === deployment.id && (j.state === 'Queued' || j.state === 'Running')) {
-      j.state = 'Cancelled';
-      j.updatedAt = now;
-    }
-  }
-
-  db.jobs.unshift({
-    id: jobId,
-    deploymentId: deployment.id,
-    connectorId: primaryConnectorId,
-    jobType: 'Deployment',
-    state: 'Failed',
-    idempotencyKey: `idem-rollback-${deployment.id}`,
-    attempts: 1,
-    maxRetries: 1,
-    timeoutSeconds: 900,
-    createdAt: now,
-    updatedAt: now,
-  });
-
-  let rolledBackCount = 0;
-  for (const target of targets) {
-    const asset = db.assets.find((a) => a.id === target.assetId);
-    const au = db.assetUpdates.find((x) => x.assetId === target.assetId && x.updateId === update.id);
-
-    if (target.status === 'Succeeded' || target.status === 'Failed' || target.status === 'Reboot Required' || target.status === 'Paused') {
-      target.status = 'Rolled Back';
-      target.lastError = `Rolled back by ${actor.name}: ${reason || deployment.rollbackPlan}`;
-      rolledBackCount++;
-
-      const backup = target.preBackupId
-        ? db.configurationBackups.find((b) => b.id === target.preBackupId && b.status === 'Verified')
-        : null;
-      const backupNote = backup
-        ? `Attached verified pre-change backup ${backup.id} (sha256:${backup.checksumSha256.slice(0, 12)}) for restoration`
-        : 'No pre-change backup ref attached; manual/connector package downgrade required';
-
-      if (au) {
-        au.status = 'Rolled back';
-        au.verifiedAt = null;
-        au.evidence = `Rolled back ${update.externalId} in control plane (verification cleared): ${backupNote}. ${deployment.rollbackPlan}`;
-        au.updatedAt = now;
-      }
-
-      pushJobEvent(db, jobId, deployment.id, target.assetId, 'WARN', `Rolled back ${asset?.hostname ?? target.assetId} (queued jobs cancelled, verification cleared) — ${backupNote}`);
-    } else if (target.status === 'Queued') {
-      target.status = 'Cancelled';
-      if (au && au.status === 'Scheduled') {
-        au.status = 'Pending';
-        au.updatedAt = now;
-      }
-    }
-  }
-
-  deployment.status = 'Failed';
-  deployment.completedAt = now;
-  deployment.successCount = 0;
-  deployment.pausedReason = `Marked ${rolledBackCount} target(s) Rolled Back, cancelled queued jobs, and cleared verification timestamps (${actor.name}). Confirm live device downgrade via connector/console. ${reason || ''}`.trim();
-
-  appendAudit(db, actor, 'DEPLOYMENT_ROLLED_BACK', 'Deployment', deployment.id, deployment.name, prevStatus, `Rolled Back (${rolledBackCount} targets)`, reason?.trim() || deployment.rollbackPlan);
-  if (!options?.skipPersist) persistDatabase();
-  return { deployment, rolledBackCount };
 }

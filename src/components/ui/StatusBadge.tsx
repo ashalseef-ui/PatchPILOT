@@ -65,9 +65,11 @@ function resolveTone(status: string): {
     s === 'extended support' ||
     s === 'pending' ||
     s === 'pending approval' ||
-    s === 'verification pending'
+    s === 'verification pending' ||
+    s === 'deferred' ||
+    s === 'stopped'
   ) {
-    return { tone: 'warning', Icon: AlertTriangle };
+    return { tone: 'warning', Icon: s === 'deferred' ? Clock : AlertTriangle };
   }
   if (
     s === 'running' ||

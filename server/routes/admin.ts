@@ -17,7 +17,7 @@ import {
 } from '../security/middleware.ts';
 import {
   resolvePatchRepoDir,
-  resolveSafeRepoFile,
+  resolveSafeRepoRelativeFile,
   validateAndConfigurePatchRepoPath,
 } from '../patchRepo.ts';
 import { getCurrentTenant, persistPlatformState } from '../storage.ts';
@@ -65,10 +65,22 @@ export function createAdminRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const { reportType, filters } = req.body as {
-        reportType: string;
+      const body = (req.body || {}) as {
+        reportType?: unknown;
         filters?: Record<string, string>;
       };
+      const reportType =
+        typeof body.reportType === 'string'
+          ? body.reportType.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64)
+          : '';
+      if (!reportType) {
+        res.status(400).json({ error: 'A valid reportType is required.' });
+        return;
+      }
+      const filters =
+        body.filters && typeof body.filters === 'object' && !Array.isArray(body.filters)
+          ? body.filters
+          : undefined;
       const { headers, rows } = buildReportCsvData(db, reportType, filters);
       const csvContent = [
         headers.map(sanitizeForExport).join(','),
@@ -269,7 +281,10 @@ export function createAdminRouter(): Router {
       const repoDir = resolvePatchRepoDir(existingDb.settings.localPatchRepoPath, tenantId);
       for (const patchFile of existingDb.stagedPatches ?? []) {
         try {
-          const safePath = resolveSafeRepoFile(repoDir, patchFile.filename);
+          const safePath = resolveSafeRepoRelativeFile(
+            repoDir,
+            patchFile.relativePath || patchFile.filename
+          );
           if (fs.existsSync(safePath)) {
             fs.unlinkSync(safePath);
             cleanedPatchFiles++;

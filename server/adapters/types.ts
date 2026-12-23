@@ -60,8 +60,17 @@ export interface DeviceAdapter {
   supports(asset: Asset): boolean;
   discover(asset: Asset): Promise<DiscoveryResult>;
   captureBackup?(asset: Asset, triggeredBy: string): Promise<BackupResult>;
-  deploy(asset: Asset, update: UpdateItem, stagedPatch?: StagedLocalPatchRef | null): Promise<DeploymentExecutionResult>;
-  verify(asset: Asset, update: UpdateItem): Promise<VerificationResult>;
+  deploy(
+    asset: Asset,
+    update: UpdateItem,
+    stagedPatch?: StagedLocalPatchRef | null,
+    options?: { signal?: AbortSignal }
+  ): Promise<DeploymentExecutionResult>;
+  verify(
+    asset: Asset,
+    update: UpdateItem,
+    options?: { signal?: AbortSignal }
+  ): Promise<VerificationResult>;
   uninstall?(
     asset: Asset,
     packageName: string,

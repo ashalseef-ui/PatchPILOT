@@ -110,6 +110,107 @@ export interface MaintenanceWindow {
   active: boolean;
 }
 
+export interface RollbackTargetResult {
+  assetId: string;
+  hostname: string;
+  status: 'Rolled Back' | 'Queued' | 'Reboot Required' | 'Failed' | 'Cancelled' | 'Skipped';
+  mode:
+    | 'live-local'
+    | 'live-remote-winrm'
+    | 'connector-queued'
+    | 'cancelled-queued'
+    | 'control-plane-only'
+    | 'failed';
+  adapterUsed: string;
+  commandExecuted: string | null;
+  verifiedReverted: boolean;
+  rebootRequired: boolean;
+  preBackupId: string | null;
+  previousVersion: string | null;
+  error: string | null;
+  completedAt: string | null;
+}
+
+export interface RollbackSummary {
+  jobId: string;
+  initiatedByUserId: string;
+  initiatedByName: string;
+  initiatedAt: string;
+  completedAt: string | null;
+  reason: string;
+  mode: 'live' | 'hybrid' | 'queued' | 'record-only';
+  overallStatus: 'Completed' | 'Partially Completed' | 'Running' | 'Failed';
+  revertedCount: number;
+  rebootRequiredCount: number;
+  queuedCount: number;
+  cancelledCount: number;
+  failedCount: number;
+  skippedCount: number;
+  targets: RollbackTargetResult[];
+}
+
+export interface PreInstallSafetyCheck {
+  safe: boolean;
+  deferrable: boolean;
+  pendingShutdown: boolean;
+  pendingReboot: boolean;
+  installerLockActive: boolean;
+  lockDetails: string | null;
+  diskOk: boolean;
+  diskReason: string | null;
+  checkedAt: string;
+  reason: string | null;
+}
+
+export interface DeploymentTargetExecutionReport {
+  assetId: string;
+  hostname: string;
+  status:
+    | 'Succeeded'
+    | 'Reboot Required'
+    | 'Deferred'
+    | 'Queued'
+    | 'Failed'
+    | 'Skipped'
+    | 'Stopped';
+  adapterUsed: string;
+  attemptsMade: number;
+  retriedTransientError: boolean;
+  deferredRetryScheduledAt: string | null;
+  deferredRetryAttempted: boolean;
+  safetyCheck: PreInstallSafetyCheck | null;
+  verifiedInstalled: boolean;
+  durationMs: number;
+  error: string | null;
+  completedAt: string | null;
+}
+
+export interface DeploymentExecutionSummary {
+  jobId: string;
+  initiatedByUserId: string;
+  initiatedByName: string;
+  initiatedAt: string;
+  completedAt: string | null;
+  timeoutPerDeviceMs: number;
+  deferredRetryDelayMs: number;
+  overallStatus:
+    | 'Running'
+    | 'Completed'
+    | 'Partially Completed'
+    | 'Deferred'
+    | 'Paused'
+    | 'Failed'
+    | 'Stopped';
+  succeededCount: number;
+  rebootRequiredCount: number;
+  deferredCount: number;
+  skippedCount: number;
+  failedCount: number;
+  queuedCount: number;
+  retriedCount: number;
+  targets: DeploymentTargetExecutionReport[];
+}
+
 export interface Deployment {
   id: string;
   name: string;
@@ -130,6 +231,8 @@ export interface Deployment {
   pausedReason: string | null;
   rollbackPlan: string;
   validationSummary: string;
+  rollbackSummary?: RollbackSummary | null;
+  executionSummary?: DeploymentExecutionSummary | null;
 }
 
 export interface DeploymentTarget {

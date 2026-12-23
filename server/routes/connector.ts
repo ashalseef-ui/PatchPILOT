@@ -324,7 +324,11 @@ export function createConnectorRouter(): Router {
       const dep = db.deployments.find((d) => d.id === job.deploymentId);
       if (dep && (dep.status === 'Failed' || dep.status === 'Partially Completed' || dep.status === 'Paused')) {
         const connName = db.connectors.find((c) => c.id === claims.connectorId)?.name || claims.connectorId;
-        triggerAlertWebhookAsync(claims.tenantId, 'Deployment Execution Alert', 'Deployment', {
+        const alertLabel =
+          job.jobType === 'Rollback'
+            ? `Connector Rollback ${status}: ${dep.name}`
+            : 'Deployment Execution Alert';
+        triggerAlertWebhookAsync(claims.tenantId, alertLabel, 'Deployment', {
           id: claims.connectorId,
           name: connName,
           role: 'Operator',
