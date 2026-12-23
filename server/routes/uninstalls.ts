@@ -11,7 +11,7 @@ import {
   type AuthedRequest,
   requireAuth,
   requireRole,
-} from '../middleware.ts';
+} from '../security/middleware.ts';
 import { buildEphemeralDomainCredentialContext, type VaultedCredentialContext } from '../remoteScan.ts';
 import { DEFAULT_TENANT_ID, runInTenantContext } from '../storage.ts';
 

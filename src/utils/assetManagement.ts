@@ -38,7 +38,7 @@ export type AssetSortField =
   | 'health'
   | 'lastScanAt';
 
-export interface AssetFilterState {
+interface AssetFilterState {
   search: string;
   assetType: string;
   groupTag: string;

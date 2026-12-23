@@ -5,13 +5,13 @@ import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { Asset, InstalledSoftware, UpdateItem } from '../shared/types.ts';
+import type { Asset, InstalledSoftware, UpdateItem } from '../../shared/types.ts';
 import {
   isAllowedMicrosoftDownloadHost,
   PATCH_FEED_URLS,
-} from '../shared/updateSources.ts';
-import { computeFileSha256Async } from './patchRepo/paths.ts';
-import { pinnedHttpsFetch, validateSafeHttpsUrl } from './sso.ts';
+} from '../../shared/updateSources.ts';
+import { computeFileSha256Async } from './paths.ts';
+import { pinnedHttpsFetch, validateSafeHttpsUrl } from '../security/sso.ts';
 
 export { isAllowedMicrosoftDownloadHost };
 
@@ -27,7 +27,7 @@ const LINUX_OS_TOKENS = [
   'sles', 'fedora', 'alpine linux', 'arch linux', 'amazon linux', 'oracle linux', 'linux kernel',
 ];
 
-export interface CatalogCandidate {
+interface CatalogCandidate {
   uid: string;
   title: string;
   products: string;

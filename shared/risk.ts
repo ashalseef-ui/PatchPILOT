@@ -32,7 +32,7 @@ export function resolveRiskSlaTargets(
   };
 }
 
-export interface RiskScoreBreakdown {
+interface RiskScoreBreakdown {
   cvssBase: number;         // 0–28
   kevActive: number;        // 0 or 28
   ransomware: number;       // 0 or 20
@@ -42,7 +42,7 @@ export interface RiskScoreBreakdown {
   internetExposure: number; // 0 or 4
 }
 
-export interface RiskScoreResult {
+interface RiskScoreResult {
   score: number;          // 0–100 clamped composite risk score
   tier: RiskTier;
   isOverdueKev: boolean;

@@ -12,6 +12,7 @@ import { collectPosixHardware, collectPosixSoftware } from './posix.ts';
 import { collectWindowsHardware, collectWindowsSoftware } from './windows.ts';
 
 export type { CollectedSoftwareItem, FullDeviceInventory } from './helpers.ts';
+export { runInventoryScanForTargets } from './batchScan.ts';
 
 function resolveSuggestedAssetType(
   platform: string,

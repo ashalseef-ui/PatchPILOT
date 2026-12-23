@@ -1,18 +1,18 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { SoftwareSourceCategory } from '../shared/types.ts';
+import type { SoftwareSourceCategory } from '../../shared/types.ts';
 import {
   buildWindowsSilentUninstallCommand,
   extractKbId,
   getProtectedPackageReason,
   isSafeUninstallPackageName,
-} from '../shared/uninstall.ts';
-import { execFileAsync, parseJsonSafe, runPowerShellWithFallback } from './inventory/helpers.ts';
+} from '../../shared/uninstall.ts';
+import { execFileAsync, parseJsonSafe, runPowerShellWithFallback } from '../inventory/helpers.ts';
 
 type LogEntry = { level: 'INFO' | 'WARN' | 'ERROR'; message: string };
 
-export interface OsUninstallExecutionResult {
+interface OsUninstallExecutionResult {
   success: boolean;
   verifiedRemoved: boolean;
   rebootRequired?: boolean;

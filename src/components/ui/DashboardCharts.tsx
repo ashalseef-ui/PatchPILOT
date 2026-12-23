@@ -9,7 +9,7 @@ export interface ChartDatum {
   percent?: number;
 }
 
-export interface RadialGaugeProps {
+interface RadialGaugeProps {
   title: string;
   value: number | null;
   max?: number;
@@ -385,7 +385,7 @@ export function SegmentedToggle<T extends string>({
   );
 }
 
-export interface StackedSegment {
+interface StackedSegment {
   key: string;
   label: string;
   value: number;

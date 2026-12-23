@@ -1,11 +1,11 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Router } from 'express';
-import { dispatchAlertWebhook, validateAlertWebhookUrl } from '../alerts.ts';
+import { dispatchAlertWebhook, validateAlertWebhookUrl } from '../services/alerts.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { computeAlerts, resetDatabase, sanitizeForExport } from '../engine/reporting.ts';
-import { buildFullDatabaseExcelBuffer } from '../exportExcel.ts';
-import { diffGovernanceSettings } from '../groupRules.ts';
+import { buildFullDatabaseExcelBuffer } from '../services/exportExcel.ts';
+import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
   type AuthedRequest,
   abortTenantDomainScans,
@@ -13,7 +13,7 @@ import {
   pruneExportReceipts,
   requireAuth,
   requireRole,
-} from '../middleware.ts';
+} from '../security/middleware.ts';
 import {
   resolvePatchRepoDir,
   resolveSafeRepoFile,

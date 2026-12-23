@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { PatchPilotDatabase } from '../shared/types.ts';
+import type { PatchPilotDatabase } from '../../shared/types.ts';
 
 export type TenantDocCollectionKey = Exclude<
   keyof PatchPilotDatabase,

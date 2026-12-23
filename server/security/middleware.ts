@@ -6,10 +6,10 @@ import type {
   TenantRecord,
   UserAccount,
   UserRole,
-} from '../shared/types.ts';
-import { dispatchAlertWebhook } from './alerts.ts';
-import { appendAudit, getDatabase, persistDatabase } from './engine/context.ts';
-import { computeAlerts } from './engine/reporting.ts';
+} from '../../shared/types.ts';
+import { dispatchAlertWebhook } from '../services/alerts.ts';
+import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import { computeAlerts } from '../engine/reporting.ts';
 import {
   getPlatformState,
   getTenantById,
@@ -18,7 +18,7 @@ import {
   isSessionJtiRevoked,
   runInTenantContext,
   verifyConnectorRegistration,
-} from './storage.ts';
+} from '../storage.ts';
 import { verifyConnectorToken, verifySessionToken } from './vault.ts';
 
 export interface AuthedRequest extends Request {
@@ -28,7 +28,7 @@ export interface AuthedRequest extends Request {
   sessionExp?: number;
 }
 
-export interface ConnectorClaims {
+interface ConnectorClaims {
   connectorId: string;
   tenantId: string;
   site: string;
@@ -109,7 +109,7 @@ export function isAuthBypassed(): boolean {
   return process.env.PATCHPILOT_REQUIRE_AUTH !== 'true';
 }
 
-export type ConsoleAuthResult =
+type ConsoleAuthResult =
   | {
       ok: true;
       tenantId: string;

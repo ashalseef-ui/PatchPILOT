@@ -21,7 +21,7 @@ import {
   requireAuth,
   requireRole,
   triggerAlertWebhookAsync,
-} from '../middleware.ts';
+} from '../security/middleware.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
 
 export function createDeploymentsRouter(): Router {

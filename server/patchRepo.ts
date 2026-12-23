@@ -1,4 +1,4 @@
-export { validateSafeHttpsUrl } from './sso.ts';
+export { validateSafeHttpsUrl } from './security/sso.ts';
 
 export {
   computeFileSha256,

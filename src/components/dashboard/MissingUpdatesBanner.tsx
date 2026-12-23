@@ -12,7 +12,7 @@ import type { PatchDownloadProgressState } from '../../hooks/usePatchDownloadPro
 import { PatchDownloadProgressBar } from '../updates/PatchDownloadProgressBar.tsx';
 import { formatShortDate } from '../ui/StatusBadge.tsx';
 
-export interface UnifiedMissingUpdateItem {
+interface UnifiedMissingUpdateItem {
   id: string;
   category: PendingUpdateCategory;
   title: string;

@@ -7,7 +7,7 @@ import {
   clearAuthRateLimit,
   isAuthBypassed,
   requireAuth,
-} from '../middleware.ts';
+} from '../security/middleware.ts';
 import {
   computeTenantUsage,
   getCurrentTenant,
@@ -28,7 +28,7 @@ import {
   hashPassword,
   signSessionToken,
   verifyPassword,
-} from '../vault.ts';
+} from '../security/vault.ts';
 
 export function createAuthRouter(): Router {
   const router = Router();

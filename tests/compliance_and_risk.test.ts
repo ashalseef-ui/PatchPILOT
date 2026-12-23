@@ -7,7 +7,7 @@ import { assessAllAssetsAgainstUpdates, selectKevsForImport, syncPendingUpdatesT
 import { getRequiredPatchManifest } from '../server/patchRepo.ts';
 import { normalizeRawWindowsPendingUpdates } from '../server/remoteScan/windowsPending.ts';
 import { computeDashboardSummary, recordDailyTrendSnapshot } from '../server/engine.ts';
-import { createLiveDatabase } from '../server/seed.ts';
+import { createLiveDatabase } from '../server/storage/seed.ts';
 import { computeDashboardAnalytics, formatCountdown, getEffectiveAssetHealth } from '../src/utils/dashboardAnalytics.ts';
 import {
   makeApproval, makeAsset, makeAssetUpdate, makeConnector, makeDeployment,

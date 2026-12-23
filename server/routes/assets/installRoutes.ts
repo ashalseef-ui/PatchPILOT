@@ -13,9 +13,9 @@ import {
   finishActivity,
   startActivity,
   updateActivityStep,
-} from '../../activityTracker.ts';
+} from '../../services/activityTracker.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
-import { type AuthedRequest, requireRole } from '../../middleware.ts';
+import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
 import { resolveVaultedCredentialContext } from '../../remoteScan.ts';
 
 export function registerAssetInstallRoutes(router: Router): void {

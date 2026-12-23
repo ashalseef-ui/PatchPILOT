@@ -3,7 +3,7 @@ import { CheckSquare, GitBranch, HardDrive, KeyRound, PackageCheck, Radar } from
 import type { NavView } from '../dashboard/DashboardView.tsx';
 import type { WorkspacePayload } from '../../api.ts';
 
-export interface TutorialStep {
+interface TutorialStep {
   id: string;
   number: number;
   title: string;
@@ -18,7 +18,7 @@ export interface TutorialStep {
   actions: Array<{ label: string; view: NavView; filterHint?: Record<string, string>; primary?: boolean }>;
 }
 
-export interface GlossaryEntry {
+interface GlossaryEntry {
   term: string;
   category:
     | 'Inventory & Discovery'

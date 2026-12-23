@@ -1,6 +1,6 @@
 import os from 'node:os';
 
-export interface IpSpan {
+interface IpSpan {
   start: number;
   end: number; // inclusive
 }

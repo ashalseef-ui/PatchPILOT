@@ -2,7 +2,7 @@ import { Eye, EyeOff, KeyRound, ShieldCheck, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { CredentialRef } from '../../../shared/types.ts';
 
-export type ActionCredentialMode = 'vault' | 'ephemeral' | 'default';
+type ActionCredentialMode = 'vault' | 'ephemeral' | 'default';
 
 export type ActionCredentialChoice =
   | { mode: 'vault'; credentialRefId: string }

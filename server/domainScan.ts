@@ -23,3 +23,13 @@ export {
   scanDomainAndNetwork,
   type AssetLookupIndex,
 } from './domainScan/scanner.ts';
+export {
+  resolveDiscoveryCredentialId,
+  runAutoDiscoveryForCurrentTenant,
+  startDiscoveryScheduler,
+} from './domainScan/scheduler.ts';
+export {
+  applyAutoGroupAssignments,
+  applySavedAutoGroupRules,
+  doesRuleMatchAsset,
+} from './domainScan/groupRules.ts';

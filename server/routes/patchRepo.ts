@@ -8,17 +8,17 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../activityTracker.ts';
+} from '../services/activityTracker.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { syncPendingUpdatesToCatalog } from '../feeds.ts';
-import { diffGovernanceSettings } from '../groupRules.ts';
+import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
   type AuthedRequest,
   authenticateConsoleToken,
   isAuthBypassed,
   requireAuth,
   requireRole,
-} from '../middleware.ts';
+} from '../security/middleware.ts';
 import {
   collectRequiredPatchesToRepo,
   computeFileSha256Async,
@@ -38,7 +38,7 @@ import {
   runInTenantContext,
   verifyConnectorRegistration,
 } from '../storage.ts';
-import { verifyConnectorToken } from '../vault.ts';
+import { verifyConnectorToken } from '../security/vault.ts';
 
 const MAX_STAGE_BYTES = 25 * 1024 * 1024;
 const MAX_STAGE_BASE64_CHARS = Math.ceil((MAX_STAGE_BYTES * 4) / 3) + 64;

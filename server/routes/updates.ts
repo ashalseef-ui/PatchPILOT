@@ -9,8 +9,8 @@ import {
   requireAuth,
   requireRole,
   triggerAlertWebhookAsync,
-} from '../middleware.ts';
-import { validateSafeHttpsUrl } from '../sso.ts';
+} from '../security/middleware.ts';
+import { validateSafeHttpsUrl } from '../security/sso.ts';
 
 export function createUpdatesRouter(): Router {
   const router = Router();

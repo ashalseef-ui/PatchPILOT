@@ -3,14 +3,14 @@ import type { Asset, AssetUpdate, StagedPatchFile, UpdateItem } from './types.ts
 
 export type FixSelectionMode = 'all' | 'urgent' | 'important' | 'risky';
 
-export type InstallPhaseKey =
+type InstallPhaseKey =
   | 'prerequisites'
   | 'firmware'
   | 'drivers'
   | 'os_patches'
   | 'applications';
 
-export interface InstallPhaseMeta {
+interface InstallPhaseMeta {
   key: InstallPhaseKey;
   order: number;
   label: string;
@@ -55,7 +55,7 @@ const INSTALL_PHASES: Record<InstallPhaseKey, InstallPhaseMeta> = {
   },
 };
 
-export interface InstallSequenceStep {
+interface InstallSequenceStep {
   stepNumber: number;
   phase: InstallPhaseKey;
   update: UpdateItem;
@@ -79,14 +79,14 @@ export interface InstallSequenceStep {
   needsReboot: boolean;
 }
 
-export interface InstallSequencePhaseGroup {
+interface InstallSequencePhaseGroup {
   meta: InstallPhaseMeta;
   steps: InstallSequenceStep[];
   rebootCheckpointAfter: boolean;
   hasServerTargets: boolean;
 }
 
-export interface InstallSequenceSummary {
+interface InstallSequenceSummary {
   totalMissingCount: number;
   selectedStepCount: number;
   urgentCount: number;
@@ -100,7 +100,7 @@ export interface InstallSequenceSummary {
   serverTargetCount: number;
 }
 
-export interface InstallSequencePlan {
+interface InstallSequencePlan {
   phases: InstallSequencePhaseGroup[];
   steps: InstallSequenceStep[];
   summary: InstallSequenceSummary;

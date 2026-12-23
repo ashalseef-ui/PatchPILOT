@@ -8,12 +8,12 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../../activityTracker.ts';
+} from '../../services/activityTracker.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../../feeds.ts';
-import { runInventoryScanForTargets } from '../../inventoryScan.ts';
-import { type AuthedRequest, requireRole } from '../../middleware.ts';
+import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
+import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
 import { buildEphemeralDomainCredentialContext } from '../../remoteScan.ts';
 import { scanLivePendingUpdatesForAsset } from './helpers.ts';
 

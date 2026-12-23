@@ -1,8 +1,8 @@
 import type { Router } from 'express';
 import type { AutoGroupRule } from '../../../shared/types.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
-import { applyAutoGroupAssignments, applySavedAutoGroupRules } from '../../groupRules.ts';
-import { type AuthedRequest, requireRole } from '../../middleware.ts';
+import { applyAutoGroupAssignments, applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
+import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
 
 export function registerAssetGroupRoutes(router: Router): void {
   router.post(

@@ -10,7 +10,7 @@ const WEEKDAYS = [
   'Saturday',
 ] as const;
 
-export interface MaintenanceWindowEligibilityResult {
+interface MaintenanceWindowEligibilityResult {
   valid: boolean;
   reason?: string;
   inActiveSlot: boolean;

@@ -12,8 +12,8 @@ import {
 } from '../../shared/credentials.ts';
 import type { AssetType, CredentialProtocol, CredentialRef, SnmpV3Config } from '../../shared/types.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
-import { type AuthedRequest, requireAuth, requireRole } from '../middleware.ts';
-import { deleteVaultSecret, storeVaultSecret } from '../vault.ts';
+import { type AuthedRequest, requireAuth, requireRole } from '../security/middleware.ts';
+import { deleteVaultSecret, storeVaultSecret } from '../security/vault.ts';
 import { registerCredentialActionRoutes } from './credentials/actionRoutes.ts';
 import {
   computeExpiresAtIso,

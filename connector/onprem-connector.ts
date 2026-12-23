@@ -18,7 +18,7 @@
 import crypto from 'node:crypto';
 import type { SoftwareSourceCategory } from '../shared/types.ts';
 import { collectLocalHostInventory } from '../server/inventory/index.ts';
-import { executeLocalOsUninstall } from '../server/uninstallExecutor.ts';
+import { executeLocalOsUninstall } from '../server/engine/localUninstallExecutor.ts';
 
 const cliArgs = Object.fromEntries(
   process.argv.slice(2).map((a) => {

@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AutoGroupRule, CredentialRef, PatchPilotDatabase } from '../shared/types.ts';
-import { buildStandaloneAgentScript } from '../server/connectorAgent.ts';
-import { resolveDiscoveryCredentialId } from '../server/discoveryScheduler.ts';
+import { buildStandaloneAgentScript } from '../server/services/agentScript.ts';
+import { resolveDiscoveryCredentialId } from '../server/domainScan/scheduler.ts';
 import {
   buildAssetLookupIndex,
   countSpanTargets,
@@ -14,7 +14,7 @@ import {
   applyAutoGroupAssignments,
   applySavedAutoGroupRules,
   doesRuleMatchAsset,
-} from '../server/groupRules.ts';
+} from '../server/domainScan/groupRules.ts';
 import { buildWinRmConnectionConfig } from '../server/remoteScan/context.ts';
 import {
   extractHostnameSeries,
@@ -61,7 +61,7 @@ describe('CIDR & IPv4 range parsing (server/domainScan.ts)', () => {
   });
 });
 
-describe('Grouping rules & batch reporting (server/groupRules.ts & src/utils/assetManagement.ts)', () => {
+describe('Grouping rules & batch reporting (server/domainScan/groupRules.ts & src/utils/assetManagement.ts)', () => {
   it('matches saved rules and respects onlyUngrouped', () => {
     const rule: AutoGroupRule = {
       id: 'agr-1',
@@ -141,7 +141,7 @@ describe('Grouping rules & batch reporting (server/groupRules.ts & src/utils/ass
   });
 });
 
-describe('Discovery robustness (server/domainScan.ts & server/connectorAgent.ts)', () => {
+describe('Discovery robustness (server/domainScan.ts & server/services/agentScript.ts)', () => {
   it('builds O(1) asset lookup indexes by hostname, short host, and IPv4 address', () => {
     const a1 = makeAsset({
       id: 'a-1',

@@ -1,7 +1,7 @@
-import type { AlertNotification, PatchPilotDatabase } from '../shared/types.ts';
-import { pinnedHttpsFetch, validateSafeHttpsUrl } from './sso.ts';
+import type { AlertNotification, PatchPilotDatabase } from '../../shared/types.ts';
+import { pinnedHttpsFetch, validateSafeHttpsUrl } from '../security/sso.ts';
 
-export interface WebhookDispatchResult {
+interface WebhookDispatchResult {
   ok: boolean;
   statusCode: number;
   sentAt: string;

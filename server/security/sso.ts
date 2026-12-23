@@ -32,7 +32,7 @@ function stripIpv6Brackets(host: string): string {
   return host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host;
 }
 
-export interface ValidatedHttpsTarget {
+interface ValidatedHttpsTarget {
   url: URL;
   address: string;
   family: 4 | 6;

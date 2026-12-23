@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { APP_VERSION, LAST_CODE_UPDATED } from '../../../shared/buildInfo.ts';
 import type { GovernanceSettings } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
@@ -149,17 +150,22 @@ export function SetupWizardModal({
         <aside className="w-full md:w-64 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 p-4 md:p-5 flex flex-col justify-between shrink-0 md:overflow-y-auto">
           <div className="space-y-5">
             <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-baseline gap-1.5 min-w-0">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
                   <h2
                     id="setup-wizard-title"
                     className="font-display text-sm font-bold text-slate-900 tracking-tight truncate"
                   >
                     Startup Setup
                   </h2>
-                  <span className="font-mono text-[10px] font-medium text-slate-400 shrink-0">
-                    v1.0.0
-                  </span>
+                  <div
+                    className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 mt-0.5 font-mono text-[10px]"
+                    title={`Last code updated: ${LAST_CODE_UPDATED}`}
+                  >
+                    <span className="font-semibold text-slate-600">{APP_VERSION}</span>
+                    <span className="text-slate-300" aria-hidden="true">·</span>
+                    <span className="text-slate-400">Updated {LAST_CODE_UPDATED}</span>
+                  </div>
                 </div>
                 <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums shrink-0">
                   {completedCount}/{steps.length}
@@ -369,8 +375,11 @@ export function SetupWizardModal({
                   </div>
                   <div className="pt-3 sm:pt-0 sm:pl-4">
                     <div className="text-[11px] text-slate-500">Version</div>
-                    <div className="font-mono text-sm font-semibold text-slate-900 mt-2">
-                      v1.0.0
+                    <div className="font-mono text-sm font-semibold text-slate-900 mt-1.5">
+                      {APP_VERSION}
+                    </div>
+                    <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                      Updated {LAST_CODE_UPDATED}
                     </div>
                   </div>
                 </div>

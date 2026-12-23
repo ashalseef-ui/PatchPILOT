@@ -10,8 +10,8 @@ import {
   loadPlatformFromSqlite,
   loadTenantFromSqlite,
   saveTenantToSqlite,
-} from '../server/sqliteDb.ts';
-import { createLiveDatabase } from '../server/seed.ts';
+} from '../server/storage/sqliteDb.ts';
+import { createLiveDatabase } from '../server/storage/seed.ts';
 import { makeAsset, makeSoftware, makeUpdate, makeAssetUpdate } from './testFixtures.ts';
 
 const tmpDirs: string[] = [];

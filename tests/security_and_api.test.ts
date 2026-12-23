@@ -33,10 +33,10 @@ let tenantBToken = '';
 let tenantBId = '';
 
 let storageMod: typeof import('../server/storage.ts');
-let vaultMod: typeof import('../server/vault.ts');
-let middlewareMod: typeof import('../server/middleware.ts');
+let vaultMod: typeof import('../server/security/vault.ts');
+let middlewareMod: typeof import('../server/security/middleware.ts');
 let patchRepoMod: typeof import('../server/patchRepo.ts');
-let ssoMod: typeof import('../server/sso.ts');
+let ssoMod: typeof import('../server/security/sso.ts');
 let workspaceMod: typeof import('../server/routes/workspace.ts');
 let contextMod: typeof import('../server/engine/context.ts');
 
@@ -59,10 +59,10 @@ async function reqApi(
 before(async () => {
   [storageMod, vaultMod, middlewareMod, patchRepoMod, ssoMod, workspaceMod, contextMod] = await Promise.all([
     import('../server/storage.ts'),
-    import('../server/vault.ts'),
-    import('../server/middleware.ts'),
+    import('../server/security/vault.ts'),
+    import('../server/security/middleware.ts'),
     import('../server/patchRepo.ts'),
-    import('../server/sso.ts'),
+    import('../server/security/sso.ts'),
     import('../server/routes/workspace.ts'),
     import('../server/engine/context.ts'),
   ]);

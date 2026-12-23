@@ -1,5 +1,5 @@
 import * as XLSX from 'xlsx';
-import type { PatchPilotDatabase } from '../shared/types.ts';
+import type { PatchPilotDatabase } from '../../shared/types.ts';
 
 const MAX_CELL_LENGTH = 32000;
 

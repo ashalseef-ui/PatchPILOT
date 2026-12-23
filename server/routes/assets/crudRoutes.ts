@@ -1,16 +1,16 @@
 import type { Router } from 'express';
 import type { Asset, AssetType } from '../../../shared/types.ts';
-import { resolveDiscoveryCredentialId } from '../../discoveryScheduler.ts';
+import { resolveDiscoveryCredentialId } from '../../domainScan/scheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
-import { applySavedAutoGroupRules } from '../../groupRules.ts';
+import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
 import {
   type AuthedRequest,
   VALID_ASSET_TYPES,
   VALID_CRITICALITIES,
   VALID_ENVIRONMENTS,
   requireRole,
-} from '../../middleware.ts';
+} from '../../security/middleware.ts';
 import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage.ts';
 
 export function registerAssetCrudRoutes(router: Router): void {

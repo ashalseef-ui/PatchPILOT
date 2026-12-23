@@ -182,7 +182,7 @@ export function resolveSafeRepoRelativeFile(repoDir: string, relOrFlatPath: stri
   return assertSafeChildEntry(repoDir, path.resolve(cur, sanitizePatchFilename(rawParts[rawParts.length - 1])), 'file');
 }
 
-export interface WalkedRepoFile {
+interface WalkedRepoFile {
   absolutePath: string;
   relativePath: string;
   folderName: string;

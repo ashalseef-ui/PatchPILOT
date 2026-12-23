@@ -29,15 +29,15 @@ import {
   addActivityStep, clearActivityForTests, finishActivity, getActivityAbortSignal, getActivitySnapshot,
   isActivityCancelled, requestStopActivity, requestStopAllActive, sanitizeActivityCommand,
   setActivityProgress, startActivity, updateActivityStep,
-} from '../server/activityTracker.ts';
-import { applySavedAutoGroupRules, doesRuleMatchAsset } from '../server/groupRules.ts';
-import { validateSafeHttpsUrl } from '../server/sso.ts';
+} from '../server/services/activityTracker.ts';
+import { applySavedAutoGroupRules, doesRuleMatchAsset } from '../server/domainScan/groupRules.ts';
+import { validateSafeHttpsUrl } from '../server/security/sso.ts';
 import {
   buildAutoGroupPreview, classifyEnvironmentCriticalityGroup, extractOsPlatform, filterAssets, groupAssets,
 } from '../src/utils/assetManagement.ts';
 import { applyConnectorJobResult } from '../server/engine.ts';
 import { buildWindowsSilentUninstallCommand } from '../shared/uninstall.ts';
-import { createLiveDatabase } from '../server/seed.ts';
+import { createLiveDatabase } from '../server/storage/seed.ts';
 import {
   makeAsset, makeConnector, makeDeployment, makeDeploymentTarget, makeDomainHost, makeJob, makeSoftware, makeUpdate,
 } from './testFixtures.ts';

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Asset, DomainDiscoveredHost, PatchPilotDatabase, UserAccount } from '../shared/types.ts';
+import type { Asset, DomainDiscoveredHost, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -8,15 +8,15 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from './activityTracker.ts';
-import { scanDomainAndNetwork, suggestLocalCidrs } from './domainScan.ts';
-import { appendAudit, getDatabase, persistDatabase } from './engine/context.ts';
-import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from './feeds.ts';
+} from '../services/activityTracker.ts';
+import { scanDomainAndNetwork, suggestLocalCidrs } from '../domainScan.ts';
+import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds.ts';
 import { applySavedAutoGroupRules } from './groupRules.ts';
-import { runInventoryScanForTargets } from './inventoryScan.ts';
-import { getPlatformState, runInTenantContext } from './storage.ts';
+import { runInventoryScanForTargets } from '../inventory/batchScan.ts';
+import { getPlatformState, runInTenantContext } from '../storage.ts';
 
-export interface AutoDiscoveryRunResult {
+interface AutoDiscoveryRunResult {
   cidrsScanned: string[];
   totalFound: number;
   reachableCount: number;

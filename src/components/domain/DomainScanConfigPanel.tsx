@@ -12,7 +12,7 @@ import {
   formatDurationEstimate,
 } from './DomainScanUtils.ts';
 
-export interface DomainScanConfigPanelProps {
+interface DomainScanConfigPanelProps {
   isDomain: boolean;
   isNonWindows: boolean;
   canOperate: boolean;

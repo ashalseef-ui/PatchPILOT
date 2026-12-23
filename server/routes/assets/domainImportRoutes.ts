@@ -4,12 +4,12 @@ import type { Asset, DomainDiscoveredHost } from '../../../shared/types.ts';
 import {
   resolveDiscoveryCredentialId,
   runAutoDiscoveryForCurrentTenant,
-} from '../../discoveryScheduler.ts';
+} from '../../domainScan/scheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
-import { applySavedAutoGroupRules } from '../../groupRules.ts';
-import { runInventoryScanForTargets } from '../../inventoryScan.ts';
-import { type AuthedRequest, requireRole } from '../../middleware.ts';
+import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
+import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
+import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
 import { runInTenantContext } from '../../storage.ts';
 
 const INFRA_ASSET_TYPES = new Set([

@@ -21,7 +21,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../activityTracker.ts';
+} from '../services/activityTracker.ts';
 import { appendAudit } from './context.ts';
 import { validateMaintenanceWindowEligibility } from './gates.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';

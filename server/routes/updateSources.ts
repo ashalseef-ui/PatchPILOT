@@ -13,8 +13,8 @@ import {
   type UpdateSourceProtocol,
 } from '../../shared/updateSources.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
-import { type AuthedRequest, requireAuth, requireRole } from '../middleware.ts';
-import { validateAndResolveSafeHttpsUrl, validateSafeHttpsUrl } from '../sso.ts';
+import { type AuthedRequest, requireAuth, requireRole } from '../security/middleware.ts';
+import { validateAndResolveSafeHttpsUrl, validateSafeHttpsUrl } from '../security/sso.ts';
 
 async function probeHttpsReachability(
   rawUrl: string,

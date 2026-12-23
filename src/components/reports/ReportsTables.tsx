@@ -1,7 +1,7 @@
 import type { Asset, Deployment, Exclusion, UpdateItem } from '../../../shared/types.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 
-export interface ReportSummaryData {
+interface ReportSummaryData {
   percent: number;
   compliant: number;
   applicable: number;
@@ -17,7 +17,7 @@ export interface ReportSummaryData {
   }>;
 }
 
-export interface MissingUpdateReportRow {
+interface MissingUpdateReportRow {
   id: string;
   hostname: string;
   site: string;

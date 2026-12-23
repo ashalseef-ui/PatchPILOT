@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
-import { createLiveDatabase } from '../server/seed.ts';
+import { createLiveDatabase } from '../server/storage/seed.ts';
 import { collectRequiredPatchesToRepo } from '../server/patchRepo.ts';
 import {
   extractKbNumber,
@@ -13,7 +13,7 @@ import {
   isLinuxOnlyUpdate,
   parseCatalogDownloadUrls,
   parseCatalogSearchResults,
-} from '../server/windowsPatchDownloader.ts';
+} from '../server/patchRepo/windowsDownloader.ts';
 import type { Asset, AssetHardwareDetails, UpdateItem } from '../shared/types.ts';
 
 function makeAsset(overrides: Partial<Asset> = {}): Asset {

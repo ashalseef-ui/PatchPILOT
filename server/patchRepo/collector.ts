@@ -17,7 +17,7 @@ import {
   tryWingetDownload,
   type CatalogDownloadOutcome,
   type StreamedDownloadResult,
-} from '../windowsPatchDownloader.ts';
+} from './windowsDownloader.ts';
 import {
   getRequiredPatchManifest,
   matchUpdateForFilename,

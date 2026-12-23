@@ -13,14 +13,14 @@ import type {
   TenantRecord,
   UpdateItem,
   UserAccount,
-} from '../shared/types.ts';
+} from '../../shared/types.ts';
 import {
   initSqliteSchema,
   TENANT_DOC_KEYS,
   type TenantDocCollectionKey,
   withSqliteTransaction,
 } from './sqliteSchema.ts';
-import type { PlatformState, UserCredentialRecord } from './storage.ts';
+import type { PlatformState, UserCredentialRecord } from './store.ts';
 
 let sqliteInstance: DatabaseSync | null = null;
 let activeSqlitePath: string | null = null;

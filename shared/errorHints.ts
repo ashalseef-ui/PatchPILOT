@@ -1,4 +1,4 @@
-export interface FriendlyErrorHint {
+interface FriendlyErrorHint {
   summary: string;
   suggestion: string;
   matched: boolean;

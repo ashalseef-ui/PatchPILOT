@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { requireAuth } from '../middleware.ts';
+import { requireAuth } from '../security/middleware.ts';
 import { registerAssetCrudRoutes } from './assets/crudRoutes.ts';
 import { registerAssetDomainDiscoveryRoutes } from './assets/domainDiscoveryRoutes.ts';
 import { registerAssetDomainImportRoutes } from './assets/domainImportRoutes.ts';

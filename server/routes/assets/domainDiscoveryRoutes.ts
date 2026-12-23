@@ -8,7 +8,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../../activityTracker.ts';
+} from '../../services/activityTracker.ts';
 import {
   detectLocalDomainContext,
   parseIpv4TargetSpans,
@@ -19,7 +19,7 @@ import {
   type AuthedRequest,
   activeDomainScanControllers,
   requireRole,
-} from '../../middleware.ts';
+} from '../../security/middleware.ts';
 import { runInTenantContext } from '../../storage.ts';
 import {
   activeDomainJobActivityIds,

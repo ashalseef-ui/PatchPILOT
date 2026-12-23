@@ -1,7 +1,7 @@
 import type { Asset, PatchPilotDatabase } from '../../../shared/types.ts';
 import { computeDashboardSummary } from '../../engine/reporting.ts';
 
-export interface ReportCsvResult {
+interface ReportCsvResult {
   headers: string[];
   rows: Array<Array<string | number>>;
 }

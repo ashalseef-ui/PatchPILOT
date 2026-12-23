@@ -21,7 +21,7 @@ import {
   resolvePatchSizeBytes,
 } from '../shared/patchRepoUtils.ts';
 import { evaluateDeploymentReadiness, rollbackDeployment, runDeploymentExecution } from '../server/engine.ts';
-import { createLiveDatabase } from '../server/seed.ts';
+import { createLiveDatabase } from '../server/storage/seed.ts';
 import {
   makeAsset,
   makeAssetUpdate,

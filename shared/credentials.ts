@@ -31,7 +31,7 @@ export interface VaultedSecretPayload {
   rawSecret?: string;
 }
 
-export interface SecretFieldDescriptor {
+interface SecretFieldDescriptor {
   key: CredentialSecretFieldKey;
   label: string;
   required: boolean;
@@ -39,7 +39,7 @@ export interface SecretFieldDescriptor {
   placeholder: string;
 }
 
-export interface ProtocolDefinition {
+interface ProtocolDefinition {
   protocol: CredentialProtocol;
   category: CredentialCategory;
   authType: CredentialAuthType;

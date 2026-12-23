@@ -51,7 +51,7 @@ import type {
 import type { VaultedSecretPayload } from '../shared/credentials.ts';
 import type { RankedVulnerabilityRow, RiskPrioritizationSummary } from '../shared/risk.ts';
 
-export interface RequiredPatchManifestRow {
+interface RequiredPatchManifestRow {
   updateId: string;
   externalId: string;
   title: string;

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UserRole } from '../shared/types.ts';
+import type { UserRole } from '../../shared/types.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), process.env.PATCHPILOT_DATA_DIR?.trim() || 'data');
 const KEYS_FILE = process.env.PATCHPILOT_KEYS_FILE?.trim()
@@ -273,7 +273,7 @@ export function hashOpaqueToken(token: string): string {
 // ============================================================================
 // Session Tokens (HMAC-SHA256 with jti, tenantId, and tokenVersion)
 // ============================================================================
-export interface SessionClaims {
+interface SessionClaims {
   jti: string;
   tenantId: string;
   userId: string;
@@ -328,7 +328,7 @@ export function verifySessionToken(token: string | undefined | null): SessionCla
 // ============================================================================
 // Connector Tokens (Tenant-bound + versioned for instant revocation)
 // ============================================================================
-export interface ConnectorTokenClaims {
+interface ConnectorTokenClaims {
   connectorId: string;
   tenantId: string;
   site: string;

@@ -1,4 +1,4 @@
-export interface SectionTabItem<T extends string> {
+interface SectionTabItem<T extends string> {
   id: T;
   label: string;
   count?: number;

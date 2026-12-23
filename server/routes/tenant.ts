@@ -8,15 +8,15 @@ import {
   VALID_USER_ROLES,
   requireAuth,
   requireRole,
-} from '../middleware.ts';
-import { testOidcDiscovery, validateSafeHttpsUrl } from '../sso.ts';
+} from '../security/middleware.ts';
+import { testOidcDiscovery, validateSafeHttpsUrl } from '../security/sso.ts';
 import {
   computeTenantUsage,
   getCurrentTenant,
   getStorageHealth,
   persistPlatformState,
 } from '../storage.ts';
-import { hasVaultSecret, storeVaultSecret } from '../vault.ts';
+import { hasVaultSecret, storeVaultSecret } from '../security/vault.ts';
 
 export function createTenantRouter(): Router {
   const router = Router();

@@ -54,3 +54,65 @@ export function normalizeSettingsPatch(
 
   return safePatch;
 }
+
+const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
+  orgName: 'Organization',
+  manualScanOnly: 'Manual Scan Only',
+  requireSecondApproverForCritical: '2-Approver Critical',
+  requireSecondApproverForProdInfra: '2-Approver Prod Infra',
+  requireBackupBeforeFirmware: 'Require Backup Before Firmware',
+  defaultFailureThresholdPercent: 'Failure Auto-Pause %',
+  staleAssetHours: 'Stale Asset Hours',
+  connectorTokenTtlMinutes: 'Connector Token TTL (min)',
+  alertEmailRecipients: 'Alert Email Recipients',
+  alertWebhookEnabled: 'Alert Webhook Enabled',
+  alertWebhookUrl: 'Alert Webhook URL',
+  alertOnKevMissing: 'Alert on KEV Missing',
+  alertOnDeploymentFailure: 'Alert on Deployment Failure',
+  alertOnStaleConnector: 'Alert on Stale Connector',
+  localPatchRepoPath: 'Local Patch Repo Path',
+  patchRepoMode: 'Patch Storage Mode',
+  sharedPatchFolderPath: 'Shared Network Path (UNC / Client)',
+  organizeByUpdateFolders: 'Organize Into Per-Update Folders',
+  preferLocalPatchRepo: 'Prefer Local Patch Repo',
+  requireCentralRepoOnly: 'Require Central Repo Only',
+  requireStagedPackageChecksum: 'Require SHA-256 Checksum',
+  auditRetentionDays: 'Audit Retention (days)',
+  autoSyncFeedsHours: 'Auto Feed Sync (hrs)',
+  autoDiscoveryIntervalHours: 'Auto Network Discovery (hrs)',
+  autoDiscoveryCidrs: 'Auto-Discovery CIDRs',
+  autoImportDiscoveredHosts: 'Auto-Enroll Discovered Hosts',
+  riskSlaDays: 'Risk SLA Targets (days)',
+};
+
+export function diffGovernanceSettings(
+  prev: GovernanceSettings,
+  next: GovernanceSettings
+): { previousSummary: string; newSummary: string; changedCount: number } {
+  const keys = Object.keys(SETTING_LABELS) as Array<keyof GovernanceSettings>;
+  const prevParts: string[] = [];
+  const nextParts: string[] = [];
+
+  const formatVal = (v: unknown): string => {
+    if (v === undefined || v === '') return '(empty)';
+    if (typeof v === 'object' && v !== null) return JSON.stringify(v);
+    return String(v);
+  };
+
+  for (const key of keys) {
+    const a = prev[key];
+    const b = next[key];
+    const aSer = typeof a === 'object' && a !== null ? JSON.stringify(a) : a;
+    const bSer = typeof b === 'object' && b !== null ? JSON.stringify(b) : b;
+    if (aSer === bSer) continue;
+    const label = SETTING_LABELS[key] || key;
+    prevParts.push(`${label}: ${formatVal(a)}`);
+    nextParts.push(`${label}: ${formatVal(b)}`);
+  }
+
+  return {
+    previousSummary: prevParts.length > 0 ? prevParts.join('; ') : 'No policy values changed',
+    newSummary: nextParts.length > 0 ? nextParts.join('; ') : 'Unchanged',
+    changedCount: prevParts.length,
+  };
+}

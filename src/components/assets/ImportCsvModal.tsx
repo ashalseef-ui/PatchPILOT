@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { AssetType } from '../../../shared/types.ts';
 
-export interface CsvAssetRow {
+interface CsvAssetRow {
   hostname: string;
   ip: string;
   assetType: AssetType;

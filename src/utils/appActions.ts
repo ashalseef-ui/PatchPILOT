@@ -4,7 +4,7 @@ import type { FleetInstalledPatchGroup, UninstallBatchOutcome } from '../../shar
 import { api, type WorkspacePayload } from '../api.ts';
 import { downloadBlob } from './download.ts';
 
-export type NotifyFn = (message: string, isError?: boolean) => void;
+type NotifyFn = (message: string, isError?: boolean) => void;
 
 export function buildAppHandlers(ctx: {
   workspace: WorkspacePayload;

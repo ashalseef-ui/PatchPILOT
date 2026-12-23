@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { clearActivityForTests, getActivitySnapshot } from '../server/activityTracker.ts';
+import { clearActivityForTests, getActivitySnapshot } from '../server/services/activityTracker.ts';
 import {
   applyApprovalDecision, applyConnectorJobResult, approveUninstallJob, cancelUninstallJob,
   createUninstallJob, determineApprovalRequirement, doesSoftwareMatchPackage, evaluateDeploymentReadiness,
   executeUninstallJob, markUninstalledUpdatesPending, runDeploymentExecution, validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
 import { buildRemoteUninstallPowerShellScript } from '../server/remoteScan/windowsUninstall.ts';
-import { executeLocalOsUninstall } from '../server/uninstallExecutor.ts';
+import { executeLocalOsUninstall } from '../server/engine/localUninstallExecutor.ts';
 import { formatFriendlyError } from '../shared/errorHints.ts';
 import {
   aggregateFleetSoftware, aggregateInstalledPatchesAndUpdates, buildWindowsSilentUninstallCommand, extractKbId, getProtectedPackageReason,
   getUninstallCommandPreview, isInstalledPatchRecord, isSafeUninstallPackageName,
 } from '../shared/uninstall.ts';
-import { createLiveDatabase } from '../server/seed.ts';
+import { createLiveDatabase } from '../server/storage/seed.ts';
 import {
   makeApproval, makeAsset, makeAssetUpdate, makeConnector, makeDeployment,
   makeDeploymentTarget, makeHardware, makeMaintenanceWindow, makeSoftware, makeUpdate, makeUser,

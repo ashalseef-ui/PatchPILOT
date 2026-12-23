@@ -5,7 +5,7 @@ import type {
   UserAccount,
 } from '../../shared/types.ts';
 import { computeCompliancePercent, isPairVerifiedCompliant } from '../../shared/compliance.ts';
-import { createLiveDatabase } from '../seed.ts';
+import { createLiveDatabase } from '../storage/seed.ts';
 import {
   cleanupTenantPlatformEntries,
   getCurrentTenantId,

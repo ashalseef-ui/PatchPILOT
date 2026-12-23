@@ -1,7 +1,7 @@
 import os from 'node:os';
 import crypto from 'node:crypto';
-import type { Asset, InstalledSoftware, PatchPilotDatabase, UserAccount } from '../shared/types.ts';
-import { isLocalHostAsset, resolveAdapterForAsset } from './adapters.ts';
+import type { Asset, InstalledSoftware, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -10,10 +10,10 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from './activityTracker.ts';
-import { appendAudit, persistDatabase } from './engine/context.ts';
-import { recordDailyTrendSnapshot } from './engine/reporting.ts';
-import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from './feeds.ts';
+} from '../services/activityTracker.ts';
+import { appendAudit, persistDatabase } from '../engine/context.ts';
+import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
+import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds.ts';
 import {
   applyCredentialVerificationStatus,
   discoverRemoteAssetWithCredential,
@@ -21,10 +21,10 @@ import {
   isWindowsAssetForAgentlessScan,
   resolveVaultedCredentialContext,
   type VaultedCredentialContext,
-} from './remoteScan.ts';
-import { scanLivePendingUpdatesForAsset } from './routes/assets/helpers.ts';
+} from '../remoteScan.ts';
+import { scanLivePendingUpdatesForAsset } from '../routes/assets/helpers.ts';
 
-export interface InventoryScanBatchOptions {
+interface InventoryScanBatchOptions {
   db: PatchPilotDatabase;
   tenantId: string;
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>;
@@ -40,7 +40,7 @@ export interface InventoryScanBatchOptions {
   concurrency?: number;
 }
 
-export interface InventoryScanBatchResult {
+interface InventoryScanBatchResult {
   discoveredCount: number;
   unreachableCount: number;
   queuedConnectorCount: number;

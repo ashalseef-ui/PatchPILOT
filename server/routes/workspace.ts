@@ -8,7 +8,7 @@ import {
   sanitizeForExport,
 } from '../engine/reporting.ts';
 import { syncPendingUpdatesToCatalog } from '../feeds.ts';
-import { type AuthedRequest, requireAuth, requireRole } from '../middleware.ts';
+import { type AuthedRequest, requireAuth, requireRole } from '../security/middleware.ts';
 import {
   getPatchRepoHealth,
   getRequiredPatchManifest,
@@ -27,8 +27,8 @@ import {
   getActivitySnapshot,
   requestStopActivity,
   requestStopAllActive,
-} from '../activityTracker.ts';
-import { hasVaultSecret } from '../vault.ts';
+} from '../services/activityTracker.ts';
+import { hasVaultSecret } from '../security/vault.ts';
 
 export function filterAuditEvents(
   auditLog: AuditEvent[],

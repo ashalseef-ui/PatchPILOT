@@ -6,8 +6,8 @@ import {
 } from '../../../shared/credentials.ts';
 import type { AssetType, CredentialRef } from '../../../shared/types.ts';
 import { probeSnmpV3Udp, probeTcpPort } from '../../adapters.ts';
-import { VALID_ASSET_TYPES } from '../../middleware.ts';
-import { hasVaultSecret } from '../../vault.ts';
+import { VALID_ASSET_TYPES } from '../../security/middleware.ts';
+import { hasVaultSecret } from '../../security/vault.ts';
 
 export interface TransportProbeResult {
   tested: boolean;

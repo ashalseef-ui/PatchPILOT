@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import { promisify } from 'node:util';
 import type { Asset, SoftwareSourceCategory, UpdateItem } from '../../shared/types.ts';
-import { executeLocalOsUninstall } from '../uninstallExecutor.ts';
+import { executeLocalOsUninstall } from '../engine/localUninstallExecutor.ts';
 import {
   failDeploy,
   isLocalHostAsset,

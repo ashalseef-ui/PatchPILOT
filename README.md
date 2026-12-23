@@ -2,7 +2,7 @@
 
 Enterprise patch governance, asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane. Credentials are requested **on demand only when making device changes** (install, uninstall, patch deployment, or rollback).
 
-> **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules.
+> **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules. **Mandatory:** always update `LAST_CODE_UPDATED` in `shared/buildInfo.ts` (`DD-Mmm-yy / hh:mm am/pm Kuwait Time`) after any code change so the Startup Setup Wizard shows the latest build timestamp next to `v1.0.0`.
 
 ## Core Capabilities
 
@@ -10,24 +10,28 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
 - **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
 - **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
-- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/windowsPatchDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
-- **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/sqliteDb.ts`, `server/sqliteSchema.ts`, `data/patchpilot.sqlite`) with SHA-256 per-collection incremental persistence for 500+ endpoints, AES-256-GCM secret vault (`server/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
+- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
+- **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `data/patchpilot.sqlite`) with SHA-256 per-collection incremental persistence for 500+ endpoints, AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
 
 ```text
-├── shared/                Cross-tier types, risk/compliance math, install sequence, update source registry
+├── shared/                Cross-tier build stamp (`buildInfo.ts`), types, risk/compliance math, install sequence, update source registry
 │   ├── types/             Domain contracts (auth, assets, updates, operations)
 │   └── updateSources/     Microsoft endpoint allowlists, feed URLs, hostname matchers
-├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners
+├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners (thin barrels at root)
 │   ├── adapters/          Local host probes, version matching, network reachability
-│   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner
+│   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
 │   ├── engine/            Tenant context, readiness checks, deployments, uninstall lifecycle & execution, reporting
-│   ├── feeds/             External threat feed sync & host telemetry scoring
-│   ├── inventory/         OS-specific hardware/software PowerShell & POSIX collectors
-│   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch collector
+│   ├── feeds/             External threat feed sync, host telemetry scoring & vulnerability assessor
+│   ├── inventory/         OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
+│   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
 │   ├── remoteScan/        WinRM/SSH/SNMP inventory, pending update & uninstall runners
-│   └── routes/            REST API routers (admin, assets, credentials, deployments, updates, etc.)
+│   ├── routes/            REST API routers (admin, assets, credentials, deployments, updates, etc.)
+│   ├── security/          Auth/RBAC middleware, AES-256-GCM credential vault, SSRF-hardened HTTPS/OIDC validator
+│   ├── services/          Live activity tracker, webhook alerts, Excel workbook exporter, standalone agent script builder
+│   └── storage/           Tenant JSON/SQLite store, SQLite schema & migrations, live database factory
+```
 ├── src/                   React + Tailwind CSS frontend
 │   ├── hooks/             Shared React hooks (download progress polling)
 │   ├── utils/             API actions, dashboard analytics, PDF export, asset grouping
@@ -55,7 +59,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 - **Production Authentication Enforcement**: In `NODE_ENV=production`, session authentication is **always** enforced (`isAuthBypassed()` returns `false` unconditionally). In non-production dev/test mode, the console opens directly to the dashboard unless `PATCHPILOT_REQUIRE_AUTH=true`.
 - **Dual-Control & Governance Enforcement**: Critical Production rollouts require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
-- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`server/vault.ts`), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
+- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`server/security/vault.ts`), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
 - **SSRF, Path & Command Hardening**: Outbound HTTPS fetches (OIDC discovery, alert webhooks, Microsoft Catalog downloads) pin resolved public DNS addresses and block redirects and private/loopback/metadata IPs. Uploaded `.msi` filenames are sanitized via basename + `os.tmpdir()` containment checks, and remote/local scripts receive user values exclusively via environment variables (`PATCHPILOT_CHECK_PATTERN`, `extraEnv`).
 - **Tenant Confinement**: Non-default tenants are isolated by `tenant_id` in SQLite (`data/patchpilot.sqlite`) and confined to per-tenant patch repository directories.
 

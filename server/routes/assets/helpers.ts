@@ -1,5 +1,5 @@
 import type { Asset, DomainScanRequest } from '../../../shared/types.ts';
-import { addActivityStep, updateActivityStep } from '../../activityTracker.ts';
+import { addActivityStep, updateActivityStep } from '../../services/activityTracker.ts';
 import type { EphemeralAdAuth } from '../../domainScan.ts';
 import { getDatabase } from '../../engine/context.ts';
 import {

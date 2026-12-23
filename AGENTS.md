@@ -2,6 +2,9 @@
 
 **IMPORTANT:** All AI assistants and contributors MUST read and follow these rules before planning or executing any code changes in this repository.
 
+> **MANDATORY RULE — Update Last Code Timestamp After Every Change:**
+> Whenever you modify, add, or remove ANY code in this repository, you **MUST** update `LAST_CODE_UPDATED` in `shared/buildInfo.ts` to the current timestamp in `DD-Mmm-yy / hh:mm am/pm Kuwait Time` format (`TZ=Asia/Kuwait`, e.g., `'23-Dec-26 / 09:36 am Kuwait Time'`) as your final code edit before running verification. The Startup Setup Wizard (`src/components/wizard/SetupWizardModal.tsx`) reads `APP_VERSION` and `LAST_CODE_UPDATED` from `shared/buildInfo.ts` and displays the timestamp right next to `v1.0.0`. Do **not** skip this step.
+
 ## 1. User-Friendly First (Core Rule)
 - **Make every feature intuitive for non-engineers:** Use clear, plain-language labels, helpful empty states, inline validation, and step-by-step workflows rather than raw technical codes or cryptic system errors.
 - **Avoid clutter and unnecessary steps:** Keep common actions (scanning, checking missing updates, downloading Windows patches, deploying) one click away, and guide first-time users through the Startup Setup Wizard (`src/components/wizard/SetupWizardModal.tsx`).
@@ -22,6 +25,7 @@
 - **Privacy & Zero Telemetry:** Do not add analytics, tracking, or outbound data sharing. External calls must remain pull-only (threat feeds, allowlisted Microsoft/vendor patch downloads) or explicitly admin-configured (alert webhooks, SSO).
 
 ## 3. Quality & Verification Before Finishing
+- **MANDATORY:** Update `LAST_CODE_UPDATED` in `shared/buildInfo.ts` using `DD-Mmm-yy / hh:mm am/pm Kuwait Time` (`TZ=Asia/Kuwait`) after every code change so the Startup Setup Wizard always shows when the codebase was last updated.
 - Keep code clean, TypeScript-strict (`npm run lint`), zero unused variables/exports (`tsc --noEmit --noUnusedLocals --noUnusedParameters`), and passing all tests (`npm test`).
 - Never expose internal error stacks, secrets, or `window.alert` / `window.open` dialogs in the UI.
 - Keep `NODE_ENV=production` authentication and multi-approver governance gates strictly enforced on the backend.
@@ -30,6 +34,7 @@
 Always follow the layered code sequence (`shared/` → `server/` → `src/` → `tests/`). Jump directly to the file below instead of scanning the codebase:
 
 ### 4.1 `shared/` — Cross-Tier Domain Contracts & Pure Helpers
+- `shared/buildInfo.ts` — Centralized `APP_VERSION` (`v1.0.0`) & **mandatory** `LAST_CODE_UPDATED` build stamp shown on Setup Wizard
 - `shared/types.ts` (barrel) → `shared/types/auth.ts`, `assets.ts`, `updates.ts`, `operations.ts` — Core entities & domain contracts
 - `shared/updateSources.ts` (barrel) → `shared/updateSources/types.ts`, `catalog.ts`, `matching.ts` — Allowlisted Microsoft/threat-feed endpoints & strict host matchers
 - `shared/compliance.ts` — Pure compliance percentages & check-in freshness checks
@@ -42,19 +47,23 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - `shared/errorHints.ts` — Plain-English error translator (`translateErrorMessage`, `formatFriendlyError`) for UI notifications, failed rollout targets, and credential tests
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
-- **App Entry & Security**: `server.ts`, `server/middleware.ts`, `server/vault.ts`, `server/sso.ts`, `server/storage.ts`, `server/sqliteSchema.ts`, `server/sqliteDb.ts`, `server/seed.ts`
-- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `server/engine/gates.ts`, `server/engine/deployments.ts`, `server/engine/connectorResults.ts`, `server/engine/deploymentHelpers.ts`, `server/engine/uninstalls.ts`, `server/engine/uninstallHelpers.ts`, `server/engine/uninstallExecution.ts`, `server/engine/reporting.ts`
+All loose backend modules live inside domain folders; `server/*.ts` contains only thin domain barrels:
+- **App Entry**: `server.ts`
+- **Security (`server/security/`)**: `middleware.ts`, `vault.ts`, `sso.ts`
+- **Storage (`server/storage.ts` barrel)**: `server/storage/store.ts`, `sqliteSchema.ts`, `sqliteDb.ts`, `seed.ts`
+- **Shared Services (`server/services/`)**: `activityTracker.ts`, `alerts.ts`, `exportExcel.ts`, `agentScript.ts`
+- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `gates.ts`, `deployments.ts`, `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
 - **Adapters & Threat Feeds**:
   - `server/adapters.ts` (barrel) → `server/adapters/types.ts`, `versions.ts`, `localHost.ts`, `networkProbe.ts`
-  - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`
-- **Patch Repository & Windows Downloads**: `server/patchRepo.ts` (barrel) → `server/patchRepo/paths.ts`, `manifest.ts`, `collector.ts`; `server/windowsPatchDownloader.ts`, `server/exportExcel.ts`
+  - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`, `assessor.ts`
+- **Patch Repository & Windows Downloads (`server/patchRepo.ts` barrel)**: `server/patchRepo/paths.ts`, `manifest.ts`, `collector.ts`, `windowsDownloader.ts`
 - **Discovery & Remote Scanning**:
-  - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`
+  - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`, `scheduler.ts`, `groupRules.ts`
   - `server/remoteScan.ts` (barrel) → `server/remoteScan/context.ts`, `networkProbes.ts`, `snmpProbe.ts`, `windowsInventory.ts`, `windowsUninstall.ts`, `windowsPending.ts`
-  - `server/inventory/` (`index.ts`, `helpers.ts`, `windows.ts`, `windowsScripts.ts`, `posix.ts`), `server/inventoryScan.ts`, `server/connectorAgent.ts`, `server/discoveryScheduler.ts`, `server/groupRules.ts`, `server/activityTracker.ts`, `server/alerts.ts`, `server/uninstallExecutor.ts`
+  - `server/inventory/` (`index.ts`, `helpers.ts`, `windows.ts`, `windowsScripts.ts`, `posix.ts`, `batchScan.ts`)
 - **HTTP Routes (`server/routes/`)**:
   - `server/routes/assets.ts` (composer) → `server/routes/assets/helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`
-  - `server/routes/admin.ts` (composer) → `server/routes/admin/reportExport.ts`, `settingsHelpers.ts`, `userRoutes.ts`
+  - `server/routes/admin.ts` (composer) → `server/routes/admin/reportExport.ts`, `settingsHelpers.ts` (incl. `diffGovernanceSettings`), `userRoutes.ts`
   - `server/routes/credentials.ts` (composer) → `server/routes/credentials/helpers.ts`, `actionRoutes.ts`
   - `server/routes/auth.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
 

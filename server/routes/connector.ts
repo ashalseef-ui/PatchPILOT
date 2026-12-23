@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { buildStandaloneAgentScript } from '../connectorAgent.ts';
+import { buildStandaloneAgentScript } from '../services/agentScript.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { applyConnectorJobResult } from '../engine/deployments.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
@@ -16,12 +16,12 @@ import {
   requireConnectorAuth,
   requireRole,
   triggerAlertWebhookAsync,
-} from '../middleware.ts';
+} from '../security/middleware.ts';
 import {
   registerConnectorInPlatform,
   removeConnectorFromPlatform,
 } from '../storage.ts';
-import { deriveConnectorHmacKey, issueConnectorToken } from '../vault.ts';
+import { deriveConnectorHmacKey, issueConnectorToken } from '../security/vault.ts';
 
 export function createConnectorRouter(): Router {
   const router = Router();

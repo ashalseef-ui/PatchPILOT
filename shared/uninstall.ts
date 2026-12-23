@@ -115,7 +115,7 @@ export function isSafeUninstallPackageName(packageName: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9._+:@() /,-]{0,127}$/.test(trimmed);
 }
 
-export interface WindowsSilentUninstallCommand {
+interface WindowsSilentUninstallCommand {
   exe: string;
   args: string[];
   commandLine: string;
@@ -376,7 +376,7 @@ export function getUninstallCommandPreview(
   return `apt-get remove -y -- ${safeName}`;
 }
 
-export interface FleetSoftwareGroup {
+interface FleetSoftwareGroup {
   key: string;
   name: string;
   vendor: string;

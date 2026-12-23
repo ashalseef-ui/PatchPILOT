@@ -8,8 +8,8 @@ import {
 } from '../../../shared/credentials.ts';
 import type { CredentialRef } from '../../../shared/types.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
-import type { AuthedRequest } from '../../middleware.ts';
-import { getVaultSecret, storeVaultSecret } from '../../vault.ts';
+import type { AuthedRequest } from '../../security/middleware.ts';
+import { getVaultSecret, storeVaultSecret } from '../../security/vault.ts';
 import {
   computeExpiresAtIso,
   computeNonReversibleFingerprint,

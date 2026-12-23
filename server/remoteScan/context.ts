@@ -12,7 +12,7 @@ import type {
 } from '../../shared/types.ts';
 import type { DiscoveryResult } from '../adapters.ts';
 import type { CollectedSoftwareItem } from '../inventory/helpers.ts';
-import { getVaultSecret } from '../vault.ts';
+import { getVaultSecret } from '../security/vault.ts';
 
 export interface VaultedCredentialContext {
   cred: CredentialRef;
@@ -190,7 +190,7 @@ export function extractPrimaryTargetHost(
   return { host: raw, fallbackIp };
 }
 
-export interface WinRmConnectionConfig {
+interface WinRmConnectionConfig {
   host: string;
   fallbackIp: string;
   port: number;
