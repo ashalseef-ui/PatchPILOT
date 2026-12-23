@@ -68,7 +68,7 @@ export function WizardScanProgressCard({
     <div
       role="status"
       aria-live="polite"
-      className={`rounded-lg border p-3.5 space-y-2.5 ${displayedTask ? progressTone : 'border-blue-200 bg-blue-50/80'}`}
+      className={`rounded-lg border p-3 space-y-2 ${displayedTask ? progressTone : 'border-blue-200 bg-blue-50/80'}`}
     >
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2.5 min-w-0">

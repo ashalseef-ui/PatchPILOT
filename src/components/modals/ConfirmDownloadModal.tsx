@@ -89,16 +89,16 @@ export function ConfirmDownloadModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onResolve('cancel');
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/50 backdrop-blur-[1px] p-2 sm:p-4"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-download-title"
-        className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[90vh] text-xs"
+        className="w-full max-w-lg rounded-xl bg-white border border-slate-200 shadow-2xl overflow-hidden flex flex-col max-h-[94vh] max-h-[94dvh] sm:max-h-[90dvh] text-xs"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50/70">
+        <div className="px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-3 bg-slate-50/70 shrink-0">
           <div className="flex items-start gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg bg-blue-100 text-blue-700 flex items-center justify-center shrink-0 mt-0.5">
               <HardDriveDownload className="w-4 h-4" />
@@ -121,7 +121,7 @@ export function ConfirmDownloadModal({
         </div>
 
         {/* Body */}
-        <div className="p-5 space-y-4 overflow-y-auto">
+        <div className="p-3.5 sm:p-4 space-y-3 overflow-y-auto flex-1 min-h-0">
           {loading ? (
             <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 flex items-center gap-3 text-slate-700">
               <RefreshCw className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
@@ -234,7 +234,7 @@ export function ConfirmDownloadModal({
                   )}
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <div className="rounded-md border border-slate-200 bg-white px-2.5 py-2">
                     <div className="text-[10px] font-medium text-slate-500 uppercase">
                       Available Free
@@ -344,7 +344,7 @@ export function ConfirmDownloadModal({
         </div>
 
         {/* Footer */}
-        <div className="px-5 py-3.5 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+        <div className="px-4 py-2.5 sm:py-3 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <button
             type="button"
             onClick={() => void loadPreflight(request)}

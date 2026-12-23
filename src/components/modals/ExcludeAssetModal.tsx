@@ -28,13 +28,13 @@ export function ExcludeAssetModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-2 sm:p-4"
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="exclusion-modal-title"
-        className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-5 space-y-3 shadow-xl text-xs"
+        className="w-full max-w-md max-h-[94vh] max-h-[94dvh] overflow-y-auto rounded-lg bg-white border border-slate-200 p-4 space-y-2.5 shadow-xl text-xs"
       >
         <h3 id="exclusion-modal-title" className="text-base font-semibold text-slate-900">
           Create Compliant Exclusion

@@ -10,7 +10,7 @@ export function ModalShell({
   closeLabel = 'Close dialog',
   onClose,
   maxWidthClass,
-  bodyClassName = 'p-4 space-y-3',
+  bodyClassName = 'p-3 sm:p-4 space-y-2.5',
   footer,
   children,
 }: {
@@ -35,7 +35,7 @@ export function ModalShell({
       className={
         isDrawer
           ? 'fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]'
-          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-2 sm:p-4'
       }
     >
       <div
@@ -45,12 +45,12 @@ export function ModalShell({
         className={
           isDrawer
             ? `w-full ${maxWidthClass || 'sm:max-w-2xl'} bg-white h-full border-l border-slate-200 flex flex-col shadow-xl text-xs`
-            : `w-full ${maxWidthClass || 'max-w-lg'} rounded-lg bg-white border border-slate-200 flex flex-col max-h-[88vh] shadow-xl text-xs`
+            : `w-full ${maxWidthClass || 'max-w-lg'} rounded-lg bg-white border border-slate-200 flex flex-col max-h-[94vh] max-h-[94dvh] sm:max-h-[88dvh] shadow-xl text-xs`
         }
       >
         <div
-          className={`flex items-start justify-between gap-4 border-b border-slate-200 shrink-0 ${
-            isDrawer ? 'px-5 py-4' : 'px-4 py-3.5'
+          className={`flex items-start justify-between gap-3 border-b border-slate-200 shrink-0 ${
+            isDrawer ? 'px-4 py-3 sm:px-5 sm:py-3.5' : 'px-3.5 py-2.5 sm:px-4 sm:py-3'
           }`}
         >
           <div className="min-w-0">
@@ -77,8 +77,8 @@ export function ModalShell({
 
         {footer && (
           <div
-            className={`border-t border-slate-200 bg-slate-50 flex items-center justify-end gap-2 shrink-0 ${
-              isDrawer ? 'px-5 py-3.5' : 'px-4 py-3'
+            className={`border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-end gap-2 shrink-0 ${
+              isDrawer ? 'px-4 py-3 sm:px-5' : 'px-3.5 py-2.5 sm:px-4 sm:py-3'
             }`}
           >
             {footer}
@@ -105,7 +105,7 @@ export function StatCard({
   subtextClassName?: string;
 }) {
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-4">
+    <div className="rounded-lg border border-slate-200 bg-white p-3">
       <div className={labelClassName}>{label}</div>
       <div className={`font-display text-2xl font-bold tabular-nums mt-1 ${valueClassName}`}>
         {value}

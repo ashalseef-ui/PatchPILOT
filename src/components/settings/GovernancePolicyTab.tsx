@@ -21,8 +21,8 @@ export function GovernancePolicyTab({
 
   return (
     <div className="space-y-3 max-w-4xl">
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+      <section className="rounded-lg border border-slate-200 bg-white p-3 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <SettingsIcon className="w-4 h-4 text-blue-700" />

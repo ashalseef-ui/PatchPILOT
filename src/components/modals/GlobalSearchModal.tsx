@@ -216,11 +216,11 @@ export function GlobalSearchModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-[65] flex items-start justify-center bg-slate-900/45 backdrop-blur-[2px] pt-[12vh] px-4"
+      className="fixed inset-0 z-[65] flex items-start justify-center bg-slate-900/45 backdrop-blur-[2px] pt-[6vh] sm:pt-[12vh] px-2 sm:px-4"
     >
       <div
         onKeyDown={handleKeyDown}
-        className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[70vh]"
+        className="w-full max-w-xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[82vh] max-h-[82dvh] sm:max-h-[70dvh]"
       >
         <div className="flex items-center gap-2.5 px-4 py-3 border-b border-slate-200">
           <Search className="w-4 h-4 text-slate-400 shrink-0" />

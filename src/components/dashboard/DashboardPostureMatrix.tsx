@@ -112,7 +112,7 @@ export function DashboardPostureMatrix({
       </div>
 
       {filteredMatrixRows.length === 0 ? (
-        <div className="py-12 text-center text-xs text-slate-500">
+        <div className="py-6 px-4 text-center text-xs text-slate-500">
           {totalAssetsCount === 0
             ? 'No endpoints inventoried yet. Run a host scan or network discovery to populate fleet telemetry.'
             : 'No endpoints match the selected posture filter or search query.'}

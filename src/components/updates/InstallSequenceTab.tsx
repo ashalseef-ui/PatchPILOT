@@ -480,7 +480,7 @@ export function InstallSequenceTab({
 
       {/* Ordered Phases */}
       {plan.phases.length === 0 ? (
-        <div className="rounded-lg border border-slate-200 bg-white px-6 py-10 text-center space-y-1.5">
+        <div className="rounded-lg border border-slate-200 bg-white px-4 py-6 text-center space-y-1.5">
           <ShieldAlert className="w-6 h-6 text-slate-400 mx-auto" />
           <div className="text-sm font-medium text-slate-800">
             No missing updates match &ldquo;{activeModeMeta.label}&rdquo; for this scope

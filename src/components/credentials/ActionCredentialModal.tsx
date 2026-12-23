@@ -136,10 +136,10 @@ export function ActionCredentialModal({
       onClick={(e) => {
         if (e.target === e.currentTarget) onResolve(null);
       }}
-      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-2 sm:p-4"
     >
-      <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden text-xs">
-        <div className="px-5 py-4 border-b border-slate-200 flex items-start justify-between gap-3">
+      <div className="w-full max-w-md max-h-[94vh] max-h-[94dvh] rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col text-xs">
+        <div className="px-4 py-3 border-b border-slate-200 flex items-start justify-between gap-3 shrink-0">
           <div className="min-w-0">
             <div className="text-[11px] font-medium text-slate-500">{request.actionLabel}</div>
             <h2
@@ -148,7 +148,7 @@ export function ActionCredentialModal({
             >
               {request.title}
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
+            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
               Target: <span className="font-mono text-slate-700">{request.targetLabel}</span>
             </p>
           </div>
@@ -167,7 +167,7 @@ export function ActionCredentialModal({
             e.preventDefault();
             handleConfirm();
           }}
-          className="p-5 space-y-3.5"
+          className="p-3.5 sm:p-4 space-y-3 overflow-y-auto flex-1 min-h-0"
         >
           {request.summaryLines && request.summaryLines.length > 0 && (
             <div className={`rounded-lg border px-3 py-2.5 space-y-1 text-[11px] ${

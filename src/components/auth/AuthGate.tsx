@@ -72,9 +72,9 @@ export function AuthGate({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-4">
+    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-3 sm:p-4">
       <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-6 py-5 border-b border-slate-200 flex items-center gap-3">
+        <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-200 flex items-center gap-3">
           <div className="w-9 h-9 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
             <Activity className="w-5 h-5" />
           </div>
@@ -92,7 +92,7 @@ export function AuthGate({
           </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
+        <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3 text-xs">
           {mode === 'bootstrap' && (
             <div className="rounded border border-blue-200 bg-blue-50 px-3 py-2.5 text-blue-900 flex items-start gap-2">
               <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5 text-blue-700" />

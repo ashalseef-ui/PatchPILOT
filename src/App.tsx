@@ -217,8 +217,8 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="rounded-lg border border-slate-200 bg-white p-6 w-full max-w-md space-y-3">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 w-full max-w-md space-y-2.5">
           <div className="text-sm font-semibold text-slate-900">Loading PatchPilot Console</div>
           <div className="h-2.5 bg-slate-100 rounded w-3/4" />
           <div className="h-2.5 bg-slate-100 rounded w-1/2" />
@@ -229,8 +229,8 @@ export default function App() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
-        <div className="rounded-lg border border-red-200 bg-white p-6 max-w-md space-y-2 text-sm">
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
+        <div className="rounded-lg border border-red-200 bg-white p-4 sm:p-5 max-w-md space-y-2 text-sm">
           <div className="font-semibold text-red-800">Unable to load PatchPilot</div>
           <p className="text-slate-600">{error}</p>
         </div>
@@ -388,7 +388,7 @@ export default function App() {
           </div>
         )}
 
-        <main className="flex-1 p-2.5 lg:p-3.5 w-full">
+        <main className="flex-1 p-2.5 sm:p-3 lg:p-4 max-w-[1600px] mx-auto w-full">
           <ErrorBoundary scope={`${activeView.replace('-', ' ')} view`} resetKey={activeView}>
             {activeView === 'dashboard' && (
               <DashboardView
@@ -415,7 +415,7 @@ export default function App() {
             )}
 
             {activeView === 'assets' && (
-              <div className="space-y-5">
+              <div className="space-y-3">
                 <SectionTabs
                   ariaLabel="Assets sections"
                   active={assetsTab}
@@ -528,7 +528,7 @@ export default function App() {
             )}
 
             {activeView === 'deployments' && (
-              <div className="space-y-5">
+              <div className="space-y-3">
                 <DeploymentsView
                   workspace={workspace}
                   canOperate={canOperate}
@@ -687,9 +687,9 @@ export default function App() {
       />
 
       {tutorialModalOpen && (
-        <div role="dialog" aria-modal="true" aria-label="Patch Management Workflow Guide" onClick={(e) => { if (e.target === e.currentTarget) setTutorialModalOpen(false); }} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4 sm:p-6">
-          <div className="w-full max-w-5xl max-h-[92vh] bg-white rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
-            <div className="overflow-y-auto flex-1 p-4 sm:p-6">
+        <div role="dialog" aria-modal="true" aria-label="Patch Management Workflow Guide" onClick={(e) => { if (e.target === e.currentTarget) setTutorialModalOpen(false); }} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4">
+          <div className="w-full max-w-5xl max-h-[95vh] max-h-[95dvh] sm:max-h-[90dvh] bg-white rounded-lg sm:rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+            <div className="overflow-y-auto flex-1 p-3 sm:p-4">
               <TutorialView workspace={workspace} onNavigate={(v, hint) => { setTutorialModalOpen(false); navigateTo(v, hint); }} onClose={() => setTutorialModalOpen(false)} />
             </div>
           </div>

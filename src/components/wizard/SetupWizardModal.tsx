@@ -4,6 +4,7 @@ import {
   Check,
   GitBranch,
   Loader2,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -143,14 +144,14 @@ export function SetupWizardModal({
       onClick={(e) => {
         if (e.target === e.currentTarget && !navLocked) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-2 sm:p-4 lg:p-5"
     >
-      <div className="w-full max-w-4xl rounded-xl border border-slate-200 bg-white shadow-2xl overflow-y-auto md:overflow-hidden flex flex-col md:flex-row max-h-[92vh] my-auto">
-        {/* Left Stepper Rail */}
-        <aside className="w-full md:w-64 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 p-4 md:p-5 flex flex-col justify-between shrink-0 md:overflow-y-auto">
-          <div className="space-y-5">
-            <div className="space-y-2">
-              <div className="flex items-start justify-between gap-2">
+      <div className="w-full max-w-3xl lg:max-w-4xl xl:max-w-5xl max-h-[95vh] max-h-[95dvh] sm:max-h-[90dvh] rounded-lg sm:rounded-xl border border-slate-200 bg-white shadow-2xl overflow-hidden flex flex-col md:flex-row">
+        {/* Stepper Rail (top compact strip on mobile/tablet, left rail on md+) */}
+        <aside className="w-full md:w-56 lg:w-60 bg-slate-50 border-b md:border-b-0 md:border-r border-slate-200 px-3 py-2.5 sm:px-3.5 sm:py-3 md:p-3.5 flex flex-col justify-between gap-2.5 shrink-0">
+          <div className="space-y-2.5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
                   <h2
                     id="setup-wizard-title"
@@ -159,30 +160,41 @@ export function SetupWizardModal({
                     Startup Setup
                   </h2>
                   <div
-                    className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5 mt-0.5 font-mono text-[10px]"
+                    className="hidden sm:flex flex-wrap items-baseline gap-x-1.5 font-mono text-[10px] text-slate-500"
                     title={`Last code updated: ${LAST_CODE_UPDATED}`}
                   >
                     <span className="font-semibold text-slate-600">{APP_VERSION}</span>
                     <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span className="text-slate-400">Updated {LAST_CODE_UPDATED}</span>
+                    <span>Updated {LAST_CODE_UPDATED}</span>
                   </div>
                 </div>
-                <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums shrink-0">
-                  {completedCount}/{steps.length}
-                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
+                    {completedCount}/{steps.length}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={navLocked}
+                    onClick={onClose}
+                    aria-label="Close setup wizard"
+                    className="md:hidden p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 disabled:opacity-40"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-              <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+              <div className="h-1 w-full rounded-full bg-slate-200 overflow-hidden">
                 <div
                   className="h-full bg-blue-700 transition-transform duration-200 origin-left"
                   style={{ transform: `scaleX(${Math.max(0.06, progressPct / 100)})` }}
                 />
               </div>
-              <p className="text-[11px] text-slate-500">
-                Live progress reflects your workspace state.
-              </p>
             </div>
 
-            <nav aria-label="Setup steps" className="grid grid-cols-4 md:grid-cols-1 gap-1">
+            <nav
+              aria-label="Setup steps"
+              className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-1 gap-1"
+            >
               {steps.map((s, idx) => {
                 const isActive = s.id === currentStep.id;
                 return (
@@ -195,14 +207,14 @@ export function SetupWizardModal({
                       setInlineError(null);
                       setStepId(s.id);
                     }}
-                    className={`flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-left transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                    className={`flex items-center gap-2 px-2 py-1.5 rounded-md text-left transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                       isActive
-                        ? 'bg-white border border-slate-200 text-slate-900 shadow-xs'
+                        ? 'bg-white border border-slate-200 text-slate-900 shadow-2xs'
                         : 'border border-transparent text-slate-600 hover:bg-slate-100/80 hover:text-slate-900'
                     }`}
                   >
                     <span
-                      className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-mono font-semibold shrink-0 tabular-nums ${
+                      className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] font-mono font-semibold shrink-0 tabular-nums ${
                         s.complete
                           ? 'bg-emerald-600 text-white'
                           : isActive
@@ -212,10 +224,14 @@ export function SetupWizardModal({
                     >
                       {s.complete ? <Check className="w-3 h-3" /> : idx + 1}
                     </span>
-                    <span className="hidden md:block min-w-0">
-                      <span className="block text-xs font-medium truncate">{s.shortLabel}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[11px] sm:text-xs font-medium truncate">
+                        {s.shortLabel}
+                      </span>
                       {s.optional && !s.complete && (
-                        <span className="block text-[10px] text-slate-400">Optional</span>
+                        <span className="hidden md:block text-[10px] text-slate-400 leading-tight">
+                          Optional
+                        </span>
                       )}
                     </span>
                   </button>
@@ -224,7 +240,7 @@ export function SetupWizardModal({
             </nav>
           </div>
 
-          <div className="pt-3 md:pt-4 border-t border-slate-200 mt-3 md:mt-4 space-y-2">
+          <div className="hidden md:block pt-2.5 border-t border-slate-200 space-y-1.5">
             {onToggleRunOnStartup && (
               <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
                 <input
@@ -236,31 +252,33 @@ export function SetupWizardModal({
                 <span>Run wizard on startup</span>
               </label>
             )}
-            <p className="hidden md:block text-[11px] text-slate-500 leading-relaxed">
-              Reopen anytime from Setup in the top bar or Overview checklist.
+            <p className="text-[11px] text-slate-500 leading-snug">
+              Reopen anytime from Setup in the top bar.
             </p>
           </div>
         </aside>
 
         {/* Right Content Pane */}
-        <div className="flex-1 flex flex-col min-w-0 md:min-h-0 bg-white">
-          <div className="px-6 py-4 border-b border-slate-200 flex items-start justify-between gap-4 shrink-0">
+        <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-white">
+          <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 border-b border-slate-200 flex items-start justify-between gap-3 shrink-0">
             <div className="min-w-0">
               <div className="text-[11px] text-slate-500 tabular-nums">
                 Step {stepIndex + 1} of {steps.length}
                 {currentStep.optional ? ' · Optional' : ''}
               </div>
-              <h3 className="font-display text-lg font-bold text-slate-900 tracking-tight">
+              <h3 className="font-display text-base sm:text-lg font-bold text-slate-900 tracking-tight truncate">
                 {currentStep.title}
               </h3>
-              <p className="text-xs text-slate-500 mt-0.5">{currentStep.description}</p>
+              <p className="text-[11px] sm:text-xs text-slate-500 mt-0.5 line-clamp-2">
+                {currentStep.description}
+              </p>
             </div>
             <button
               type="button"
               disabled={navLocked}
               onClick={onClose}
               aria-label="Close setup wizard"
-              className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+              className="hidden md:inline-flex p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <X className="w-4 h-4" />
             </button>
@@ -268,59 +286,81 @@ export function SetupWizardModal({
 
           <div
             ref={contentScrollRef}
-            className="md:flex-1 md:min-h-0 md:overflow-y-auto overscroll-contain p-5 sm:p-6 space-y-5 text-xs"
+            className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-4 space-y-3 text-xs"
           >
             {inlineError && (
-              <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-red-900">
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-900">
                 {inlineError}
               </div>
             )}
 
             {currentStep.id === 'policy' && (
-              <div className="space-y-5">
-                <div>
-                  <label
-                    htmlFor="wizard-org-name"
-                    className="block text-xs font-medium text-slate-700 mb-1.5"
-                  >
-                    Organization Name
-                  </label>
-                  <input
-                    id="wizard-org-name"
-                    type="text"
-                    disabled={!isAdmin}
-                    value={orgName}
-                    onChange={(e) => setOrgName(e.target.value)}
-                    placeholder="e.g. Acme Infrastructure"
-                    className="w-full max-w-md rounded-lg border border-slate-300 px-3 py-2 text-xs text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 focus-visible:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
-                  />
-                </div>
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
+                <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+                  <div className="p-3 space-y-1.5">
+                    <label
+                      htmlFor="wizard-org-name"
+                      className="block text-xs font-medium text-slate-700"
+                    >
+                      Organization Name
+                    </label>
+                    <input
+                      id="wizard-org-name"
+                      type="text"
+                      disabled={!isAdmin}
+                      value={orgName}
+                      onChange={(e) => setOrgName(e.target.value)}
+                      placeholder="e.g. Acme Infrastructure"
+                      className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 focus-visible:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
+                    />
+                  </div>
 
-                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 text-xs text-blue-950 leading-relaxed">
-                  <strong>On-demand credentials:</strong> Browsing, discovery, and inventory scans run without login prompts. Credentials are requested only when installing software, uninstalling packages/patches, or executing deployments.
-                </div>
-
-                <label className="flex items-start gap-2.5 pt-2 border-t border-slate-100 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    disabled={!isAdmin}
-                    checked={manualScanOnly}
-                    onChange={(e) => setManualScanOnly(e.target.checked)}
-                    className="mt-0.5 rounded border-slate-300"
-                  />
-                  <span>
-                    <span className="block font-medium text-slate-900">Manual scan only</span>
-                    <span className="block text-[11px] text-slate-500 mt-0.5">
-                      Run discovery and feed syncs only when you click them. You can enable
-                      scheduled sweeps anytime in Settings.
+                  <label className="p-3 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50/50 transition-colors">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={manualScanOnly}
+                      onChange={(e) => setManualScanOnly(e.target.checked)}
+                      className="mt-0.5 rounded border-slate-300"
+                    />
+                    <span className="min-w-0">
+                      <span className="block font-medium text-slate-900">Manual scan only</span>
+                      <span className="block text-[11px] text-slate-500 mt-0.5 leading-snug">
+                        Run discovery and feed syncs only when you click them. Scheduled sweeps can
+                        be enabled anytime in Settings.
+                      </span>
                     </span>
-                  </span>
-                </label>
+                  </label>
+                </div>
+
+                <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-900">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-700 shrink-0" />
+                    <span>Security &amp; Workspace Defaults</span>
+                  </div>
+                  <p className="text-[11px] text-slate-600 leading-relaxed">
+                    <strong>On-demand credentials:</strong> Browsing, discovery, and inventory scans
+                    run without login prompts. Credentials are requested only when installing
+                    software, uninstalling packages/patches, or executing deployments.
+                  </p>
+                  <dl className="pt-2 border-t border-slate-200/80 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
+                    <div>
+                      <dt className="text-slate-400">Workspace</dt>
+                      <dd className="font-medium text-slate-800 truncate">{workspace.tenant.name}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400">Your Role</dt>
+                      <dd className="font-medium text-slate-800 truncate">
+                        {workspace.currentUser.role}
+                      </dd>
+                    </div>
+                  </dl>
+                </div>
 
                 {!isAdmin && (
-                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  <p className="lg:col-span-12 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                     Only Administrators can change organization and safety policies. Click Continue
-                    to move to discovery.
+                    to move to the next step.
                   </p>
                 )}
               </div>
@@ -353,53 +393,66 @@ export function SetupWizardModal({
             )}
 
             {currentStep.id === 'launch' && (
-              <div className="space-y-5">
-                <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border-y border-slate-200 py-4">
-                  <div className="pb-3 sm:pb-0 sm:pr-4">
+              <div className="space-y-3">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-lg overflow-hidden">
+                  <div className="bg-white px-3 py-2.5">
                     <div className="text-[11px] text-slate-500">Endpoints</div>
-                    <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
+                    <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-0.5">
                       {workspace.assets.length}
                     </div>
                   </div>
-                  <div className="pb-3 sm:pb-0 sm:px-4">
+                  <div className="bg-white px-3 py-2.5">
                     <div className="text-[11px] text-slate-500">Software items</div>
-                    <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
+                    <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-0.5">
                       {workspace.totalSoftwareCount}
                     </div>
                   </div>
-                  <div className="pt-3 sm:pt-0 sm:px-4">
+                  <div className="bg-white px-3 py-2.5">
                     <div className="text-[11px] text-slate-500">Patch gaps</div>
-                    <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
+                    <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-0.5">
                       {matchedPairsCount}
                     </div>
                   </div>
-                  <div className="pt-3 sm:pt-0 sm:pl-4">
+                  <div className="bg-white px-3 py-2.5">
                     <div className="text-[11px] text-slate-500">Version</div>
-                    <div className="font-mono text-sm font-semibold text-slate-900 mt-1.5">
+                    <div className="font-mono text-sm font-semibold text-slate-900 mt-1">
                       {APP_VERSION}
                     </div>
-                    <div className="font-mono text-[10px] text-slate-500 mt-0.5">
+                    <div className="font-mono text-[10px] text-slate-400">
                       Updated {LAST_CODE_UPDATED}
                     </div>
                   </div>
                 </div>
 
-                <div className="space-y-2.5">
-                  <div className="text-xs font-medium text-slate-700">Recommended next actions</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
+                  <span className="font-medium text-slate-800">Setup summary:</span>
+                  <span>
+                    Org: <strong className="font-medium text-slate-900">{workspace.settings.orgName || workspace.tenant.name}</strong>
+                  </span>
+                  <span className="tabular-nums">
+                    Credentials: <strong className="font-medium text-slate-900">{workspace.credentialRefs.length}</strong> saved
+                  </span>
+                  <span className="tabular-nums">
+                    Scan mode: <strong className="font-medium text-slate-900">{workspace.settings.manualScanOnly ? 'Manual' : 'Scheduled'}</strong>
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  <div className="text-xs font-semibold text-slate-800">Recommended next actions</div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => {
                         onFinish();
                         onNavigate('updates');
                       }}
-                      className="p-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition-colors group"
+                      className="p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition-colors group"
                     >
-                      <div className="flex items-center justify-between font-semibold text-slate-900">
+                      <div className="flex items-center justify-between gap-2 font-semibold text-slate-900">
                         <span>Review Priority Vulnerabilities</span>
-                        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors" />
+                        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors shrink-0" />
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-1">
+                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                         Inspect CISA KEV, ransomware-linked, and high-EPSS patches matched to your endpoints.
                       </p>
                     </button>
@@ -410,16 +463,16 @@ export function SetupWizardModal({
                         onFinish();
                         onNavigate('deployments');
                       }}
-                      className="p-4 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition-colors group"
+                      className="p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition-colors group"
                     >
-                      <div className="flex items-center justify-between font-semibold text-slate-900">
-                        <span className="flex items-center gap-1.5">
-                          <GitBranch className="w-4 h-4 text-blue-700" />
-                          <span>Open Deployments</span>
+                      <div className="flex items-center justify-between gap-2 font-semibold text-slate-900">
+                        <span className="flex items-center gap-1.5 min-w-0">
+                          <GitBranch className="w-4 h-4 text-blue-700 shrink-0" />
+                          <span className="truncate">Open Deployments</span>
                         </span>
-                        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors" />
+                        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors shrink-0" />
                       </div>
-                      <p className="text-[11px] text-slate-500 mt-1">
+                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">
                         Deploy verified updates directly to all eligible devices or pick specific devices.
                       </p>
                     </button>
@@ -429,14 +482,14 @@ export function SetupWizardModal({
             )}
           </div>
 
-          <div className="px-6 py-3.5 border-t border-slate-200 bg-white flex items-center justify-between gap-3 shrink-0">
-            <div>
+          <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-3">
               {stepIndex > 0 ? (
                 <button
                   type="button"
                   disabled={navLocked}
                   onClick={() => goToIndex(stepIndex - 1)}
-                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
@@ -445,14 +498,26 @@ export function SetupWizardModal({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="px-3 py-2 text-xs font-medium text-slate-500 hover:text-slate-800 whitespace-nowrap"
+                  className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 whitespace-nowrap"
                 >
-                  Skip wizard for now
+                  Skip wizard
                 </button>
+              )}
+
+              {onToggleRunOnStartup && (
+                <label className="md:hidden inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={runOnStartup}
+                    onChange={(e) => onToggleRunOnStartup(e.target.checked)}
+                    className="rounded border-slate-300 text-blue-700"
+                  />
+                  <span>Show on startup</span>
+                </label>
               )}
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 ml-auto">
               {isDiscoverScanning && (
                 <span className="hidden sm:inline text-[11px] text-blue-700 font-medium">
                   Scanning in progress…
@@ -469,7 +534,7 @@ export function SetupWizardModal({
                   type="button"
                   disabled={savingPolicy}
                   onClick={handleSavePolicyAndNext}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <span>
                     {savingPolicy ? 'Saving…' : isAdmin ? 'Save & Continue' : 'Continue'}
@@ -485,16 +550,16 @@ export function SetupWizardModal({
                       type="button"
                       disabled={navLocked}
                       onClick={() => goToIndex(stepIndex + 1)}
-                      className="px-3 py-2 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                      className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                     >
-                      Skip for now
+                      Skip
                     </button>
                   )}
                   <button
                     type="button"
                     disabled={continueDisabled}
                     onClick={() => goToIndex(stepIndex + 1)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     {isDiscoverScanning ? (
                       <>
@@ -515,7 +580,7 @@ export function SetupWizardModal({
                 <button
                   type="button"
                   onClick={onFinish}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5" />
                   <span>Finish Setup</span>

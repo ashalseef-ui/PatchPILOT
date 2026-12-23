@@ -253,7 +253,7 @@ export function WizardCredentialsStep({
   };
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-2.5">
       {/* Compact status header + vault shortcut */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs text-slate-700">
@@ -284,9 +284,12 @@ export function WizardCredentialsStep({
 
       {/* Compact saved credentials list */}
       {workspace.credentialRefs.length > 0 && (
-        <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 max-h-28 overflow-y-auto bg-white">
+        <div className="rounded-lg border border-slate-200 divide-y divide-slate-100 max-h-24 overflow-y-auto bg-white">
           {workspace.credentialRefs.map((c) => (
-            <div key={c.id} className="px-3 py-1.5 flex items-center justify-between gap-3 text-[11px]">
+            <div
+              key={c.id}
+              className="px-3 py-1.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px]"
+            >
               <div className="min-w-0 truncate">
                 <span className="font-medium text-slate-900">{c.name}</span>
                 <span className="text-slate-400 mx-1.5">·</span>
@@ -294,18 +297,23 @@ export function WizardCredentialsStep({
               </div>
               <div className="flex items-center gap-2.5 shrink-0 text-slate-500">
                 <span className="tabular-nums">{boundCountByCredId.get(c.id) ?? 0} bound</span>
-                <span className="font-mono truncate max-w-[130px]">{c.username || c.scope}</span>
+                <span className="font-mono truncate max-w-[140px]">{c.username || c.scope}</span>
               </div>
             </div>
           ))}
         </div>
       )}
 
-      {/* Compact 3-column Add Credential form */}
+      {/* Systematic Add Credential form */}
       {isAdmin ? (
-        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
-          <div className="text-[11px] font-semibold text-slate-800">Add scanning credential</div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-semibold text-slate-800">
+              Add scanning credential
+            </span>
+            <span className="text-[10px] text-slate-500">AES-256-GCM encrypted</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             <div>
               <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Label</label>
               <input
@@ -317,7 +325,9 @@ export function WizardCredentialsStep({
               />
             </div>
             <div>
-              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Protocol</label>
+              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
+                Protocol
+              </label>
               <select
                 value={credProtocol}
                 onChange={(e) => setCredProtocol(e.target.value as CredentialProtocol)}
@@ -368,7 +378,7 @@ export function WizardCredentialsStep({
                 />
               </div>
             )}
-            <div className={protocolDef.supportsDomain ? '' : 'sm:col-span-2'}>
+            <div className={protocolDef.supportsDomain ? '' : 'sm:col-span-2 lg:col-span-2'}>
               <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Scope</label>
               <input
                 type="text"
@@ -380,7 +390,7 @@ export function WizardCredentialsStep({
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/70">
             {workspace.assets.length > 0 ? (
               <label className="flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer">
                 <input
@@ -404,7 +414,7 @@ export function WizardCredentialsStep({
               type="button"
               disabled={savingCred}
               onClick={handleCreateCredential}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap ml-auto"
             >
               <KeyRound className="w-3.5 h-3.5" />
               <span>{savingCred ? 'Vaulting…' : 'Save to Vault'}</span>
@@ -417,7 +427,7 @@ export function WizardCredentialsStep({
         </p>
       )}
 
-      {/* Compact single-row target test panel (only when a credential exists) */}
+      {/* Compact target test panel */}
       {canOperate && workspace.credentialRefs.length > 0 && (
         <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -426,7 +436,7 @@ export function WizardCredentialsStep({
               <span>Test against IP / PC name</span>
             </div>
             {selectedTestCred && (
-              <span className="text-[10px] text-slate-500">{selectedTestCred.protocol}</span>
+              <span className="text-[10px] text-slate-500 truncate">{selectedTestCred.protocol}</span>
             )}
           </div>
 

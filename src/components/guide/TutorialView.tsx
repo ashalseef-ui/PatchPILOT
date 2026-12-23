@@ -153,7 +153,7 @@ export function TutorialView({
           <WorkflowFlowchartDiagram />
         </section>
       ) : subTab === 'workflow' ? (
-        <div className="space-y-4">
+        <div className="space-y-3">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {steps.map((step, idx) => {
               const isSelected = idx === selectedStepIdx;
@@ -226,7 +226,7 @@ export function TutorialView({
                 </div>
               </div>
 
-              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-1.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Definition — What This Stage Is</div>
                 <p className="text-xs text-slate-800 leading-relaxed">{activeStep.definition}</p>
                 <p className="text-xs text-slate-600 leading-relaxed">
@@ -235,15 +235,15 @@ export function TutorialView({
                 </p>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Step-by-Step Instructions</div>
-                <ol className="space-y-2.5">
+                <ol className="space-y-2">
                   {activeStep.steps.map((sub, i) => (
-                    <li key={sub.action} className="rounded-lg border border-slate-200 p-3.5 flex items-start gap-3">
+                    <li key={sub.action} className="rounded-lg border border-slate-200 p-3 flex items-start gap-2.5">
                       <span className="w-5 h-5 rounded bg-blue-50 border border-blue-200 text-blue-800 font-mono text-[11px] font-semibold flex items-center justify-center shrink-0 mt-0.5 tabular-nums">
                         {i + 1}
                       </span>
-                      <div className="space-y-1">
+                      <div className="space-y-0.5">
                         <div className="text-xs font-semibold text-slate-900">{sub.action}</div>
                         <p className="text-xs text-slate-600 leading-relaxed">{sub.detail}</p>
                       </div>
@@ -252,7 +252,7 @@ export function TutorialView({
                 </ol>
               </div>
 
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-1.5">
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/60 p-3 space-y-1.5">
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-emerald-900">What You Get After This Step</div>
                 <ul className="space-y-1 text-xs text-emerald-950">
                   {activeStep.keyOutputs.map((out) => (
@@ -306,8 +306,8 @@ export function TutorialView({
           </div>
         </div>
       ) : (
-        <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <section className="rounded-lg border border-slate-200 bg-white p-3 sm:p-3.5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
@@ -331,9 +331,9 @@ export function TutorialView({
           {filteredGlossary.length === 0 ? (
             <div className="py-4 text-center text-xs text-slate-500">No matching definitions found. Clear the search or category filter.</div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
               {filteredGlossary.map((entry) => (
-                <div key={entry.term} className="rounded-lg border border-slate-200 p-4 space-y-1.5 bg-slate-50/40">
+                <div key={entry.term} className="rounded-lg border border-slate-200 p-3 space-y-1 bg-slate-50/40">
                   <div className="flex items-start justify-between gap-2">
                     <h4 className="text-sm font-semibold text-slate-900">{entry.term}</h4>
                     <span className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[10px] font-medium text-slate-600 whitespace-nowrap shrink-0">{entry.category}</span>

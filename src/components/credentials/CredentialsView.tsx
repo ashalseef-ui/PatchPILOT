@@ -330,10 +330,10 @@ export function CredentialsView({
         </button>
       </div>
 
-      <section className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
+      <section className="rounded-lg border border-slate-200 bg-white p-3 sm:p-3.5 space-y-3">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="relative w-full sm:w-64 lg:w-72">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -344,7 +344,7 @@ export function CredentialsView({
                     ? 'Search name, protocol, username, scope, key ID…'
                     : 'Search protocol, port, auth method, asset type…'
                 }
-                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-72"
+                className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-full"
               />
             </div>
 
@@ -363,7 +363,7 @@ export function CredentialsView({
             </select>
 
             {subTab === 'vault' && (
-              <div className="inline-flex items-center rounded-lg bg-slate-100 p-0.5 text-xs">
+              <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-0.5 text-xs max-w-full">
                 {(
                   [
                     { id: 'all', label: 'All' },

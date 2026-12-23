@@ -15,12 +15,12 @@ export function DashboardKpiStrip({
   onFocusQueueTab: (tab: 'cves' | 'rollouts' | 'endpoints' | 'disk') => void;
 }) {
   return (
-    <section className="rounded-lg border border-slate-200 bg-white grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-slate-100">
+    <section className="rounded-lg border border-slate-200 bg-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-px overflow-hidden">
       {/* KPI 1: Patch Compliance */}
       <button
         type="button"
         onClick={() => onNavigate(analytics.applicablePairs > 0 ? 'compliance' : 'assets')}
-        className="p-3 text-left hover:bg-slate-50/70 transition-colors"
+        className="bg-white p-3 text-left hover:bg-slate-50/70 transition-colors"
       >
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-slate-500">
@@ -70,7 +70,7 @@ export function DashboardKpiStrip({
         type="button"
         onClick={() => onNavigate('compliance', { severity: 'Critical' })}
         title="Critical security fixes, including vulnerabilities actively used in real-world attacks (CISA KEV)"
-        className="p-3 text-left hover:bg-slate-50/70 transition-colors"
+        className="bg-white p-3 text-left hover:bg-slate-50/70 transition-colors"
       >
         <div className="text-[11px] font-medium text-slate-500">Critical &amp; exploited</div>
         <div
@@ -92,7 +92,7 @@ export function DashboardKpiStrip({
         type="button"
         onClick={() => onFocusQueueTab('cves')}
         title="Missing updates that have passed your target fix window (SLA)"
-        className="p-3 text-left hover:bg-slate-50/70 transition-colors"
+        className="bg-white p-3 text-left hover:bg-slate-50/70 transition-colors"
       >
         <div className="text-[11px] font-medium text-slate-500">Overdue fixes</div>
         <div
@@ -115,7 +115,7 @@ export function DashboardKpiStrip({
       <button
         type="button"
         onClick={() => onNavigate('assets')}
-        className="p-3 text-left hover:bg-slate-50/70 transition-colors"
+        className="bg-white p-3 text-left hover:bg-slate-50/70 transition-colors"
       >
         <div className="text-[11px] font-medium text-slate-500">Devices online</div>
         <div
