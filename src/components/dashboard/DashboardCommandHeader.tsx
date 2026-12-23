@@ -20,7 +20,6 @@ export function DashboardCommandHeader({
   scopedAssetsCount,
   totalAssetsCount,
   lastScanLabel,
-  readOnlyMode,
   canOperate,
   refreshing,
   onManualRefresh,
@@ -44,7 +43,6 @@ export function DashboardCommandHeader({
   scopedAssetsCount: number;
   totalAssetsCount: number;
   lastScanLabel: string;
-  readOnlyMode: boolean;
   canOperate: boolean;
   refreshing: boolean;
   onManualRefresh: () => void;
@@ -84,7 +82,6 @@ export function DashboardCommandHeader({
               ? `${scopedAssetsCount} of ${totalAssetsCount} endpoints in scope`
               : `${totalAssetsCount} endpoint${totalAssetsCount === 1 ? '' : 's'}`}
             {' · '}Last scan {lastScanLabel}
-            {readOnlyMode ? ' · Read-only mode' : ''}
           </p>
         </div>
 

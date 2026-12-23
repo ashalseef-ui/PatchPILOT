@@ -24,7 +24,6 @@ export interface FleetMatrixRow {
   compliantPairsCount: number; compliancePct: number | null; rebootPending: boolean; lastScanAgeHours: number | null; lastScanLabel: string;
 }
 export interface CompositionBucket { key: string; label: string; count: number; pct: number; }
-export interface RingRolloutStat { ringId: string; name: string; order: number; description: string; assetCount: number; healthyCount: number; openCriticalCount: number; }
 export interface HighDiskVolumeRow { asset: Asset; mount: string; label?: string; usedPct: number; usedGb: number; totalGb: number; }
 export interface SeverityExposureRow { severity: 'Critical' | 'Important' | 'Moderate' | 'Low'; compliant: number; open: number; excluded: number; total: number; }
 export interface OpenCriticalCveRow {

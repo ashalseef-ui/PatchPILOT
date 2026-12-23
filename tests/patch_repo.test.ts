@@ -20,7 +20,7 @@ import {
   formatByteSize,
   resolvePatchSizeBytes,
 } from '../shared/patchRepoUtils.ts';
-import { evaluatePromotionGate, rollbackDeployment, runDeploymentExecution } from '../server/engine.ts';
+import { evaluateDeploymentReadiness, rollbackDeployment, runDeploymentExecution } from '../server/engine.ts';
 import { createLiveDatabase } from '../server/seed.ts';
 import {
   makeAsset,
@@ -74,7 +74,7 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
     }
   });
 
-  it('blocks evaluatePromotionGate when requireCentralRepoOnly artifact is missing or SHA-256 tampered, and clears verifiedAt on rollback', () => {
+  it('blocks evaluateDeploymentReadiness when requireCentralRepoOnly artifact is missing or SHA-256 tampered, and clears verifiedAt on rollback', () => {
     const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'patchpilot-gate-test-'));
     try {
       const nowIso = new Date().toISOString();
@@ -86,7 +86,6 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       const asset = makeAsset({
         id: 'a-gate',
         hostname: 'SRV-GATE-01',
-        ringId: 'ring-broad',
         lastCheckInAt: nowIso,
         lastScanAt: nowIso,
       });
@@ -121,7 +120,7 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       ];
 
       // 1. Missing artifact -> blocked before scheduling
-      const missingGate = evaluatePromotionGate(db, upd.id, 'ring-pilot', 'ring-broad');
+      const missingGate = evaluateDeploymentReadiness(db, upd.id);
       assert.equal(missingGate.blocked, true);
       assert.ok(missingGate.missingStagedRepoArtifact);
 
@@ -133,13 +132,13 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
         upd.id,
         'Uploaded'
       );
-      const validGate = evaluatePromotionGate(db, upd.id, 'ring-pilot', 'ring-broad');
+      const validGate = evaluateDeploymentReadiness(db, upd.id);
       assert.equal(validGate.blocked, false);
       assert.equal(validGate.missingStagedRepoArtifact, null);
 
       // 3. Tampered file on disk (SHA-256 mismatch) -> blocked
       fs.writeFileSync(path.join(tmpBase, staged.filename), Buffer.from('tampered-bytes'));
-      const tamperedGate = evaluatePromotionGate(db, upd.id, 'ring-pilot', 'ring-broad');
+      const tamperedGate = evaluateDeploymentReadiness(db, upd.id);
       assert.equal(tamperedGate.blocked, true);
       assert.ok(tamperedGate.missingStagedRepoArtifact);
 
@@ -149,7 +148,6 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
           id: 'dep-rb',
           name: 'Rollback Test',
           updateId: upd.id,
-          ringId: 'ring-broad',
           status: 'Failed',
           createdAt: nowIso,
           startedAt: nowIso,
@@ -175,10 +173,10 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       assert.equal(db.assetUpdates[0].status, 'Rolled back');
       assert.equal(db.assetUpdates[0].verifiedAt, null);
 
-      // 5. 'Not assessed' pairs are excluded from promotion eligibility and flagged
+      // 5. 'Not assessed' pairs are excluded from deployment eligibility and flagged
       db.settings.requireCentralRepoOnly = false;
       db.assetUpdates[0].status = 'Not assessed';
-      const unassessedGate = evaluatePromotionGate(db, upd.id, 'ring-pilot', 'ring-broad');
+      const unassessedGate = evaluateDeploymentReadiness(db, upd.id);
       assert.equal(unassessedGate.eligibleAssetCount, 0);
       assert.equal(unassessedGate.unreachableOrFailedAssets.length, 1);
       assert.match(unassessedGate.unreachableOrFailedAssets[0].reason, /Not assessed/);
@@ -405,7 +403,6 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
         id: 'dep-relpath',
         name: 'Deploy Rev 201',
         updateId: rev1.id,
-        ringId: 'ring-test',
         status: 'Queued',
         outsideWindowOverride: true,
         createdAt: nowIso,
@@ -440,7 +437,7 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       db.settings.organizeByUpdateFolders = true;
       const nowIso = new Date().toISOString();
 
-      const asset = makeAsset({ id: 'a-win-pre', hostname: 'WIN-PRE-01', ringId: 'ring-test' });
+      const asset = makeAsset({ id: 'a-win-pre', hostname: 'WIN-PRE-01' });
       const existingOsUpd = makeUpdate({
         id: 'u-pre-os',
         externalId: 'KB5048100',

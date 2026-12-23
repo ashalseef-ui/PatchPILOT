@@ -1,129 +1,29 @@
 import {
-  AlertTriangle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
   FolderTree,
   KeyRound,
-  Loader2,
   Plus,
   Radar,
   Square,
-  XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type {
   ActivitySnapshot,
-  ActivityStatus,
   ActivityTask,
   AssetType,
-  ConnectionMethod,
 } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import {
-  formatActivityElapsed,
   getActivityProgressLabel,
   getActivityProgressPct,
 } from '../../utils/activityProgress.ts';
 import { buildAutoGroupPreview, type AutoGroupStrategy } from '../../utils/assetManagement.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
-
-const MANUAL_DEVICE_TYPES: AssetType[] = [
-  'Windows Desktop',
-  'Windows Laptop',
-  'Windows Server',
-  'Linux Server',
-  'macOS Laptop',
-  'macOS Desktop',
-  'Virtual Machine',
-  'Network Switch',
-  'Firewall',
-  'Router',
-  'Wireless AP',
-  'Storage Array',
-  'Hypervisor',
-];
-
-function isValidIpv4(value: string): boolean {
-  const parts = value.split('.');
-  if (parts.length !== 4) return false;
-  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
-}
-
-function isValidIpv6(value: string): boolean {
-  if (!value.includes(':') || !/^[0-9a-fA-F:]+$/.test(value)) return false;
-  const segments = value.split(':');
-  return segments.length >= 3 && segments.length <= 8;
-}
-
-function isValidHostname(value: string): boolean {
-  if (!value || value.length > 253) return false;
-  return /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/.test(
-    value
-  );
-}
-
-function inferConnectionMethod(assetType: AssetType): ConnectionMethod {
-  if (
-    assetType === 'Windows Desktop' ||
-    assetType === 'Windows Laptop' ||
-    assetType === 'Windows Server'
-  ) {
-    return 'AD / WinRM';
-  }
-  if (
-    assetType === 'Network Switch' ||
-    assetType === 'Router' ||
-    assetType === 'Wireless AP' ||
-    assetType === 'UPS'
-  ) {
-    return 'SNMPv3';
-  }
-  if (
-    assetType === 'Firewall' ||
-    assetType === 'Storage Array' ||
-    assetType === 'Backup Appliance' ||
-    assetType === 'Hypervisor' ||
-    assetType === 'Mobile Device'
-  ) {
-    return 'Vendor REST API';
-  }
-  return 'SSH';
-}
-
-function parseManualTargets(raw: string): { valid: string[]; invalid: string[] } {
-  const tokens = raw
-    .split(/[\s,;]+/)
-    .map((t) => t.trim())
-    .filter(Boolean);
-  const seen = new Set<string>();
-  const valid: string[] = [];
-  const invalid: string[] = [];
-  for (const token of tokens) {
-    const key = token.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    if (isValidIpv4(token) || isValidIpv6(token) || isValidHostname(token)) {
-      valid.push(token);
-    } else {
-      invalid.push(token);
-    }
-  }
-  return { valid, invalid };
-}
-
-function ActivityStatusIcon({
-  status,
-  className = 'w-4 h-4 shrink-0',
-}: {
-  status: ActivityStatus;
-  className?: string;
-}) {
-  if (status === 'running') return <Loader2 className={`${className} animate-spin text-blue-600`} />;
-  if (status === 'completed') return <CheckCircle2 className={`${className} text-emerald-600`} />;
-  if (status === 'warning') return <AlertTriangle className={`${className} text-amber-600`} />;
-  return <XCircle className={`${className} text-red-600`} />;
-}
+import {
+  inferConnectionMethod,
+  MANUAL_DEVICE_TYPES,
+  parseManualTargets,
+} from './wizardDiscoverUtils.ts';
+import { WizardScanProgressCard } from './WizardScanProgressCard.tsx';
 
 export function WizardDiscoverStep({
   workspace,
@@ -421,24 +321,6 @@ export function WizardDiscoverStep({
     }
   };
 
-  const progressTone =
-    displayedTask?.status === 'completed'
-      ? 'border-emerald-200 bg-emerald-50/70'
-      : displayedTask?.status === 'warning'
-        ? 'border-amber-200 bg-amber-50/80'
-        : displayedTask?.status === 'failed'
-          ? 'border-red-200 bg-red-50/80'
-          : 'border-blue-200 bg-blue-50/80';
-
-  const progressFill =
-    displayedTask?.status === 'completed'
-      ? 'bg-emerald-600'
-      : displayedTask?.status === 'warning'
-        ? 'bg-amber-500'
-        : displayedTask?.status === 'failed'
-          ? 'bg-red-600'
-          : 'bg-blue-600';
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3 border-b border-slate-100">
@@ -457,112 +339,19 @@ export function WizardDiscoverStep({
         </div>
       </div>
 
-      {/* Live Scan Progress Card inside the Wizard */}
       {(displayedTask || localActionBusy) && (
-        <div
-          role="status"
-          aria-live="polite"
-          className={`rounded-lg border p-3.5 space-y-2.5 ${displayedTask ? progressTone : 'border-blue-200 bg-blue-50/80'}`}
-        >
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-2.5 min-w-0">
-              {displayedTask ? (
-                <ActivityStatusIcon status={displayedTask.status} className="w-4 h-4 mt-0.5 shrink-0" />
-              ) : (
-                <Loader2 className="w-4 h-4 mt-0.5 shrink-0 animate-spin text-blue-600" />
-              )}
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                  <span className="font-semibold text-slate-900">
-                    {displayedTask?.title ??
-                      (sweepingCidr
-                        ? 'CIDR Discovery & Full Inventory'
-                        : 'Adding & Scanning Manual Device')}
-                  </span>
-                  {displayedTask?.targetLabel && (
-                    <span className="font-mono text-[11px] text-slate-600 truncate max-w-[240px]">
-                      {displayedTask.targetLabel}
-                    </span>
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-700 mt-0.5 break-words">
-                  {displayedTask?.currentStep ?? 'Preparing scan…'}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5 shrink-0">
-              <div className="text-right tabular-nums">
-                {displayedPct !== null && (
-                  <div className="font-mono text-sm font-bold text-slate-900 leading-none">
-                    {displayedPct}%
-                  </div>
-                )}
-                <div className="font-mono text-[10px] text-slate-600 mt-0.5">
-                  {displayedCountText ? `${displayedCountText} · ` : ''}
-                  {displayedTask
-                    ? formatActivityElapsed(displayedTask.startedAt, displayedTask.finishedAt, nowMs)
-                    : '0s'}
-                </div>
-              </div>
-              {isScanning && (
-                <button
-                  type="button"
-                  disabled={stoppingScan}
-                  onClick={handleStopScan}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-red-300 bg-white text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 whitespace-nowrap"
-                >
-                  <Square className="w-2.5 h-2.5 fill-current" />
-                  <span>{stoppingScan ? 'Stopping…' : 'Stop'}</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div className="h-2 w-full rounded-full bg-white/90 border border-slate-200/80 overflow-hidden">
-            {displayedPct !== null ? (
-              <div
-                className={`h-full transition-all duration-300 ${displayedTask ? progressFill : 'bg-blue-600'}`}
-                style={{ width: `${Math.max(displayedTask?.status === 'running' ? 3 : 0, displayedPct)}%` }}
-              />
-            ) : (
-              <div className="h-full w-2/5 bg-blue-600 animate-pulse rounded-full" />
-            )}
-          </div>
-
-          {displayedTask && displayedTask.steps.length > 0 && (
-            <div className="pt-0.5">
-              <button
-                type="button"
-                onClick={() => setShowSteps((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-700 hover:text-slate-900"
-              >
-                <span>
-                  {showSteps ? 'Hide' : 'Show'} steps ({displayedTask.steps.length})
-                </span>
-                {showSteps ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-              </button>
-              {showSteps && (
-                <div className="mt-2 rounded border border-slate-200/80 bg-white divide-y divide-slate-100 max-h-40 overflow-y-auto">
-                  {displayedTask.steps.map((step) => (
-                    <div key={step.id} className="px-2.5 py-1.5 flex items-start gap-2 text-[11px]">
-                      <ActivityStatusIcon status={step.status} className="w-3.5 h-3.5 mt-0.5 shrink-0" />
-                      <div className="min-w-0 flex-1">
-                        <div className="font-medium text-slate-800">{step.label}</div>
-                        {step.detail && (
-                          <div className="text-[10px] text-slate-600 break-words">{step.detail}</div>
-                        )}
-                      </div>
-                      <span className="font-mono text-[10px] text-slate-400 tabular-nums whitespace-nowrap">
-                        {formatActivityElapsed(step.startedAt, step.finishedAt, nowMs)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
+        <WizardScanProgressCard
+          displayedTask={displayedTask}
+          sweepingCidr={sweepingCidr}
+          displayedPct={displayedPct}
+          displayedCountText={displayedCountText}
+          nowMs={nowMs}
+          isScanning={isScanning}
+          stoppingScan={stoppingScan}
+          showSteps={showSteps}
+          onToggleSteps={() => setShowSteps((v) => !v)}
+          onStopScan={handleStopScan}
+        />
       )}
 
       {discoverFeedback && (

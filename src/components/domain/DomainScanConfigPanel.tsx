@@ -440,7 +440,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
 
       <div className="text-[11px] text-slate-500 border-t border-slate-100 pt-2.5 flex flex-wrap items-center justify-between gap-2">
         <span>
-          Strictly read-only ({p.concurrency} workers · {p.timeoutMs}ms timeout · {p.portProbeMode} ports · {p.delayMs}ms delay). Recorded in the audit log.
+          Non-modifying discovery ({p.concurrency} workers · {p.timeoutMs}ms timeout · {p.portProbeMode} ports · {p.delayMs}ms delay). Recorded in the audit log.
         </span>
         {p.cidrEstimate && (
           <span className="font-mono text-slate-700 tabular-nums">

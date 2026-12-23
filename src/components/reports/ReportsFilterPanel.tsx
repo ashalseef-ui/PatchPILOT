@@ -1,5 +1,4 @@
 import { Download, FileText, Printer } from 'lucide-react';
-import type { DeploymentRing } from '../../../shared/types.ts';
 import {
   hasActiveReportFilters,
   MISSING_STATUSES,
@@ -16,7 +15,6 @@ export function ReportsFilterPanel({
   sites,
   departments,
   assetTypes,
-  rings,
   busy,
   onExportCsv,
 }: {
@@ -28,7 +26,6 @@ export function ReportsFilterPanel({
   sites: string[];
   departments: string[];
   assetTypes: string[];
-  rings: DeploymentRing[];
   busy: boolean;
   onExportCsv: () => Promise<void>;
 }) {
@@ -151,19 +148,6 @@ export function ReportsFilterPanel({
           <option value="Driver">Driver</option>
           <option value="Firmware">Firmware</option>
           <option value="Config Backup">Config Backup</option>
-        </select>
-        <select
-          aria-label="Filter by ring"
-          value={filters.ringId}
-          onChange={(e) => onFilterChange({ ringId: e.target.value })}
-          className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-        >
-          <option value="ALL">All Rings</option>
-          {rings.map((r) => (
-            <option key={r.id} value={r.id}>
-              {r.name} Ring
-            </option>
-          ))}
         </select>
         <select
           aria-label="Filter by status"

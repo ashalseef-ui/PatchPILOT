@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, Download, RefreshCw, Tag, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
-import type { CredentialRef, Criticality, DeploymentRing, EnvironmentType } from '../../../shared/types.ts';
+import type { CredentialRef, Criticality, EnvironmentType } from '../../../shared/types.ts';
 
 export function AssetBulkBar({
   selectedCount,
@@ -8,7 +8,6 @@ export function AssetBulkBar({
   allFilteredSelected,
   existingGroups,
   existingSubGroups = [],
-  rings,
   credentialRefs = [],
   busy,
   onSelectAllFiltered,
@@ -23,7 +22,6 @@ export function AssetBulkBar({
   allFilteredSelected: boolean;
   existingGroups: string[];
   existingSubGroups?: string[];
-  rings: DeploymentRing[];
   credentialRefs?: CredentialRef[];
   busy: boolean;
   onSelectAllFiltered: () => void;
@@ -34,7 +32,6 @@ export function AssetBulkBar({
     subGroupTag?: string;
     criticality?: Criticality;
     environment?: EnvironmentType;
-    ringId?: string;
     addTag?: string;
     credentialRefId?: string | null;
   }) => Promise<void>;
@@ -47,7 +44,6 @@ export function AssetBulkBar({
   const [tagInput, setTagInput] = useState('');
   const [envValue, setEnvValue] = useState<EnvironmentType | ''>('');
   const [critValue, setCritValue] = useState<Criticality | ''>('');
-  const [ringValue, setRingValue] = useState('');
   const [credValue, setCredValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -247,27 +243,6 @@ export function AssetBulkBar({
             <option value="High">High</option>
             <option value="Medium">Medium</option>
             <option value="Low">Low</option>
-          </select>
-
-          <select
-            aria-label="Bulk assign ring"
-            value={ringValue}
-            onChange={async (e) => {
-              const val = e.target.value;
-              setRingValue(val);
-              if (val) {
-                await onBulkUpdate({ ringId: val });
-                setRingValue('');
-              }
-            }}
-            className="rounded border border-blue-300 bg-white px-2 py-1 text-xs"
-          >
-            <option value="">Ring...</option>
-            {rings.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name} Ring
-              </option>
-            ))}
           </select>
 
           {credentialRefs.length > 0 && (

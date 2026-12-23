@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { UpdateItem } from '../../../shared/types.ts';
-import { formatRepoBytes } from './PatchStorageTab.tsx';
+import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 
 function readFileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -197,7 +197,7 @@ export function StagePatchModal({
             />
             {stageFileObj && (
               <div className="mt-1 font-mono text-[11px] text-slate-600">
-                Selected: {stageFileObj.name} ({formatRepoBytes(stageFileObj.size)})
+                Selected: {stageFileObj.name} ({formatByteSize(stageFileObj.size)})
               </div>
             )}
           </div>

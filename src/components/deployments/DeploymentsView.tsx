@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { Deployment, PromotionGateReport } from '../../../shared/types.ts';
+import type { Deployment, DeploymentReadinessReport } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { api } from '../../api.ts';
 import { DeploymentsJobsTable } from './DeploymentsJobsTable.tsx';
-import { PromotionGatePanel } from './PromotionGatePanel.tsx';
+import { DeploymentReadinessPanel } from './DeploymentReadinessPanel.tsx';
 import { ScheduleDeploymentModal } from './ScheduleDeploymentModal.tsx';
 
 export function DeploymentsView({
@@ -25,25 +25,23 @@ export function DeploymentsView({
   onCreateDeployment: (payload: {
     name?: string;
     updateId: string;
-    ringId: string;
+    targetAssetIds?: string[];
     rollbackPlan?: string;
   }) => Promise<void>;
   onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onRefresh: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
-  const [promoUpdateId, setPromoUpdateId] = useState(
+  const [checkUpdateId, setCheckUpdateId] = useState(
     preselectedUpdateId || workspace.updates[0]?.id || ''
   );
-  const [fromRingId, setFromRingId] = useState('ring-pilot');
-  const [toRingId, setToRingId] = useState('ring-broad');
-  const [gateReport, setGateReport] = useState<PromotionGateReport | null>(null);
+  const [readinessReport, setReadinessReport] = useState<DeploymentReadinessReport | null>(null);
 
   const [showSchedule, setShowSchedule] = useState(Boolean(preselectedUpdateId));
   const [schedUpdateId, setSchedUpdateId] = useState(
     preselectedUpdateId || workspace.updates[0]?.id || ''
   );
-  const [schedRingId, setSchedRingId] = useState('ring-pilot');
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
   const [rollbackPlan, setRollbackPlan] = useState('');
   const [depStatusFilter, setDepStatusFilter] = useState('ALL');
   const [busy, setBusy] = useState(false);
@@ -55,37 +53,38 @@ export function DeploymentsView({
   useEffect(() => {
     if (preselectedUpdateId) {
       setSchedUpdateId(preselectedUpdateId);
-      setPromoUpdateId(preselectedUpdateId);
+      setCheckUpdateId(preselectedUpdateId);
+      setSelectedAssetIds([]);
       setShowSchedule(true);
     }
   }, [preselectedUpdateId]);
 
   useEffect(() => {
-    if (!promoUpdateId && workspace.updates[0]?.id) setPromoUpdateId(workspace.updates[0].id);
-    if (!schedUpdateId && workspace.updates[0]?.id) setSchedUpdateId(workspace.updates[0].id);
-  }, [workspace.updates, promoUpdateId, schedUpdateId]);
+    if (!checkUpdateId && workspace.updates[0]?.id) setCheckUpdateId(workspace.updates[0].id);
+    if (!schedUpdateId && workspace.updates[0]?.id) {
+      setSchedUpdateId(workspace.updates[0].id);
+    }
+  }, [workspace.updates, checkUpdateId, schedUpdateId]);
 
   useEffect(() => {
-    if (!promoUpdateId) {
-      setGateReport(null);
+    if (!checkUpdateId) {
+      setReadinessReport(null);
       return;
     }
     let active = true;
     api
-      .checkPromotionGate(promoUpdateId, fromRingId, toRingId)
+      .checkDeploymentReadiness(checkUpdateId)
       .then((res) => {
-        if (active) setGateReport(res);
+        if (active) setReadinessReport(res);
       })
       .catch(() => {
-        if (active) setGateReport(null);
+        if (active) setReadinessReport(null);
       });
     return () => {
       active = false;
     };
   }, [
-    promoUpdateId,
-    fromRingId,
-    toRingId,
+    checkUpdateId,
     workspace.assets,
     workspace.configurationBackups,
     workspace.assetUpdates,
@@ -99,7 +98,9 @@ export function DeploymentsView({
       const res = await api.captureBackups(assetIds);
       await onRefresh();
       const label =
-        kind === 'missing-gate' ? 'verified pre-change configuration backup(s)' : 'verified configuration backup(s)';
+        kind === 'missing-gate'
+          ? 'verified pre-change configuration backup(s)'
+          : 'verified configuration backup(s)';
       onNotify(
         res.errors.length > 0
           ? `Captured ${res.created.length} backup(s); ${res.errors.length} failed (${res.errors[0]}).`
@@ -122,20 +123,16 @@ export function DeploymentsView({
 
   return (
     <div className="space-y-3">
-      <PromotionGatePanel
+      <DeploymentReadinessPanel
         workspace={workspace}
         canOperate={canOperate}
         busy={busy}
-        promoUpdateId={promoUpdateId}
-        fromRingId={fromRingId}
-        toRingId={toRingId}
-        gateReport={gateReport}
-        onPromoUpdateChange={setPromoUpdateId}
-        onFromRingChange={setFromRingId}
-        onToRingChange={setToRingId}
-        onOpenSchedule={(ringId, updateId) => {
+        checkUpdateId={checkUpdateId}
+        readinessReport={readinessReport}
+        onCheckUpdateChange={setCheckUpdateId}
+        onOpenSchedule={(updateId) => {
           if (updateId) setSchedUpdateId(updateId);
-          if (ringId) setSchedRingId(ringId);
+          setSelectedAssetIds([]);
           setShowSchedule(true);
         }}
         onCaptureBackups={handleCaptureBackups}
@@ -145,13 +142,15 @@ export function DeploymentsView({
         deployments={filteredDeployments}
         totalCount={workspace.deployments.length}
         updates={workspace.updates}
-        rings={workspace.rings}
         statusFilter={depStatusFilter}
         canOperate={canOperate}
         onStatusFilterChange={setDepStatusFilter}
         onSelectDeployment={onSelectDeployment}
         onRetryFailed={onRetryFailedDeployment}
-        onOpenSchedule={() => setShowSchedule(true)}
+        onOpenSchedule={() => {
+          setSelectedAssetIds([]);
+          setShowSchedule(true);
+        }}
       />
 
       {showSchedule && (
@@ -159,10 +158,13 @@ export function DeploymentsView({
           workspace={workspace}
           busy={busy}
           schedUpdateId={schedUpdateId}
-          schedRingId={schedRingId}
+          selectedAssetIds={selectedAssetIds}
           rollbackPlan={rollbackPlan}
-          onUpdateChange={setSchedUpdateId}
-          onRingChange={setSchedRingId}
+          onUpdateChange={(nextUpdateId) => {
+            setSchedUpdateId(nextUpdateId);
+            setSelectedAssetIds([]);
+          }}
+          onSelectedAssetIdsChange={setSelectedAssetIds}
           onRollbackPlanChange={setRollbackPlan}
           onDownloadUpdate={
             onCollectRequiredPatches
@@ -177,9 +179,10 @@ export function DeploymentsView({
             try {
               await onCreateDeployment({
                 updateId: schedUpdateId,
-                ringId: schedRingId,
+                targetAssetIds: selectedAssetIds.length > 0 ? selectedAssetIds : undefined,
                 rollbackPlan: rollbackPlan || undefined,
               });
+              setSelectedAssetIds([]);
               setShowSchedule(false);
             } finally {
               setBusy(false);

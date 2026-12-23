@@ -66,7 +66,6 @@ export function ReportsView({
         sites={sites}
         departments={departments}
         assetTypes={assetTypes}
-        rings={workspace.rings}
         busy={busy}
         onExportCsv={handleExportCsv}
       />

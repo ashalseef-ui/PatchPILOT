@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AutoGroupRule, CredentialRef, PatchPilotDatabase } from '../shared/types.ts';
-import { buildStandaloneReadOnlyAgentScript } from '../server/connectorAgent.ts';
+import { buildStandaloneAgentScript } from '../server/connectorAgent.ts';
 import { resolveDiscoveryCredentialId } from '../server/discoveryScheduler.ts';
 import {
   buildAssetLookupIndex,
@@ -156,7 +156,7 @@ describe('Discovery robustness (server/domainScan.ts & server/connectorAgent.ts)
   });
 
   it('generates standalone connector script with direct PowerShell args, RPM fallback, usedPercent, and retry', () => {
-    const script = buildStandaloneReadOnlyAgentScript();
+    const script = buildStandaloneAgentScript();
     assert.match(script, /script\.length >= 20000/);
     assert.match(script, /HardwareInformation\.qwMemorySize/);
     assert.match(script, /Sort-Object -Property InstalledOn -Descending/);

@@ -18,7 +18,6 @@ function makeAsset(overrides: Partial<Asset> & Pick<Asset, 'id' | 'hostname'>): 
     owner: 'Ops',
     environment: 'Production',
     criticality: 'Medium',
-    ringId: 'ring-1',
     maintenanceGroup: 'MG-1',
     tags: [],
     lastDiscoveryAt: now,

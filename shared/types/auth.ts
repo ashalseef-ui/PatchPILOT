@@ -67,8 +67,6 @@ export type AssetUpdateStatus =
   | 'Rolled back'
   | 'Excluded';
 
-export type RingName = 'Test' | 'Pilot' | 'Broad' | 'All';
-
 export type DeploymentStatus =
   | 'Queued'
   | 'Running'

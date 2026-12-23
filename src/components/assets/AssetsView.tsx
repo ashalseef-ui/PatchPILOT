@@ -109,7 +109,7 @@ export function AssetsView({
   onImportCsv: (rows: Array<{ hostname: string; ip: string; assetType: AssetType; site?: string; department?: string; osOrFirmwareVersion?: string }>) => Promise<void>;
   onBulkUpdateAssets: (payload: {
     assetIds: string[]; groupTag?: string; subGroupTag?: string; site?: string; department?: string;
-    environment?: EnvironmentType; criticality?: Criticality; ringId?: string; addTag?: string; credentialRefId?: string | null;
+    environment?: EnvironmentType; criticality?: Criticality; addTag?: string; credentialRefId?: string | null;
   }) => Promise<void>;
   onBulkDeleteAssets: (assetIds: string[]) => Promise<void>;
   onAutoGroupAssets: (payload: { assignments: Array<{ assetId: string; groupTag: string; addTag?: string }>; strategyLabel: string }) => Promise<void>;
@@ -216,7 +216,7 @@ export function AssetsView({
   const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
   const currentPage = Math.min(page, totalPages);
   const visibleAssets = groupBy === 'none' ? sorted.slice((currentPage - 1) * pageSize, currentPage * pageSize) : sorted;
-  const groupedBuckets = useMemo(() => groupAssets(visibleAssets, groupBy, workspace.rings), [visibleAssets, groupBy, workspace.rings]);
+  const groupedBuckets = useMemo(() => groupAssets(visibleAssets, groupBy), [visibleAssets, groupBy]);
 
   const toggleSort = (col: AssetSortField) => {
     if (sortBy === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
@@ -514,7 +514,6 @@ export function AssetsView({
                 <option value="site">Site</option>
                 <option value="assetType">Asset Type</option>
                 <option value="environment">Environment</option>
-                <option value="ringId">Deployment Ring</option>
               </optgroup>
             </select>
             {groupBy !== 'none' && groupedBuckets.length > 0 && (
@@ -567,7 +566,6 @@ export function AssetsView({
           allFilteredSelected={allFilteredSelected}
           existingGroups={existingGroups}
           existingSubGroups={existingSubGroups}
-          rings={workspace.rings}
           credentialRefs={workspace.credentialRefs}
           busy={busy}
           onSelectAllFiltered={() => setSelectedIds(sorted.map((a) => a.id))}

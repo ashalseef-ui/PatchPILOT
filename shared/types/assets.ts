@@ -167,7 +167,6 @@ export interface Asset {
   owner: string;
   environment: EnvironmentType;
   criticality: Criticality;
-  ringId: string;
   maintenanceGroup: string;
   groupTag?: string;
   subGroupTag?: string;

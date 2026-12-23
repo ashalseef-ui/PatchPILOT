@@ -18,7 +18,6 @@ import {
   isAuthBypassed,
   requireAuth,
   requireRole,
-  requireWritableMode,
 } from '../middleware.ts';
 import {
   collectRequiredPatchesToRepo,
@@ -331,8 +330,8 @@ export function createPatchRepoRouter(): Router {
     }
   });
 
-  // Mutating artifact staging/downloading/deletion enforces Operator/Admin + writable mode
-  router.use(requireRole(['Administrator', 'Operator']), requireWritableMode);
+  // Mutating artifact staging/downloading/deletion enforces Operator/Admin role
+  router.use(requireRole(['Administrator', 'Operator']));
 
   router.post('/collect', async (req: AuthedRequest, res) => {
     const db = getDatabase();

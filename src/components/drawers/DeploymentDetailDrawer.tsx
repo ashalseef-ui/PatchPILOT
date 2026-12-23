@@ -40,12 +40,10 @@ export function DeploymentDetailDrawer({
   const failedRetryableTargets = targets.filter((t) => t.status === 'Failed' && t.attempts < 3);
   const canRetryFailed =
     canOperate &&
-    !workspace.settings.readOnlyMode &&
     failedRetryableTargets.length > 0 &&
     (deployment.status === 'Failed' || deployment.status === 'Partially Completed');
   const canRollback =
     canOperate &&
-    !workspace.settings.readOnlyMode &&
     targets.some(
       (t) =>
         t.status === 'Succeeded' ||

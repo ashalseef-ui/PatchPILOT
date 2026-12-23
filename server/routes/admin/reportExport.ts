@@ -16,7 +16,6 @@ export function buildReportCsvData(
   const filterType = filters?.assetType && filters.assetType !== 'ALL' ? filters.assetType : null;
   const filterSeverity = filters?.severity && filters.severity !== 'ALL' ? filters.severity : null;
   const filterUpdateType = filters?.updateType && filters.updateType !== 'ALL' ? filters.updateType : null;
-  const filterRing = filters?.ringId && filters.ringId !== 'ALL' ? filters.ringId : null;
   const filterStatus = filters?.status && filters.status !== 'ALL' ? filters.status : null;
   const filterFrom = filters?.dateFrom ? new Date(filters.dateFrom).getTime() : null;
   const filterTo = filters?.dateTo ? new Date(`${filters.dateTo}T23:59:59Z`).getTime() : null;
@@ -33,13 +32,11 @@ export function buildReportCsvData(
     if (filterSite && a.site !== filterSite) return false;
     if (filterDept && a.department !== filterDept) return false;
     if (filterType && a.assetType !== filterType) return false;
-    if (filterRing && a.ringId !== filterRing) return false;
     return true;
   };
 
   const assetById = new Map(db.assets.map((x) => [x.id, x]));
   const updateById = new Map(db.updates.map((x) => [x.id, x]));
-  const ringById = new Map(db.rings.map((r) => [r.id, r]));
   const deploymentById = new Map(db.deployments.map((d) => [d.id, d]));
 
   if (reportType === 'missing-updates') {
@@ -53,13 +50,11 @@ export function buildReportCsvData(
       if (filterUpdateType && u.updateType !== filterUpdateType) continue;
       if (filterStatus && au.status !== filterStatus) continue;
       if (!matchesDateRange(au.updatedAt)) continue;
-      const ringName = ringById.get(a.ringId)?.name ?? a.ringId;
       rows.push([
         a.hostname,
         a.site,
         a.department,
         a.assetType,
-        ringName,
         u.externalId,
         u.updateType,
         u.severity,
@@ -69,7 +64,7 @@ export function buildReportCsvData(
       ]);
     }
     return {
-      headers: ['Hostname', 'Site', 'Department', 'Asset Type', 'Ring', 'Update ID', 'Type', 'Severity', 'KEV', 'Status', 'Evidence'],
+      headers: ['Hostname', 'Site', 'Department', 'Asset Type', 'Update ID', 'Type', 'Severity', 'KEV', 'Status', 'Evidence'],
       rows,
     };
   }

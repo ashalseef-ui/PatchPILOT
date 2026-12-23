@@ -60,8 +60,8 @@ export function RegisterAssetModal({
       <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
         <h3 className="text-base font-semibold text-slate-900">Add Infrastructure Asset</h3>
         <p className="text-xs text-slate-500">
-          Assets are tracked strictly in read-only inventory mode. Run the manual scanner on each
-          device to capture precise hardware, registry, and on-device software versions.
+          Run a scan on each device to capture hardware, registry, and on-device software versions.
+          Credentials are requested only when making changes.
         </p>
         <div className="space-y-3 text-xs">
           <div>

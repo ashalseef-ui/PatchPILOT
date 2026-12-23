@@ -25,7 +25,8 @@ import {
 } from '../../../shared/updateSources.ts';
 import { api } from '../../api.ts';
 import { downloadBlob } from '../../utils/download.ts';
-import { ModalShell, StatCard } from '../ui/ModalShell.tsx';
+import { StatCard } from '../ui/ModalShell.tsx';
+import { CustomUpdateSourceModal } from './CustomUpdateSourceModal.tsx';
 
 type UsageFilter = 'all' | 'active-fetch' | 'binary-download' | 'endpoint-allowlist' | 'custom';
 
@@ -729,131 +730,28 @@ export function UpdateSourcesTab({
         No telemetry, usage metrics, or device inventory data is sent to any external endpoint.
       </div>
 
-      {/* Add / Edit Custom Source Modal */}
       {modalOpen && (
-        <ModalShell
-          title={editingSource ? 'Edit Custom Update Source' : 'Add Custom Update Source'}
-          subtitle="Add an approved vendor download host or internal allowlist domain (HTTPS only)."
+        <CustomUpdateSourceModal
+          editingSource={editingSource}
+          saving={saving}
+          formError={formError}
+          formLabel={formLabel}
+          formCategory={formCategory}
+          formProtocol={formProtocol}
+          formHost={formHost}
+          formUrl={formUrl}
+          formDescription={formDescription}
+          formAllowBinary={formAllowBinary}
+          onLabelChange={setFormLabel}
+          onCategoryChange={setFormCategory}
+          onProtocolChange={setFormProtocol}
+          onHostChange={setFormHost}
+          onUrlChange={setFormUrl}
+          onDescriptionChange={setFormDescription}
+          onAllowBinaryChange={setFormAllowBinary}
+          onSubmit={handleSaveCustom}
           onClose={() => setModalOpen(false)}
-          footer={
-            <>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                className="px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                form="custom-update-source-form"
-                disabled={saving}
-                className="px-3 py-1.5 rounded-md bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50"
-              >
-                {saving ? 'Saving…' : editingSource ? 'Save Changes' : 'Add Source'}
-              </button>
-            </>
-          }
-        >
-          <form id="custom-update-source-form" onSubmit={handleSaveCustom} className="space-y-3">
-            {formError && (
-              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
-                {formError}
-              </div>
-            )}
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-700">Source Name</label>
-              <input
-                type="text"
-                value={formLabel}
-                onChange={(e) => setFormLabel(e.target.value)}
-                placeholder="e.g., Dell Command Update Catalog"
-                className="w-full px-3 py-1.5 rounded-md border border-slate-300 text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="block text-[11px] font-medium text-slate-700">Category</label>
-                <select
-                  value={formCategory}
-                  onChange={(e) => setFormCategory(e.target.value as UpdateSourceCategoryId)}
-                  className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-xs text-slate-900 bg-white"
-                >
-                  {UPDATE_SOURCE_CATEGORIES.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.shortTitle}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="space-y-1">
-                <label className="block text-[11px] font-medium text-slate-700">Protocol</label>
-                <select
-                  value={formProtocol}
-                  onChange={(e) => setFormProtocol(e.target.value as UpdateSourceProtocol)}
-                  className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-xs text-slate-900 bg-white"
-                >
-                  <option value="HTTPS">HTTPS</option>
-                  <option value="API">API</option>
-                  <option value="HTTP/HTTPS">HTTP/HTTPS</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-700">
-                Host Pattern (domain or *.wildcard)
-              </label>
-              <input
-                type="text"
-                value={formHost}
-                onChange={(e) => setFormHost(e.target.value)}
-                placeholder="e.g., downloads.dell.com or *.vendorcdn.com"
-                className="w-full px-3 py-1.5 rounded-md border border-slate-300 font-mono text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-700">
-                Direct HTTPS URL (optional, used for link checks)
-              </label>
-              <input
-                type="url"
-                value={formUrl}
-                onChange={(e) => setFormUrl(e.target.value)}
-                placeholder="https://downloads.vendor.com/catalog"
-                className="w-full px-3 py-1.5 rounded-md border border-slate-300 font-mono text-xs text-slate-900"
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="block text-[11px] font-medium text-slate-700">
-                Description / Purpose
-              </label>
-              <textarea
-                rows={2}
-                value={formDescription}
-                onChange={(e) => setFormDescription(e.target.value)}
-                placeholder="Explain what patches or firmware packages come from this source."
-                className="w-full px-3 py-1.5 rounded-md border border-slate-300 text-xs text-slate-900"
-              />
-            </div>
-
-            <label className="flex items-start gap-2 cursor-pointer pt-1">
-              <input
-                type="checkbox"
-                checked={formAllowBinary}
-                onChange={(e) => setFormAllowBinary(e.target.checked)}
-                className="mt-0.5 rounded border-slate-300 text-blue-700"
-              />
-              <span className="text-[11px] text-slate-700">
-                Allow this domain in binary patch download allowlist checks
-              </span>
-            </label>
-          </form>
-        </ModalShell>
+        />
       )}
     </div>
   );

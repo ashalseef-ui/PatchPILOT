@@ -1,7 +1,7 @@
 import type { CredentialProtocol } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
 
-export type WizardStepId = 'policy' | 'credentials' | 'discover' | 'feeds' | 'launch';
+export type WizardStepId = 'policy' | 'credentials' | 'discover' | 'launch';
 
 export interface SetupStepStatus {
   id: WizardStepId;
@@ -26,15 +26,14 @@ export function getSetupSteps(
   const hasPolicy = policyConfirmed || workspace.assets.length > 0 || workspace.updates.length > 0;
   const hasCredentials = workspace.credentialRefs.length > 0;
   const hasAssets = workspace.assets.length > 0;
-  const hasUpdates = workspace.updates.length > 0;
   const hasDeployments = workspace.deployments.length > 0;
 
   return [
     {
       id: 'policy',
-      title: 'Organization & Safety Mode',
-      shortLabel: 'Safety Mode',
-      description: 'Confirm your organization name and choose Read-Only or Managed mode.',
+      title: 'Organization & Scan Defaults',
+      shortLabel: 'Organization',
+      description: 'Confirm your organization name and scan preferences. Credentials are requested only when making changes.',
       complete: hasPolicy,
     },
     {
@@ -53,18 +52,11 @@ export function getSetupSteps(
       complete: hasAssets,
     },
     {
-      id: 'feeds',
-      title: 'Sync Vulnerability Intelligence',
-      shortLabel: 'Threat Feeds',
-      description: 'Pull live CISA KEV, MSRC, and EPSS data and match against your inventory.',
-      complete: hasUpdates,
-    },
-    {
       id: 'launch',
       title: 'Ready to Patch',
       shortLabel: 'Launch',
       description: 'Review your readiness summary and jump straight into remediation.',
-      complete: hasDeployments || (hasAssets && hasUpdates),
+      complete: hasDeployments || hasAssets,
     },
   ];
 }

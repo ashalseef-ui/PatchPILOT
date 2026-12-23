@@ -153,7 +153,6 @@ function enrollDiscoveredHost(
     owner: host.adManagedBy?.trim() || actor.name,
     environment: isEndpointWorkstation ? 'Corporate' : 'Production',
     criticality: isServerOrInfra ? 'High' : 'Medium',
-    ringId: db.rings[0]?.id || 'ring-test',
     maintenanceGroup: 'MG-DEFAULT',
     groupTag: host.ouGroup || 'Auto-Discovered',
     subGroupTag: host.subGroup?.trim() || undefined,
@@ -192,13 +191,6 @@ function enrollDiscoveredHost(
 
   db.assets.unshift(asset);
   applySavedAutoGroupRules(db.autoGroupRules ?? [], [asset], true);
-  db.ringMembers.push({
-    id: `rm-${crypto.randomUUID().slice(0, 8)}`,
-    ringId: asset.ringId,
-    assetId: asset.id,
-    assignedBy: 'Rule',
-    assignedAt: now,
-  });
   return { status: 'created', asset };
 }
 

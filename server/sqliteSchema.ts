@@ -16,8 +16,6 @@ export type TenantDocCollectionKey = Exclude<
 
 export const TENANT_DOC_KEYS: ReadonlyArray<TenantDocCollectionKey> = [
   'stagedPatches',
-  'rings',
-  'ringMembers',
   'maintenanceWindows',
   'deployments',
   'deploymentTargets',
@@ -119,7 +117,6 @@ export function initSqliteSchema(db: DatabaseSync): void {
       department TEXT NOT NULL,
       environment TEXT NOT NULL,
       criticality TEXT NOT NULL,
-      ring_id TEXT NOT NULL,
       group_tag TEXT,
       sub_group_tag TEXT,
       connector_health TEXT NOT NULL,
@@ -205,6 +202,59 @@ export function initSqliteSchema(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_tenant_docs_lookup ON tenant_documents (tenant_id, doc_type, sort_order);
   `);
+
+  migrateLegacyAssetsTable(db);
+}
+
+/**
+ * Removes the legacy unused `ring_id` column from pre-v1.0.0 SQLite databases
+ * while preserving every existing asset row and index.
+ */
+function migrateLegacyAssetsTable(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(assets)').all() as Array<{ name: string }>;
+  if (!columns.some((col) => col.name === 'ring_id')) return;
+
+  withSqliteTransaction(db, () => {
+    db.exec(`
+      CREATE TABLE assets_new (
+        tenant_id TEXT NOT NULL,
+        id TEXT NOT NULL,
+        hostname TEXT NOT NULL,
+        ip_primary TEXT,
+        mac_address TEXT,
+        asset_type TEXT NOT NULL,
+        site TEXT NOT NULL,
+        department TEXT NOT NULL,
+        environment TEXT NOT NULL,
+        criticality TEXT NOT NULL,
+        group_tag TEXT,
+        sub_group_tag TEXT,
+        connector_health TEXT NOT NULL,
+        support_status TEXT NOT NULL,
+        last_scan_at TEXT,
+        credential_ref_id TEXT,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        data_json TEXT NOT NULL,
+        PRIMARY KEY (tenant_id, id)
+      );
+      INSERT INTO assets_new (
+        tenant_id, id, hostname, ip_primary, mac_address, asset_type, site, department,
+        environment, criticality, group_tag, sub_group_tag, connector_health,
+        support_status, last_scan_at, credential_ref_id, sort_order, data_json
+      )
+      SELECT
+        tenant_id, id, hostname, ip_primary, mac_address, asset_type, site, department,
+        environment, criticality, group_tag, sub_group_tag, connector_health,
+        support_status, last_scan_at, credential_ref_id, sort_order, data_json
+      FROM assets;
+      DROP TABLE assets;
+      ALTER TABLE assets_new RENAME TO assets;
+      CREATE INDEX IF NOT EXISTS idx_assets_tenant_hostname ON assets (tenant_id, hostname);
+      CREATE INDEX IF NOT EXISTS idx_assets_tenant_site ON assets (tenant_id, site);
+      CREATE INDEX IF NOT EXISTS idx_assets_tenant_group ON assets (tenant_id, group_tag);
+      CREATE INDEX IF NOT EXISTS idx_assets_tenant_health ON assets (tenant_id, connector_health);
+    `);
+  });
 }
 
 export function withSqliteTransaction<T>(db: DatabaseSync, fn: () => T): T {

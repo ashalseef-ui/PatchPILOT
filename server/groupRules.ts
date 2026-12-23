@@ -99,7 +99,6 @@ export function applySavedAutoGroupRules(
 
 const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   orgName: 'Organization',
-  readOnlyMode: 'Read-Only Mode',
   manualScanOnly: 'Manual Scan Only',
   requireSecondApproverForCritical: '2-Approver Critical',
   requireSecondApproverForProdInfra: '2-Approver Prod Infra',

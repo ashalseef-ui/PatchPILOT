@@ -34,7 +34,6 @@ export interface ReportFilters {
   assetType: string;
   severity: string;
   updateType: string;
-  ringId: string;
   status: string;
   dateFrom: string;
   dateTo: string;
@@ -46,7 +45,6 @@ export const EMPTY_REPORT_FILTERS: ReportFilters = {
   assetType: 'ALL',
   severity: 'ALL',
   updateType: 'ALL',
-  ringId: 'ALL',
   status: 'ALL',
   dateFrom: '',
   dateTo: '',
@@ -59,7 +57,6 @@ export function hasActiveReportFilters(f: ReportFilters): boolean {
     f.assetType !== 'ALL' ||
     f.severity !== 'ALL' ||
     f.updateType !== 'ALL' ||
-    f.ringId !== 'ALL' ||
     f.status !== 'ALL' ||
     Boolean(f.dateFrom) ||
     Boolean(f.dateTo)
@@ -67,7 +64,7 @@ export function hasActiveReportFilters(f: ReportFilters): boolean {
 }
 
 export function computeReportViewData(workspace: WorkspacePayload, filters: ReportFilters) {
-  const { site, department, assetType, severity, updateType, ringId, status, dateFrom, dateTo } =
+  const { site, department, assetType, severity, updateType, status, dateFrom, dateTo } =
     filters;
   const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
   const toTs = dateTo ? new Date(`${dateTo}T23:59:59Z`).getTime() : null;
@@ -82,13 +79,11 @@ export function computeReportViewData(workspace: WorkspacePayload, filters: Repo
     if (site !== 'ALL' && a.site !== site) return false;
     if (department !== 'ALL' && a.department !== department) return false;
     if (assetType !== 'ALL' && a.assetType !== assetType) return false;
-    if (ringId !== 'ALL' && a.ringId !== ringId) return false;
     return true;
   });
 
   const assetMap = new Map(filteredAssets.map((a) => [a.id, a]));
   const updateMap = new Map(workspace.updates.map((u) => [u.id, u]));
-  const ringMap = new Map(workspace.rings.map((r) => [r.id, r.name]));
 
   const matchingPairs = workspace.assetUpdates.filter((au) => {
     if (!assetMap.has(au.assetId)) return false;
@@ -109,7 +104,6 @@ export function computeReportViewData(workspace: WorkspacePayload, filters: Repo
         id: au.id,
         hostname: asset.hostname,
         site: asset.site,
-        ring: ringMap.get(asset.ringId) ?? asset.ringId,
         externalId: upd.externalId,
         updateType: upd.updateType,
         severity: upd.severity,
@@ -160,7 +154,6 @@ export function computeReportViewData(workspace: WorkspacePayload, filters: Repo
 
   const filteredDeployments = workspace.deployments.filter((d) => {
     const upd = updateMap.get(d.updateId);
-    if (ringId !== 'ALL' && d.ringId !== ringId) return false;
     if (severity !== 'ALL' && upd?.severity !== severity) return false;
     if (updateType !== 'ALL' && upd?.updateType !== updateType) return false;
     return inDateRange(d.createdAt);

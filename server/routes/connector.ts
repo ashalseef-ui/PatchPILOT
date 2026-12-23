@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import { buildStandaloneReadOnlyAgentScript } from '../connectorAgent.ts';
+import { buildStandaloneAgentScript } from '../connectorAgent.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { applyConnectorJobResult } from '../engine/deployments.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
@@ -202,11 +202,11 @@ export function createConnectorRouter(): Router {
 
   router.use('/connectors', adminRouter);
 
-  // Public standalone read-only agent download
+  // Public standalone inventory & job-executor agent download
   router.get('/connector/agent.mjs', (_req, res) => {
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
     res.setHeader('Content-Disposition', 'inline; filename="patchpilot-agent.mjs"');
-    res.send(buildStandaloneReadOnlyAgentScript());
+    res.send(buildStandaloneAgentScript());
   });
 
   // Outbound connector protocol endpoints (centrally guarded by requireConnectorAuth)

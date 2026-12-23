@@ -1,6 +1,5 @@
-import { AlertTriangle, Download } from 'lucide-react';
+import { Download } from 'lucide-react';
 import { useState } from 'react';
-import type { WorkspacePayload } from '../../api.ts';
 
 export function ClearAllDatabaseModal({
   onClose,
@@ -83,94 +82,6 @@ export function ClearAllDatabaseModal({
           >
             <Download className="w-3.5 h-3.5" />
             <span>{busy ? 'Exporting & Clearing...' : 'Export Excel & Clear All'}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function DisableReadOnlyModal({
-  workspace,
-  onClose,
-  onConfirm,
-}: {
-  workspace: WorkspacePayload;
-  onClose: () => void;
-  onConfirm: () => Promise<void>;
-}) {
-  const [ack, setAck] = useState(false);
-
-  return (
-    <div
-      onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
-      }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
-    >
-      <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs">
-        <h3 className="text-base font-semibold text-slate-900 flex items-center gap-2">
-          <AlertTriangle className="w-4 h-4 text-amber-600" />
-          <span>Disable Read-Only Mode?</span>
-        </h3>
-        <p className="text-slate-600 leading-relaxed">
-          Disabling Read-Only Inventory Mode unlocks <strong>Managed Mode</strong>, enabling
-          Deployments, Configuration Backups, and Local Patch Storage modifications (collecting,
-          uploading, replacing, and deleting staged files).
-        </p>
-        <div className="rounded border border-slate-200 bg-slate-50 p-3 space-y-1.5">
-          <div className="font-semibold text-slate-800">Prerequisite Checklist</div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-600">Vaulted credential references</span>
-            <span
-              className={
-                workspace.credentialRefs.length > 0
-                  ? 'text-emerald-700 font-medium'
-                  : 'text-amber-700 font-medium'
-              }
-            >
-              {workspace.credentialRefs.length} configured
-            </span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span className="text-slate-600">Online site connectors</span>
-            <span
-              className={
-                workspace.connectors.some((c) => c.status === 'Online')
-                  ? 'text-emerald-700 font-medium'
-                  : 'text-amber-700 font-medium'
-              }
-            >
-              {workspace.connectors.filter((c) => c.status === 'Online').length} online
-            </span>
-          </div>
-        </div>
-        <label className="flex items-start gap-2 pt-1 text-slate-700">
-          <input
-            type="checkbox"
-            checked={ack}
-            onChange={(e) => setAck(e.target.checked)}
-            className="mt-0.5"
-          />
-          <span>
-            I understand this enables write operations and patch staging/deployment controls.
-          </span>
-        </label>
-        <div className="flex justify-end gap-2 pt-2">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700 hover:bg-slate-50"
-          >
-            Keep Read-Only
-          </button>
-          <button
-            type="button"
-            disabled={!ack}
-            onClick={onConfirm}
-            className="px-4 py-2 font-medium rounded-lg bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-45"
-          >
-            Enable Managed Mode
           </button>
         </div>
       </div>

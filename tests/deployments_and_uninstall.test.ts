@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import { clearActivityForTests, getActivitySnapshot } from '../server/activityTracker.ts';
 import {
   applyApprovalDecision, applyConnectorJobResult, approveUninstallJob, cancelUninstallJob,
-  createUninstallJob, determineApprovalRequirement, doesSoftwareMatchPackage, evaluatePromotionGate,
+  createUninstallJob, determineApprovalRequirement, doesSoftwareMatchPackage, evaluateDeploymentReadiness,
   executeUninstallJob, markUninstalledUpdatesPending, runDeploymentExecution, validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
 import { buildRemoteUninstallPowerShellScript } from '../server/remoteScan/windowsUninstall.ts';
@@ -122,12 +122,13 @@ describe('Testing, Validation & Safety Controls (shared/maintenance.ts & server/
     if (soleAdminVote.ok) assert.equal(soleAdminVote.soleAdminSignoff, true);
   });
 
-  it('blocks promotion gate on prior-ring failed/rolled-back targets and catches missing disk headroom & threshold auto-pause', async () => {
+  it('evaluates deployment readiness for unassessed/unreachable/prerequisite targets and catches missing disk headroom & threshold auto-pause', async () => {
     const db = createLiveDatabase();
     const now = new Date().toISOString();
-    const testAsset = makeAsset({ id: 'a-test', hostname: 'TEST-WEB-01', ringId: 'ring-test', lastScanAt: now });
+    const prereqUpd = makeUpdate({ id: 'upd-prereq', externalId: 'KB5000001', title: 'Servicing Stack Prerequisite', targetVersion: '1.0.0', releaseDate: now });
+    const testAsset = makeAsset({ id: 'a-test', hostname: 'TEST-WEB-01', lastScanAt: now });
     const pilotAssetDiskFull = makeAsset({
-      id: 'a-pilot-disk', hostname: 'PILOT-DISK-FULL', ringId: 'ring-pilot', lastScanAt: now,
+      id: 'a-pilot-disk', hostname: 'PILOT-DISK-FULL', lastScanAt: now,
       hardware: makeHardware({
         cpuCores: 4, cpuThreads: 8, cpuSpeedMhz: 2600, ramTotalMb: 8192, ramTotalGb: 8,
         osName: 'Ubuntu Linux', osVersion: '24.04', osBuild: null, kernelVersion: '6.8', uptimeHours: 24,
@@ -135,23 +136,27 @@ describe('Testing, Validation & Safety Controls (shared/maintenance.ts & server/
         collectedAt: now,
       }),
     });
-    const pilotAssetUnreachable = makeAsset({ id: 'a-pilot-off', hostname: 'PILOT-OFFLINE', ringId: 'ring-pilot', connectorHealth: 'Unreachable', discoveryError: 'Connection timed out', lastScanAt: now });
-    const broadAsset = makeAsset({ id: 'a-broad', hostname: 'BROAD-WEB-01', ringId: 'ring-broad', lastScanAt: now });
+    const pilotAssetUnreachable = makeAsset({ id: 'a-pilot-off', hostname: 'PILOT-OFFLINE', connectorHealth: 'Unreachable', discoveryError: 'Connection timed out', lastScanAt: now });
+    const broadAsset = makeAsset({ id: 'a-broad', hostname: 'BROAD-WEB-01', lastScanAt: now });
 
     db.assets = [testAsset, pilotAssetDiskFull, pilotAssetUnreachable, broadAsset];
     db.updates = [
-      makeUpdate({ id: 'upd-pkg', externalId: 'CVE-2026-8888', title: 'curl security fix', updateType: 'Application Update', vendor: 'curl', bulletinId: 'DSA-1', cves: ['CVE-2026-8888'], cvssScore: 9.1, affectedProducts: ['curl'], targetVersion: '8.8.0', releaseDate: now, downloadSizeMb: 40 }),
+      prereqUpd,
+      makeUpdate({ id: 'upd-pkg', externalId: 'CVE-2026-8888', title: 'curl security fix', updateType: 'Application Update', vendor: 'curl', bulletinId: 'DSA-1', cves: ['CVE-2026-8888'], cvssScore: 9.1, affectedProducts: ['curl'], targetVersion: '8.8.0', releaseDate: now, downloadSizeMb: 40, prerequisites: ['KB5000001'] }),
     ];
     db.assetUpdates = [
-      makeAssetUpdate({ id: 'au-test', assetId: testAsset.id, updateId: 'upd-pkg', status: 'Verification pending', evidence: 'Post-install verify failed', detectedVersion: '8.5.0', targetVersion: '8.8.0', assessedAt: now, updatedAt: now }),
+      makeAssetUpdate({ id: 'au-prereq', assetId: testAsset.id, updateId: prereqUpd.id, status: 'Pending', evidence: 'Missing prereq', detectedVersion: '0.9.0', targetVersion: '1.0.0', assessedAt: now, updatedAt: now }),
+      makeAssetUpdate({ id: 'au-test', assetId: testAsset.id, updateId: 'upd-pkg', status: 'Pending', evidence: 'Needs update', detectedVersion: '8.5.0', targetVersion: '8.8.0', assessedAt: now, updatedAt: now }),
+      makeAssetUpdate({ id: 'au-off', assetId: pilotAssetUnreachable.id, updateId: 'upd-pkg', status: 'Approved', evidence: 'Needs update', detectedVersion: '8.5.0', targetVersion: '8.8.0', assessedAt: now, updatedAt: now }),
       makeAssetUpdate({ id: 'au-broad', assetId: broadAsset.id, updateId: 'upd-pkg', status: 'Approved', evidence: 'Needs update', detectedVersion: '8.5.0', targetVersion: '8.8.0', assessedAt: now, updatedAt: now }),
     ];
 
-    // 1. evaluatePromotionGate blocks Test -> Broad when Test has 'Verification pending'
-    const gate = evaluatePromotionGate(db, 'upd-pkg', 'ring-test', 'ring-broad');
+    // 1. evaluateDeploymentReadiness flags missing prerequisites and unreachable hosts directly on target devices
+    const gate = evaluateDeploymentReadiness(db, 'upd-pkg', [testAsset.id, pilotAssetUnreachable.id, broadAsset.id]);
     assert.equal(gate.blocked, true);
-    assert.equal(gate.previousRingFailures.length, 1);
-    assert.equal(gate.previousRingFailures[0].hostname, 'TEST-WEB-01');
+    assert.equal(gate.pendingPrerequisites.length, 1);
+    assert.equal(gate.unreachableOrFailedAssets.length, 1);
+    assert.equal(gate.unreachableOrFailedAssets[0].hostname, 'PILOT-OFFLINE');
 
     // 2. runDeploymentExecution enforces maintenance window, approval, disk pre-health, and threshold auto-pause
     const sundayMw = makeMaintenanceWindow({
@@ -161,7 +166,7 @@ describe('Testing, Validation & Safety Controls (shared/maintenance.ts & server/
     });
     db.maintenanceWindows = [sundayMw];
     db.deployments = [
-      makeDeployment({ id: 'dep-exec', name: 'Pilot Wave', updateId: 'upd-pkg', ringId: 'ring-pilot', maintenanceWindowId: sundayMw.id, requestedByUserId: 'u-admin', adapterMode: 'Direct Network Probe', createdAt: now, rollbackPlan: 'Revert curl', validationSummary: '2 targets' }),
+      makeDeployment({ id: 'dep-exec', name: 'Pilot Wave', updateId: 'upd-pkg', maintenanceWindowId: sundayMw.id, requestedByUserId: 'u-admin', adapterMode: 'Direct Network Probe', createdAt: now, rollbackPlan: 'Revert curl', validationSummary: '2 targets' }),
     ];
     db.approvals = [
       makeApproval({ id: 'apr-exec', deploymentId: 'dep-exec', updateId: 'upd-pkg', targetCount: 2, riskLevel: 'High-Risk', requestedByUserId: 'u-op', requestedByName: 'Ops', requestedAt: now, proposedTargetsSummary: 'PILOT-DISK-FULL, PILOT-OFFLINE', maintenanceWindowSummary: 'Sunday 02:00-05:00 UTC', rollbackPlan: 'Revert curl', validationResults: 'Risk: High-Risk' }),

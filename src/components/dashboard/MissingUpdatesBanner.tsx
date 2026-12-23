@@ -418,7 +418,7 @@ export function MissingUpdatesBanner({
                   : noDownloadableMatch
                     ? 'No matching catalog entry to auto-download — rescan or sync feeds first.'
                     : !canDownload
-                      ? 'Switch to Managed Mode to download patches.'
+                      ? 'Operator or Administrator permissions required to download patches.'
                       : 'Checks existing files in storage first, then downloads missing files for this category.'
               }
               onClick={() => void onDownloadCategory(category, pendingCatalogIds)}

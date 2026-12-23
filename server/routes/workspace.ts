@@ -140,8 +140,6 @@ export function createWorkspaceRouter(): Router {
       })(),
       patchRepoHealth: getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId),
       assetUpdates: db.assetUpdates,
-      rings: db.rings,
-      ringMembers: db.ringMembers,
       maintenanceWindows: db.maintenanceWindows,
       deployments: db.deployments,
       deploymentTargets: db.deploymentTargets,

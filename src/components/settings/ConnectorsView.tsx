@@ -552,7 +552,7 @@ export function ConnectorsView({
               Configuration Backups ({workspace.configurationBackups.length})
             </h3>
           </div>
-          {canOperate && !workspace.settings.readOnlyMode && backupEligibleAssets.length > 0 && (
+          {canOperate && backupEligibleAssets.length > 0 && (
             <button
               onClick={() => onCaptureBackups(backupEligibleAssets.map((a) => a.id))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"

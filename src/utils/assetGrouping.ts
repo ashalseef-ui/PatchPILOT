@@ -1,4 +1,4 @@
-import type { Asset, DeploymentRing } from '../../shared/types.ts';
+import type { Asset } from '../../shared/types.ts';
 
 export type AssetGroupByField =
   | 'none'
@@ -17,8 +17,7 @@ export type AssetGroupByField =
   | 'assetType'
   | 'environment'
   | 'criticality'
-  | 'connectorHealth'
-  | 'ringId';
+  | 'connectorHealth';
 
 export type AutoGroupStrategy =
   | 'department'
@@ -362,15 +361,13 @@ export function buildAutoGroupPreview(params: {
 
 export function groupAssets(
   assets: Asset[],
-  groupBy: AssetGroupByField,
-  rings: DeploymentRing[]
+  groupBy: AssetGroupByField
 ): AssetGroupBucket[] {
   if (groupBy === 'none') {
     return [{ key: 'all', label: 'All Assets', assets }];
   }
 
   const buckets = new Map<string, Asset[]>();
-  const ringLabel = new Map(rings.map((r) => [r.id, `${r.name} Ring`]));
 
   for (const a of assets) {
     if (groupBy === 'adSecurityGroup') {
@@ -438,9 +435,6 @@ export function groupAssets(
         break;
       case 'osFamily':
         key = extractOsFamily(a.osOrFirmwareVersion);
-        break;
-      case 'ringId':
-        key = ringLabel.get(a.ringId) || a.ringId;
         break;
     }
     const list = buckets.get(key) || [];

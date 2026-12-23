@@ -3,7 +3,6 @@ import type {
   ApprovalStatus,
   AssetUpdateStatus,
   DeploymentStatus,
-  RingName,
   Severity,
   SupportStatus,
   TargetStatus,
@@ -91,22 +90,6 @@ export interface AssetUpdate {
   exclusionId: string | null;
 }
 
-export interface DeploymentRing {
-  id: string;
-  name: RingName;
-  order: number;
-  description: string;
-  criteriaSummary: string;
-}
-
-export interface RingMember {
-  id: string;
-  ringId: string;
-  assetId: string;
-  assignedBy: 'Rule' | 'Manual';
-  assignedAt: string;
-}
-
 export interface MaintenanceWindow {
   id: string;
   name: string;
@@ -131,7 +114,6 @@ export interface Deployment {
   id: string;
   name: string;
   updateId: string;
-  ringId: string;
   maintenanceWindowId: string | null;
   status: DeploymentStatus;
   requestedByUserId: string;

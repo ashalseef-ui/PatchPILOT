@@ -18,11 +18,9 @@ import type {
   ApprovalRequest,
   AssetUpdate,
   Deployment,
-  DeploymentRing,
   DeploymentTarget,
   Exclusion,
   MaintenanceWindow,
-  RingMember,
   StagedPatchFile,
   UninstallJob,
   UpdateItem,
@@ -218,7 +216,6 @@ export interface GovernanceSettings {
   preferLocalPatchRepo: boolean;
   requireCentralRepoOnly?: boolean;
   requireStagedPackageChecksum: boolean;
-  readOnlyMode: boolean;
   manualScanOnly: boolean;
   auditRetentionDays?: number;
   riskSlaDays?: RiskSlaTargets;
@@ -264,10 +261,8 @@ export interface ComplianceTrendPoint {
   excludedPairs: number;
 }
 
-export interface PromotionGateReport {
+export interface DeploymentReadinessReport {
   updateId: string;
-  fromRingId: string;
-  toRingId: string;
   targetAssetCount: number;
   eligibleAssetCount: number;
   blocked: boolean;
@@ -276,7 +271,6 @@ export interface PromotionGateReport {
   unreachableOrFailedAssets: Array<{ assetId: string; hostname: string; reason: string }>;
   rebootRequiredCount: number;
   missingBackupAssets: Array<{ assetId: string; hostname: string }>;
-  previousRingFailures: Array<{ assetId: string; hostname: string; status: AssetUpdateStatus }>;
   missingStagedRepoArtifact?: string | null;
 }
 
@@ -326,8 +320,6 @@ export interface PatchPilotDatabase {
   updates: UpdateItem[];
   stagedPatches?: StagedPatchFile[];
   assetUpdates: AssetUpdate[];
-  rings: DeploymentRing[];
-  ringMembers: RingMember[];
   maintenanceWindows: MaintenanceWindow[];
   deployments: Deployment[];
   deploymentTargets: DeploymentTarget[];

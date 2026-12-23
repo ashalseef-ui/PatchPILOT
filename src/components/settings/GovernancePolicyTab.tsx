@@ -8,14 +8,12 @@ export function GovernancePolicyTab({
   settings,
   isAdmin,
   onSettingsChange,
-  onRequestDisableReadOnly,
   onSave,
   onOpenClearModal,
 }: {
   settings: GovernanceSettings;
   isAdmin: boolean;
   onSettingsChange: (next: GovernanceSettings) => void;
-  onRequestDisableReadOnly: () => void;
   onSave: () => Promise<void>;
   onOpenClearModal: () => void;
 }) {
@@ -58,46 +56,22 @@ export function GovernancePolicyTab({
             />
           </div>
 
-          {/* Core Mode Toggles */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/50 cursor-pointer">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                disabled={!isAdmin}
-                checked={settings.readOnlyMode}
-                onChange={(e) => {
-                  if (!e.target.checked && settings.readOnlyMode) {
-                    onRequestDisableReadOnly();
-                  } else {
-                    onSettingsChange({ ...settings, readOnlyMode: true });
-                  }
-                }}
-              />
-              <span>
-                <span className="font-semibold text-slate-900 block">Read-Only Inventory Mode</span>
-                <span className="text-[11px] text-slate-600 block mt-0.5">
-                  Allows scanning and reporting while blocking deployments and uninstalls.
-                </span>
+          {/* Core Scan Mode Toggle */}
+          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/50 cursor-pointer">
+            <input
+              type="checkbox"
+              className="mt-0.5"
+              disabled={!isAdmin}
+              checked={settings.manualScanOnly}
+              onChange={(e) => onSettingsChange({ ...settings, manualScanOnly: e.target.checked })}
+            />
+            <span>
+              <span className="font-semibold text-slate-900 block">Manual Scan Only</span>
+              <span className="text-[11px] text-slate-600 block mt-0.5">
+                Disables automatic background sweeps; scans run only when you trigger them.
               </span>
-            </label>
-
-            <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/50 cursor-pointer">
-              <input
-                type="checkbox"
-                className="mt-0.5"
-                disabled={!isAdmin}
-                checked={settings.manualScanOnly}
-                onChange={(e) => onSettingsChange({ ...settings, manualScanOnly: e.target.checked })}
-              />
-              <span>
-                <span className="font-semibold text-slate-900 block">Manual Scan Only</span>
-                <span className="text-[11px] text-slate-600 block mt-0.5">
-                  Disables automatic background sweeps; scans run only when you trigger them.
-                </span>
-              </span>
-            </label>
-          </div>
+            </span>
+          </label>
 
           <label className="flex items-center gap-2.5 p-3 rounded-lg border border-slate-200 cursor-pointer">
             <input

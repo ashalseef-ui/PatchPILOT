@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import type { NextFunction, Request, Response } from 'express';
 import type {
   AssetType,
@@ -250,18 +249,6 @@ export function requireRole(allowedRoles: UserRole[]) {
   };
 }
 
-export function requireWritableMode(_req: AuthedRequest, res: Response, next: NextFunction): void {
-  const db = getDatabase();
-  if (db.settings.readOnlyMode) {
-    res.status(403).json({
-      error:
-        'Read-Only Inventory Mode is active. Scheduling, deployments, and device changes are disabled.',
-    });
-    return;
-  }
-  next();
-}
-
 export function requireConnectorAuth(
   req: ConnectorAuthedRequest,
   res: Response,
@@ -310,28 +297,6 @@ export function abortTenantDomainScans(tenantId: string): void {
       ctrl.abort();
       activeDomainScanControllers.delete(scanKey);
     }
-  }
-}
-
-export function upsertRingMember(
-  db: ReturnType<typeof getDatabase>,
-  assetId: string,
-  ringId: string
-): void {
-  const existing = db.ringMembers.find((m) => m.assetId === assetId);
-  const now = new Date().toISOString();
-  if (existing) {
-    existing.ringId = ringId;
-    existing.assignedBy = 'Manual';
-    existing.assignedAt = now;
-  } else {
-    db.ringMembers.push({
-      id: `rm-${crypto.randomUUID().slice(0, 8)}`,
-      ringId,
-      assetId,
-      assignedBy: 'Manual',
-      assignedAt: now,
-    });
   }
 }
 

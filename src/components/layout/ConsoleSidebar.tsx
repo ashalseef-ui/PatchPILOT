@@ -127,6 +127,7 @@ export function ConsoleSidebar({
 
         <div className="px-4 py-3 border-t border-slate-100 text-xs text-slate-500">
           <div className="font-medium text-slate-800 truncate">{tenantName}</div>
+          <div className="font-mono text-[10px] text-slate-400 mt-0.5">PatchPilot v1.0.0</div>
         </div>
       </aside>
     </>

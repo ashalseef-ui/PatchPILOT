@@ -1,15 +1,15 @@
-# PatchPilot
+# PatchPilot v1.0.0
 
-Enterprise patch governance, read-only-first asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane.
+Enterprise patch governance, asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane. Credentials are requested **on demand only when making device changes** (install, uninstall, patch deployment, or rollback).
 
 > **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules.
 
 ## Core Capabilities
 
-- **Read-Only-First Asset Inventory & Discovery**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`).
+- **Asset Inventory & Discovery (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`).
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
 - **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
-- **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, pre-promotion gates, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
+- **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
 - **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/windowsPatchDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
 - **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/sqliteDb.ts`, `server/sqliteSchema.ts`, `data/patchpilot.sqlite`) with SHA-256 per-collection incremental persistence for 500+ endpoints, AES-256-GCM secret vault (`server/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
@@ -22,20 +22,21 @@ Enterprise patch governance, read-only-first asset inventory, vulnerability comp
 ├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners
 │   ├── adapters/          Local host probes, version matching, network reachability
 │   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner
-│   ├── engine/            Tenant context, promotion gates, deployments, uninstalls, reporting
+│   ├── engine/            Tenant context, readiness checks, deployments, uninstall lifecycle & execution, reporting
 │   ├── feeds/             External threat feed sync & host telemetry scoring
 │   ├── inventory/         OS-specific hardware/software PowerShell & POSIX collectors
-│   ├── patchRepo/         Tenant-confined repository path validation
+│   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch collector
 │   ├── remoteScan/        WinRM/SSH/SNMP inventory, pending update & uninstall runners
 │   └── routes/            REST API routers (admin, assets, credentials, deployments, updates, etc.)
 ├── src/                   React + Tailwind CSS frontend
+│   ├── hooks/             Shared React hooks (download progress polling)
 │   ├── utils/             API actions, dashboard analytics, PDF export, asset grouping
 │   └── components/        Organized cleanly by domain:
 │       ├── assets/        Fleet table, bulk actions, CSV import, MSI/software tabs
 │       ├── auth/          Authentication gate
 │       ├── credentials/   8-protocol vault table, drawers, on-demand action modal
 │       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity
-│       ├── deployments/   Promotion gates, deployment jobs table, schedule wizard
+│       ├── deployments/   Deployment readiness panel, jobs table, schedule modal
 │       ├── domain/        AD / CIDR network scanner UI & controller hook
 │       ├── drawers/       Device, update, and deployment slide-over drawers + tabs
 │       ├── guide/         Interactive workflow tutorial & setup flowchart diagram
@@ -44,8 +45,8 @@ Enterprise patch governance, read-only-first asset inventory, vulnerability comp
 │       ├── reports/       Compliance/audit exports & filter panels
 │       ├── settings/      Governance policy, alerting, connectors & SSO settings
 │       ├── ui/            Charts, badges, modal shell, tabs, error boundary
-│       ├── updates/       Missing & priority queues, install sequence, patch storage, compliance
-│       └── wizard/        First-run startup setup wizard
+│       ├── updates/       Missing & priority queues, install sequence, patch storage, sources, compliance
+│       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 └── tests/                 Modular Node.js test suites covering unit logic, SQLite, and API security
 ```
@@ -53,7 +54,7 @@ Enterprise patch governance, read-only-first asset inventory, vulnerability comp
 ## Security Architecture
 
 - **Production Authentication Enforcement**: In `NODE_ENV=production`, session authentication is **always** enforced (`isAuthBypassed()` returns `false` unconditionally). In non-production dev/test mode, the console opens directly to the dashboard unless `PATCHPILOT_REQUIRE_AUTH=true`.
-- **Dual-Control & Governance Enforcement**: Critical Production rollouts and prior-ring gate overrides require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
+- **Dual-Control & Governance Enforcement**: Critical Production rollouts require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
 - **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`server/vault.ts`), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
 - **SSRF, Path & Command Hardening**: Outbound HTTPS fetches (OIDC discovery, alert webhooks, Microsoft Catalog downloads) pin resolved public DNS addresses and block redirects and private/loopback/metadata IPs. Uploaded `.msi` filenames are sanitized via basename + `os.tmpdir()` containment checks, and remote/local scripts receive user values exclusively via environment variables (`PATCHPILOT_CHECK_PATTERN`, `extraEnv`).
 - **Tenant Confinement**: Non-default tenants are isolated by `tenant_id` in SQLite (`data/patchpilot.sqlite`) and confined to per-tenant patch repository directories.

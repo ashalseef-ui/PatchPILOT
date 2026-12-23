@@ -304,8 +304,7 @@ export function ComplianceView({
                           <div>Verified: {formatShortDate(au.verifiedAt)}</div>
                         </td>
                         <td className="px-3 py-2.5 text-right">
-                          {!workspace.settings.readOnlyMode &&
-                            canManageExclusions &&
+                          {canManageExclusions &&
                             au.status !== 'Excluded' &&
                             au.status !== 'Compliant' && (
                               <button
@@ -365,8 +364,7 @@ export function ComplianceView({
                         {upd.externalId} · {upd.severity}
                         {upd.knownExploited ? ' · KEV' : ''}
                       </button>
-                      {!workspace.settings.readOnlyMode &&
-                        canManageExclusions &&
+                      {canManageExclusions &&
                         au.status !== 'Excluded' &&
                         au.status !== 'Compliant' && (
                           <button

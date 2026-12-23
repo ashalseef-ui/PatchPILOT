@@ -10,7 +10,6 @@ import {
   VALID_CRITICALITIES,
   VALID_ENVIRONMENTS,
   requireRole,
-  upsertRingMember,
 } from '../../middleware.ts';
 import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage.ts';
 
@@ -106,7 +105,6 @@ export function registerAssetCrudRoutes(router: Router): void {
       owner: body.owner || actor.name,
       environment: body.environment || 'Production',
       criticality: body.criticality || 'Medium',
-      ringId: body.ringId || 'ring-test',
       maintenanceGroup: body.maintenanceGroup || 'MG-DEFAULT',
       lastDiscoveryAt: new Date().toISOString(),
       lastCheckInAt: null,
@@ -127,13 +125,6 @@ export function registerAssetCrudRoutes(router: Router): void {
 
     db.assets.unshift(newAsset);
     applySavedAutoGroupRules(db.autoGroupRules ?? [], [newAsset], true);
-    db.ringMembers.push({
-      id: `rm-${crypto.randomUUID().slice(0, 8)}`,
-      ringId: newAsset.ringId,
-      assetId: newAsset.id,
-      assignedBy: 'Manual',
-      assignedAt: new Date().toISOString(),
-    });
     assessAllAssetsAgainstUpdates(db);
 
     appendAudit(
@@ -216,7 +207,6 @@ export function registerAssetCrudRoutes(router: Router): void {
           owner: actor.name,
           environment: 'Production',
           criticality: 'Medium',
-          ringId: 'ring-test',
           maintenanceGroup: 'MG-DEFAULT',
           lastDiscoveryAt: new Date().toISOString(),
           lastCheckInAt: null,
@@ -252,7 +242,6 @@ export function registerAssetCrudRoutes(router: Router): void {
         };
         applySavedAutoGroupRules(db.autoGroupRules ?? [], [asset], true);
         db.assets.unshift(asset);
-        upsertRingMember(db, asset.id, asset.ringId);
         imported.push(asset);
       }
       assessAllAssetsAgainstUpdates(db);
@@ -294,7 +283,6 @@ export function registerAssetCrudRoutes(router: Router): void {
         | 'owner'
         | 'environment'
         | 'criticality'
-        | 'ringId'
         | 'maintenanceGroup'
         | 'assetType'
         | 'credentialRefId'
@@ -310,10 +298,6 @@ export function registerAssetCrudRoutes(router: Router): void {
     }
     if (patch.assetType !== undefined && !VALID_ASSET_TYPES.includes(patch.assetType)) {
       res.status(400).json({ error: 'Invalid assetType value.' });
-      return;
-    }
-    if (patch.ringId !== undefined && !db.rings.some((r) => r.id === patch.ringId)) {
-      res.status(400).json({ error: 'Invalid deployment ringId.' });
       return;
     }
     if (
@@ -352,10 +336,6 @@ export function registerAssetCrudRoutes(router: Router): void {
       asset.maintenanceGroup = patch.maintenanceGroup.trim();
     }
     if (patch.assetType) asset.assetType = patch.assetType;
-    if (patch.ringId) {
-      asset.ringId = patch.ringId;
-      upsertRingMember(db, asset.id, patch.ringId);
-    }
     if (patch.credentialRefId !== undefined) {
       asset.credentialRefId = patch.credentialRefId ? patch.credentialRefId : null;
     }
@@ -389,7 +369,6 @@ export function registerAssetCrudRoutes(router: Router): void {
         department,
         environment,
         criticality,
-        ringId,
         addTag,
         credentialRefId,
       } = (req.body || {}) as {
@@ -400,7 +379,6 @@ export function registerAssetCrudRoutes(router: Router): void {
         department?: string;
         environment?: Asset['environment'];
         criticality?: Asset['criticality'];
-        ringId?: string;
         addTag?: string;
         credentialRefId?: string | null;
       };
@@ -414,10 +392,6 @@ export function registerAssetCrudRoutes(router: Router): void {
       }
       if (criticality !== undefined && !VALID_CRITICALITIES.includes(criticality)) {
         res.status(400).json({ error: 'Invalid criticality value.' });
-        return;
-      }
-      if (ringId !== undefined && !db.rings.some((r) => r.id === ringId)) {
-        res.status(400).json({ error: 'Invalid deployment ringId.' });
         return;
       }
       if (
@@ -454,10 +428,6 @@ export function registerAssetCrudRoutes(router: Router): void {
         if (typeof department === 'string' && department.trim()) asset.department = department.trim();
         if (environment) asset.environment = environment;
         if (criticality) asset.criticality = criticality;
-        if (ringId) {
-          asset.ringId = ringId;
-          upsertRingMember(db, asset.id, ringId);
-        }
         if (credentialRefId !== undefined) {
           asset.credentialRefId = credentialRefId ? credentialRefId : null;
         }
@@ -525,7 +495,6 @@ export function registerAssetCrudRoutes(router: Router): void {
       const deletedCount = before - db.assets.length;
       db.installedSoftware = db.installedSoftware.filter((s) => !idSet.has(s.assetId));
       db.assetUpdates = db.assetUpdates.filter((au) => !idSet.has(au.assetId));
-      db.ringMembers = db.ringMembers.filter((rm) => !idSet.has(rm.assetId));
       for (const exc of db.exclusions) {
         if (exc.active && idSet.has(exc.assetId)) {
           exc.active = false;

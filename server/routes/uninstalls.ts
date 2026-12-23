@@ -11,7 +11,6 @@ import {
   type AuthedRequest,
   requireAuth,
   requireRole,
-  requireWritableMode,
 } from '../middleware.ts';
 import { buildEphemeralDomainCredentialContext, type VaultedCredentialContext } from '../remoteScan.ts';
 import { DEFAULT_TENANT_ID, runInTenantContext } from '../storage.ts';
@@ -97,9 +96,6 @@ export function createUninstallsRouter(): Router {
     }
     res.json({ uninstallJob: job });
   });
-
-  // All mutating uninstall actions enforce writable mode centrally
-  router.use(requireWritableMode);
 
   router.post('/', requireRole(['Administrator', 'Operator']), async (req: AuthedRequest, res) => {
     const db = getDatabase();

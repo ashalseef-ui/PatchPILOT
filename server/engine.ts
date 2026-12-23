@@ -9,7 +9,7 @@ export {
   applyApprovalDecision,
   countActiveEligibleApprovers,
   determineApprovalRequirement,
-  evaluatePromotionGate,
+  evaluateDeploymentReadiness,
   hasRecentVerifiedBackup,
   validateMaintenanceWindowEligibility,
 } from './engine/gates.ts';

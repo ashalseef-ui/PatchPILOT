@@ -8,7 +8,6 @@ import type {
   Connector,
   CredentialRef,
   Criticality,
-  DeploymentRing,
   EnvironmentType,
   PendingUpdateCategory,
   StagedPatchFile,
@@ -28,7 +27,6 @@ export function AssetOverviewTabContent({
   softwareCount,
   missingCount,
   connector,
-  ring,
   boundCredential,
   canOperate,
   existingGroups,
@@ -40,7 +38,6 @@ export function AssetOverviewTabContent({
   softwareCount: number;
   missingCount: number;
   connector?: Connector;
-  ring?: DeploymentRing;
   boundCredential?: CredentialRef;
   canOperate: boolean;
   existingGroups: string[];
@@ -123,10 +120,9 @@ export function AssetOverviewTabContent({
           </dd>
         </div>
         <div>
-          <dt className="text-xs text-slate-500">Deployment Ring / Maint. Group</dt>
-          <dd className="text-xs text-slate-900 mt-0.5">
-            {ring?.name ?? asset.ringId} ·{' '}
-            <span className="font-mono">{asset.maintenanceGroup}</span>
+          <dt className="text-xs text-slate-500">Maintenance Group</dt>
+          <dd className="text-xs text-slate-900 mt-0.5 font-mono">
+            {asset.maintenanceGroup}
           </dd>
         </div>
         <div>
@@ -232,7 +228,6 @@ export function AssetUpdatesTabContent({
   updates,
   stagedPatches = [],
   totalMissingCount,
-  isReadOnly,
   canOperate,
   supportsBackup,
   backups,
@@ -241,7 +236,6 @@ export function AssetUpdatesTabContent({
   onPreCheckExistingFiles,
   onCollectRequiredPatches,
   onScheduleDeployment,
-  onEnableManagedMode,
   onNotify,
 }: {
   asset: Asset;
@@ -249,7 +243,6 @@ export function AssetUpdatesTabContent({
   updates: UpdateItem[];
   stagedPatches?: StagedPatchFile[];
   totalMissingCount: number;
-  isReadOnly: boolean;
   canOperate: boolean;
   supportsBackup: boolean;
   backups: ConfigurationBackup[];
@@ -258,7 +251,6 @@ export function AssetUpdatesTabContent({
   onPreCheckExistingFiles?: () => Promise<StagedPatchFile[]>;
   onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onScheduleDeployment?: (updateId: string) => void;
-  onEnableManagedMode?: () => Promise<void>;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [downloadingCategory, setDownloadingCategory] = useState<PendingUpdateCategory | null>(
@@ -364,21 +356,6 @@ export function AssetUpdatesTabContent({
             )}
           </div>
 
-          {canOperate && isReadOnly && allItems.length > 0 && (
-            onEnableManagedMode ? (
-              <button
-                type="button"
-                onClick={() => void onEnableManagedMode()}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-medium hover:bg-amber-100 whitespace-nowrap"
-              >
-                <span>Enable Managed Mode to Download</span>
-              </button>
-            ) : (
-              <span className="text-[11px] text-amber-800">
-                Switch to Managed Mode to download patches.
-              </span>
-            )
-          )}
         </div>
 
         {totalMissingCount > 0 && (asset.pendingUpdatesRebootPending || asset.pendingUpdatesWuaOk === false || asset.pendingUpdatesNote) && (
@@ -410,14 +387,14 @@ export function AssetUpdatesTabContent({
               scannedAt={asset.pendingUpdatesScannedAt}
               updates={updates}
               stagedPatches={stagedPatches}
-              canDownload={canOperate && !isReadOnly && Boolean(onCollectRequiredPatches)}
+              canDownload={canOperate && Boolean(onCollectRequiredPatches)}
               anyDownloadActive={downloadingCategory !== null}
               isCategoryDownloading={downloadingCategory === cat}
               precheckingExisting={downloadingCategory === cat && precheckingExisting}
               downloadProgress={downloadingCategory === cat ? downloadProgress : undefined}
               onDownloadCategory={handleDownloadCategory}
               onSelectUpdate={onSelectUpdate}
-              onScheduleDeployment={canOperate && !isReadOnly ? onScheduleDeployment : undefined}
+              onScheduleDeployment={canOperate ? onScheduleDeployment : undefined}
             />
           );
         })}
@@ -464,8 +441,7 @@ export function AssetUpdatesTabContent({
                       Detected: <span className="font-mono">{au.detectedVersion ?? 'N/A'}</span> →
                       Target: <span className="font-mono">{au.targetVersion ?? 'N/A'}</span>
                     </span>
-                    {!isReadOnly &&
-                      au.status !== 'Excluded' &&
+                    {au.status !== 'Excluded' &&
                       au.status !== 'Compliant' &&
                       canOperate && (
                         <button

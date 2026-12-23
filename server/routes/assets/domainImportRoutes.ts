@@ -203,7 +203,6 @@ export function registerAssetDomainImportRoutes(router: Router): void {
             isInfraAsset
               ? 'High'
               : 'Medium',
-          ringId: db.rings[0]?.id || 'ring-test',
           maintenanceGroup: 'MG-DEFAULT',
           groupTag: h.ouGroup || 'Domain Discovered',
           subGroupTag: h.subGroup?.trim() || undefined,
@@ -232,13 +231,6 @@ export function registerAssetDomainImportRoutes(router: Router): void {
         db.assets.unshift(newAsset);
         indexAsset(newAsset);
         applySavedAutoGroupRules(db.autoGroupRules ?? [], [newAsset], true);
-        db.ringMembers.push({
-          id: `rm-${crypto.randomUUID().slice(0, 8)}`,
-          ringId: newAsset.ringId,
-          assetId: newAsset.id,
-          assignedBy: 'Manual',
-          assignedAt: now,
-        });
         createdAssets.push(newAsset);
         createdCount++;
       }

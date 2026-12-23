@@ -55,16 +55,12 @@ const MODE_OPTIONS: Array<{
 export function InstallSequenceTab({
   workspace,
   canOperate,
-  isReadOnly = false,
-  onEnableManagedMode,
   onSelectUpdate,
   onScheduleDeployment,
   onCollectRequiredPatches,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
-  isReadOnly?: boolean;
-  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate: (update: UpdateItem) => void;
   onScheduleDeployment?: (updateId: string) => void;
   onCollectRequiredPatches: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
@@ -165,7 +161,7 @@ export function InstallSequenceTab({
     ids: string[],
     label: string
   ) => {
-    if (isReadOnly || ids.length === 0) return;
+    if (ids.length === 0) return;
     setDownloadingGroup(group);
     setPrechecking(true);
     try {
@@ -226,119 +222,103 @@ export function InstallSequenceTab({
             </select>
 
             {canOperate && (
-              isReadOnly && onEnableManagedMode ? (
-                <button
-                  type="button"
-                  onClick={() => void onEnableManagedMode()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 whitespace-nowrap"
-                >
-                  <span>Enable Managed Mode</span>
-                </button>
-              ) : (
-                <>
-                  {sequenceStats.osTotalCount > 0 && (
-                    <button
-                      type="button"
-                      disabled={
-                        isReadOnly ||
-                        downloadingGroup !== null ||
-                        sequenceStats.missingOsIds.length === 0
-                      }
-                      title={
-                        isReadOnly
-                          ? 'Switch to Managed Mode to download patches.'
-                          : sequenceStats.missingOsIds.length === 0
-                            ? 'All OS patches in this sequence are already in storage.'
-                            : 'Check existing files first, then download missing OS patches.'
-                      }
-                      onClick={() =>
-                        void runGroupDownload('os', sequenceStats.missingOsIds, 'OS Patches')
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
-                        sequenceStats.missingOsIds.length === 0
-                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                          : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
-                      }`}
-                    >
-                      {sequenceStats.missingOsIds.length === 0 ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <HardDriveDownload className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {downloadingGroup === 'os'
-                          ? 'Downloading OS…'
-                          : sequenceStats.missingOsIds.length === 0
-                            ? `OS Downloaded (${sequenceStats.osTotalCount})`
-                            : `Download OS Patches (${sequenceStats.missingOsIds.length})`}
-                      </span>
-                    </button>
-                  )}
-                  {sequenceStats.driverTotalCount > 0 && (
-                    <button
-                      type="button"
-                      disabled={
-                        isReadOnly ||
-                        downloadingGroup !== null ||
-                        sequenceStats.missingDriverIds.length === 0
-                      }
-                      title={
-                        isReadOnly
-                          ? 'Switch to Managed Mode to download drivers.'
-                          : sequenceStats.missingDriverIds.length === 0
-                            ? 'All drivers in this sequence are already in storage.'
-                            : 'Check existing files first, then download missing drivers.'
-                      }
-                      onClick={() =>
-                        void runGroupDownload(
-                          'drivers',
-                          sequenceStats.missingDriverIds,
-                          'Drivers'
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
-                        sequenceStats.missingDriverIds.length === 0
-                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                          : 'border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed'
-                      }`}
-                    >
-                      {sequenceStats.missingDriverIds.length === 0 ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <HardDriveDownload className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {downloadingGroup === 'drivers'
-                          ? 'Downloading Drivers…'
-                          : sequenceStats.missingDriverIds.length === 0
-                            ? `Drivers Downloaded (${sequenceStats.driverTotalCount})`
-                            : `Download Drivers (${sequenceStats.missingDriverIds.length})`}
-                      </span>
-                    </button>
-                  )}
-                  {sequenceStats.missingOtherIds.length > 0 && (
-                    <button
-                      type="button"
-                      disabled={isReadOnly || downloadingGroup !== null}
-                      onClick={() =>
-                        void runGroupDownload(
-                          'other',
-                          sequenceStats.missingOtherIds,
-                          'Apps & Firmware'
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
-                    >
+              <>
+                {sequenceStats.osTotalCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={
+                      downloadingGroup !== null ||
+                      sequenceStats.missingOsIds.length === 0
+                    }
+                    title={
+                      sequenceStats.missingOsIds.length === 0
+                        ? 'All OS patches in this sequence are already in storage.'
+                        : 'Check existing files first, then download missing OS patches.'
+                    }
+                    onClick={() =>
+                      void runGroupDownload('os', sequenceStats.missingOsIds, 'OS Patches')
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                      sequenceStats.missingOsIds.length === 0
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                        : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
+                    }`}
+                  >
+                    {sequenceStats.missingOsIds.length === 0 ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
                       <HardDriveDownload className="w-3.5 h-3.5" />
-                      <span>
-                        {downloadingGroup === 'other'
-                          ? 'Downloading…'
-                          : `Download Apps/FW (${sequenceStats.missingOtherIds.length})`}
-                      </span>
-                    </button>
-                  )}
-                </>
-              )
+                    )}
+                    <span>
+                      {downloadingGroup === 'os'
+                        ? 'Downloading OS…'
+                        : sequenceStats.missingOsIds.length === 0
+                          ? `OS Downloaded (${sequenceStats.osTotalCount})`
+                          : `Download OS Patches (${sequenceStats.missingOsIds.length})`}
+                    </span>
+                  </button>
+                )}
+                {sequenceStats.driverTotalCount > 0 && (
+                  <button
+                    type="button"
+                    disabled={
+                      downloadingGroup !== null ||
+                      sequenceStats.missingDriverIds.length === 0
+                    }
+                    title={
+                      sequenceStats.missingDriverIds.length === 0
+                        ? 'All drivers in this sequence are already in storage.'
+                        : 'Check existing files first, then download missing drivers.'
+                    }
+                    onClick={() =>
+                      void runGroupDownload(
+                        'drivers',
+                        sequenceStats.missingDriverIds,
+                        'Drivers'
+                      )
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                      sequenceStats.missingDriverIds.length === 0
+                        ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                        : 'border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed'
+                    }`}
+                  >
+                    {sequenceStats.missingDriverIds.length === 0 ? (
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                    ) : (
+                      <HardDriveDownload className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {downloadingGroup === 'drivers'
+                        ? 'Downloading Drivers…'
+                        : sequenceStats.missingDriverIds.length === 0
+                          ? `Drivers Downloaded (${sequenceStats.driverTotalCount})`
+                          : `Download Drivers (${sequenceStats.missingDriverIds.length})`}
+                    </span>
+                  </button>
+                )}
+                {sequenceStats.missingOtherIds.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={downloadingGroup !== null}
+                    onClick={() =>
+                      void runGroupDownload(
+                        'other',
+                        sequenceStats.missingOtherIds,
+                        'Apps & Firmware'
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-45 whitespace-nowrap"
+                  >
+                    <HardDriveDownload className="w-3.5 h-3.5" />
+                    <span>
+                      {downloadingGroup === 'other'
+                        ? 'Downloading…'
+                        : `Download Apps/FW (${sequenceStats.missingOtherIds.length})`}
+                    </span>
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
@@ -493,7 +473,7 @@ export function InstallSequenceTab({
           <div>
             <span className="font-semibold">Risky Fix Mode:</span> Showing high-impact updates that
             may trigger reboots, service interruptions, firmware flashes, or multi-step prerequisites.
-            Test these in a pilot ring or maintenance window before broad rollout.
+            Test these on a few devices or in a maintenance window before deploying widely.
           </div>
         </div>
       )}
@@ -656,7 +636,7 @@ export function InstallSequenceTab({
                             </td>
                             <td className="px-3 py-2.5 align-top text-right">
                               <div className="inline-flex items-center justify-end gap-1.5">
-                                {!step.hasStagedArtifact && canOperate && !isReadOnly && (
+                                {!step.hasStagedArtifact && canOperate && (
                                   <button
                                     type="button"
                                     disabled={downloadingGroup !== null}

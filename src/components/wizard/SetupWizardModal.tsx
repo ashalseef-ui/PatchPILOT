@@ -4,9 +4,6 @@ import {
   Check,
   GitBranch,
   Loader2,
-  RefreshCw,
-  ShieldCheck,
-  ShieldOff,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -63,12 +60,9 @@ export function SetupWizardModal({
   const currentStep = steps[stepIndex] || steps[0];
 
   const [orgName, setOrgName] = useState(workspace.settings.orgName || workspace.tenant.name);
-  const [readOnlyMode, setReadOnlyMode] = useState(Boolean(workspace.settings.readOnlyMode));
   const [manualScanOnly, setManualScanOnly] = useState(Boolean(workspace.settings.manualScanOnly));
   const [savingPolicy, setSavingPolicy] = useState(false);
 
-  const [syncingFeeds, setSyncingFeeds] = useState(false);
-  const [feedFeedback, setFeedFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [discoverScanState, setDiscoverScanState] = useState<{
     isScanning: boolean;
@@ -91,13 +85,11 @@ export function SetupWizardModal({
 
   const isDiscoverStep = currentStep.id === 'discover';
   const isDiscoverScanning = isDiscoverStep && discoverScanState.isScanning;
-  const navLocked = isDiscoverScanning || syncingFeeds;
+  const navLocked = isDiscoverScanning;
   const continueDisabled =
-    (isDiscoverStep && (discoverScanState.isScanning || !discoverScanState.hasCompletedScan)) ||
-    (currentStep.id === 'feeds' && syncingFeeds);
+    isDiscoverStep && (discoverScanState.isScanning || !discoverScanState.hasCompletedScan);
 
   const matchedPairsCount = workspace.summary.applicableNonExcludedPairs;
-  const kevGapCount = workspace.summary.missingKevCount;
   const progressPct = Math.round((completedCount / steps.length) * 100);
 
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
@@ -128,40 +120,17 @@ export function SetupWizardModal({
     try {
       const patch: Partial<GovernanceSettings> = {
         orgName: trimmedOrg,
-        readOnlyMode,
         manualScanOnly,
       };
       await api.updateSettings(patch);
       await onRefreshWorkspace();
       onPolicyConfirmed();
-      onNotify(
-        `Saved policy for ${trimmedOrg} (${readOnlyMode ? 'Read-Only Inventory' : 'Managed Mode'}).`
-      );
+      onNotify(`Saved setup defaults for ${trimmedOrg}.`);
       goToIndex(stepIndex + 1);
     } catch (err) {
       setInlineError(err instanceof Error ? err.message : 'Could not save settings.');
     } finally {
       setSavingPolicy(false);
-    }
-  };
-
-  const handleSyncFeeds = async () => {
-    setInlineError(null);
-    setFeedFeedback(null);
-    setSyncingFeeds(true);
-    try {
-      const res = await api.syncLiveFeeds();
-      await onRefreshWorkspace();
-      const msg = `Synced CISA KEV (${res.kevFetched}), MSRC (${res.msrcFetched}), and EPSS (${res.epssEnrichedCount} scored) — ${res.importedCount} new advisories, ${res.matchedPairs} fleet matches.`;
-      setFeedFeedback({ ok: true, msg });
-      onNotify(msg);
-    } catch (err) {
-      setFeedFeedback({
-        ok: false,
-        msg: err instanceof Error ? err.message : 'Feed sync failed.',
-      });
-    } finally {
-      setSyncingFeeds(false);
     }
   };
 
@@ -181,13 +150,18 @@ export function SetupWizardModal({
           <div className="space-y-5">
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
-                <h2
-                  id="setup-wizard-title"
-                  className="font-display text-sm font-bold text-slate-900 tracking-tight"
-                >
-                  Startup Setup
-                </h2>
-                <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums">
+                <div className="flex items-baseline gap-1.5 min-w-0">
+                  <h2
+                    id="setup-wizard-title"
+                    className="font-display text-sm font-bold text-slate-900 tracking-tight truncate"
+                  >
+                    Startup Setup
+                  </h2>
+                  <span className="font-mono text-[10px] font-medium text-slate-400 shrink-0">
+                    v1.0.0
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] font-semibold text-slate-600 tabular-nums shrink-0">
                   {completedCount}/{steps.length}
                 </span>
               </div>
@@ -202,7 +176,7 @@ export function SetupWizardModal({
               </p>
             </div>
 
-            <nav aria-label="Setup steps" className="grid grid-cols-5 md:grid-cols-1 gap-1">
+            <nav aria-label="Setup steps" className="grid grid-cols-4 md:grid-cols-1 gap-1">
               {steps.map((s, idx) => {
                 const isActive = s.id === currentStep.id;
                 return (
@@ -316,52 +290,8 @@ export function SetupWizardModal({
                   />
                 </div>
 
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-slate-700">Operating Mode</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      disabled={!isAdmin}
-                      onClick={() => setReadOnlyMode(true)}
-                      className={`p-4 rounded-lg border text-left transition-colors disabled:opacity-60 ${
-                        readOnlyMode
-                          ? 'border-blue-600 bg-blue-50/50'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-semibold text-slate-900 flex items-center gap-1.5">
-                          <ShieldCheck className="w-4 h-4 text-blue-700" />
-                          <span>Read-Only Inventory</span>
-                        </span>
-                        <span className="text-[11px] font-medium text-blue-700">Recommended</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
-                        Discovers devices, catalogs installed software, and matches vulnerabilities
-                        while blocking patch writes and deployments until you are ready.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!isAdmin}
-                      onClick={() => setReadOnlyMode(false)}
-                      className={`p-4 rounded-lg border text-left transition-colors disabled:opacity-60 ${
-                        !readOnlyMode
-                          ? 'border-blue-600 bg-blue-50/50'
-                          : 'border-slate-200 bg-white hover:bg-slate-50'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                        <ShieldOff className="w-4 h-4 text-amber-600" />
-                        <span>Managed Mode</span>
-                      </div>
-                      <p className="text-[11px] text-slate-600 mt-1.5 leading-relaxed">
-                        Unlocks active patch staging, deployment waves, pre-update configuration
-                        backups, and automated rollback controls.
-                      </p>
-                    </button>
-                  </div>
+                <div className="rounded-lg border border-blue-200 bg-blue-50/50 p-3.5 text-xs text-blue-950 leading-relaxed">
+                  <strong>On-demand credentials:</strong> Browsing, discovery, and inventory scans run without login prompts. Credentials are requested only when installing software, uninstalling packages/patches, or executing deployments.
                 </div>
 
                 <label className="flex items-start gap-2.5 pt-2 border-t border-slate-100 cursor-pointer">
@@ -416,83 +346,6 @@ export function SetupWizardModal({
               />
             )}
 
-            {currentStep.id === 'feeds' && (
-              <div className="space-y-5">
-                <div className="grid grid-cols-3 divide-x divide-slate-200 border-y border-slate-200 py-4">
-                  <div className="pr-4">
-                    <div className="text-[11px] text-slate-500">Advisories loaded</div>
-                    <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
-                      {workspace.updates.length}
-                    </div>
-                  </div>
-                  <div className="px-4">
-                    <div className="text-[11px] text-slate-500">Fleet matches</div>
-                    <div className="font-mono text-2xl font-bold text-slate-900 tabular-nums mt-0.5">
-                      {matchedPairsCount}
-                    </div>
-                  </div>
-                  <div className="pl-4">
-                    <div className="text-[11px] text-slate-500">KEV missing</div>
-                    <div
-                      className={`font-mono text-2xl font-bold tabular-nums mt-0.5 ${
-                        kevGapCount > 0 ? 'text-red-700' : 'text-emerald-700'
-                      }`}
-                    >
-                      {kevGapCount}
-                    </div>
-                  </div>
-                </div>
-
-                {feedFeedback && (
-                  <div
-                    className={`rounded-lg border px-3.5 py-2.5 text-xs ${
-                      feedFeedback.ok
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
-                        : 'border-red-200 bg-red-50 text-red-900'
-                    }`}
-                  >
-                    {feedFeedback.msg}
-                  </div>
-                )}
-
-                <div className="space-y-2">
-                  <p className="text-xs text-slate-600 leading-relaxed max-w-xl">
-                    Pulls live advisories from <strong>CISA KEV</strong> (actively exploited),{' '}
-                    <strong>Microsoft MSRC</strong>, and <strong>EPSS</strong> exploit probability
-                    scoring, then automatically matches them against your cataloged software.
-                  </p>
-                  {canOperate ? (
-                    <div className="flex flex-wrap items-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        disabled={syncingFeeds}
-                        onClick={handleSyncFeeds}
-                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-                      >
-                        <RefreshCw className={`w-3.5 h-3.5 ${syncingFeeds ? 'animate-spin' : ''}`} />
-                        <span>
-                          {syncingFeeds
-                            ? 'Syncing live feeds…'
-                            : workspace.updates.length > 0
-                              ? 'Re-Sync Vulnerability Feeds'
-                              : 'Sync Vulnerability Feeds'}
-                        </span>
-                      </button>
-                      {workspace.settings.lastFeedSyncAt && (
-                        <span className="text-[11px] text-slate-500 font-mono tabular-nums">
-                          Last synced {new Date(workspace.settings.lastFeedSyncAt).toLocaleString()}
-                        </span>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-[11px] text-slate-500">
-                      Operator or Administrator access is required to run feed syncs.
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
             {currentStep.id === 'launch' && (
               <div className="space-y-5">
                 <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 border-y border-slate-200 py-4">
@@ -515,9 +368,9 @@ export function SetupWizardModal({
                     </div>
                   </div>
                   <div className="pt-3 sm:pt-0 sm:pl-4">
-                    <div className="text-[11px] text-slate-500">Operating mode</div>
-                    <div className="text-sm font-semibold text-slate-900 mt-2">
-                      {workspace.settings.readOnlyMode ? 'Read-Only' : 'Managed'}
+                    <div className="text-[11px] text-slate-500">Version</div>
+                    <div className="font-mono text-sm font-semibold text-slate-900 mt-2">
+                      v1.0.0
                     </div>
                   </div>
                 </div>
@@ -553,14 +406,12 @@ export function SetupWizardModal({
                       <div className="flex items-center justify-between font-semibold text-slate-900">
                         <span className="flex items-center gap-1.5">
                           <GitBranch className="w-4 h-4 text-blue-700" />
-                          <span>Open Deployment Rings</span>
+                          <span>Open Deployments</span>
                         </span>
                         <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors" />
                       </div>
                       <p className="text-[11px] text-slate-500 mt-1">
-                        {workspace.settings.readOnlyMode
-                          ? 'Review your Test, Pilot, Broad, and All rings (enable Managed Mode to roll out).'
-                          : 'Schedule a phased rollout starting with your Test or Pilot ring.'}
+                        Deploy verified updates directly to all eligible devices or pick specific devices.
                       </p>
                     </button>
                   </div>
@@ -636,10 +487,10 @@ export function SetupWizardModal({
                     onClick={() => goToIndex(stepIndex + 1)}
                     className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
-                    {isDiscoverScanning || (currentStep.id === 'feeds' && syncingFeeds) ? (
+                    {isDiscoverScanning ? (
                       <>
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>{isDiscoverScanning ? 'Scanning…' : 'Syncing…'}</span>
+                        <span>Scanning…</span>
                       </>
                     ) : (
                       <>

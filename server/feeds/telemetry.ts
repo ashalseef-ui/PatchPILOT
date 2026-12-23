@@ -58,7 +58,6 @@ function registerNewManagedAsset(
     owner: db.users[0]?.name || 'System Administrator',
     environment: 'Production',
     criticality: 'High',
-    ringId: 'ring-pilot',
     lastDiscoveryAt: now,
     lastCheckInAt: now,
     lastScanAt: now,
@@ -71,13 +70,6 @@ function registerNewManagedAsset(
     credentialRefId: null,
   };
   db.assets.unshift(asset);
-  db.ringMembers.push({
-    id: `rm-${crypto.randomUUID().slice(0, 8)}`,
-    ringId: asset.ringId,
-    assetId: asset.id,
-    assignedBy: 'Rule',
-    assignedAt: now,
-  });
   return asset;
 }
 

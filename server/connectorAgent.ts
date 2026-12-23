@@ -1,12 +1,12 @@
 /**
- * Generates the standalone zero-dependency READ-ONLY manual scanner script
- * served by GET /api/connector/agent.mjs.
+ * Generates the standalone zero-dependency manual scanner & agent script
+ * served by GET /api/connector/agent.mjs (v1.0.0).
  * Extracted out of server.ts to keep route handlers clean and modular.
  */
-export function buildStandaloneReadOnlyAgentScript(): string {
+export function buildStandaloneAgentScript(): string {
   return `#!/usr/bin/env node
-// PatchPilot Standalone READ-ONLY Manual Inventory Scanner (v4.0.0-readonly)
-// Runs a SINGLE manual hardware + software (registry & on-device) scan and exits.
+// PatchPilot Standalone Inventory Scanner & Agent (v1.0.0)
+// Runs a SINGLE manual hardware + software (registry & on-device) scan and exits (or polls with --watch).
 import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -637,12 +637,12 @@ function signJobPayload(jobId, status, completedAt, summary) {
 
 async function runSinglePass() {
   const hostTelemetry = await collectTelemetry();
-  const caps = ['Manual Read-Only Scan', 'Full Hardware Inventory', 'Registry + On-Device Software', 'RPM + DEB Support'];
+  const caps = ['Manual Inventory Scan', 'Full Hardware Inventory', 'Registry + On-Device Software', 'RPM + DEB Support'];
   if (EXECUTE_JOBS && CONNECTOR_SIGNING_KEY) caps.push('Uninstall');
 
   await postHeartbeatWithRetry({
     connectorId: CONNECTOR_ID,
-    version: EXECUTE_JOBS ? '4.2.0-agent' : '4.1.0-readonly',
+    version: EXECUTE_JOBS ? '1.0.0-agent' : '1.0.0',
     capabilities: caps,
     timestamp: new Date().toISOString(),
     hostTelemetry,
@@ -671,7 +671,7 @@ async function runSinglePass() {
       if (res.ok) refreshed = true;
     } else if (job.jobType === 'Discovery') {
       const updated = await collectTelemetry();
-      await postHeartbeatWithRetry({ connectorId: CONNECTOR_ID, version: '4.2.0-agent', capabilities: caps, timestamp: new Date().toISOString(), hostTelemetry: updated });
+      await postHeartbeatWithRetry({ connectorId: CONNECTOR_ID, version: '1.0.0-agent', capabilities: caps, timestamp: new Date().toISOString(), hostTelemetry: updated });
       const summary = \`Refreshed inventory on \${updated.hostname}.\`;
       const signature = signJobPayload(job.id, 'Completed', completedAt, summary);
       await apiRequest(\`/api/connector/jobs/\${encodeURIComponent(job.id)}/result\`, 'POST', { status: 'Completed', completedAt, summary, signature });
@@ -679,7 +679,7 @@ async function runSinglePass() {
   }
   if (refreshed) {
     const updated = await collectTelemetry();
-    await postHeartbeatWithRetry({ connectorId: CONNECTOR_ID, version: '4.2.0-agent', capabilities: caps, timestamp: new Date().toISOString(), hostTelemetry: updated });
+    await postHeartbeatWithRetry({ connectorId: CONNECTOR_ID, version: '1.0.0-agent', capabilities: caps, timestamp: new Date().toISOString(), hostTelemetry: updated });
   }
 }
 

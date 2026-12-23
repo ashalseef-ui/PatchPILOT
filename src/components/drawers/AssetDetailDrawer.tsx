@@ -41,8 +41,6 @@ export function AssetDetailDrawer({
   onUninstallSoftware,
   onUninstallPatches,
   onRollbackDeployment,
-  onOpenSettings,
-  onEnableManagedMode,
   onInstallMsi,
   onPreCheckExistingFiles,
   onCollectRequiredPatches,
@@ -83,8 +81,6 @@ export function AssetDetailDrawer({
     reason: string
   ) => Promise<UninstallBatchOutcome | void>;
   onRollbackDeployment?: (deploymentId: string) => Promise<void>;
-  onOpenSettings?: () => void;
-  onEnableManagedMode?: () => Promise<void>;
   onInstallMsi?: (
     assetId: string,
     payload: {
@@ -143,8 +139,6 @@ export function AssetDetailDrawer({
 
   if (!asset) return null;
 
-  const isReadOnly = workspace.settings.readOnlyMode;
-  const ring = workspace.rings.find((r) => r.id === asset.ringId);
   const connector = workspace.connectors.find((c) => c.id === asset.connectorId);
   const boundCredential = asset.credentialRefId
     ? workspace.credentialRefs.find((c) => c.id === asset.credentialRefId)
@@ -317,7 +311,7 @@ export function AssetDetailDrawer({
                   <span>{showMsiInstaller ? 'Back to Software List' : 'Install MSI'}</span>
                 </button>
               )}
-              {supportsBackup && !isReadOnly && (
+              {supportsBackup && (
                 <button
                   disabled={busy}
                   onClick={async () => {
@@ -343,7 +337,6 @@ export function AssetDetailDrawer({
               softwareCount={software.length}
               missingCount={totalMissingCount}
               connector={connector}
-              ring={ring}
               boundCredential={boundCredential}
               canOperate={canOperate}
               existingGroups={existingGroups}
@@ -413,12 +406,6 @@ export function AssetDetailDrawer({
                 assetUpdates={pairs}
                 updates={workspace.updates}
                 canOperate={canOperate}
-                readOnlyMode={isReadOnly}
-                onOpenSettings={() => {
-                  onClose();
-                  onOpenSettings?.();
-                }}
-                onEnableManagedMode={onEnableManagedMode}
                 onSelectUpdate={onSelectUpdate}
                 onUninstallSoftware={
                   onUninstallSoftware
@@ -438,12 +425,6 @@ export function AssetDetailDrawer({
               deployments={workspace.deployments}
               deploymentTargets={workspace.deploymentTargets}
               canOperate={canOperate}
-              readOnlyMode={isReadOnly}
-              onOpenSettings={() => {
-                onClose();
-                onOpenSettings?.();
-              }}
-              onEnableManagedMode={onEnableManagedMode}
               onSelectUpdate={onSelectUpdate}
               onRollbackDeployment={onRollbackDeployment}
               onUninstallPatches={
@@ -461,7 +442,6 @@ export function AssetDetailDrawer({
               updates={workspace.updates}
               stagedPatches={workspace.stagedPatches}
               totalMissingCount={totalMissingCount}
-              isReadOnly={isReadOnly}
               canOperate={canOperate}
               supportsBackup={supportsBackup}
               backups={backups}
@@ -470,7 +450,6 @@ export function AssetDetailDrawer({
               onPreCheckExistingFiles={onPreCheckExistingFiles}
               onCollectRequiredPatches={onCollectRequiredPatches}
               onScheduleDeployment={onScheduleDeployment}
-              onEnableManagedMode={onEnableManagedMode}
               onNotify={onNotify}
             />
           )}

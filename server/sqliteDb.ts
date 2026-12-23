@@ -345,8 +345,6 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
     assetUpdates,
     auditLog,
     stagedPatches: docsByType.get('stagedPatches') as PatchPilotDatabase['stagedPatches'],
-    rings: docsByType.get('rings') as PatchPilotDatabase['rings'],
-    ringMembers: docsByType.get('ringMembers') as PatchPilotDatabase['ringMembers'],
     maintenanceWindows: docsByType.get('maintenanceWindows') as PatchPilotDatabase['maintenanceWindows'],
     deployments: docsByType.get('deployments') as PatchPilotDatabase['deployments'],
     deploymentTargets: docsByType.get('deploymentTargets') as PatchPilotDatabase['deploymentTargets'],
@@ -442,9 +440,9 @@ export function saveTenantToSqlite(
       const insertAsset = db.prepare(
         `INSERT OR REPLACE INTO assets (
           tenant_id, id, hostname, ip_primary, mac_address, asset_type, site, department,
-          environment, criticality, ring_id, group_tag, sub_group_tag, connector_health,
+          environment, criticality, group_tag, sub_group_tag, connector_health,
           support_status, last_scan_at, credential_ref_id, sort_order, data_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       tenantDb.assets.forEach((a, i) => {
         insertAsset.run(
@@ -458,7 +456,6 @@ export function saveTenantToSqlite(
           a.department,
           a.environment,
           a.criticality,
-          a.ringId,
           a.groupTag ?? null,
           a.subGroupTag ?? null,
           a.connectorHealth,

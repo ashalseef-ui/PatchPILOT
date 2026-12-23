@@ -18,7 +18,6 @@ export interface DeviceMissingRow {
 
 export function DashboardRemediationBand({
   analytics,
-  readOnlyMode,
   canOperate = false,
   staleHours,
   updatesCount,
@@ -40,7 +39,6 @@ export function DashboardRemediationBand({
   onSelectDeployment,
 }: {
   analytics: DashboardAnalyticsResult;
-  readOnlyMode: boolean;
   canOperate?: boolean;
   staleHours: number;
   updatesCount: number;
@@ -327,18 +325,7 @@ export function DashboardRemediationBand({
 
         {queueTab === 'rollouts' && (
           <div className="divide-y divide-slate-100 text-xs max-h-[340px] overflow-y-auto">
-            {readOnlyMode ? (
-              <div className="py-8 text-center text-slate-500 space-y-2.5">
-                <div>Read-only safety mode is on — rollouts are paused.</div>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('settings')}
-                  className="px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
-                >
-                  Open Safety Settings
-                </button>
-              </div>
-            ) : filteredDeploymentsForQueue.length === 0 ? (
+            {filteredDeploymentsForQueue.length === 0 ? (
               <div className="py-8 text-center text-slate-500 space-y-2.5">
                 <div>No active rollouts right now.</div>
                 <button
@@ -353,7 +340,6 @@ export function DashboardRemediationBand({
               filteredDeploymentsForQueue.slice(0, 8).map((dep) => {
                 const canRetry =
                   canOperate &&
-                  !readOnlyMode &&
                   dep.failureCount > 0 &&
                   (dep.status === 'Failed' || dep.status === 'Partially Completed') &&
                   Boolean(onRetryFailedDeployment);

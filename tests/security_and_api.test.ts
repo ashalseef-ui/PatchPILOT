@@ -154,8 +154,6 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.throws(() => patchRepoMod.resolvePatchRepoDir('../tenant-default', tenantBId));
     assert.throws(() => patchRepoMod.resolvePatchRepoDir(`./patch-repository/${tenantBId}`, tenantAId));
 
-    assert.equal((await reqApi('/api/settings', { method: 'PUT', token: tenantAToken, body: { readOnlyMode: false } })).status, 200);
-
     const samplePayload = Buffer.from('verified-patch-binary-content-123456');
     const stageRes = await reqApi('/api/patch-repo/stage-file', {
       method: 'POST', token: tenantAToken,
@@ -276,7 +274,7 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(filtered[0].id, 'ev-1');
   });
 
-  it('enforces read-only guard on POST /api/uninstalls, allows sole-admin immediate executeNow, and preserves dual-admin segregation', async () => {
+  it('allows direct POST /api/uninstalls without read-only lock, allows sole-admin immediate executeNow, and preserves dual-admin segregation', async () => {
     storageMod.runInTenantContext(tenantAId, () => {
       const db = contextMod.getDatabase();
       const existingOnline = db.connectors.find((c) => c.status === 'Online');
@@ -284,13 +282,10 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       if (!existingOnline) db.connectors.push(makeConnector({ id: connId, name: 'Uninstall Test Collector', hostname: 'conn-u1', capabilities: ['Uninstall'] }));
       db.assets.push(makeAsset({ id: 'asset-uninst-1', hostname: 'CRIT-HOST-01', ipAddresses: ['10.20.0.10'], assetType: 'Windows Server', model: 'PowerEdge', osOrFirmwareVersion: 'Windows Server 2022', criticality: 'Critical', connectorId: connId }));
       db.installedSoftware.push(makeSoftware({ id: 'sw-u-1', assetId: 'asset-uninst-1', name: '7-Zip', vendor: 'Igor Pavlov', version: '24.08', source: 'Registry', sourceCategory: 'Registry' }));
-      db.settings.readOnlyMode = true;
       contextMod.persistDatabase();
     });
 
     const uninstBody = { packageName: '7-Zip', targetAssetIds: ['asset-uninst-1'], sourceCategory: 'Registry', reason: 'Remove utility', executeNow: true };
-    assert.equal((await reqApi('/api/uninstalls', { method: 'POST', token: tenantAToken, body: uninstBody })).status, 403);
-    assert.equal((await reqApi('/api/settings', { method: 'PUT', token: tenantAToken, body: { readOnlyMode: false } })).status, 200);
 
     const soleRes = await reqApi('/api/uninstalls', { method: 'POST', token: tenantAToken, body: uninstBody });
     assert.equal(soleRes.status, 201);
@@ -589,7 +584,6 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
   it('POST /api/uninstalls validates inline domain credentials and never leaks secrets', async () => {
     const targetAsset = ((await (await reqApi('/api/assets?search=FIN-PC-101', { token: tenantAToken })).json()) as { items: Array<{ id: string }> }).items[0];
     assert.ok(targetAsset);
-    await reqApi('/api/settings', { method: 'PATCH', token: tenantAToken, body: { readOnlyMode: false } });
 
     const baseBody = { packageName: 'Action1 Agent', targetAssetIds: [targetAsset.id], reason: 'Remove duplicate agent', executeNow: true };
     assert.equal((await reqApi('/api/uninstalls', { method: 'POST', token: tenantAToken, body: { ...baseBody, domainUsername: 'CORP\\svc-uninst' } })).status, 400);
@@ -783,7 +777,6 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
 
     let targetAssetId = '';
     let targetUpdateId = '';
-    let targetRingId = '';
     storageMod.runInTenantContext(tenantAId, () => {
       const db = contextMod.getDatabase();
       const asset = db.assets[0];
@@ -798,11 +791,10 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       nonFwUpdate.knownExploited = true;
       targetUpdateId = nonFwUpdate.id;
 
-      targetRingId = db.rings[0]?.id || '';
       db.settings.requireCentralRepoOnly = false;
       contextMod.persistDatabase();
     });
-    assert.ok(targetAssetId && targetUpdateId && targetRingId);
+    assert.ok(targetAssetId && targetUpdateId);
 
     const traversalRes = await reqApi(`/api/assets/${targetAssetId}/install-msi`, {
       method: 'POST',
@@ -824,7 +816,6 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
         name: 'Override Without Justification',
         updateId: targetUpdateId,
         targetAssetIds: [targetAssetId],
-        ringId: targetRingId,
         outsideWindowOverride: true,
         overrideReason: 'no',
       },
@@ -856,7 +847,6 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
         name: 'Critical Prod Dual Control Rollout',
         updateId: targetUpdateId,
         targetAssetIds: [targetAssetId],
-        ringId: targetRingId,
         outsideWindowOverride: true,
         overrideReason: 'Emergency out-of-band security mitigation',
       },

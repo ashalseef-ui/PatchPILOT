@@ -21,7 +21,6 @@ export interface MissingUpdateReportRow {
   id: string;
   hostname: string;
   site: string;
-  ring: string;
   externalId: string;
   updateType: string;
   severity: string;
@@ -113,7 +112,7 @@ export function MissingUpdatesTable({ rows }: { rows: MissingUpdateReportRow[] }
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
               <th className="px-3 py-2 font-medium">Hostname</th>
-              <th className="px-3 py-2 font-medium">Site · Ring</th>
+              <th className="px-3 py-2 font-medium">Site</th>
               <th className="px-3 py-2 font-medium">Update / Type</th>
               <th className="px-3 py-2 font-medium">Severity</th>
               <th className="px-3 py-2 font-medium">Status</th>
@@ -133,9 +132,7 @@ export function MissingUpdatesTable({ rows }: { rows: MissingUpdateReportRow[] }
                   <td className="px-3 py-2 font-mono font-semibold text-slate-900">
                     {row.hostname}
                   </td>
-                  <td className="px-3 py-2 text-slate-600">
-                    {row.site} · {row.ring}
-                  </td>
+                  <td className="px-3 py-2 text-slate-600">{row.site}</td>
                   <td className="px-3 py-2">
                     <span className="font-mono text-slate-900">{row.externalId}</span>
                     <div className="text-[11px] text-slate-500">{row.updateType}</div>

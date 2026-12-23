@@ -1,12 +1,11 @@
 import { Play, RotateCw } from 'lucide-react';
-import type { Deployment, DeploymentRing, UpdateItem } from '../../../shared/types.ts';
+import type { Deployment, UpdateItem } from '../../../shared/types.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function DeploymentsJobsTable({
   deployments,
   totalCount,
   updates,
-  rings,
   statusFilter,
   canOperate = false,
   onStatusFilterChange,
@@ -17,7 +16,6 @@ export function DeploymentsJobsTable({
   deployments: Deployment[];
   totalCount: number;
   updates: UpdateItem[];
-  rings: DeploymentRing[];
   statusFilter: string;
   canOperate?: boolean;
   onStatusFilterChange: (value: string) => void;
@@ -58,7 +56,7 @@ export function DeploymentsJobsTable({
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
               <th className="px-3 py-2.5 font-medium">Deployment</th>
-              <th className="px-3 py-2.5 font-medium">Update &amp; Ring</th>
+              <th className="px-3 py-2.5 font-medium">Update</th>
               <th className="px-3 py-2.5 font-medium">Status</th>
               <th className="px-3 py-2.5 font-medium">Results</th>
               <th className="px-3 py-2.5 font-medium">Requester &amp; Created</th>
@@ -99,7 +97,6 @@ export function DeploymentsJobsTable({
             ) : (
               deployments.map((dep) => {
                 const upd = updates.find((u) => u.id === dep.updateId);
-                const ring = rings.find((r) => r.id === dep.ringId);
                 return (
                   <tr key={dep.id} className="hover:bg-slate-50">
                     <td className="px-3 py-2.5">
@@ -117,7 +114,6 @@ export function DeploymentsJobsTable({
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="font-mono text-slate-900">{upd?.externalId}</div>
-                      <div className="text-[11px] text-slate-500">{ring?.name} Ring</div>
                     </td>
                     <td className="px-3 py-2.5">
                       <StatusBadge label={dep.status} compact />

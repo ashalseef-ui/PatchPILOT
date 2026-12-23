@@ -33,7 +33,6 @@ function makeAsset(overrides: Partial<Asset> = {}): Asset {
     owner: 'IT Ops',
     environment: 'Production',
     criticality: 'Medium',
-    ringId: 'ring-1',
     maintenanceGroup: 'MG-1',
     tags: [],
     lastDiscoveryAt: now,

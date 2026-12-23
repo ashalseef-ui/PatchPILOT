@@ -12,7 +12,7 @@ import {
   applyApprovalDecision,
   countActiveEligibleApprovers,
   determineApprovalRequirement,
-  evaluatePromotionGate,
+  evaluateDeploymentReadiness,
   hasRecentVerifiedBackup,
   validateMaintenanceWindowEligibility,
 } from '../engine/gates.ts';
@@ -20,9 +20,7 @@ import {
   type AuthedRequest,
   requireAuth,
   requireRole,
-  requireWritableMode,
   triggerAlertWebhookAsync,
-  upsertRingMember,
 } from '../middleware.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
 
@@ -30,57 +28,27 @@ export function createDeploymentsRouter(): Router {
   const router = Router();
   router.use(requireAuth);
 
-  // Rings & Promotion Gate Evaluation
-  router.get('/rings/promotion-check', (req, res) => {
+  // Deployment Readiness Check
+  router.get('/deployments/readiness-check', (req, res) => {
     const db = getDatabase();
-    const { updateId, fromRingId, toRingId } = req.query as {
+    const { updateId, assetIds } = req.query as {
       updateId?: string;
-      fromRingId?: string;
-      toRingId?: string;
+      assetIds?: string;
     };
-    if (!updateId || !fromRingId || !toRingId) {
-      res.status(400).json({ error: 'updateId, fromRingId, and toRingId are required.' });
+    if (!updateId) {
+      res.status(400).json({ error: 'updateId is required.' });
       return;
     }
-    const report = evaluatePromotionGate(db, updateId, fromRingId, toRingId);
+    const parsedIds =
+      typeof assetIds === 'string' && assetIds.trim()
+        ? assetIds
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean)
+        : undefined;
+    const report = evaluateDeploymentReadiness(db, updateId, parsedIds);
     res.json(report);
   });
-
-  router.post(
-    '/rings/assign',
-    requireRole(['Administrator', 'Operator']),
-    (req: AuthedRequest, res) => {
-      const db = getDatabase();
-      const actor = req.user!;
-      const { assetIds, ringId } = req.body as { assetIds: string[]; ringId: string };
-      const ring = db.rings.find((r) => r.id === ringId);
-      if (!ring || !Array.isArray(assetIds) || assetIds.length === 0) {
-        res.status(400).json({ error: 'Valid ringId and assetIds required.' });
-        return;
-      }
-      for (const aid of assetIds) {
-        const asset = db.assets.find((a) => a.id === aid);
-        if (asset) {
-          const prevRing = db.rings.find((r) => r.id === asset.ringId)?.name ?? asset.ringId;
-          asset.ringId = ringId;
-          upsertRingMember(db, aid, ringId);
-          appendAudit(
-            db,
-            actor,
-            'RING_ASSIGNMENT_UPDATED',
-            'Asset',
-            asset.id,
-            asset.hostname,
-            prevRing,
-            ring.name,
-            'Bulk ring reassignment'
-          );
-        }
-      }
-      persistDatabase();
-      res.json({ updated: assetIds.length, ringName: ring.name });
-    }
-  );
 
   // Approvals
   router.post(
@@ -109,7 +77,7 @@ export function createDeploymentsRouter(): Router {
     }
   );
 
-  // Cancel queued deployment (allowed even in Read-Only mode so operators can abort)
+  // Cancel queued deployment
   router.post(
     '/deployments/:id/cancel',
     requireRole(['Administrator', 'Operator']),
@@ -163,8 +131,8 @@ export function createDeploymentsRouter(): Router {
     }
   );
 
-  // Writable deployment, backup, and maintenance-window mutations
-  const requireWritableOp = [requireRole(['Administrator', 'Operator']), requireWritableMode];
+  // Deployment, backup, and maintenance-window mutations
+  const requireWritableOp = [requireRole(['Administrator', 'Operator'])];
 
   router.post('/backups/capture', ...requireWritableOp, async (req: AuthedRequest, res) => {
     const db = getDatabase();
@@ -306,7 +274,6 @@ export function createDeploymentsRouter(): Router {
     const {
       name,
       updateId,
-      ringId,
       targetAssetIds,
       maintenanceWindowId,
       outsideWindowOverride,
@@ -315,7 +282,6 @@ export function createDeploymentsRouter(): Router {
     } = req.body as {
       name?: string;
       updateId: string;
-      ringId: string;
       targetAssetIds?: string[];
       maintenanceWindowId?: string | null;
       outsideWindowOverride?: boolean;
@@ -324,9 +290,8 @@ export function createDeploymentsRouter(): Router {
     };
 
     const update = db.updates.find((u) => u.id === updateId);
-    const ring = db.rings.find((r) => r.id === ringId);
-    if (!update || !ring) {
-      res.status(400).json({ error: 'Valid updateId and ringId are required.' });
+    if (!update) {
+      res.status(400).json({ error: 'Valid updateId is required.' });
       return;
     }
 
@@ -348,7 +313,6 @@ export function createDeploymentsRouter(): Router {
       targetAssetIds && targetAssetIds.length > 0
         ? db.assets.filter((a) => targetAssetIds.includes(a.id))
         : db.assets.filter((a) => {
-            if (a.ringId !== ringId) return false;
             const au = db.assetUpdates.find((x) => x.assetId === a.id && x.updateId === updateId);
             return Boolean(
               au &&
@@ -359,7 +323,13 @@ export function createDeploymentsRouter(): Router {
           });
 
     if (candidateAssets.length === 0) {
-      res.status(400).json({ error: 'No applicable non-excluded target assets in selected ring.' });
+      const reason =
+        db.assets.length === 0
+          ? 'No devices are enrolled yet. Add or scan devices before scheduling a deployment.'
+          : targetAssetIds && targetAssetIds.length > 0
+            ? 'None of the selected devices were found.'
+            : `No devices are currently eligible for ${update.externalId} (they are excluded, not applicable, or not yet scanned). Select specific devices manually or run a scan first.`;
+      res.status(400).json({ error: reason });
       return;
     }
 
@@ -407,33 +377,6 @@ export function createDeploymentsRouter(): Router {
       return;
     }
 
-    const priorRings = db.rings
-      .filter((r) => r.order < ring.order)
-      .sort((a, b) => a.order - b.order);
-    const priorRingFailures: Array<{ ringName: string; hostname: string; status: string }> = [];
-    const seenPriorAssetIds = new Set<string>();
-    for (const priorRing of priorRings) {
-      const priorGate = evaluatePromotionGate(db, updateId, priorRing.id, ringId);
-      for (const f of priorGate.previousRingFailures) {
-        if (!seenPriorAssetIds.has(f.assetId)) {
-          seenPriorAssetIds.add(f.assetId);
-          priorRingFailures.push({
-            ringName: priorRing.name,
-            hostname: f.hostname,
-            status: f.status,
-          });
-        }
-      }
-    }
-    if (priorRingFailures.length > 0 && !(outsideWindowOverride && actor.role === 'Administrator')) {
-      res.status(400).json({
-        error: `Promotion gate blocked: prior ring(s) have failed or rolled-back targets for ${update.externalId}: ${priorRingFailures
-          .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
-          .join(', ')}. Remediate prior ring or provide a justified override.`,
-      });
-      return;
-    }
-
     const mw = maintenanceWindowId
       ? db.maintenanceWindows.find((m) => m.id === maintenanceWindowId)
       : null;
@@ -458,19 +401,13 @@ export function createDeploymentsRouter(): Router {
       candidateAssets
     );
     const eligibleApproverCount = countActiveEligibleApprovers(db);
-    const dualControlPending =
-      eligibleApproverCount >= 2 &&
-      (requiredApprovals === 2 || priorRingFailures.length > 0);
+    const dualControlPending = eligibleApproverCount >= 2 && requiredApprovals === 2;
     const effectiveRequiredApprovals: 1 | 2 = dualControlPending ? 2 : 1;
     const dualControlNote = dualControlPending
       ? `Requires ${effectiveRequiredApprovals} independent approval(s) before execution`
       : eligibleApproverCount >= 2
         ? `Requires ${requiredApprovals} approval(s)`
         : 'Single active approver configured';
-    const priorOverrideNote =
-      priorRingFailures.length > 0
-        ? ` · Prior-ring gate overridden (${priorRingFailures.length} prior issue(s))`
-        : '';
     const slotNote = winCheck.slotNotice ? ` · ${winCheck.slotNotice}` : '';
 
     const depId = `dep-${crypto.randomUUID().slice(0, 8)}`;
@@ -486,12 +423,11 @@ export function createDeploymentsRouter(): Router {
         : 'Direct Network Probe';
 
     const nowIso = new Date().toISOString();
-    const depName = name?.trim() || `${update.externalId} → ${ring.name} Ring`;
+    const depName = name?.trim() || `${update.externalId} → ${candidateAssets.length} device(s)`;
     const deployment = {
       id: depId,
       name: depName,
       updateId,
-      ringId,
       maintenanceWindowId: mw?.id ?? null,
       status: dualControlPending ? ('Paused' as const) : ('Queued' as const),
       requestedByUserId: actor.id,
@@ -513,7 +449,7 @@ export function createDeploymentsRouter(): Router {
         (isFirmware
           ? 'Revert bootvar to prior firmware image and restore verified running-config backup.'
           : 'Revert package version via OS package manager or restore VM snapshot.'),
-      validationSummary: `${candidateAssets.length} target(s) in ${ring.name} ring via ${adapterMode} · ${dualControlNote}.${priorOverrideNote}${slotNote}`,
+      validationSummary: `${candidateAssets.length} target device(s) via ${adapterMode} · ${dualControlNote}.${slotNote}`,
     };
 
     db.deployments.unshift(deployment);
@@ -560,7 +496,7 @@ export function createDeploymentsRouter(): Router {
       rollbackPlan: deployment.rollbackPlan,
       validationResults: `Risk: ${riskLevel} · ${dualControlNote} · Unreachable targets in batch: ${
         candidateAssets.filter((a) => a.connectorHealth !== 'Healthy').length
-      }${priorOverrideNote}`,
+      }`,
       decisions: dualControlPending
         ? []
         : [
@@ -585,7 +521,7 @@ export function createDeploymentsRouter(): Router {
       depName,
       'None',
       `${deployment.status} (${riskLevel})`,
-      outsideWindowOverride ? effectiveOverrideReason! : `Scheduled for ${ring.name} ring`
+      outsideWindowOverride ? effectiveOverrideReason! : `Scheduled for ${candidateAssets.length} device(s)`
     );
     persistDatabase();
 

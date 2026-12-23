@@ -1,4 +1,4 @@
-# PatchPilot — AI & Contributor Operating Notes
+# PatchPilot v1.0.0 — AI & Contributor Operating Notes
 
 **IMPORTANT:** All AI assistants and contributors MUST read and follow these rules before planning or executing any code changes in this repository.
 
@@ -8,7 +8,7 @@
 - **Keep explanations & documentation synchronized:** Whenever you change setup, scanning, credentials, or deployment workflows, update the interactive **Workflow Guide** (`src/components/guide/TutorialView.tsx`), **Setup Flowchart** (`src/components/guide/WorkflowFlowchartDiagram.tsx`), and downloadable PDF (`src/utils/flowchartPdf.ts`) so the user's reference stays accurate.
 
 ## 2. Established Product & UX Decisions (Do Not Break)
-- **On-Demand Credentials Only:** Do NOT re-add permanent login bars to device or drawer views. Read-only actions (browsing, scanning, AD/CIDR discovery) must work without login prompts. Credentials should popup (`src/components/credentials/ActionCredentialModal.tsx`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
+- **On-Demand Credentials Only (No Read-Only Mode Locks):** As of **v1.0.0**, global Read-Only Mode locks are removed. Do NOT re-add Read-Only Mode switches or permanent login bars to device or drawer views. Browsing, scanning, and AD/CIDR discovery must work without login prompts. Credentials popup (`src/components/credentials/ActionCredentialModal.tsx`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
 - **Credential Vault Auto-Reflection:** Saving a credential in the Startup Wizard or Settings must reflect immediately on matching devices and allow testing against an IP/PC name + port as well as one-click binding. Admin one-time logins in the popup should offer the optional "Save to Credential Vault & bind to target" checkbox.
 - **Persist Verified Changes to Disk:** Any verified install, uninstall, deployment execution, rollback, deletion, or credential binding must call `persistDatabase()` so changes survive restarts.
 - **Windows-Focused Patch Collection:** Automatic repository collection (`collectRequiredPatchesToRepo`) targets **Windows KBs, drivers, firmware, and third-party Windows installers** (skipping Linux `apt-get` downloads). Use Microsoft Update Catalog allowlisted HTTPS downloads for KBs/drivers, `winget download` on Windows hosts, and saved verified vendor HTTPS URLs for firmware/vendor installers.
@@ -17,7 +17,7 @@
   - **Overview** defaults to the slim Setup Checklist bar (when incomplete), Action Banner, 4 essential KPIs, and Remediation Queue, with charts and the endpoint matrix collapsed under a toggle.
   - **Endpoints** toolbar shows `Scan All`, `Add Asset`, and a `More` menu; secondary filters and bulk fields live behind expandable toggles; the device drawer uses 5 tabs (`Overview`, `Hardware & Drivers`, `Software` with `Install MSI` inside, `Installed Patches`, `Updates`).
   - **Patches** consolidates tabs cleanly (`Missing & Priority`, `Compliance & Catalog`, `Installed Patches`, `Storage & Sources`) with segmented switchers inside; repository path shows only on `Storage & Sources`, and policy checkboxes hide under `Advanced repository options`.
-  - **Deployments** collapses the Pre-Promotion Gate Check behind a toggle; **Settings → Policy & Safety** hides numeric thresholds, automation schedules, and SLA targets behind `Advanced policy, automation & SLA thresholds`; **Credentials** uses a compact summary strip and a `View Supported Protocols` toggle; **LiveActivityStrip** hides raw shell commands behind `Show technical log`.
+  - **Deployments** collapses the Deployment Readiness Check behind a toggle; **Settings → Policy & Safety** hides numeric thresholds, automation schedules, and SLA targets behind `Advanced policy, automation & SLA thresholds`; **Credentials** uses a compact summary strip and a `View Supported Protocols` toggle; **LiveActivityStrip** hides raw shell commands behind `Show technical log`.
 - **Plain-English UX & Quick Actions:** Keep labels jargon-free (technical IDs like `CISA KEV` / `SLA` live in tooltips), include clickable action buttons in empty states, hide zero-count secondary Overview queue tabs automatically (while keeping the active tab visible), provide `Ctrl+K` / `Cmd+K` global search (`src/components/modals/GlobalSearchModal.tsx`), one-click **Run Full Check** and **By Update / By Device** toggle on Overview, plain-English pre-action summaries (`Before you continue` / `Summary before queuing`) plus **Retry failed only** on failed/partial deployments, friendly error hints via `shared/errorHints.ts`, and highlight **Domain User / Password (Recommended for Windows)** as the default new credential (tucking the other 7 protocols under `More connection types (7)`).
 - **Privacy & Zero Telemetry:** Do not add analytics, tracking, or outbound data sharing. External calls must remain pull-only (threat feeds, allowlisted Microsoft/vendor patch downloads) or explicitly admin-configured (alert webhooks, SSO).
 
@@ -43,11 +43,11 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
 - **App Entry & Security**: `server.ts`, `server/middleware.ts`, `server/vault.ts`, `server/sso.ts`, `server/storage.ts`, `server/sqliteSchema.ts`, `server/sqliteDb.ts`, `server/seed.ts`
-- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `server/engine/gates.ts`, `server/engine/deployments.ts`, `server/engine/connectorResults.ts`, `server/engine/deploymentHelpers.ts`, `server/engine/uninstalls.ts`, `server/engine/reporting.ts`
+- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `server/engine/gates.ts`, `server/engine/deployments.ts`, `server/engine/connectorResults.ts`, `server/engine/deploymentHelpers.ts`, `server/engine/uninstalls.ts`, `server/engine/uninstallHelpers.ts`, `server/engine/uninstallExecution.ts`, `server/engine/reporting.ts`
 - **Adapters & Threat Feeds**:
   - `server/adapters.ts` (barrel) → `server/adapters/types.ts`, `versions.ts`, `localHost.ts`, `networkProbe.ts`
   - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`
-- **Patch Repository & Windows Downloads**: `server/patchRepo.ts` (`server/patchRepo/paths.ts`), `server/windowsPatchDownloader.ts`, `server/exportExcel.ts`
+- **Patch Repository & Windows Downloads**: `server/patchRepo.ts` (barrel) → `server/patchRepo/paths.ts`, `manifest.ts`, `collector.ts`; `server/windowsPatchDownloader.ts`, `server/exportExcel.ts`
 - **Discovery & Remote Scanning**:
   - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`
   - `server/remoteScan.ts` (barrel) → `server/remoteScan/context.ts`, `networkProbes.ts`, `snmpProbe.ts`, `windowsInventory.ts`, `windowsUninstall.ts`, `windowsPending.ts`
@@ -69,14 +69,14 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - **Domain Component Modules (`src/components/<domain>/`)**:
   - `src/components/dashboard/`: `DashboardView.tsx`, `DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`, `MissingUpdatesBanner.tsx`, `LiveActivityStrip.tsx`
   - `src/components/assets/`: `AssetsView.tsx`, `AssetsTable.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
-  - `src/components/updates/`: `UpdatesView.tsx`, `AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`, `PatchDownloadProgressBar.tsx`, `UpdateSourcesTab.tsx`, `ComplianceView.tsx`
+  - `src/components/updates/`: `UpdatesView.tsx`, `AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `PatchStorageTables.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`, `RiskPriorityList.tsx`, `PatchDownloadProgressBar.tsx`, `UpdateSourcesTab.tsx`, `CustomUpdateSourceModal.tsx`, `ComplianceView.tsx`
   - `src/components/drawers/`: `index.ts`, `AssetDetailDrawer.tsx`, `AssetDrawerTabsContent.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
   - `src/components/domain/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `DomainScanUtils.ts`, `DomainScanResultsTable.tsx`
   - `src/components/credentials/`: `CredentialsView.tsx`, `ActionCredentialModal.tsx`, `CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
-  - `src/components/deployments/`: `DeploymentsView.tsx`, `PromotionGatePanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
+  - `src/components/deployments/`: `DeploymentsView.tsx`, `DeploymentReadinessPanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
   - `src/components/reports/`: `ReportsView.tsx`, `AuditLogView.tsx`, `reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
   - `src/components/settings/`: `SettingsView.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
-  - `src/components/wizard/`: `SetupWizardModal.tsx`, `WizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`
+  - `src/components/wizard/`: `SetupWizardModal.tsx`, `WizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`, `WizardScanProgressCard.tsx`, `wizardDiscoverUtils.ts`
   - `src/components/guide/`: `TutorialView.tsx`, `tutorialData.ts`, `WorkflowFlowchartDiagram.tsx`
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)

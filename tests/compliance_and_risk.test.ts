@@ -175,13 +175,13 @@ describe('Dashboard KPI consistency (src/utils/dashboardAnalytics.ts)', () => {
     assert.deepEqual(branchAnalytics.openCriticalCves.map((c) => c.updateId), ['br-c', 'br-b', 'br-a']);
   });
 
-  it('computes SLA breach metrics, OS/role composition, rollout rings, and per-asset compliancePct cleanly', () => {
+  it('computes SLA breach metrics, OS/role composition, and per-asset compliancePct cleanly', () => {
     const nowMs = Date.parse('2026-06-15T12:00:00.000Z');
     const freshIso = new Date(nowMs - 2 * 3600_000).toISOString();
     const oldExposedIso = new Date(nowMs - 20 * 86400_000).toISOString();
 
-    const winAsset = makeAsset({ id: 'w-1', hostname: 'WIN-SRV-01', assetType: 'Windows Server', environment: 'Production', criticality: 'Critical', ringId: 'ring-pilot', osOrFirmwareVersion: 'Windows Server 2022', lastCheckInAt: freshIso, lastScanAt: freshIso });
-    const linuxAsset = makeAsset({ id: 'l-1', hostname: 'LNX-APP-01', assetType: 'Linux Server', environment: 'Staging', criticality: 'Medium', ringId: 'ring-test', osOrFirmwareVersion: 'Ubuntu 24.04 LTS', lastCheckInAt: freshIso, lastScanAt: freshIso });
+    const winAsset = makeAsset({ id: 'w-1', hostname: 'WIN-SRV-01', assetType: 'Windows Server', environment: 'Production', criticality: 'Critical', osOrFirmwareVersion: 'Windows Server 2022', lastCheckInAt: freshIso, lastScanAt: freshIso });
+    const linuxAsset = makeAsset({ id: 'l-1', hostname: 'LNX-APP-01', assetType: 'Linux Server', environment: 'Staging', criticality: 'Medium', osOrFirmwareVersion: 'Ubuntu 24.04 LTS', lastCheckInAt: freshIso, lastScanAt: freshIso });
 
     const kevUpd = makeUpdate({
       id: 'u-kev', externalId: 'CVE-2026-9999', title: 'Critical KEV Ransomware Bug', bulletinId: 'KB9999',
@@ -197,13 +197,8 @@ describe('Dashboard KPI consistency (src/utils/dashboardAnalytics.ts)', () => {
 
     const analytics = computeDashboardAnalytics({
       assets: [winAsset, linuxAsset], installedSoftware: [], updates: [kevUpd], assetUpdates: pairs,
-      rings: [
-        { id: 'ring-test', name: 'Test', order: 1, description: 'Canary', criteriaSummary: '' },
-        { id: 'ring-pilot', name: 'Pilot', order: 2, description: 'Pilot', criteriaSummary: '' },
-      ],
-      ringMembers: [],
       deployments: [
-        makeDeployment({ id: 'dep-1', name: 'Emergency KEV Rollout', updateId: 'u-kev', ringId: 'ring-pilot', status: 'Running', requestedByUserId: 'u1', requirePreBackup: true, createdAt: freshIso, startedAt: freshIso, successCount: 1, rollbackPlan: 'Revert', validationSummary: 'Ok' }),
+        makeDeployment({ id: 'dep-1', name: 'Emergency KEV Rollout', updateId: 'u-kev', status: 'Running', requestedByUserId: 'u1', requirePreBackup: true, createdAt: freshIso, startedAt: freshIso, successCount: 1, rollbackPlan: 'Revert', validationSummary: 'Ok' }),
       ],
       staleHours: 72,
       nowMs,
@@ -216,7 +211,6 @@ describe('Dashboard KPI consistency (src/utils/dashboardAnalytics.ts)', () => {
     assert.equal(analytics.osBreakdown.find((b) => b.label === 'Windows')?.count, 1);
     assert.equal(analytics.osBreakdown.find((b) => b.label === 'Linux')?.count, 1);
     assert.equal(analytics.endpointCategoryBreakdown.find((b) => b.label === 'Servers')?.count, 2);
-    assert.equal(analytics.ringRolloutStats.find((r) => r.name === 'Pilot')?.assetCount, 1);
     const winRow = analytics.matrixRows.find((r) => r.asset.id === 'w-1')!;
     assert.equal(winRow.compliancePct, 0);
     assert.equal(winRow.rebootPending, true);
@@ -282,7 +276,7 @@ describe('Dashboard KPI consistency (src/utils/dashboardAnalytics.ts)', () => {
         makeJob({ id: 'j-fail', connectorId: 'c-2', jobType: 'Backup', state: 'Failed', idempotencyKey: 'k2', attempts: 3, createdAt: freshIso, updatedAt: freshIso }),
       ],
       deployments: [
-        makeDeployment({ id: 'dep-1', name: 'Core Firmware Rollout', updateId: 'u-ios', ringId: 'ring-broad', status: 'Failed', requirePreBackup: true, adapterMode: 'On-Premises Connector', createdAt: freshIso, startedAt: freshIso, completedAt: freshIso, failureCount: 1, rollbackPlan: 'Revert', validationSummary: 'Failed' }),
+        makeDeployment({ id: 'dep-1', name: 'Core Firmware Rollout', updateId: 'u-ios', status: 'Failed', requirePreBackup: true, adapterMode: 'On-Premises Connector', createdAt: freshIso, startedAt: freshIso, completedAt: freshIso, failureCount: 1, rollbackPlan: 'Revert', validationSummary: 'Failed' }),
       ],
       deploymentTargets: [makeDeploymentTarget({ id: 'dt-1', assetId: fw1.id, status: 'Reboot Required', progressPercent: 100, attempts: 1 })],
       configurationBackups: [
@@ -418,7 +412,7 @@ describe('Vulnerability risk prioritization (shared/risk.ts)', () => {
 
 describe('Unified risk queue & passive reassessment', () => {
   it('surfaces Important ransomware/KEV updates first in topRiskPriorities and updates Pending pairs when package upgrades', () => {
-    const nowMs = Date.parse('2026-12-20T00:00:00.000Z');
+    const nowMs = Date.now();
     const freshIso = new Date(nowMs - 3600_000).toISOString();
     const db = createLiveDatabase();
     const host = makeAsset({ id: 'ast-risk-1', hostname: 'APP-EDGE-01', criticality: 'Critical', lastCheckInAt: freshIso, lastScanAt: freshIso });

@@ -266,20 +266,14 @@ export function buildAppHandlers(ctx: {
     }, 'Rollback failed');
   };
 
-  const handleEnableManagedMode = async () => {
-    await api.updateSettings({ readOnlyMode: false });
-    await refreshWorkspace();
-    notify('Managed Mode enabled — patch and software uninstalls are now active.');
-  };
-
-  const handleDiscoverLocal = (verb: 'Discovered' | 'Read-only scan complete') =>
+  const handleDiscoverLocal = (verb: 'Discovered' | 'Scan complete') =>
     runAndRefresh(async () => {
       const res = await api.discoverLocalHost();
       return {
         msg:
           verb === 'Discovered'
             ? `Discovered local host ${res.asset.hostname} (${res.softwareCount} live packages, ${res.matchedPairs} advisory match(es)).`
-            : `Read-only scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`,
+            : `Scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`,
       };
     }, verb === 'Discovered' ? 'Local host discovery failed' : 'Local host scan failed');
 
@@ -307,7 +301,7 @@ export function buildAppHandlers(ctx: {
         res.inventoryWarningCount
       );
       notify(
-        `Manual read-only scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
+        `Manual scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
         hasWarn
       );
       return true;
@@ -326,7 +320,6 @@ export function buildAppHandlers(ctx: {
     authorizeDeploymentAction,
     handleExecuteDeployment,
     handleRollbackDeployment,
-    handleEnableManagedMode,
     handleDiscoverLocal,
     handleSyncFeeds,
     handleDiscover,
@@ -338,7 +331,7 @@ export function buildAppHandlers(ctx: {
         if (res.inventoryWarningCount) return { msg: res.lastInventoryWarning || 'Host is reachable, but no hardware/software inventory was collected.', err: true };
         return {
           msg: res.discoveredCount > 0
-            ? res.credentialedCount ? 'Credentialed read-only scan succeeded.' : 'Manual read-only scan succeeded.'
+            ? res.credentialedCount ? 'Credentialed scan succeeded.' : 'Manual scan succeeded.'
             : 'Manual scan confirmed asset unreachable.',
           err: res.unreachableCount > 0,
         };

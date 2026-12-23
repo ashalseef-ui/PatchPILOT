@@ -2,15 +2,14 @@ import { computeCompliancePercent } from '../../shared/compliance.ts';
 import { rankVulnerabilitiesByRisk, type RankedVulnerabilityRow } from '../../shared/risk.ts';
 import type {
   ApprovalRequest, Asset, AssetUpdate, ConfigurationBackup, Connector, Deployment,
-  DeploymentRing, DeploymentTarget, DomainScanJobRecord, InstalledSoftware, Job,
-  MaintenanceWindow, RingMember, RiskSlaTargets, UpdateItem,
+  DeploymentTarget, DomainScanJobRecord, InstalledSoftware, Job,
+  MaintenanceWindow, RiskSlaTargets, UpdateItem,
 } from '../../shared/types.ts';
 import {
   aggregateExposureMetrics,
   aggregateHardwareAndMatrix,
   aggregateSlaMetrics,
   buildCompositionBuckets,
-  computeRingRolloutStats,
 } from './dashboardAnalyticsHelpers.ts';
 import {
   computeNetworkOpsMetrics,
@@ -29,7 +28,6 @@ import {
   type HighDiskVolumeRow,
   type OpenCriticalCveRow,
   type RebootRequiredHostRow,
-  type RingRolloutStat,
   type SeverityExposureRow,
   type SubnetReachabilityRow,
 } from './dashboardNetworkOps.ts';
@@ -49,7 +47,7 @@ export {
 export type {
   CompositionBucket, ConnectorHealthSummaryRow, DashboardFilterOptions, DashboardScopeFilters,
   FirmwareDriftRow, FleetMatrixRow, HighDiskVolumeRow, OpenCriticalCveRow,
-  RebootRequiredHostRow, RingRolloutStat, SeverityExposureRow, SubnetReachabilityRow,
+  RebootRequiredHostRow, SeverityExposureRow, SubnetReachabilityRow,
 };
 
 export function getShortOsName(asset: Asset): string {
@@ -147,8 +145,6 @@ export function computeDashboardAnalytics(params: {
   jobs?: Job[];
   deployments?: Deployment[];
   deploymentTargets?: DeploymentTarget[];
-  rings?: DeploymentRing[];
-  ringMembers?: RingMember[];
   configurationBackups?: ConfigurationBackup[];
   approvals?: ApprovalRequest[];
   maintenanceWindows?: MaintenanceWindow[];
@@ -166,8 +162,6 @@ export function computeDashboardAnalytics(params: {
     jobs = [],
     deployments = [],
     deploymentTargets = [],
-    rings = [],
-    ringMembers = [],
     configurationBackups = [],
     approvals = [],
     maintenanceWindows = [],
@@ -240,15 +234,6 @@ export function computeDashboardAnalytics(params: {
     if (netOps.rebootMap.has(row.asset.id)) row.rebootPending = true;
   }
 
-  const ringRolloutStats = computeRingRolloutStats({
-    rings,
-    ringMembers,
-    assets,
-    openCriticalByAsset: exposure.openCriticalByAsset,
-    staleHours,
-    nowMs,
-  });
-
   const deploymentStats = {
     total: deployments.length,
     active: deployments.filter((d) => d.status === 'Running' || d.status === 'Queued').length,
@@ -304,7 +289,6 @@ export function computeDashboardAnalytics(params: {
     osBreakdown: buildCompositionBuckets(assets, classifyOsPlatform),
     endpointCategoryBreakdown: buildCompositionBuckets(assets, classifyEndpointCategory),
     environmentBreakdown: buildCompositionBuckets(assets, (a) => a.environment),
-    ringRolloutStats,
     deploymentStats,
     severityExposure: exposure.severityExposure,
     highDiskVolumes: hw.highDiskVolumes,

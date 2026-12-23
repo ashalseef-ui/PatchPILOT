@@ -39,8 +39,8 @@ export function DashboardAnalyticsBand({
   analytics: DashboardAnalyticsResult;
   scopedAssets: Asset[];
   installedSoftwareCount: number;
-  postureTab: 'gauges' | 'mix' | 'rings';
-  onChangePostureTab: (tab: 'gauges' | 'mix' | 'rings') => void;
+  postureTab: 'gauges' | 'mix';
+  onChangePostureTab: (tab: 'gauges' | 'mix') => void;
   mixDimension: 'os' | 'category' | 'environment';
   onChangeMixDimension: (dim: 'os' | 'category' | 'environment') => void;
   chartTab: 'exposure' | 'trend' | 'capacity' | 'lifecycle';
@@ -59,7 +59,7 @@ export function DashboardAnalyticsBand({
 }) {
   return (
     <section className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-start">
-      {/* Left: Fleet Gauges, Composition & Rollout Rings */}
+      {/* Left: Fleet Gauges & Composition */}
       <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-white p-3 space-y-2">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -75,7 +75,6 @@ export function DashboardAnalyticsBand({
             tabs={[
               { id: 'gauges', label: 'Posture gauges' },
               { id: 'mix', label: 'Fleet mix' },
-              { id: 'rings', label: 'Rollout rings', count: analytics.ringRolloutStats.length },
             ]}
           />
         </div>
@@ -205,69 +204,6 @@ export function DashboardAnalyticsBand({
                 }
               }}
             />
-          </div>
-        )}
-
-        {postureTab === 'rings' && (
-          <div className="flex-1 flex flex-col justify-between space-y-3">
-            {analytics.ringRolloutStats.length === 0 ? (
-              <div className="py-10 text-center text-xs text-slate-500">
-                No deployment rings configured yet.
-              </div>
-            ) : (
-              <div className="divide-y divide-slate-100 text-xs">
-                {analytics.ringRolloutStats.map((ring) => {
-                  const healthyPct =
-                    ring.assetCount > 0
-                      ? Math.round((ring.healthyCount / ring.assetCount) * 100)
-                      : 0;
-                  return (
-                    <button
-                      key={ring.ringId}
-                      type="button"
-                      onClick={() => onNavigate('deployments')}
-                      className="w-full py-2.5 text-left hover:bg-slate-50 px-1 rounded transition-colors space-y-1"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium text-slate-900">
-                          Ring {ring.order}: {ring.name}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-600 tabular-nums">
-                          {ring.assetCount} asset{ring.assetCount === 1 ? '' : 's'}
-                          {ring.openCriticalCount > 0 ? (
-                            <span className="text-red-700 font-semibold">
-                              {' · '}
-                              {ring.openCriticalCount} crit
-                            </span>
-                          ) : null}
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[11px] text-slate-500 truncate">
-                          {ring.description}
-                        </span>
-                        <span className="font-mono text-[11px] text-slate-500 tabular-nums shrink-0">
-                          {healthyPct}% online
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="text-slate-500 tabular-nums">
-                {analytics.deploymentStats.completed} completed ·{' '}
-                {analytics.deploymentStats.active} active
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigate('deployments')}
-                className="font-medium text-blue-700 hover:underline"
-              >
-                Open rollouts
-              </button>
-            </div>
           </div>
         )}
       </div>

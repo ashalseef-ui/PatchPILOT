@@ -49,9 +49,9 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     details: 'Domain Scan queries Active Directory (LDAP/LDAPS) for computer accounts and OU structure. CIDR Scan sweeps the full IPv4 subnet or range (no 512-host cap, with live progress and Stop support), assigns your default vaulted credential (or a chosen override), and automatically triggers full inventory scanning on newly added endpoints.',
   },
   {
-    term: 'Read-Only Inventory Scan',
+    term: 'Inventory Scan (Non-Modifying)',
     category: 'Inventory & Discovery',
-    summary: 'Non-intrusive collection of OS versions, installed packages, and hardware telemetry.',
+    summary: 'Non-intrusive collection of OS versions, installed packages, and hardware telemetry without login popups.',
     details: 'Queries installed software (Windows HKLM/HKCU/HKU Registry, Microsoft Store/Appx, winget, dpkg, rpm, brew, macOS Info.plist), drivers, KBs, and OS/BIOS revisions without modifying target devices. Domain User / Password credentials saved with port 445 automatically try WinRM (5985/5986) and CIM/DCOM.',
   },
   {
@@ -97,16 +97,16 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     details: 'Located under Patches → Storage & Sources. Scans merge missing updates by UpdateID + RevisionNumber, the repo downloads only files not already stored, and endpoints copy from local storage before installing and rescanning.',
   },
   {
-    term: 'Read-Only Mode vs. Managed Mode',
+    term: 'On-Demand Credentials (Changes Only)',
     category: 'Deployment & Governance',
-    summary: 'Safety switch in Settings controlling whether PatchPilot only audits or can deploy changes.',
-    details: 'Read-Only Mode (default) permits scanning, feed syncing, and compliance reporting while blocking deployments and software uninstalls. Managed Mode unlocks phased rollouts across Deployment Rings.',
+    summary: 'Browsing, scanning, and discovery run directly — credentials are requested only when making device changes.',
+    details: 'PatchPilot v1.0.0 removes global Read-Only Mode locks. You can inspect devices, scan inventory, download verified patches, and plan rollouts without extra switches. Admin credentials are prompted only when executing software installs, uninstalls, patch deployments, or rollbacks.',
   },
   {
-    term: 'Deployment Rings (Test → Pilot → Broad)',
+    term: 'Direct Deployments & Readiness Checks',
     category: 'Deployment & Governance',
-    summary: 'Phased rollout groups for validating patches before fleet-wide deployment.',
-    details: 'Test and Pilot rings validate updates on non-critical machines before Broad production rollout, with prior-ring failure checks and rollback tracking built in.',
+    summary: 'Target all eligible devices or pick specific endpoints with automated safety checks.',
+    details: 'Before queuing a rollout, PatchPilot verifies prerequisites, local SHA-256 staged installers, firmware backups, maintenance windows, and multi-approver rules for Critical Production targets.',
   },
 ];
 
@@ -164,11 +164,11 @@ export function buildTutorialSteps(
       title: 'Scan Devices for OS & Installed Software',
       shortTitle: 'Scan Inventory',
       Icon: HardDrive,
-      definition: 'An Inventory Scan connects to each registered asset in read-only mode to collect its exact OS/firmware version, hardware specs, and full list of installed software, packages, and hotfixes.',
+      definition: 'An Inventory Scan connects to each registered asset without modifying it to collect its exact OS/firmware version, hardware specs, and full list of installed software, packages, and hotfixes.',
       whyItMatters: 'Adding a device via CIDR/AD only gives its name and IP. PatchPilot collects real installed packages, drivers, KBs, and OS build details—showing honest status and fix steps if WinRM/CIM/connector access is unavailable.',
       steps: [
         { action: 'Verify credentials or connector assignment', detail: 'Remote Windows devices automatically use WinRM (5985/5986) or CIM/DCOM even when a Domain User / Password profile uses port 445. On Linux servers, pair a Windows On-Premises Connector for full Windows inventory.' },
-        { action: 'Run a Read-Only Inventory Scan', detail: 'Newly added CIDR/AD endpoints scan automatically when auto-scan is enabled. Anytime later, click "Scan All" in Endpoints, select rows to scan, or open a device drawer and click "Scan Device".' },
+        { action: 'Run an Inventory Scan', detail: 'Newly added CIDR/AD endpoints scan automatically when auto-scan is enabled. Anytime later, click "Scan All" in Endpoints, select rows to scan, or open a device drawer and click "Scan Device".' },
         { action: 'Inspect collected software & patches', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches". All 3 Software Catalog views (OS & Endpoints, App Matrix, Per-Machine) update automatically across all devices.' },
       ],
       keyOutputs: [
@@ -231,22 +231,22 @@ export function buildTutorialSteps(
     {
       id: 'deploy',
       number: 6,
-      title: 'Stage & Roll Out Updates (Optional)',
+      title: 'Stage & Deploy Updates',
       shortTitle: 'Deploy Updates',
       Icon: GitBranch,
-      definition: 'Managed Mode lets you stage SHA-256 verified installers under Patches → Storage & Sources and promote updates safely across Deployment Rings (Test → Pilot → Broad).',
-      whyItMatters: 'Separating Read-Only auditing from Managed Mode ensures accidental changes never occur while giving ops teams controlled, auditable rollouts and rollback tracking when ready.',
+      definition: 'Stage SHA-256 verified installers under Patches → Storage & Sources and deploy updates directly to all eligible devices or a selected subset — no mode lock to unlock first.',
+      whyItMatters: 'You can prepare downloads and inspect devices freely, while every install, uninstall, deployment, or rollback prompts for credentials and records a complete audit trail.',
       steps: [
-        { action: 'Switch from Read-Only Mode to Managed Mode (Settings → Policy & Safety)', detail: 'By default, PatchPilot starts in Read-Only Inventory Mode. Expand "Advanced policy, automation & SLA thresholds" only when you need custom pause, stale, sync, or SLA settings.' },
+        { action: 'Review scan defaults & thresholds (Settings → Policy & Safety)', detail: 'PatchPilot v1.0.0 runs with direct actions enabled and credential prompts on changes only. Expand "Advanced policy, automation & SLA thresholds" if you need custom pause, stale, sync, or SLA settings.' },
         { action: 'Stage OS patches and drivers separately (with existing-file pre-check)', detail: 'In a device’s Updates tab or under Patches, OS Patches and Drivers show item sizes plus total size on top and download separately with an inline progress bar. Before downloading, PatchPilot checks local storage for existing files and disables the download button once everything in that category is stored.' },
-        { action: 'Patch strictly from local storage & verify by rescan', detail: 'The Patch button only activates after an update’s verified file is stored locally (never online). Pick a ring, click Deploy Update, and endpoints copy the SHA-256 verified file from your repo, install locally, and rescan to report Compliant, Failed, or Reboot required.' },
+        { action: 'Patch strictly from local storage & verify by rescan', detail: 'The Patch button only activates after an update’s verified file is stored locally (never online). Choose all eligible devices or pick specific devices, click Deploy Update, confirm credentials in the popup, and endpoints copy the SHA-256 verified file from your repo, install locally, and rescan to report Compliant, Failed, or Reboot required.' },
       ],
       keyOutputs: [
         'Change-controlled rollouts with pre-update backups and audit trail',
         'Post-deployment verification confirming devices reach Compliant status',
       ],
-      completed: workspace.deployments.length > 0 || !workspace.settings.readOnlyMode,
-      statusSummary: workspace.settings.readOnlyMode ? `Read-Only Mode active · ${workspace.deployments.length} rollout(s)` : `Managed Mode active · ${workspace.deployments.length} rollout(s)`,
+      completed: workspace.deployments.length > 0,
+      statusSummary: workspace.deployments.length > 0 ? `${workspace.deployments.length} rollout(s) recorded` : 'Ready to deploy · credentials prompted on changes',
       actions: [{ label: 'Go to Deployments', view: 'deployments', primary: true }, { label: 'Open Settings', view: 'settings' }],
     },
   ];

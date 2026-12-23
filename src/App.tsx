@@ -279,7 +279,6 @@ export default function App() {
     promptForActionCredentials,
   });
 
-  const readOnlyMode = Boolean(workspace.settings.readOnlyMode);
   const activeNavTitle = PRIMARY_NAV.find((n) => n.id === activeView)?.label || 'Overview';
   const unackedAlertsCount = workspace.alerts.filter((a) => !a.acknowledged).length;
 
@@ -297,7 +296,6 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <ConsoleHeader
           title={activeNavTitle}
-          readOnlyMode={readOnlyMode}
           workspace={workspace}
           policyConfirmed={policyConfirmed}
           unackedAlertsCount={unackedAlertsCount}
@@ -368,7 +366,7 @@ export default function App() {
                     canOperate={canOperate}
                     initialFilters={viewFilterHint}
                     onSelectAsset={(a) => setSelectedAssetId(a.id)}
-                    onDiscoverLocal={() => h.handleDiscoverLocal('Read-only scan complete')}
+                    onDiscoverLocal={() => h.handleDiscoverLocal('Scan complete')}
                     onDiscover={h.handleDiscover}
                     onCreateAsset={(payload) => h.runAndRefresh(async () => { await api.createAsset(payload); return { msg: 'Asset registered as Stale/Unscanned until manually scanned.' }; }, 'Create failed')}
                     onImportCsv={(rows) => h.runAndRefresh(async () => ({ msg: `Imported ${(await api.importAssetsCsv(rows)).importedCount} asset(s) via CSV.` }), 'CSV import failed')}
@@ -465,8 +463,6 @@ export default function App() {
                   notify(`Downloaded & verified ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
                 }}
                 onDeleteStagedPatch={(id) => h.runAndRefresh(async () => { await api.deleteStagedPatch(id); return { msg: 'Removed staged patch file from local repository.' }; }, 'Delete failed')}
-                onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
-                onEnableManagedMode={isAdmin ? h.handleEnableManagedMode : undefined}
                 onUninstallPatches={(patches, reason) => h.handleUninstallPatches(patches, reason)}
                 onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
                 onNotify={notify}
@@ -475,19 +471,9 @@ export default function App() {
 
             {activeView === 'deployments' && (
               <div className="space-y-5">
-                {readOnlyMode && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
-                    <span><strong>Read-Only Inventory Mode is active.</strong> Rollouts are locked until Managed Mode is enabled.</span>
-                    {isAdmin && (
-                      <button type="button" onClick={() => void h.handleEnableManagedMode()} className="px-3 py-1.5 rounded-md bg-amber-700 text-white font-medium hover:bg-amber-800 whitespace-nowrap">
-                        Enable Managed Mode
-                      </button>
-                    )}
-                  </div>
-                )}
                 <DeploymentsView
                   workspace={workspace}
-                  canOperate={canOperate && !readOnlyMode}
+                  canOperate={canOperate}
                   preselectedUpdateId={schedulePreselectedUpdateId}
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                   onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
@@ -587,8 +573,6 @@ export default function App() {
           }, 'Patch collection failed')
         }
         onScheduleDeployment={(updateId) => { setSelectedAssetId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
-        onOpenSettings={isAdmin ? () => navigateTo('settings') : undefined}
-        onEnableManagedMode={isAdmin ? h.handleEnableManagedMode : undefined}
         onUninstallSoftware={(assetId, items, reason) =>
           h.runUninstallBatch({
             kind: 'software',

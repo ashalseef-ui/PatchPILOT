@@ -3,8 +3,6 @@ import type { RankedVulnerabilityRow } from '../../shared/risk.ts';
 import type {
   Asset,
   AssetUpdate,
-  DeploymentRing,
-  RingMember,
   UpdateItem,
 } from '../../shared/types.ts';
 import {
@@ -14,7 +12,6 @@ import {
   type FleetMatrixRow,
   type HighDiskVolumeRow,
   type OpenCriticalCveRow,
-  type RingRolloutStat,
   type SeverityExposureRow,
 } from './dashboardNetworkOps.ts';
 
@@ -356,39 +353,4 @@ export function buildCompositionBuckets(
       count,
       pct: total > 0 ? Math.round((count / total) * 100) : 0,
     }));
-}
-
-export function computeRingRolloutStats(params: {
-  rings: DeploymentRing[];
-  ringMembers: RingMember[];
-  assets: Asset[];
-  openCriticalByAsset: Map<string, number>;
-  staleHours: number;
-  nowMs: number;
-}): RingRolloutStat[] {
-  const { rings, ringMembers, assets, openCriticalByAsset, staleHours, nowMs } = params;
-  return rings
-    .slice()
-    .sort((a, b) => a.order - b.order)
-    .map((ring) => {
-      const explicitIds = new Set(
-        ringMembers.filter((m) => m.ringId === ring.id).map((m) => m.assetId)
-      );
-      const ringAssets = assets.filter((a) => a.ringId === ring.id || explicitIds.has(a.id));
-      let healthyCount = 0;
-      let openCriticalCount = 0;
-      for (const ra of ringAssets) {
-        if (getEffectiveAssetHealth(ra, staleHours, nowMs) === 'Healthy') healthyCount++;
-        openCriticalCount += openCriticalByAsset.get(ra.id) || 0;
-      }
-      return {
-        ringId: ring.id,
-        name: ring.name,
-        order: ring.order,
-        description: ring.description,
-        assetCount: ringAssets.length,
-        healthyCount,
-        openCriticalCount,
-      };
-    });
 }

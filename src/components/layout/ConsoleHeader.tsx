@@ -4,7 +4,6 @@ import { getSetupSteps, type WizardStepId } from '../wizard/SetupWizardModal.tsx
 
 export function ConsoleHeader({
   title,
-  readOnlyMode,
   workspace,
   policyConfirmed,
   unackedAlertsCount,
@@ -17,7 +16,6 @@ export function ConsoleHeader({
   onSignOut,
 }: {
   title: string;
-  readOnlyMode: boolean;
   workspace: WorkspacePayload;
   policyConfirmed: boolean;
   unackedAlertsCount: number;
@@ -47,11 +45,6 @@ export function ConsoleHeader({
         <h1 className="font-display text-sm font-semibold text-slate-900 truncate whitespace-nowrap">
           {title}
         </h1>
-        {readOnlyMode && (
-          <span className="hidden sm:inline text-xs text-slate-400 whitespace-nowrap shrink-0">
-            Read-only
-          </span>
-        )}
       </div>
 
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

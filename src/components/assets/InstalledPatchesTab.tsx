@@ -1,4 +1,4 @@
-import { AlertTriangle, ExternalLink, RotateCcw, Search, Trash2, X } from 'lucide-react';
+import { ExternalLink, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatFriendlyError } from '../../../shared/errorHints.ts';
 import type { UpdateItem } from '../../../shared/types.ts';
@@ -15,10 +15,6 @@ import { StatusBadge } from '../ui/StatusBadge.tsx';
 export function InstalledPatchesTab({
   workspace,
   canOperate,
-  isAdmin,
-  readOnlyMode = false,
-  onOpenSettings,
-  onEnableManagedMode,
   onSelectUpdate,
   onScheduleUninstall,
   onBulkUninstallPatches,
@@ -26,10 +22,6 @@ export function InstalledPatchesTab({
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
-  isAdmin: boolean;
-  readOnlyMode?: boolean;
-  onOpenSettings?: () => void;
-  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate?: (update: UpdateItem) => void;
   onScheduleUninstall?: (patch: FleetInstalledPatchGroup) => void;
   onBulkUninstallPatches?: (
@@ -46,7 +38,6 @@ export function InstalledPatchesTab({
   const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false);
   const [bulkReason, setBulkReason] = useState('');
   const [busy, setBusy] = useState(false);
-  const [enablingManaged, setEnablingManaged] = useState(false);
   const [actionOutcome, setActionOutcome] = useState<{
     kind: 'success' | 'error' | 'info';
     title: string;
@@ -155,48 +146,6 @@ export function InstalledPatchesTab({
 
   return (
     <div className="space-y-3">
-      {readOnlyMode && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <span>
-              <strong>Read-Only Inventory Mode is active.</strong> Enable Managed Mode to uninstall
-              or roll back installed patches.
-            </span>
-          </div>
-          {isAdmin && (onEnableManagedMode || onOpenSettings) && (
-            <div className="flex items-center gap-2 shrink-0">
-              {onEnableManagedMode && (
-                <button
-                  type="button"
-                  disabled={enablingManaged}
-                  onClick={async () => {
-                    setEnablingManaged(true);
-                    try {
-                      await onEnableManagedMode();
-                    } finally {
-                      setEnablingManaged(false);
-                    }
-                  }}
-                  className="px-3 py-1.5 rounded-md bg-emerald-700 text-white font-medium hover:bg-emerald-800 whitespace-nowrap disabled:opacity-50"
-                >
-                  {enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}
-                </button>
-              )}
-              {onOpenSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="px-3 py-1.5 rounded-md border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 whitespace-nowrap"
-                >
-                  Open Settings
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
       {actionOutcome && (
         <div
           className={`rounded-lg border px-4 py-3 text-xs flex items-start justify-between gap-2 ${
@@ -319,11 +268,7 @@ export function InstalledPatchesTab({
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800"
               >
                 <Trash2 className="w-3 h-3" />
-                <span>
-                  {readOnlyMode
-                    ? `Preview Uninstall (${selectedPatches.length})`
-                    : `Uninstall Selected (${selectedPatches.length})`}
-                </span>
+                <span>Uninstall Selected ({selectedPatches.length})</span>
               </button>
               <button
                 type="button"
@@ -342,8 +287,7 @@ export function InstalledPatchesTab({
         {bulkConfirmOpen && selectedPatches.length > 0 && (
           <div className="p-4 border-b border-red-200 bg-red-50/70 space-y-2.5 text-xs">
             <div className="font-semibold text-red-950">
-              {readOnlyMode ? 'Preview Uninstall: ' : 'Confirm Uninstall: '}
-              {selectedPatches.length} patch/update item(s) across affected hosts
+              Confirm Uninstall: {selectedPatches.length} patch/update item(s) across affected hosts
             </div>
             <div className="space-y-1 max-h-36 overflow-y-auto">
               {selectedPatches.map((p) => {
@@ -376,24 +320,6 @@ export function InstalledPatchesTab({
               placeholder="Change reason / justification..."
               className="w-full rounded border border-red-200 bg-white px-2.5 py-1.5"
             />
-            {readOnlyMode && (
-              <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-950 flex flex-wrap items-center justify-between gap-2">
-                <span>
-                  {onEnableManagedMode && isAdmin
-                    ? 'Read-Only Mode is active. Click below to switch to Managed Mode and remove selected patches, or open Settings.'
-                    : 'Read-Only Mode is active. An Administrator must enable Managed Mode in Settings to execute patch removals.'}
-                </span>
-                {onOpenSettings && isAdmin && (
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100"
-                  >
-                    Open Settings
-                  </button>
-                )}
-              </div>
-            )}
             <div className="flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -405,19 +331,11 @@ export function InstalledPatchesTab({
               {onBulkUninstallPatches && (
                 <button
                   type="button"
-                  disabled={
-                    (readOnlyMode && !(onEnableManagedMode && isAdmin)) ||
-                    busy ||
-                    enablingManaged ||
-                    !bulkReason.trim()
-                  }
+                  disabled={busy || !bulkReason.trim()}
                   onClick={async () => {
                     setBusy(true);
                     setActionOutcome(null);
                     try {
-                      if (readOnlyMode && onEnableManagedMode && isAdmin) {
-                        await onEnableManagedMode();
-                      }
                       const outcome = await onBulkUninstallPatches(selectedPatches, bulkReason.trim());
                       if (outcome?.cancelled) {
                         return;
@@ -473,15 +391,7 @@ export function InstalledPatchesTab({
                   }}
                   className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
                 >
-                  {readOnlyMode
-                    ? onEnableManagedMode && isAdmin
-                      ? busy
-                        ? 'Enabling & Removing...'
-                        : `Enable Managed Mode & Uninstall (${selectedPatches.length})`
-                      : 'Locked (Read-Only Mode)'
-                    : busy
-                      ? 'Submitting...'
-                      : `Confirm Uninstall (${selectedPatches.length})`}
+                  {busy ? 'Submitting...' : `Confirm Uninstall (${selectedPatches.length})`}
                 </button>
               )}
             </div>
@@ -618,8 +528,7 @@ export function InstalledPatchesTab({
                         <div className="inline-flex items-center gap-1.5">
                           {patch.rollbackDeploymentId &&
                             onRollbackDeployment &&
-                            canOperate &&
-                            !readOnlyMode && (
+                            canOperate && (
                               <button
                                 type="button"
                                 disabled={busy}
@@ -668,14 +577,10 @@ export function InstalledPatchesTab({
                                 );
                                 setBulkConfirmOpen(true);
                               }}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border font-medium ${
-                                readOnlyMode
-                                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                  : 'border-red-200 bg-white text-red-700 hover:bg-red-50'
-                              }`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 bg-white text-red-700 hover:bg-red-50 font-medium"
                             >
                               <Trash2 className="w-3 h-3" />
-                              <span>{readOnlyMode ? 'Preview' : 'Uninstall'}</span>
+                              <span>Uninstall</span>
                             </button>
                           ) : (
                             <span className="text-[11px] text-slate-400">Read-only role</span>

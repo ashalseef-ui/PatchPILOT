@@ -7,10 +7,7 @@ import { CredentialsView } from '../credentials/CredentialsView.tsx';
 import { ReportsView } from '../reports/ReportsView.tsx';
 import { AlertingTab } from './AlertingTab.tsx';
 import { GovernancePolicyTab } from './GovernancePolicyTab.tsx';
-import {
-  ClearAllDatabaseModal,
-  DisableReadOnlyModal,
-} from './SettingsSafetyModals.tsx';
+import { ClearAllDatabaseModal } from './SettingsSafetyModals.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
 
 export type SettingsTab = 'general' | 'alerts' | 'connectors' | 'credentials' | 'audit';
@@ -52,7 +49,6 @@ export function SettingsView({
   }, [workspace.settings]);
 
   const [clearModalOpen, setClearModalOpen] = useState(false);
-  const [managedModalOpen, setManagedModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [auditSubTab, setAuditSubTab] = useState<'log' | 'reports'>(initialAuditSubTab);
 
@@ -84,7 +80,6 @@ export function SettingsView({
           settings={settings}
           isAdmin={isAdmin}
           onSettingsChange={setSettings}
-          onRequestDisableReadOnly={() => setManagedModalOpen(true)}
           onSave={() => onUpdateSettings(settings)}
           onOpenClearModal={() => setClearModalOpen(true)}
         />
@@ -171,18 +166,6 @@ export function SettingsView({
         <ClearAllDatabaseModal
           onClose={() => setClearModalOpen(false)}
           onConfirm={onClearAll}
-        />
-      )}
-
-      {managedModalOpen && (
-        <DisableReadOnlyModal
-          workspace={workspace}
-          onClose={() => setManagedModalOpen(false)}
-          onConfirm={async () => {
-            setSettings({ ...settings, readOnlyMode: false });
-            setManagedModalOpen(false);
-            await onUpdateSettings({ readOnlyMode: false });
-          }}
         />
       )}
     </div>

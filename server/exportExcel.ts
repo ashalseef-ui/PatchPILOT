@@ -72,8 +72,6 @@ export function buildFullDatabaseExcelBuffer(
     { Field: 'Updates', Value: db.updates.length },
     { Field: 'Asset Updates', Value: db.assetUpdates.length },
     { Field: 'Staged Patches', Value: db.stagedPatches?.length ?? 0 },
-    { Field: 'Rings', Value: db.rings.length },
-    { Field: 'Ring Members', Value: db.ringMembers.length },
     { Field: 'Maintenance Windows', Value: db.maintenanceWindows.length },
     { Field: 'Deployments', Value: db.deployments.length },
     { Field: 'Deployment Targets', Value: db.deploymentTargets.length },
@@ -109,7 +107,6 @@ export function buildFullDatabaseExcelBuffer(
       owner: a.owner,
       environment: a.environment,
       criticality: a.criticality,
-      ringId: a.ringId,
       maintenanceGroup: a.maintenanceGroup,
       connectionMethod: a.connectionMethod,
       connectorId: a.connectorId,
@@ -270,8 +267,6 @@ export function buildFullDatabaseExcelBuffer(
     'filename',
     'sha256',
   ]);
-  appendSheet(wb, 'Rings', db.rings.map((r) => ({ ...r })), ['id', 'name']);
-  appendSheet(wb, 'RingMembers', db.ringMembers.map((rm) => ({ ...rm })), ['ringId', 'assetId']);
   appendSheet(wb, 'MaintenanceWindows', db.maintenanceWindows.map((m) => ({ ...m })), ['id', 'name']);
   appendSheet(wb, 'Deployments', db.deployments.map((d) => ({ ...d })), ['id', 'name', 'status']);
   appendSheet(wb, 'DeploymentTargets', db.deploymentTargets.map((t) => ({ ...t })), [

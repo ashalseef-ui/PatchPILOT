@@ -209,7 +209,7 @@ describe('Network Designer & SaaS Control Plane Hardening', () => {
     const now = new Date().toISOString();
     db.connectors = [makeConnector({ id: 'conn-branch', name: 'Branch Office Connector', site: 'Branch', hostname: 'conn-br-01', version: '1.2.0', tokenExpiresAt: now, lastHeartbeatAt: now, capabilities: ['SSH'], managedAssetCount: 2 })];
     db.assets = [makeAsset({ id: 'a-1', hostname: 'HOST-1' }), makeAsset({ id: 'a-2', hostname: 'HOST-2' })];
-    db.deployments = [makeDeployment({ id: 'dep-conn', name: 'Branch Wave', updateId: 'u-1', ringId: 'ring-pilot', status: 'Running', adapterMode: 'On-Premises Connector', createdAt: now, startedAt: now, rollbackPlan: 'Revert', validationSummary: '2 targets' })];
+    db.deployments = [makeDeployment({ id: 'dep-conn', name: 'Branch Wave', updateId: 'u-1', status: 'Running', adapterMode: 'On-Premises Connector', createdAt: now, startedAt: now, rollbackPlan: 'Revert', validationSummary: '2 targets' })];
     db.deploymentTargets = [
       makeDeploymentTarget({ id: 'dt-c1', deploymentId: 'dep-conn', assetId: 'a-1', attempts: 1 }),
       makeDeploymentTarget({ id: 'dt-c2', deploymentId: 'dep-conn', assetId: 'a-2', status: 'Skipped', lastError: 'Excluded' }),
@@ -449,13 +449,13 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
       'dNSHostName: fin-wks-01.corp.local', 'operatingSystem: Windows 11 Enterprise', 'operatingSystemVersion: 10.0 (22631)',
       'location: Building A - Floor 3', 'department: Corporate Finance', 'description: Primary accounting desktop',
       'managedBy: CN=Jane Doe,OU=Admins,DC=corp,DC=local',
-      'memberOf: CN=WSUS-Ring-Pilot,OU=Groups,DC=corp,DC=local', 'memberOf: CN=Finance-Workstations,OU=Groups,DC=corp,DC=local',
+      'memberOf: CN=Patch-Group-A,OU=Groups,DC=corp,DC=local', 'memberOf: CN=Finance-Workstations,OU=Groups,DC=corp,DC=local',
       'userAccountControl: 4096',
     ].join('\n');
 
     const entries = parseLdifComputerEntries(ldif);
     assert.equal(entries.length, 1);
-    assert.deepEqual(entries[0].memberOf, ['CN=WSUS-Ring-Pilot,OU=Groups,DC=corp,DC=local', 'CN=Finance-Workstations,OU=Groups,DC=corp,DC=local']);
+    assert.deepEqual(entries[0].memberOf, ['CN=Patch-Group-A,OU=Groups,DC=corp,DC=local', 'CN=Finance-Workstations,OU=Groups,DC=corp,DC=local']);
 
     const adDetails = extractAdGroupingDetails(entries[0]);
     assert.equal(adDetails.ouGroup, 'HQ');
@@ -465,14 +465,14 @@ describe('Enterprise Credential Manager protocols & helpers (shared/credentials.
     assert.equal(adDetails.adDepartment, 'Corporate Finance');
     assert.equal(adDetails.adDescription, 'Primary accounting desktop');
     assert.equal(adDetails.adManagedBy, 'Jane Doe');
-    assert.deepEqual(adDetails.adGroups, ['WSUS-Ring-Pilot', 'Finance-Workstations']);
+    assert.deepEqual(adDetails.adGroups, ['Patch-Group-A', 'Finance-Workstations']);
 
     const assetA = makeAsset({ id: 'ad-a', hostname: 'FIN-WKS-01', groupTag: adDetails.ouGroup, subGroupTag: adDetails.subGroup, adMetadata: { ouPath: adDetails.ouPath, securityGroups: adDetails.adGroups } });
-    const assetB = makeAsset({ id: 'ad-b', hostname: 'ENG-WKS-01', groupTag: 'HQ', subGroupTag: 'Engineering', adMetadata: { ouPath: 'HQ / Engineering', securityGroups: ['WSUS-Ring-Pilot'] } });
+    const assetB = makeAsset({ id: 'ad-b', hostname: 'ENG-WKS-01', groupTag: 'HQ', subGroupTag: 'Engineering', adMetadata: { ouPath: 'HQ / Engineering', securityGroups: ['Patch-Group-A'] } });
 
-    assert.deepEqual(groupAssets([assetA, assetB], 'groupHierarchy', []).map((b) => b.label), ['HQ › Engineering', 'HQ › Workstations / Finance, West']);
-    const secBuckets = groupAssets([assetA, assetB], 'adSecurityGroup', []);
-    assert.equal(secBuckets.find((b) => b.key === 'WSUS-Ring-Pilot')?.assets.length, 2);
+    assert.deepEqual(groupAssets([assetA, assetB], 'groupHierarchy').map((b) => b.label), ['HQ › Engineering', 'HQ › Workstations / Finance, West']);
+    const secBuckets = groupAssets([assetA, assetB], 'adSecurityGroup');
+    assert.equal(secBuckets.find((b) => b.key === 'Patch-Group-A')?.assets.length, 2);
     assert.equal(secBuckets.find((b) => b.key === 'Finance-Workstations')?.assets.length, 1);
 
     const subFiltered = filterAssets([assetA, assetB], [], {

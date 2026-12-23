@@ -1,5 +1,4 @@
 import type {
-  DeploymentRing,
   PatchPilotDatabase,
   UserAccount,
 } from '../shared/types.ts';
@@ -16,37 +15,6 @@ export function createLiveDatabase(): PatchPilotDatabase {
     },
   ];
 
-  const rings: DeploymentRing[] = [
-    {
-      id: 'ring-test',
-      name: 'Test',
-      order: 1,
-      description: 'Lab and non-production validation assets',
-      criteriaSummary: 'Environment = Lab OR Staging',
-    },
-    {
-      id: 'ring-pilot',
-      name: 'Pilot',
-      order: 2,
-      description: 'Early-adopter endpoints and secondary cluster nodes',
-      criteriaSummary: 'Pilot / Canary Assets',
-    },
-    {
-      id: 'ring-broad',
-      name: 'Broad',
-      order: 3,
-      description: 'Primary production servers, switches, and corporate endpoints',
-      criteriaSummary: 'Broad Production Fleet',
-    },
-    {
-      id: 'ring-all',
-      name: 'All',
-      order: 4,
-      description: 'Mission-critical core infrastructure and tier-0 systems',
-      criteriaSummary: 'Tier-0 Critical Infrastructure',
-    },
-  ];
-
   return {
     users,
     assets: [],
@@ -54,8 +22,6 @@ export function createLiveDatabase(): PatchPilotDatabase {
     updates: [],
     stagedPatches: [],
     assetUpdates: [],
-    rings,
-    ringMembers: [],
     maintenanceWindows: [],
     deployments: [],
     deploymentTargets: [],
@@ -91,7 +57,6 @@ export function createLiveDatabase(): PatchPilotDatabase {
       preferLocalPatchRepo: true,
       requireCentralRepoOnly: false,
       requireStagedPackageChecksum: true,
-      readOnlyMode: true,
       manualScanOnly: true,
       auditRetentionDays: 365,
       riskSlaDays: { Critical: 7, High: 14, Medium: 30, Low: 90 },

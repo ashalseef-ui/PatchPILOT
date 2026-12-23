@@ -1,4 +1,4 @@
-import { AlertTriangle, Download, Search, Trash2 } from 'lucide-react';
+import { Download, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatFriendlyError } from '../../../shared/errorHints.ts';
 import type { Asset, AssetUpdate, InstalledSoftware, SoftwareSourceCategory, UpdateItem } from '../../../shared/types.ts';
@@ -16,9 +16,6 @@ export function AssetSoftwareTab({
   assetUpdates = [],
   updates = [],
   canOperate = false,
-  readOnlyMode = false,
-  onOpenSettings,
-  onEnableManagedMode,
   onSelectUpdate,
   onUninstallSoftware,
 }: {
@@ -27,9 +24,6 @@ export function AssetSoftwareTab({
   assetUpdates?: AssetUpdate[];
   updates?: UpdateItem[];
   canOperate?: boolean;
-  readOnlyMode?: boolean;
-  onOpenSettings?: () => void;
-  onEnableManagedMode?: () => Promise<void>;
   onSelectUpdate?: (update: UpdateItem) => void;
   onUninstallSoftware?: (
     items: InstalledSoftware[],
@@ -47,7 +41,6 @@ export function AssetSoftwareTab({
   const [confirmTargets, setConfirmTargets] = useState<InstalledSoftware[]>([]);
   const [uninstallReason, setUninstallReason] = useState('');
   const [uninstalling, setUninstalling] = useState(false);
-  const [enablingManaged, setEnablingManaged] = useState(false);
   const [actionOutcome, setActionOutcome] = useState<{
     kind: 'success' | 'error' | 'info';
     title: string;
@@ -158,46 +151,6 @@ export function AssetSoftwareTab({
         onSelectUpdate={onSelectUpdate}
       />
 
-      {readOnlyMode && onUninstallSoftware && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-amber-950 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <span>
-              <strong>Read-Only Inventory Mode is active.</strong> Switch to Managed Mode to
-              execute software uninstalls on this host.
-            </span>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {onEnableManagedMode && (
-              <button
-                type="button"
-                disabled={enablingManaged}
-                onClick={async () => {
-                  setEnablingManaged(true);
-                  try {
-                    await onEnableManagedMode();
-                  } finally {
-                    setEnablingManaged(false);
-                  }
-                }}
-                className="px-2.5 py-1 rounded bg-emerald-700 text-white font-medium hover:bg-emerald-800 whitespace-nowrap disabled:opacity-50"
-              >
-                {enablingManaged ? 'Enabling...' : 'Enable Managed Mode'}
-              </button>
-            )}
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100 whitespace-nowrap"
-              >
-                Open Settings
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
       {actionOutcome && (
         <div
           className={`rounded-lg border px-3 py-2.5 flex items-start justify-between gap-2 ${
@@ -288,11 +241,7 @@ export function AssetSoftwareTab({
               className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800"
             >
               <Trash2 className="w-3 h-3" />
-              <span>
-                {readOnlyMode
-                  ? `Preview Uninstall (${selectedIds.length})`
-                  : `Uninstall Selected (${selectedIds.length})`}
-              </span>
+              <span>Uninstall Selected ({selectedIds.length})</span>
             </button>
             <button
               type="button"
@@ -418,14 +367,10 @@ export function AssetSoftwareTab({
                             <button
                               type="button"
                               onClick={() => openConfirmFor([sw])}
-                              className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[11px] font-medium ${
-                                readOnlyMode
-                                  ? 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
-                                  : 'border-red-200 bg-white text-red-700 hover:bg-red-50'
-                              }`}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-red-200 bg-white text-red-700 hover:bg-red-50 text-[11px] font-medium"
                             >
                               <Trash2 className="w-3 h-3" />
-                              <span>{readOnlyMode ? 'Preview' : 'Uninstall'}</span>
+                              <span>Uninstall</span>
                             </button>
                           )}
                         </td>
@@ -462,24 +407,6 @@ export function AssetSoftwareTab({
             placeholder="Reason for removal..."
             className="w-full rounded border border-red-200 bg-white px-2.5 py-1.5"
           />
-          {readOnlyMode && (
-            <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-950 flex flex-wrap items-center justify-between gap-2">
-              <span>
-                {onEnableManagedMode
-                  ? 'Read-Only Mode is active. Click below to switch to Managed Mode and remove this software, or open Settings.'
-                  : 'Read-Only Mode is active. An Administrator must enable Managed Mode in Settings to execute removal.'}
-              </span>
-              {onOpenSettings && (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100"
-                >
-                  Open Settings
-                </button>
-              )}
-            </div>
-          )}
           <div className="flex items-center justify-end gap-2">
             <button
               type="button"
@@ -490,19 +417,11 @@ export function AssetSoftwareTab({
             </button>
             <button
               type="button"
-              disabled={
-                (readOnlyMode && !onEnableManagedMode) ||
-                uninstalling ||
-                enablingManaged ||
-                !uninstallReason.trim()
-              }
+              disabled={uninstalling || !uninstallReason.trim()}
               onClick={async () => {
                 setUninstalling(true);
                 setActionOutcome(null);
                 try {
-                  if (readOnlyMode && onEnableManagedMode) {
-                    await onEnableManagedMode();
-                  }
                   const outcome = await onUninstallSoftware(confirmTargets, uninstallReason.trim());
                   if (outcome?.cancelled) {
                     return;
@@ -551,19 +470,11 @@ export function AssetSoftwareTab({
               }}
               className="px-3 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-45"
             >
-              {readOnlyMode
-                ? onEnableManagedMode
-                  ? uninstalling
-                    ? 'Enabling & Removing...'
-                    : confirmTargets.length === 1
-                      ? 'Enable Managed Mode & Uninstall'
-                      : `Enable Managed Mode & Uninstall (${confirmTargets.length})`
-                  : 'Locked (Read-Only Mode)'
-                : uninstalling
-                  ? 'Removing...'
-                  : confirmTargets.length === 1
-                    ? 'Confirm Uninstall'
-                    : `Confirm Uninstall (${confirmTargets.length})`}
+              {uninstalling
+                ? 'Removing...'
+                : confirmTargets.length === 1
+                  ? 'Confirm Uninstall'
+                  : `Confirm Uninstall (${confirmTargets.length})`}
             </button>
           </div>
         </div>

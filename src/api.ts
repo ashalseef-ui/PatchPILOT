@@ -21,7 +21,7 @@ import type {
   CredentialRef,
   DashboardSummary,
   Deployment,
-  DeploymentRing,
+  DeploymentReadinessReport,
   DeploymentTarget,
   DiscoveryProfile,
   DomainContextInfo,
@@ -38,8 +38,6 @@ import type {
   PaginationMeta,
   PatchRepoHealth,
   PrivilegeEscalationMethod,
-  PromotionGateReport,
-  RingMember,
   SavedFilter,
   SnmpV3Config,
   SoftwareSourceCategory,
@@ -86,8 +84,6 @@ export interface WorkspacePayload {
   resolvedPatchRepoPath: string;
   patchRepoHealth?: PatchRepoHealth;
   assetUpdates: AssetUpdate[];
-  rings: DeploymentRing[];
-  ringMembers: RingMember[];
   maintenanceWindows: MaintenanceWindow[];
   deployments: Deployment[];
   deploymentTargets: DeploymentTarget[];
@@ -255,7 +251,7 @@ export const api = {
     patch: Partial<
       Pick<
         Asset,
-        'groupTag' | 'subGroupTag' | 'tags' | 'internetFacing' | 'site' | 'department' | 'owner' | 'environment' | 'criticality' | 'ringId' | 'maintenanceGroup' | 'assetType' | 'credentialRefId'
+        'groupTag' | 'subGroupTag' | 'tags' | 'internetFacing' | 'site' | 'department' | 'owner' | 'environment' | 'criticality' | 'maintenanceGroup' | 'assetType' | 'credentialRefId'
       >
     >
   ) => sendJson<{ asset: Asset }>('PATCH', `/api/assets/${id}`, patch),
@@ -267,7 +263,6 @@ export const api = {
     department?: string;
     environment?: Asset['environment'];
     criticality?: Asset['criticality'];
-    ringId?: string;
     addTag?: string;
     credentialRefId?: string | null;
   }) => sendJson<{ updatedCount: number; skippedCount?: number; missingAssetIds?: string[] }>('POST', '/api/assets/bulk-update', payload),
@@ -376,12 +371,16 @@ export const api = {
   createExclusion: (payload: { assetId: string; updateId: string; reason: string; owner: string; expiresAt: string }) =>
     sendJson<{ exclusion: Exclusion }>('POST', '/api/exclusions', payload),
   revokeExclusion: (id: string) => sendJson<{ exclusion: Exclusion }>('POST', `/api/exclusions/${id}/revoke`),
-  checkPromotionGate: (updateId: string, fromRingId: string, toRingId: string) =>
-    apiFetch<PromotionGateReport>(`/api/rings/promotion-check?${toQuery({ updateId, fromRingId, toRingId })}`),
-  assignRing: (assetIds: string[], ringId: string) => sendJson<{ updated: number; ringName: string }>('POST', '/api/rings/assign', { assetIds, ringId }),
+  checkDeploymentReadiness: (updateId: string, assetIds?: string[]) =>
+    apiFetch<DeploymentReadinessReport>(
+      `/api/deployments/readiness-check?${toQuery({
+        updateId,
+        ...(assetIds?.length ? { assetIds: assetIds.join(',') } : {}),
+      })}`
+    ),
   captureBackups: (assetIds: string[]) => sendJson<{ created: ConfigurationBackup[]; errors: string[] }>('POST', '/api/backups/capture', { assetIds }),
 
-  createDeployment: (payload: { name?: string; updateId: string; ringId: string; targetAssetIds?: string[]; rollbackPlan?: string }) =>
+  createDeployment: (payload: { name?: string; updateId: string; targetAssetIds?: string[]; rollbackPlan?: string }) =>
     sendJson<{ deployment: Deployment; approval: ApprovalRequest }>('POST', '/api/deployments', payload),
   executeDeployment: (id: string) => sendJson<{ deployment: Deployment; pausedDueToThreshold: boolean }>('POST', `/api/deployments/${id}/execute`),
   cancelDeployment: (id: string) => sendJson<{ deployment: Deployment }>('POST', `/api/deployments/${id}/cancel`),

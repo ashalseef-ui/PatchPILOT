@@ -57,7 +57,6 @@ function drawArrowHead(
 
 export function downloadWorkflowFlowchartPdf(options?: {
   orgName?: string;
-  readOnlyMode?: boolean;
 }) {
   // Landscape A4: 297 x 210 mm
   const doc = new jsPDF({
@@ -80,18 +79,16 @@ export function downloadWorkflowFlowchartPdf(options?: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
   doc.setTextColor(...COLORS.slate900);
-  doc.text('PatchPilot — Current Setup & Execution Flowchart', M, 15);
+  doc.text('PatchPilot v1.0.0 — Setup & Execution Flowchart', M, 15);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.2);
   doc.setTextColor(...COLORS.slate500);
   const subtitleParts = [
-    'Guided onboarding, 5-view console, read-only scanning, on-demand credential popup, and verified disk persistence',
+    'Guided onboarding, 5-view console, non-modifying scanning, on-demand credentials for changes only, and verified disk persistence',
   ];
   if (options?.orgName) subtitleParts.push(`Org: ${options.orgName}`);
-  if (typeof options?.readOnlyMode === 'boolean') {
-    subtitleParts.push(options.readOnlyMode ? 'Mode: Read-Only' : 'Mode: Managed');
-  }
+  subtitleParts.push('Version 1.0.0');
   doc.text(subtitleParts.join('  ·  '), M, 20.2);
 
   doc.setFontSize(7.5);
@@ -231,14 +228,14 @@ export function downloadWorkflowFlowchartPdf(options?: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.2);
   doc.setTextColor(...COLORS.blue700);
-  doc.text('STARTUP SETUP WIZARD  (5 GUIDED STEPS)', wBand.x + 4, wBand.y + 5.2);
+  doc.text('STARTUP SETUP WIZARD  (4 GUIDED STEPS)', wBand.x + 4, wBand.y + 5.2);
 
   const wSteps = [
     {
-      title: '1. Safety Mode',
+      title: '1. Organization',
       l1: 'Organization name',
-      l2: 'Read-Only (default) or',
-      l3: 'Managed Mode toggle',
+      l2: 'Manual scan defaults',
+      l3: 'Credentials on changes only',
     },
     {
       title: '2. Vault Credentials',
@@ -253,26 +250,20 @@ export function downloadWorkflowFlowchartPdf(options?: {
       l3: 'Continue unlocks when done',
     },
     {
-      title: '4. Threat Feeds',
-      l1: 'Sync CISA KEV (exploited)',
-      l2: 'MSRC advisories + EPSS',
-      l3: 'Match against inventory',
-    },
-    {
-      title: '5. Launch Summary',
+      title: '4. Launch Summary',
       l1: 'Readiness KPIs overview',
-      l2: 'Shortcuts to Patches &',
-      l3: 'Deployment Rings',
+      l2: 'Sync feeds in Overview/Patches',
+      l3: 'Shortcuts to Deployments',
     },
   ];
   const stepGap = 4.5;
-  const stepW = (innerW - 8 - stepGap * 4) / 5;
+  const stepW = (innerW - 8 - stepGap * 3) / 4;
   wSteps.forEach((st, i) => {
     const sx = wBand.x + 4 + i * (stepW + stepGap);
     const sy = wBand.y + 7.5;
     const sh = 21;
-    doc.setFillColor(...(i === 4 ? COLORS.blue100 : COLORS.blue50));
-    doc.setDrawColor(...(i === 4 ? COLORS.blue500 : COLORS.blue300));
+    doc.setFillColor(...(i === 3 ? COLORS.blue100 : COLORS.blue50));
+    doc.setDrawColor(...(i === 3 ? COLORS.blue500 : COLORS.blue300));
     doc.setLineWidth(0.35);
     doc.roundedRect(sx, sy, stepW, sh, 1.8, 1.8, 'FD');
 
@@ -288,7 +279,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
     doc.text(st.l2, sx + 3, sy + 14.2);
     doc.text(st.l3, sx + 3, sy + 18);
 
-    if (i < 4) {
+    if (i < 3) {
       doc.setDrawColor(...COLORS.blue700);
       doc.setLineWidth(0.4);
       doc.line(sx + stepW, sy + sh / 2, sx + stepW + stepGap - 0.3, sy + sh / 2);
@@ -296,12 +287,12 @@ export function downloadWorkflowFlowchartPdf(options?: {
     }
   });
 
-  // Connector Wizard Step 5 -> Main Console
-  const s5MidX = wBand.x + 4 + 4 * (stepW + stepGap) + stepW / 2;
+  // Connector Wizard Step 4 -> Main Console
+  const s4MidX = wBand.x + 4 + 3 * (stepW + stepGap) + stepW / 2;
   doc.setDrawColor(...COLORS.slate500);
   doc.setLineWidth(0.42);
-  doc.line(s5MidX, wBand.y + 28.5, s5MidX, 83.2);
-  doc.line(s5MidX, 83.2, W / 2, 83.2);
+  doc.line(s4MidX, wBand.y + 28.5, s4MidX, 83.2);
+  doc.line(s4MidX, 83.2, W / 2, 83.2);
   doc.line(W / 2, 83.2, W / 2, 87.8);
   drawArrowHead(doc, W / 2, 87.8, 'down', COLORS.slate500, 1.3);
 
@@ -321,7 +312,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
     { title: 'Overview', l1: 'Run Full Check · 4 KPIs', l2: 'By Update/Device · Ctrl+K' },
     { title: 'Endpoints', l1: 'Scan · Add · More menu', l2: '5-tab drawer · AD & CIDR' },
     { title: 'Patches', l1: '4 tabs: Priority · Compliance', l2: 'Installed · Storage & Sources' },
-    { title: 'Deployments', l1: 'Test -> Pilot -> Broad -> All', l2: 'Retry failed · Rollback' },
+    { title: 'Deployments', l1: 'All or selected devices', l2: 'Retry failed · Rollback' },
     { title: 'Settings', l1: 'Domain default + Advanced', l2: 'Vault · Alerts · Connectors' },
   ];
   const vGap = 4.5;
@@ -367,7 +358,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(7.2);
   doc.setTextColor(...COLORS.emerald800);
-  doc.text('READ-ONLY ACTIONS  (No Login Popup)', roBox.x + 3.5, roBox.y + 5.5);
+  doc.text('VIEW & SCAN ACTIONS  (No Login Popup)', roBox.x + 3.5, roBox.y + 5.5);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(6.5);
   doc.setTextColor(...COLORS.emerald900);
@@ -403,7 +394,7 @@ export function downloadWorkflowFlowchartPdf(options?: {
     { label: 'Install Software', sub: 'Silent MSI + Site Token' },
     { label: 'Uninstall Software', sub: 'Single or bulk removal' },
     { label: 'Uninstall Patch', sub: 'KB / MSP / package' },
-    { label: 'Updates & Rollback', sub: 'Ring execute / revert' },
+    { label: 'Updates & Rollback', sub: 'Deploy / revert' },
   ];
   const aGap = 3;
   const aW = (chBox.w - 7 - aGap * 3) / 4;
@@ -532,8 +523,8 @@ export function downloadWorkflowFlowchartPdf(options?: {
 
   const legend = [
     { color: COLORS.blue700, label: 'Setup & Credentials', x: M },
-    { color: COLORS.emerald700, label: 'Read-Only & Verified Disk Persistence', x: 54 },
-    { color: COLORS.amber700, label: 'Mutating Action (Requires Popup)', x: 118 },
+    { color: COLORS.emerald700, label: 'Scanning & Verified Disk Persistence', x: 54 },
+    { color: COLORS.amber700, label: 'Device Changes (Prompts Credentials)', x: 118 },
   ];
   legend.forEach((item) => {
     doc.setFillColor(...item.color);

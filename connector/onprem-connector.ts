@@ -98,7 +98,7 @@ function signJobResult(
 async function uploadHeartbeat(): Promise<Awaited<ReturnType<typeof collectLocalHostInventory>>> {
   const inv = await collectLocalHostInventory();
   const capabilities = [
-    'Manual Read-Only Scan',
+    'Manual Inventory Scan',
     'Full Hardware Inventory',
     'Registry + On-Device Software',
   ];
@@ -108,7 +108,7 @@ async function uploadHeartbeat(): Promise<Awaited<ReturnType<typeof collectLocal
 
   await apiRequest('/api/connector/heartbeat', 'POST', {
     connectorId: CONNECTOR_ID,
-    version: '4.2.0',
+    version: '1.0.0',
     capabilities,
     timestamp: new Date().toISOString(),
     hostTelemetry: {

@@ -1,73 +1,18 @@
-import { ChevronDown, ChevronUp, HardDriveDownload } from 'lucide-react';
-import { useState } from 'react';
+import { ChevronDown, ChevronUp, HardDriveDownload, Search } from 'lucide-react';
+import { useMemo, useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
 import { PatchDownloadProgressBar } from '../updates/PatchDownloadProgressBar.tsx';
 
-function computePriorRingBlockedReason(
-  workspace: WorkspacePayload,
-  schedUpdateId: string,
-  schedRingId: string
-): string | null {
-  const schedRing = workspace.rings.find((r) => r.id === schedRingId);
-  if (!schedUpdateId || !schedRing) return null;
-
-  const earlierRings = workspace.rings
-    .filter((r) => r.order < schedRing.order)
-    .sort((a, b) => a.order - b.order);
-  const failures: Array<{ hostname: string; ringName: string; status: string }> = [];
-  const seen = new Set<string>();
-
-  for (const pr of earlierRings) {
-    const priorDeps = new Set(
-      workspace.deployments
-        .filter((d) => d.updateId === schedUpdateId && d.ringId === pr.id)
-        .map((d) => d.id)
-    );
-    for (const a of workspace.assets.filter((x) => x.ringId === pr.id)) {
-      if (seen.has(a.id)) continue;
-      const au = workspace.assetUpdates.find(
-        (x) => x.assetId === a.id && x.updateId === schedUpdateId
-      );
-      if (
-        au &&
-        (au.status === 'Failed' || au.status === 'Rolled back' || au.status === 'Verification pending')
-      ) {
-        seen.add(a.id);
-        failures.push({ hostname: a.hostname, ringName: pr.name, status: au.status });
-        continue;
-      }
-      if (au?.status !== 'Compliant') {
-        const badTarget = workspace.deploymentTargets.find(
-          (t) =>
-            priorDeps.has(t.deploymentId) &&
-            t.assetId === a.id &&
-            (t.status === 'Failed' || t.status === 'Rolled Back')
-        );
-        if (badTarget) {
-          seen.add(a.id);
-          failures.push({ hostname: a.hostname, ringName: pr.name, status: badTarget.status });
-        }
-      }
-    }
-  }
-
-  if (failures.length === 0) return null;
-  return `Fix earlier ring failures first: ${failures
-    .slice(0, 4)
-    .map((f) => `${f.hostname} in ${f.ringName} (${f.status})`)
-    .join(', ')}${failures.length > 4 ? ` (+${failures.length - 4} more)` : ''}.`;
-}
-
 export function ScheduleDeploymentModal({
   workspace,
   busy,
   schedUpdateId,
-  schedRingId,
+  selectedAssetIds,
   rollbackPlan,
   onUpdateChange,
-  onRingChange,
+  onSelectedAssetIdsChange,
   onRollbackPlanChange,
   onDownloadUpdate,
   onClose,
@@ -76,10 +21,10 @@ export function ScheduleDeploymentModal({
   workspace: WorkspacePayload;
   busy: boolean;
   schedUpdateId: string;
-  schedRingId: string;
+  selectedAssetIds: string[];
   rollbackPlan: string;
   onUpdateChange: (id: string) => void;
-  onRingChange: (id: string) => void;
+  onSelectedAssetIdsChange: (ids: string[]) => void;
   onRollbackPlanChange: (value: string) => void;
   onDownloadUpdate?: (updateId: string) => Promise<void>;
   onClose: () => void;
@@ -88,21 +33,66 @@ export function ScheduleDeploymentModal({
   const [downloading, setDownloading] = useState(false);
   const [prechecking, setPrechecking] = useState(false);
   const [showNote, setShowNote] = useState(Boolean(rollbackPlan));
+  const [targetMode, setTargetMode] = useState<'all' | 'selected'>(
+    selectedAssetIds.length > 0 ? 'selected' : 'all'
+  );
+  const [deviceQuery, setDeviceQuery] = useState('');
 
   const downloadProgress = usePatchDownloadProgress(downloading && !prechecking);
 
-  const priorRingBlockedReason = computePriorRingBlockedReason(
-    workspace,
-    schedUpdateId,
-    schedRingId
-  );
+  const assetUpdateMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const au of workspace.assetUpdates) {
+      if (au.updateId === schedUpdateId) {
+        map.set(au.assetId, au.status);
+      }
+    }
+    return map;
+  }, [workspace.assetUpdates, schedUpdateId]);
+
+  const isEligible = (assetId: string): boolean => {
+    const status = assetUpdateMap.get(assetId);
+    return Boolean(
+      status && status !== 'Not applicable' && status !== 'Excluded' && status !== 'Not assessed'
+    );
+  };
+
   const selUpd = workspace.updates.find((u) => u.id === schedUpdateId);
   const staged = findMatchingStagedPatch(
     workspace.stagedPatches,
     selUpd ?? { id: schedUpdateId }
   );
-  const selRing = workspace.rings.find((r) => r.id === schedRingId);
-  const targetCount = workspace.assets.filter((a) => a.ringId === schedRingId).length;
+
+  const eligibleAssets = useMemo(
+    () => workspace.assets.filter((a) => isEligible(a.id)),
+    [workspace.assets, assetUpdateMap]
+  );
+
+  const filteredDevices = useMemo(() => {
+    const q = deviceQuery.trim().toLowerCase();
+    return workspace.assets
+      .filter((a) => {
+        if (!q) return true;
+        return (
+          a.hostname.toLowerCase().includes(q) ||
+          a.osOrFirmwareVersion.toLowerCase().includes(q) ||
+          a.site.toLowerCase().includes(q) ||
+          a.ipAddresses.some((ip) => ip.includes(q))
+        );
+      })
+      .sort((a, b) => Number(isEligible(b.id)) - Number(isEligible(a.id)) || a.hostname.localeCompare(b.hostname));
+  }, [workspace.assets, deviceQuery, assetUpdateMap]);
+
+  const effectiveTargetCount =
+    targetMode === 'all' ? eligibleAssets.length : selectedAssetIds.length;
+
+  const toggleAsset = (id: string) => {
+    if (selectedAssetIds.includes(id)) {
+      onSelectedAssetIdsChange(selectedAssetIds.filter((x) => x !== id));
+    } else {
+      onSelectedAssetIdsChange([...selectedAssetIds, id]);
+    }
+  };
 
   return (
     <div
@@ -111,7 +101,7 @@ export function ScheduleDeploymentModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl">
+      <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl max-h-[90vh] overflow-y-auto">
         <h3 className="text-base font-semibold text-slate-900">Deploy Update</h3>
         <div className="space-y-3 text-xs">
           <div>
@@ -173,40 +163,136 @@ export function ScheduleDeploymentModal({
               ))}
           </div>
 
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="block font-medium text-slate-700">Target Ring</label>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
-                {targetCount} device{targetCount === 1 ? '' : 's'}
-              </span>
+          <div className="space-y-2">
+            <label className="block font-medium text-slate-700">Target Devices</label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setTargetMode('all');
+                  onSelectedAssetIdsChange([]);
+                }}
+                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                  targetMode === 'all'
+                    ? 'border-blue-600 bg-blue-50 text-blue-950'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-semibold">All eligible devices</div>
+                <div className="text-[11px] text-slate-500">
+                  {eligibleAssets.length} eligible of {workspace.assets.length} total
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTargetMode('selected')}
+                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
+                  targetMode === 'selected'
+                    ? 'border-blue-600 bg-blue-50 text-blue-950'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <div className="font-semibold">Pick specific devices</div>
+                <div className="text-[11px] text-slate-500">
+                  {selectedAssetIds.length} selected
+                </div>
+              </button>
             </div>
-            <select
-              value={schedRingId}
-              onChange={(e) => onRingChange(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
-            >
-              {workspace.rings.map((r) => {
-                const count = workspace.assets.filter((a) => a.ringId === r.id).length;
-                return (
-                  <option key={r.id} value={r.id}>
-                    {r.order}. {r.name} ({count} device{count === 1 ? '' : 's'})
-                  </option>
-                );
-              })}
-            </select>
+
+            {targetMode === 'selected' && (
+              <div className="rounded-lg border border-slate-200 overflow-hidden">
+                <div className="p-2 bg-slate-50 border-b border-slate-200 flex items-center gap-2">
+                  <div className="relative flex-1">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={deviceQuery}
+                      onChange={(e) => setDeviceQuery(e.target.value)}
+                      placeholder="Filter by hostname, IP, OS, or site…"
+                      className="w-full pl-7 pr-2 py-1 text-xs rounded border border-slate-300 bg-white"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectedAssetIdsChange(eligibleAssets.map((a) => a.id))}
+                    className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
+                  >
+                    Select eligible
+                  </button>
+                  {selectedAssetIds.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectedAssetIdsChange([])}
+                      className="text-[11px] font-medium text-slate-500 hover:underline whitespace-nowrap"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <div className="max-h-44 overflow-y-auto divide-y divide-slate-100">
+                  {filteredDevices.length === 0 ? (
+                    <div className="p-3 text-center text-slate-500 text-[11px]">
+                      No devices match your search.
+                    </div>
+                  ) : (
+                    filteredDevices.map((asset) => {
+                      const status = assetUpdateMap.get(asset.id) || 'Not assessed';
+                      const checked = selectedAssetIds.includes(asset.id);
+                      return (
+                        <label
+                          key={asset.id}
+                          className="flex items-center gap-2.5 px-3 py-2 hover:bg-slate-50 cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleAsset(asset.id)}
+                            className="rounded border-slate-300 text-blue-700"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="font-medium text-slate-900 truncate">
+                              {asset.hostname}
+                            </div>
+                            <div className="text-[11px] text-slate-500 truncate">
+                              {asset.osOrFirmwareVersion} · {asset.site}
+                            </div>
+                          </div>
+                          <span
+                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded shrink-0 ${
+                              isEligible(asset.id)
+                                ? 'bg-blue-50 text-blue-800'
+                                : 'bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {status}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          {priorRingBlockedReason && (
-            <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
-              {priorRingBlockedReason}
+          {schedUpdateId && effectiveTargetCount === 0 && (
+            <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
+              {workspace.assets.length === 0
+                ? 'No devices are enrolled yet. Add or scan devices before deploying.'
+                : targetMode === 'selected'
+                  ? 'Select at least one device above to continue.'
+                  : `No devices are currently eligible for ${selUpd?.externalId || 'this update'} (already excluded, not applicable, or not yet scanned). Switch to "Pick specific devices" to target a device directly or run a scan first.`}
             </div>
           )}
 
-          {schedUpdateId && schedRingId && (
+          {schedUpdateId && effectiveTargetCount > 0 && (
             <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-[11px] text-blue-950">
               <strong>{selUpd?.externalId || 'Selected update'}</strong> →{' '}
-              <strong>{targetCount} device{targetCount === 1 ? '' : 's'}</strong> in{' '}
-              {selRing?.name || 'selected'} ring · Auto-rollback enabled
+              <strong>
+                {effectiveTargetCount} {targetMode === 'all' ? 'eligible ' : ''}device
+                {effectiveTargetCount === 1 ? '' : 's'}
+              </strong>{' '}
+              · Auto-rollback enabled
             </div>
           )}
 
@@ -245,11 +331,13 @@ export function ScheduleDeploymentModal({
             Cancel
           </button>
           <button
-            disabled={busy || downloading || !schedUpdateId || !staged || Boolean(priorRingBlockedReason)}
+            disabled={busy || downloading || !schedUpdateId || !staged || effectiveTargetCount === 0}
             title={
               !staged
                 ? 'Download package to local storage first — Deploy does not patch from online.'
-                : undefined
+                : effectiveTargetCount === 0
+                  ? 'Select at least one target device to continue.'
+                  : undefined
             }
             onClick={onSubmit}
             className="px-4 py-2 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed"

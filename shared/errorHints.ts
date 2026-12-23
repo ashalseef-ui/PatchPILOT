@@ -21,15 +21,6 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
 
   const lower = text.toLowerCase();
 
-  // Read-only safety guard
-  if (lower.includes('read-only') || lower.includes('readonly') || lower.includes('audit mode')) {
-    return {
-      summary: 'Safety mode is active — changes are paused.',
-      suggestion: 'Turn off Read-Only Mode in Settings → Policy & Safety when you are ready to deploy or uninstall.',
-      matched: true,
-    };
-  }
-
   // Authentication / credential rejection
   if (
     lower.includes('logon failure') ||

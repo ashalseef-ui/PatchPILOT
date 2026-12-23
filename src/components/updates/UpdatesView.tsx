@@ -58,8 +58,6 @@ export function UpdatesView({
   onStagePatchFile,
   onCollectPatchFromUrl,
   onDeleteStagedPatch,
-  onOpenSettings,
-  onEnableManagedMode,
   onUninstallPatches,
   onRollbackDeployment,
   onNotify,
@@ -101,8 +99,6 @@ export function UpdatesView({
     expectedSha256?: string;
   }) => Promise<void>;
   onDeleteStagedPatch: (id: string) => Promise<void>;
-  onOpenSettings?: () => void;
-  onEnableManagedMode?: () => Promise<void>;
   onUninstallPatches?: (
     patches: FleetInstalledPatchGroup[],
     reason: string
@@ -129,8 +125,6 @@ export function UpdatesView({
   const [repoBusy, setRepoBusy] = useState<'scan' | 'collect' | 'stage' | 'config' | null>(null);
   const [showStageModal, setShowStageModal] = useState(false);
   const [stagePreselectId, setStagePreselectId] = useState('');
-
-  const isReadOnly = Boolean(workspace.settings.readOnlyMode);
 
   const riskBadgeCount = useMemo(() => {
     const { summary } = rankVulnerabilitiesByRisk({
@@ -243,8 +237,6 @@ export function UpdatesView({
             <InstallSequenceTab
               workspace={workspace}
               canOperate={canOperate}
-              isReadOnly={isReadOnly}
-              onEnableManagedMode={onEnableManagedMode}
               onSelectUpdate={onSelectUpdate}
               onScheduleDeployment={onScheduleDeployment}
               onCollectRequiredPatches={onCollectRequiredPatches}
@@ -253,8 +245,6 @@ export function UpdatesView({
             <RiskPriorityTab
               workspace={workspace}
               canOperate={canOperate}
-              isAdmin={isAdmin}
-              isReadOnly={isReadOnly}
               syncing={syncing}
               onSyncFeeds={async () => {
                 setSyncing(true);
@@ -265,7 +255,6 @@ export function UpdatesView({
                 }
               }}
               onCollectRequiredPatches={onCollectRequiredPatches}
-              onEnableManagedMode={onEnableManagedMode}
               onSelectUpdate={onSelectUpdate}
               onScheduleDeployment={onScheduleDeployment}
             />
@@ -314,10 +303,6 @@ export function UpdatesView({
         <InstalledPatchesTab
           workspace={workspace}
           canOperate={canOperate}
-          isAdmin={isAdmin}
-          readOnlyMode={isReadOnly}
-          onOpenSettings={onOpenSettings}
-          onEnableManagedMode={onEnableManagedMode}
           onSelectUpdate={onSelectUpdate}
           onBulkUninstallPatches={onUninstallPatches}
           onRollbackDeployment={onRollbackDeployment}
@@ -349,7 +334,6 @@ export function UpdatesView({
               workspace={workspace}
               canOperate={canOperate}
               isAdmin={isAdmin}
-              isReadOnly={isReadOnly}
               repoBusy={repoBusy}
               setRepoBusy={setRepoBusy}
               onSavePatchRepoConfig={onSavePatchRepoConfig}
@@ -361,7 +345,6 @@ export function UpdatesView({
               }}
               onDeleteStagedPatch={onDeleteStagedPatch}
               onScheduleDeployment={onScheduleDeployment}
-              onEnableManagedMode={onEnableManagedMode}
               onOpenUpdateSources={() => setActiveSubView('sources')}
             />
           )}

@@ -1,10 +1,9 @@
 import type {
   ApprovalRequest,
   Asset,
-  AssetUpdateStatus,
   Deployment,
+  DeploymentReadinessReport,
   PatchPilotDatabase,
-  PromotionGateReport,
   UserAccount,
 } from '../../shared/types.ts';
 import { validateMaintenanceWindowEligibility } from '../../shared/maintenance.ts';
@@ -24,21 +23,21 @@ export function hasRecentVerifiedBackup(db: PatchPilotDatabase, assetId: string)
   );
 }
 
-export function evaluatePromotionGate(
+export function evaluateDeploymentReadiness(
   db: PatchPilotDatabase,
   updateId: string,
-  fromRingId: string,
-  toRingId: string
-): PromotionGateReport {
+  targetAssetIds?: string[]
+): DeploymentReadinessReport {
   const update = db.updates.find((u) => u.id === updateId);
-  const toAssets = db.assets.filter((a) => a.ringId === toRingId);
-  const fromAssets = db.assets.filter((a) => a.ringId === fromRingId);
+  const selectedSet = targetAssetIds && targetAssetIds.length > 0 ? new Set(targetAssetIds) : null;
+  const candidateAssets = selectedSet
+    ? db.assets.filter((a) => selectedSet.has(a.id))
+    : db.assets;
 
   const pendingPrerequisites: string[] = [];
   const unsupportedUpgradePaths: string[] = [];
   const unreachableOrFailedAssets: Array<{ assetId: string; hostname: string; reason: string }> = [];
   const missingBackupAssets: Array<{ assetId: string; hostname: string }> = [];
-  const previousRingFailures: Array<{ assetId: string; hostname: string; status: AssetUpdateStatus }> = [];
 
   let eligibleAssetCount = 0;
   let rebootRequiredCount = 0;
@@ -48,44 +47,7 @@ export function evaluatePromotionGate(
     db.assetUpdates.map((au) => [`${au.assetId}|${au.updateId}`, au])
   );
 
-  // Check previous ring health (asset-update failures AND failed/rolled-back targets from prior deployments)
-  const priorRingDeployments = db.deployments.filter(
-    (d) => d.updateId === updateId && d.ringId === fromRingId
-  );
-  const priorRingDeploymentIds = new Set(priorRingDeployments.map((d) => d.id));
-  const failedPriorTargetByAsset = new Map<string, PatchPilotDatabase['deploymentTargets'][number]>();
-  for (const t of db.deploymentTargets) {
-    if (
-      priorRingDeploymentIds.has(t.deploymentId) &&
-      (t.status === 'Failed' || t.status === 'Rolled Back') &&
-      !failedPriorTargetByAsset.has(t.assetId)
-    ) {
-      failedPriorTargetByAsset.set(t.assetId, t);
-    }
-  }
-
-  for (const fa of fromAssets) {
-    const au = assetUpdateByKey.get(`${fa.id}|${updateId}`);
-    if (
-      au &&
-      (au.status === 'Failed' || au.status === 'Rolled back' || au.status === 'Verification pending')
-    ) {
-      previousRingFailures.push({ assetId: fa.id, hostname: fa.hostname, status: au.status });
-      continue;
-    }
-    if (au?.status !== 'Compliant') {
-      const failedTarget = failedPriorTargetByAsset.get(fa.id);
-      if (failedTarget) {
-        previousRingFailures.push({
-          assetId: fa.id,
-          hostname: fa.hostname,
-          status: failedTarget.status === 'Rolled Back' ? 'Rolled back' : 'Failed',
-        });
-      }
-    }
-  }
-
-  for (const asset of toAssets) {
+  for (const asset of candidateAssets) {
     const au = assetUpdateByKey.get(`${asset.id}|${updateId}`);
     if (!au || au.status === 'Not applicable' || au.status === 'Excluded') {
       continue;
@@ -94,7 +56,7 @@ export function evaluatePromotionGate(
       unreachableOrFailedAssets.push({
         assetId: asset.id,
         hostname: asset.hostname,
-        reason: 'Not assessed — re-scan or specify a numeric target version before promotion',
+        reason: 'Not assessed — re-scan or specify a numeric target version before deploying',
       });
       continue;
     }
@@ -157,14 +119,11 @@ export function evaluatePromotionGate(
     pendingPrerequisites.length > 0 ||
     unsupportedUpgradePaths.length > 0 ||
     missingBackupAssets.length > 0 ||
-    previousRingFailures.length > 0 ||
     Boolean(missingStagedRepoArtifact);
 
   return {
     updateId,
-    fromRingId,
-    toRingId,
-    targetAssetCount: toAssets.length,
+    targetAssetCount: candidateAssets.length,
     eligibleAssetCount,
     blocked,
     pendingPrerequisites,
@@ -172,7 +131,6 @@ export function evaluatePromotionGate(
     unreachableOrFailedAssets,
     rebootRequiredCount,
     missingBackupAssets,
-    previousRingFailures,
     missingStagedRepoArtifact,
   };
 }

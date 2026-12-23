@@ -47,8 +47,8 @@ export function DomainScanView({
           </h2>
           <p className="text-xs text-slate-600 mt-0.5 max-w-2xl">
             {c.isDomain
-              ? 'Read-only, paged Active Directory computer enumeration using LDAP/RootDSE (no RSAT required on Windows). Filter by OU or include disabled computer accounts.'
-              : 'Read-only IPv4 discovery for CIDRs, IP ranges, or single host addresses over selected TCP management ports.'}
+              ? 'Paged Active Directory computer lookup using LDAP/RootDSE (no RSAT required on Windows). Filter by OU or include disabled computer accounts — no device changes are made.'
+              : 'Non-modifying IPv4 discovery for CIDRs, IP ranges, or single host addresses over selected TCP management ports.'}
           </p>
         </div>
         <button onClick={onOpenAssets} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0">

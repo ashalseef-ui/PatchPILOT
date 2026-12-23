@@ -92,15 +92,12 @@ export function DashboardView({
     jobs,
     deployments,
     deploymentTargets,
-    rings,
-    ringMembers,
     configurationBackups,
     approvals,
     maintenanceWindows,
     credentialRefs,
     domainScanJobSummaries,
   } = workspace;
-  const readOnlyMode = Boolean(settings.readOnlyMode);
 
   const [scopeFilters, setScopeFilters] = useState<DashboardScopeFilters>(EMPTY_DASHBOARD_FILTERS);
   const [runningFullCheck, setRunningFullCheck] = useState(false);
@@ -113,7 +110,7 @@ export function DashboardView({
   const setupCompletedCount = setupSteps.filter((s) => s.complete).length;
   const setupRequiredIncomplete = setupSteps.some((s) => !s.optional && !s.complete);
 
-  const [postureTab, setPostureTab] = useState<'gauges' | 'mix' | 'rings'>('gauges');
+  const [postureTab, setPostureTab] = useState<'gauges' | 'mix'>('gauges');
   const [mixDimension, setMixDimension] = useState<'os' | 'category' | 'environment'>('os');
   const [chartTab, setChartTab] = useState<'exposure' | 'trend' | 'capacity' | 'lifecycle'>(
     summary.applicableNonExcludedPairs > 0 ? 'exposure' : 'capacity'
@@ -145,8 +142,6 @@ export function DashboardView({
         jobs,
         deployments,
         deploymentTargets,
-        rings,
-        ringMembers,
         configurationBackups,
         approvals,
         maintenanceWindows,
@@ -163,8 +158,6 @@ export function DashboardView({
       jobs,
       deployments,
       deploymentTargets,
-      rings,
-      ringMembers,
       configurationBackups,
       approvals,
       maintenanceWindows,
@@ -285,9 +278,8 @@ export function DashboardView({
   const formatStorage = (gb: number) =>
     totalStorageTb ? `${(gb / 1024).toFixed(1)} TB` : `${Math.round(gb)} GB`;
 
-  const rolloutActionCount = !readOnlyMode
-    ? analytics.jobQueue.failedRollouts.length + analytics.deploymentStats.active
-    : 0;
+  const rolloutActionCount =
+    analytics.jobQueue.failedRollouts.length + analytics.deploymentStats.active;
   const endpointsAttentionTotal =
     analytics.rebootRequiredHosts.length + analytics.attentionAssets.length;
 
@@ -434,7 +426,6 @@ export function DashboardView({
         scopedAssetsCount={scopedAssets.length}
         totalAssetsCount={assets.length}
         lastScanLabel={analytics.lastScanLabel}
-        readOnlyMode={readOnlyMode}
         canOperate={canOperate}
         refreshing={refreshing}
         onManualRefresh={handleManualRefresh}
@@ -525,7 +516,6 @@ export function DashboardView({
       {/* Focused Remediation Queue (always visible) */}
       <DashboardRemediationBand
         analytics={analytics}
-        readOnlyMode={readOnlyMode}
         canOperate={canOperate}
         staleHours={staleHours}
         updatesCount={updates.length}
