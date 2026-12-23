@@ -361,15 +361,22 @@ export function formatFriendlyWindowsScanError(
     host: string;
     hasCredentials: boolean;
     reachable?: boolean;
-    purpose?: 'inventory' | 'updates';
+    purpose?: 'inventory' | 'updates' | 'deploy' | 'verify';
   }
 ): string {
   const { host, hasCredentials, reachable = false, purpose = 'inventory' } = options;
   const raw = (rawError || '').trim();
-  const action = purpose === 'updates' ? 'check live updates on' : 'scan';
+  const action =
+    purpose === 'updates'
+      ? 'check live updates on'
+      : purpose === 'deploy'
+        ? 'deploy updates to'
+        : purpose === 'verify'
+          ? 'verify updates on'
+          : 'scan';
 
   if (
-    /^(Login credentials are (required|missing)|Access was denied on|Access was denied while checking|Could not connect to remote management|Windows rejected direct IP|Timed out waiting)/i.test(
+    /^(Login credentials are (required|missing)|Access was denied on|Access was denied while checking|Could not connect to remote management|Windows rejected direct IP|Timed out waiting|Unable to (scan|check live updates on|deploy updates to|verify updates on))/i.test(
       raw
     )
   ) {

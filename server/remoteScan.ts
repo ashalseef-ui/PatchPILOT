@@ -32,3 +32,9 @@ export {
   runRemoteWindowsUninstall,
   type RemoteWindowsUninstallOutcome,
 } from './remoteScan/windowsUninstall.ts';
+export {
+  buildRemoteWindowsDeployPsScript,
+  buildRemoteWindowsVerifyPsScript,
+  runRemoteWindowsDeploy,
+  verifyRemoteWindowsUpdate,
+} from './remoteScan/windowsDeploy.ts';

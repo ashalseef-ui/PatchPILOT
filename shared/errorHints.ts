@@ -119,13 +119,34 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
+  // Missing Online Connector or non-Windows server host trying direct Windows execution
+  if (
+    lower.includes('online on-premises connector') ||
+    lower.includes('requires an active on-premises connector') ||
+    lower.includes('requires running patchpilot on a')
+  ) {
+    return {
+      summary: 'No Windows host connection or online connector was available to push this change.',
+      suggestion:
+        'Run PatchPilot on a domain-joined Windows PC with WinRM enabled, or pair an Online On-Premises Connector inside the target network.',
+      matched: true,
+    };
+  }
+
   // WinRM / TrustedHosts / PowerShell remoting
   if (
     lower.includes('trustedhosts') ||
     lower.includes('wsman') ||
-    lower.includes('winrm') ||
+    lower.includes('ws-management') ||
+    lower.includes('winrm service') ||
+    lower.includes('winrm quickconfig') ||
+    lower.includes('winrm client') ||
+    lower.includes('winrm cannot') ||
+    lower.includes('winrm/') ||
+    lower.includes('allow implicit credentials') ||
     lower.includes('executionpolicy') ||
-    lower.includes('execution policy')
+    lower.includes('execution policy') ||
+    /\bwinrm\b.*\b(blocked|denied|failed|error|refused|disabled|cannot|rejected|unavailable)\b/i.test(text)
   ) {
     return {
       summary: 'Windows remote management blocked this request.',

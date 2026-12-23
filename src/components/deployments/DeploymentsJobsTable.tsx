@@ -140,7 +140,7 @@ export function DeploymentsJobsTable({
                         {canOperate &&
                           onRetryFailed &&
                           dep.failureCount > 0 &&
-                          (dep.status === 'Failed' || dep.status === 'Partially Completed') && (
+                          (dep.status === 'Failed' || dep.status === 'Partially Completed' || dep.status === 'Paused') && (
                             <button
                               type="button"
                               onClick={() => onRetryFailed(dep)}

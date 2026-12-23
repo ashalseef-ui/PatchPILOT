@@ -1,7 +1,9 @@
 import dgram from 'node:dgram';
 import net from 'node:net';
+import os from 'node:os';
 import type { Asset, ConnectionMethod, UpdateItem } from '../../shared/types.ts';
 import { getProtectedPackageReason, isSafeUninstallPackageName } from '../../shared/uninstall.ts';
+import { isWindowsAssetForAgentlessScan } from '../remoteScan.ts';
 import {
   failDeploy,
   failUninstall,
@@ -204,6 +206,13 @@ export class NetworkProbeAdapter implements DeviceAdapter {
     const probe = await probeProtocolPort(asset.ipAddresses[0] || asset.hostname, asset.connectionMethod, 2500);
     if (!probe.reachable) {
       return failDeploy(this.name, [], `Target ${asset.hostname} (${probe.host}:${probe.port} ${probe.transport}) is unreachable: ${probe.error}`);
+    }
+    if (isWindowsAssetForAgentlessScan(asset) && os.platform() !== 'win32') {
+      return failDeploy(
+        this.name,
+        [],
+        `Direct control-plane deployment for ${update.externalId} on Windows (${asset.connectionMethod}) requires running PatchPilot on a Windows host or pairing an Online On-Premises Connector (${asset.connectorId}) in the target subnet.`
+      );
     }
     return failDeploy(this.name, [], `Direct control-plane deployment for ${update.externalId} requires an Online On-Premises Connector (${asset.connectorId}) to execute ${asset.connectionMethod} inside the target subnet.`);
   }

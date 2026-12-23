@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import type {
   Asset,
   Deployment,
@@ -9,6 +10,12 @@ import type {
 } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
+import {
+  type VaultedCredentialContext,
+  isWindowsAssetForAgentlessScan,
+  runRemoteWindowsDeploy,
+  verifyRemoteWindowsUpdate,
+} from '../remoteScan.ts';
 import { getCurrentTenantId } from '../storage.ts';
 import { appendAudit, persistDatabase } from './context.ts';
 import {
@@ -18,6 +25,7 @@ import {
   orderAndBatchTargets,
   pushJobEvent,
   resolveConnectorForTargets,
+  resolveWindowsDeployCredentialContext,
 } from './deploymentHelpers.ts';
 import { hasRecentVerifiedBackup, validateMaintenanceWindowEligibility } from './gates.ts';
 export {
@@ -30,7 +38,13 @@ export async function runDeploymentExecution(
   db: PatchPilotDatabase,
   deploymentId: string,
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  options?: { referenceIsoDate?: string; skipPersist?: boolean }
+  options?: {
+    referenceIsoDate?: string;
+    skipPersist?: boolean;
+    tenantId?: string;
+    ephemeralDomainCtx?: VaultedCredentialContext | null;
+    overrideCredentialRefId?: string | null;
+  }
 ): Promise<{ deployment: Deployment; pausedDueToThreshold: boolean }> {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -116,9 +130,10 @@ export async function runDeploymentExecution(
     return asset ? !isLocalHostAsset(asset) : false;
   });
 
+  const effectiveTenantId = options?.tenantId || getCurrentTenantId();
   const stagedMatch =
     db.settings.preferLocalPatchRepo || db.settings.requireCentralRepoOnly
-      ? findVerifiedStagedPatchForUpdate(db, update.id, getCurrentTenantId())
+      ? findVerifiedStagedPatchForUpdate(db, update.id, effectiveTenantId)
       : null;
 
   if (db.settings.requireCentralRepoOnly && !stagedMatch) {
@@ -306,15 +321,35 @@ export async function runDeploymentExecution(
 
     const batchOutcomes = await Promise.all(
       activeBatch.map(async ({ target, asset }) => {
+        const isLocal = isLocalHostAsset(asset);
+        const stagedPayload = stagedMatch
+          ? {
+              filename: stagedMatch.record.filename,
+              sha256: stagedMatch.record.sha256,
+              absolutePath: stagedMatch.absolutePath,
+            }
+          : null;
+
+        if (os.platform() === 'win32' && (isLocal || isWindowsAssetForAgentlessScan(asset))) {
+          const credCtx = isLocal
+            ? null
+            : resolveWindowsDeployCredentialContext(db, effectiveTenantId, asset, options);
+          const deployRes = await runRemoteWindowsDeploy(asset, update, stagedPayload, credCtx, {
+            isLocal,
+          });
+          const verifyRes =
+            deployRes.success && !deployRes.rebootTriggered
+              ? await verifyRemoteWindowsUpdate(asset, update, credCtx, { isLocal })
+              : null;
+          return { target, asset, deployRes, verifyRes };
+        }
+
         const adapter = resolveAdapterForAsset(asset);
-        const deployRes = await adapter.deploy(
-          asset,
-          update,
-          stagedMatch
-            ? { filename: stagedMatch.record.filename, sha256: stagedMatch.record.sha256, absolutePath: stagedMatch.absolutePath }
-            : null
-        );
-        const verifyRes = deployRes.success && !deployRes.rebootTriggered ? await adapter.verify(asset, update) : null;
+        const deployRes = await adapter.deploy(asset, update, stagedPayload);
+        const verifyRes =
+          deployRes.success && !deployRes.rebootTriggered
+            ? await adapter.verify(asset, update)
+            : null;
         return { target, asset, deployRes, verifyRes };
       })
     );

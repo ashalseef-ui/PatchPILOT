@@ -14,8 +14,14 @@ import {
   runPowerShellPlain,
 } from '../server/inventory/helpers.ts';
 import { buildRemoteUninstallPowerShellScript } from '../server/remoteScan/windowsUninstall.ts';
+import {
+  buildRemoteWindowsDeployPsScript,
+  buildRemoteWindowsVerifyPsScript,
+} from '../server/remoteScan/windowsDeploy.ts';
+import { buildEphemeralDomainCredentialContext } from '../server/remoteScan/context.ts';
+import { resolveWindowsDeployCredentialContext } from '../server/engine/deploymentHelpers.ts';
 import { executeLocalOsUninstall } from '../server/engine/localUninstallExecutor.ts';
-import { formatFriendlyError } from '../shared/errorHints.ts';
+import { formatFriendlyError, translateErrorMessage } from '../shared/errorHints.ts';
 import {
   aggregateFleetSoftware, aggregateInstalledPatchesAndUpdates, buildWindowsSilentUninstallCommand, extractKbId, getProtectedPackageReason,
   getUninstallCommandPreview, isInstalledPatchRecord, isSafeUninstallPackageName,
@@ -521,5 +527,111 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
     const friendlyTooLong = formatFriendlyError('spawn ENAMETOOLONG');
     assert.notEqual(friendlyTooLong, 'spawn ENAMETOOLONG');
     assert.match(friendlyTooLong, /length limit/i);
+  });
+
+  it('builds Windows deployment/verification scripts without ENAMETOOLONG, resolves credentials in priority order, and classifies connector vs WinRM errors accurately', async () => {
+    const connectorHint = translateErrorMessage(
+      'Direct control-plane deployment for KB5126256 on Windows (AD / WinRM) requires running PatchPilot on a Windows host or pairing an Online On-Premises Connector (direct-probe) in the target subnet.'
+    );
+    assert.equal(connectorHint.matched, true);
+    assert.match(connectorHint.summary, /No Windows host connection or online connector/i);
+    assert.doesNotMatch(connectorHint.summary, /Windows remote management blocked/i);
+    assert.doesNotMatch(connectorHint.suggestion, /TrustedHosts/i);
+
+    const legacyConnectorHint = translateErrorMessage(
+      'Direct control-plane deployment for KB5126256 requires an Online On-Premises Connector (direct-probe) to execute AD / WinRM inside the target subnet.'
+    );
+    assert.match(legacyConnectorHint.summary, /No Windows host connection or online connector/i);
+    assert.doesNotMatch(legacyConnectorHint.suggestion, /TrustedHosts/i);
+
+    const realWinRmHint = translateErrorMessage('WinRM cannot complete the operation; verify TrustedHosts and WS-Management listener.');
+    assert.equal(realWinRmHint.matched, true);
+    assert.match(realWinRmHint.summary, /Windows remote management blocked this request/i);
+    assert.match(realWinRmHint.suggestion, /TrustedHosts/i);
+
+    const deployPs = buildRemoteWindowsDeployPsScript();
+    assert.match(deployPs, /New-PSSession/);
+    assert.match(deployPs, /Copy-Item/);
+    assert.match(deployPs, /expand\.exe/);
+    assert.match(deployPs, /dism\.exe/);
+    assert.match(deployPs, /Microsoft\.Update\.Session/);
+    assert.match(deployPs, /schtasks\.exe/);
+    assert.match(deployPs, /Get-HotFix/);
+
+    const prepDeploy = preparePowerShellExecution(deployPs);
+    assert.equal(prepDeploy.mode, 'file');
+    prepDeploy.cleanup();
+
+    const verifyPs = buildRemoteWindowsVerifyPsScript();
+    assert.match(verifyPs, /Get-HotFix/);
+    assert.match(verifyPs, /Get-WindowsPackage/);
+    assert.match(verifyPs, /QueryHistory/);
+    assert.match(verifyPs, /Win32_QuickFixEngineering/);
+
+    const verifyRun = await runPowerShellPlain('powershell.exe', verifyPs, 3000, 1024 * 1024, undefined, JSON.stringify({ host: '127.0.0.1' }));
+    assert.notEqual(verifyRun.code, 'ENAMETOOLONG');
+
+    const db = createLiveDatabase();
+    const now = new Date().toISOString();
+    db.credentialRefs = [
+      {
+        id: 'cred-ssh-only',
+        name: 'Linux SSH',
+        protocol: 'SSH Ed25519',
+        category: 'Linux / Unix',
+        authType: 'Private Key',
+        username: 'ops',
+        port: 22,
+        scope: 'Linux',
+        rotatedAt: now,
+        vaultKeyId: 'vk-missing-1',
+      },
+      {
+        id: 'cred-win-fallback',
+        name: 'Domain Fallback',
+        protocol: 'Domain User / Password',
+        category: 'Windows / AD',
+        authType: 'Password',
+        username: 'CORP\\fallback',
+        port: 5985,
+        scope: 'Windows',
+        rotatedAt: now,
+        vaultKeyId: 'vk-missing-2',
+      },
+      {
+        id: 'cred-win-bound',
+        name: 'Bound Admin',
+        protocol: 'Domain User / Password',
+        category: 'Windows / AD',
+        authType: 'Password',
+        username: 'CORP\\bound',
+        port: 5985,
+        scope: 'Windows',
+        rotatedAt: now,
+        vaultKeyId: 'vk-missing-3',
+      },
+      {
+        id: 'cred-win-override',
+        name: 'Override Admin',
+        protocol: 'WinRM / NTLM',
+        category: 'Windows / AD',
+        authType: 'Password',
+        username: 'CORP\\override',
+        port: 5985,
+        scope: 'Windows',
+        rotatedAt: now,
+        vaultKeyId: 'vk-missing-4',
+      },
+    ];
+    const winAsset = makeAsset({ id: 'win-cred-1', hostname: 'MIS-041', assetType: 'Windows Desktop', credentialRefId: 'cred-win-bound' });
+    const unboundAsset = makeAsset({ id: 'win-cred-2', hostname: 'MIS-042', assetType: 'Windows Desktop' });
+
+    const { ctx: ephemeralCtx } = buildEphemeralDomainCredentialContext('CORP\\ephemeral', 'Sup3rSecret!');
+    assert.equal(resolveWindowsDeployCredentialContext(db, 'tenant-default', winAsset, { ephemeralDomainCtx: ephemeralCtx, overrideCredentialRefId: 'cred-win-override' })?.cred.id, 'ephemeral-domain');
+    assert.equal(resolveWindowsDeployCredentialContext(db, 'tenant-default', winAsset, { overrideCredentialRefId: 'cred-win-override' })?.cred.id, 'cred-win-override');
+    assert.equal(resolveWindowsDeployCredentialContext(db, 'tenant-default', winAsset)?.cred.id, 'cred-win-bound');
+    assert.equal(resolveWindowsDeployCredentialContext(db, 'tenant-default', unboundAsset)?.cred.id, 'cred-win-fallback');
+    db.credentialRefs = [db.credentialRefs[0]];
+    assert.equal(resolveWindowsDeployCredentialContext(db, 'tenant-default', unboundAsset), null);
   });
 });

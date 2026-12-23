@@ -41,7 +41,7 @@ export function DeploymentDetailDrawer({
   const canRetryFailed =
     canOperate &&
     failedRetryableTargets.length > 0 &&
-    (deployment.status === 'Failed' || deployment.status === 'Partially Completed');
+    (deployment.status === 'Failed' || deployment.status === 'Partially Completed' || deployment.status === 'Paused');
   const canRollback =
     canOperate &&
     targets.some(

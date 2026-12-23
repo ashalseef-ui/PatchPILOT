@@ -207,14 +207,20 @@ export function buildAppHandlers(ctx: {
       reason,
     });
 
-  const authorizeDeploymentAction = async (deploymentId: string, action: 'execute' | 'rollback'): Promise<boolean> => {
+  const authorizeDeploymentAction = async (
+    deploymentId: string,
+    action: 'execute' | 'rollback'
+  ): Promise<{ credentialRefId?: string; domainUsername?: string; domainPassword?: string } | null> => {
     const dep = workspace.deployments.find((d) => d.id === deploymentId);
     const depTargets = workspace.deploymentTargets.filter((t) => t.deploymentId === deploymentId);
     const depAssetIds = depTargets.map((t) => t.assetId);
     const failedCount = depTargets.filter((t) => t.status === 'Failed' && t.attempts < 3).length;
     const singleAsset = depAssetIds.length === 1 ? workspace.assets.find((a) => a.id === depAssetIds[0]) : undefined;
     const isRollback = action === 'rollback';
-    const isRetry = !isRollback && (dep?.status === 'Failed' || dep?.status === 'Partially Completed') && failedCount > 0;
+    const isRetry =
+      !isRollback &&
+      (dep?.status === 'Failed' || dep?.status === 'Partially Completed' || dep?.status === 'Paused') &&
+      failedCount > 0;
     const choice = await promptForActionCredentials({
       actionLabel: isRollback ? 'Rollback Deployment' : isRetry ? 'Retry Failed Targets' : 'Execute Update Deployment',
       title: dep ? (isRollback ? `Rollback ${dep.name}` : isRetry ? `Retry ${dep.name}` : dep.name) : `${isRollback ? 'Rollback' : 'Deployment'} ${deploymentId}`,
@@ -240,15 +246,15 @@ export function buildAppHandlers(ctx: {
       confirmLabel: isRollback ? 'Authorize & Rollback' : isRetry ? 'Retry Failed Only' : 'Authorize & Run',
       tone: isRollback ? 'danger' : 'primary',
     });
-    if (!choice) return false;
-    if (choice.mode === 'ephemeral' && choice.saveToVault) await resolveActionCredPayload(choice, depAssetIds);
-    return true;
+    if (!choice) return null;
+    return await resolveActionCredPayload(choice, depAssetIds);
   };
 
   const handleExecuteDeployment = async (deploymentId: string) => {
-    if (!(await authorizeDeploymentAction(deploymentId, 'execute'))) return;
+    const credsPayload = await authorizeDeploymentAction(deploymentId, 'execute');
+    if (!credsPayload) return;
     await runAndRefresh(async () => {
-      const res = await api.executeDeployment(deploymentId);
+      const res = await api.executeDeployment(deploymentId, credsPayload);
       return {
         msg: res.pausedDueToThreshold
           ? `Rollout paused automatically: ${res.deployment.pausedReason}`
@@ -259,7 +265,8 @@ export function buildAppHandlers(ctx: {
   };
 
   const handleRollbackDeployment = async (deploymentId: string, reason = 'Rollback initiated from Installed Patches & Updates') => {
-    if (!(await authorizeDeploymentAction(deploymentId, 'rollback'))) return;
+    const credsPayload = await authorizeDeploymentAction(deploymentId, 'rollback');
+    if (!credsPayload) return;
     await runAndRefresh(async () => {
       const res = await api.rollbackDeployment(deploymentId, reason);
       return { msg: `Rollback recorded across ${res.rolledBackCount} target(s) (audit logged).` };

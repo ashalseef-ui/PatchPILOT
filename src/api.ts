@@ -390,9 +390,25 @@ export const api = {
 
   createDeployment: (payload: { name?: string; updateId: string; targetAssetIds?: string[]; rollbackPlan?: string }) =>
     sendJson<{ deployment: Deployment; approval: ApprovalRequest }>('POST', '/api/deployments', payload),
-  executeDeployment: (id: string) => sendJson<{ deployment: Deployment; pausedDueToThreshold: boolean }>('POST', `/api/deployments/${id}/execute`),
+  executeDeployment: (
+    id: string,
+    creds?: { credentialRefId?: string; domainUsername?: string; domainPassword?: string }
+  ) =>
+    sendJson<{ deployment: Deployment; pausedDueToThreshold: boolean }>(
+      'POST',
+      `/api/deployments/${id}/execute`,
+      creds && (creds.credentialRefId || creds.domainUsername || creds.domainPassword) ? creds : undefined
+    ),
   cancelDeployment: (id: string) => sendJson<{ deployment: Deployment }>('POST', `/api/deployments/${id}/cancel`),
-  verifyRebootedDeployment: (id: string) => sendJson<{ deployment: Deployment; verifiedCount: number }>('POST', `/api/deployments/${id}/reboot-verify`),
+  verifyRebootedDeployment: (
+    id: string,
+    creds?: { credentialRefId?: string; domainUsername?: string; domainPassword?: string }
+  ) =>
+    sendJson<{ deployment: Deployment; verifiedCount: number }>(
+      'POST',
+      `/api/deployments/${id}/reboot-verify`,
+      creds && (creds.credentialRefId || creds.domainUsername || creds.domainPassword) ? creds : undefined
+    ),
   rollbackDeployment: (id: string, reason?: string) => sendJson<{ deployment: Deployment; rolledBackCount: number }>('POST', `/api/deployments/${id}/rollback`, { reason }),
 
   getUninstallJob: (id: string) =>

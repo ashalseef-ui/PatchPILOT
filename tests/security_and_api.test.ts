@@ -921,6 +921,62 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.ok(forwardedErr instanceof Error);
     assert.equal((forwardedErr as Error).message, 'async-boom');
   });
+
+  it('validates deployment execute credentials and never leaks inline domain secrets to workspace or audit logs', async () => {
+    let depId = '';
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const dep = db.deployments[0];
+      assert.ok(dep);
+      dep.status = 'Queued';
+      dep.outsideWindowOverride = true;
+      dep.overrideReason = 'Test execution credential validation';
+      const appr = db.approvals.find((a) => a.deploymentId === dep.id);
+      if (appr) appr.status = 'Approved';
+      depId = dep.id;
+      contextMod.persistDatabase();
+    });
+    assert.ok(depId);
+
+    const badCredRes = await reqApi(`/api/deployments/${depId}/execute`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: { credentialRefId: 'cred-nonexistent' },
+    });
+    assert.equal(badCredRes.status, 400);
+    assert.match(((await badCredRes.json()) as { error?: string }).error || '', /credential/i);
+
+    const halfDomainRes = await reqApi(`/api/deployments/${depId}/execute`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: { domainUsername: 'CORP\\deployadmin' },
+    });
+    assert.equal(halfDomainRes.status, 400);
+    assert.match(((await halfDomainRes.json()) as { error?: string }).error || '', /both a domain username and password/i);
+
+    const unsafeUserRes = await reqApi(`/api/deployments/${depId}/execute`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: { domainUsername: 'admin;calc.exe', domainPassword: 'ValidPassword#1' },
+    });
+    assert.equal(unsafeUserRes.status, 400);
+    assert.match(((await unsafeUserRes.json()) as { error?: string }).error || '', /Invalid domain username/i);
+
+    const execSecret = 'EphemeralDeploySecret#9988';
+    const validExecRes = await reqApi(`/api/deployments/${depId}/execute`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: { domainUsername: 'CORP\\deployadmin', domainPassword: execSecret },
+    });
+    // In Linux container test, target execution proceeds past credential validation (either dispatches/succeeds or reports target/connector status, never 400 on cred validation)
+    const validExecText = await validExecRes.text();
+    assert.doesNotMatch(validExecText, /Provide both a domain username and password|Invalid domain username|Selected credential profile was not found/i);
+    assert.equal(validExecText.includes(execSecret), false, 'Execution response must never echo ephemeral password');
+
+    const wsText = await (await reqApi('/api/workspace', { token: tenantAToken })).text();
+    assert.equal(wsText.includes(execSecret), false, 'Workspace payload must never contain ephemeral password');
+    assert.equal(wsText.includes('ephemeral-domain'), false, 'Workspace must never persist synthetic ephemeral credential ids');
+  });
 });
 
 

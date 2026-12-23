@@ -1,12 +1,20 @@
 import crypto from 'node:crypto';
+import os from 'node:os';
 import type { Deployment, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
-import { resolveAdapterForAsset } from '../adapters.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
+import {
+  type VaultedCredentialContext,
+  isWindowsAssetForAgentlessScan,
+  verifyRemoteWindowsUpdate,
+} from '../remoteScan.ts';
+import { getCurrentTenantId } from '../storage.ts';
 import { appendAudit, persistDatabase } from './context.ts';
 import {
   applyTargetVerifiedSuccess,
   pushJobEvent,
   resolveConnectorForTargets,
+  resolveWindowsDeployCredentialContext,
 } from './deploymentHelpers.ts';
 import {
   doesSoftwareMatchPackage,
@@ -154,7 +162,12 @@ export async function verifyRebootedDeployment(
   db: PatchPilotDatabase,
   deploymentId: string,
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  options?: { skipPersist?: boolean }
+  options?: {
+    skipPersist?: boolean;
+    tenantId?: string;
+    ephemeralDomainCtx?: VaultedCredentialContext | null;
+    overrideCredentialRefId?: string | null;
+  }
 ): Promise<{ deployment: Deployment; verifiedCount: number }> {
   const deployment = db.deployments.find((d) => d.id === deploymentId);
   if (!deployment) throw new Error('Deployment not found');
@@ -165,6 +178,7 @@ export async function verifyRebootedDeployment(
   const rebootTargets = targets.filter((t) => t.status === 'Reboot Required');
   if (rebootTargets.length === 0) throw new Error('No targets are awaiting post-reboot verification.');
 
+  const effectiveTenantId = options?.tenantId || getCurrentTenantId();
   const assetById = new Map(db.assets.map((a) => [a.id, a]));
   const assetUpdateByKey = new Map(db.assetUpdates.map((au) => [`${au.assetId}|${au.updateId}`, au]));
   const primaryConnectorId = resolveConnectorForTargets(db, rebootTargets, assetById);
@@ -190,7 +204,16 @@ export async function verifyRebootedDeployment(
   for (const target of rebootTargets) {
     const asset = assetById.get(target.assetId);
     if (!asset) continue;
-    const verify = await resolveAdapterForAsset(asset).verify(asset, update);
+    const isLocal = isLocalHostAsset(asset);
+    const verify =
+      os.platform() === 'win32' && (isLocal || isWindowsAssetForAgentlessScan(asset))
+        ? await verifyRemoteWindowsUpdate(
+            asset,
+            update,
+            isLocal ? null : resolveWindowsDeployCredentialContext(db, effectiveTenantId, asset, options),
+            { isLocal }
+          )
+        : await resolveAdapterForAsset(asset).verify(asset, update);
     const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
 
     if (verify.verified) {

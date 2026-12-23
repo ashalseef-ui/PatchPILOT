@@ -24,6 +24,7 @@ import {
   triggerAlertWebhookAsync,
 } from '../security/middleware.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
+import { buildEphemeralDomainCredentialContext } from '../remoteScan.ts';
 
 export function createDeploymentsRouter(): Router {
   const router = Router();
@@ -532,8 +533,27 @@ export function createDeploymentsRouter(): Router {
   router.post('/deployments/:id/execute', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const { credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    };
+    const overrideCredId = typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
+    if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
+      res.status(400).json({ error: 'Selected credential profile was not found.' });
+      return;
+    }
+    const { ctx: ephemeralDomainCtx, error: ephemeralErr } = buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
+    if (ephemeralErr) {
+      res.status(400).json({ error: ephemeralErr });
+      return;
+    }
     try {
-      const result = await runDeploymentExecution(db, req.params.id, actor);
+      const result = await runDeploymentExecution(db, req.params.id, actor, {
+        tenantId: req.tenantId!,
+        overrideCredentialRefId: overrideCredId,
+        ephemeralDomainCtx,
+      });
       if (
         result.deployment.status === 'Failed' ||
         result.deployment.status === 'Paused' ||
@@ -555,8 +575,27 @@ export function createDeploymentsRouter(): Router {
   router.post('/deployments/:id/reboot-verify', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    const { credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    };
+    const overrideCredId = typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
+    if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
+      res.status(400).json({ error: 'Selected credential profile was not found.' });
+      return;
+    }
+    const { ctx: ephemeralDomainCtx, error: ephemeralErr } = buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
+    if (ephemeralErr) {
+      res.status(400).json({ error: ephemeralErr });
+      return;
+    }
     try {
-      const result = await verifyRebootedDeployment(db, req.params.id, actor);
+      const result = await verifyRebootedDeployment(db, req.params.id, actor, {
+        tenantId: req.tenantId!,
+        overrideCredentialRefId: overrideCredId,
+        ephemeralDomainCtx,
+      });
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Reboot verification failed' });

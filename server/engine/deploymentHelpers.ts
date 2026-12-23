@@ -8,6 +8,37 @@ import type {
   PatchPilotDatabase,
   UpdateItem,
 } from '../../shared/types.ts';
+import {
+  type VaultedCredentialContext,
+  resolveVaultedCredentialContext,
+} from '../remoteScan.ts';
+
+export function resolveWindowsDeployCredentialContext(
+  db: PatchPilotDatabase,
+  tenantId: string,
+  asset: Asset,
+  options?: {
+    ephemeralDomainCtx?: VaultedCredentialContext | null;
+    overrideCredentialRefId?: string | null;
+  }
+): VaultedCredentialContext | null {
+  if (options?.ephemeralDomainCtx) return options.ephemeralDomainCtx;
+  if (options?.overrideCredentialRefId) {
+    const ctx = resolveVaultedCredentialContext(db, tenantId, options.overrideCredentialRefId);
+    if (ctx) return ctx;
+  }
+  if (asset.credentialRefId) {
+    const ctx = resolveVaultedCredentialContext(db, tenantId, asset.credentialRefId);
+    if (ctx) return ctx;
+  }
+  const winFallback = db.credentialRefs.find(
+    (c) =>
+      c.protocol === 'Domain User / Password' ||
+      c.protocol === 'WinRM / Kerberos' ||
+      c.protocol === 'WinRM / NTLM'
+  );
+  return winFallback ? resolveVaultedCredentialContext(db, tenantId, winFallback.id) : null;
+}
 
 export function checkAssetDiskPreHealth(
   asset: Asset,
