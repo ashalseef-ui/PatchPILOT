@@ -4,7 +4,7 @@ import { doesAssetMatchCredential, getProtocolDefinition } from '../../../shared
 import type { CredentialProtocol } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
-import { WIZARD_PROTOCOLS } from './WizardStepsMeta.ts';
+import { WIZARD_PROTOCOLS } from './wizardStepsMeta.ts';
 
 export function WizardCredentialsStep({
   workspace,

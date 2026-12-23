@@ -1,11 +1,4 @@
-function escapeCsvCell(value: unknown, alwaysQuote = false): string {
-  const s = String(value ?? '');
-  const neutralized = /^[=+\-@\t\r]/.test(s) ? `'${s}` : s;
-  if (alwaysQuote || /[",\n\r]/.test(neutralized)) {
-    return `"${neutralized.replace(/"/g, '""')}"`;
-  }
-  return neutralized;
-}
+import { escapeCsvCell } from '../../shared/utils.ts';
 
 export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);

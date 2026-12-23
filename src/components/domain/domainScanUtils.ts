@@ -1,3 +1,5 @@
+import { ipv4ToUint32, isValidIpv4 } from '../../../shared/utils.ts';
+
 export const DEFAULT_PORTS_TEXT = '445, 135, 5985, 3389, 22, 443';
 
 export const CIDR_SPEED_PRESETS: Array<{
@@ -64,24 +66,28 @@ export function estimateIpv4TargetCount(raw: string): number {
     const cidr = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})\/(\d{1,2})$/);
     if (cidr) {
       const prefix = Number(cidr[2]);
-      if (prefix >= 0 && prefix <= 32) {
+      if (isValidIpv4(cidr[1]) && prefix >= 0 && prefix <= 32) {
         total += prefix === 32 ? 1 : prefix === 31 ? 2 : Math.max(0, Math.pow(2, 32 - prefix) - 2);
       }
       continue;
     }
-    const shortRange = token.match(/^\d{1,3}\.\d{1,3}\.\d{1,3}\.(\d{1,3})-(\d{1,3})$/);
+    const shortRange = token.match(/^(\d{1,3}\.\d{1,3}\.\d{1,3})\.(\d{1,3})-(\d{1,3})$/);
     if (shortRange) {
-      total += Math.abs(Number(shortRange[2]) - Number(shortRange[1])) + 1;
+      const startIp = `${shortRange[1]}.${shortRange[2]}`;
+      const endIp = `${shortRange[1]}.${shortRange[3]}`;
+      if (isValidIpv4(startIp) && isValidIpv4(endIp)) {
+        total += Math.abs(Number(shortRange[3]) - Number(shortRange[2])) + 1;
+      }
       continue;
     }
     const fullRange = token.match(/^(\d{1,3}(?:\.\d{1,3}){3})-(\d{1,3}(?:\.\d{1,3}){3})$/);
     if (fullRange) {
-      const toNum = (ip: string) =>
-        ip.split('.').reduce((acc, part) => acc * 256 + Number(part), 0);
-      total += Math.abs(toNum(fullRange[2]) - toNum(fullRange[1])) + 1;
+      if (isValidIpv4(fullRange[1]) && isValidIpv4(fullRange[2])) {
+        total += Math.abs(ipv4ToUint32(fullRange[2]) - ipv4ToUint32(fullRange[1])) + 1;
+      }
       continue;
     }
-    if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(token)) total += 1;
+    if (isValidIpv4(token)) total += 1;
   }
   return total;
 }

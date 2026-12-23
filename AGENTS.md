@@ -44,6 +44,7 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - `shared/credentials.ts` — 8-protocol credential catalog, secret validation, rotation health, asset matching
 - `shared/uninstall.ts` — Protected-package guards, Win/Linux uninstall commands, fleet patch/app aggregation
 - `shared/patchRepoUtils.ts` — Staged patch lookup and file-size formatting
+- `shared/utils.ts` — Pure cross-tier IPv4 validation/conversion, CSV escaping, and safe error-message extraction
 - `shared/errorHints.ts` — Plain-English error translator (`translateErrorMessage`, `formatFriendlyError`) for UI notifications, failed rollout targets, and credential tests
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
@@ -80,14 +81,14 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `src/components/assets/`: `AssetsView.tsx`, `AssetsTable.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
   - `src/components/updates/`: `UpdatesView.tsx`, `AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `PatchStorageTables.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`, `RiskPriorityList.tsx`, `PatchDownloadProgressBar.tsx`, `UpdateSourcesTab.tsx`, `CustomUpdateSourceModal.tsx`, `ComplianceView.tsx`
   - `src/components/drawers/`: `index.ts`, `AssetDetailDrawer.tsx`, `AssetDrawerTabsContent.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
-  - `src/components/domain/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `DomainScanUtils.ts`, `DomainScanResultsTable.tsx`
+  - `src/components/domain/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `domainScanUtils.ts`, `DomainScanResultsTable.tsx`
   - `src/components/credentials/`: `CredentialsView.tsx`, `ActionCredentialModal.tsx`, `CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
   - `src/components/deployments/`: `DeploymentsView.tsx`, `DeploymentReadinessPanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
   - `src/components/reports/`: `ReportsView.tsx`, `AuditLogView.tsx`, `reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
   - `src/components/settings/`: `SettingsView.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
-  - `src/components/wizard/`: `SetupWizardModal.tsx`, `WizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`, `WizardScanProgressCard.tsx`, `wizardDiscoverUtils.ts`
+  - `src/components/wizard/`: `SetupWizardModal.tsx`, `wizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`, `WizardScanProgressCard.tsx`, `wizardDiscoverUtils.ts`
   - `src/components/guide/`: `TutorialView.tsx`, `tutorialData.ts`, `WorkflowFlowchartDiagram.tsx`
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
 - Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites: `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/installSequence.test.ts`, `tests/updateSources.test.ts`, `tests/windowsPatchDownloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/security_and_api.test.ts`
+- Test suites: `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/install_sequence.test.ts`, `tests/install_reliability.test.ts`, `tests/rollback.test.ts`, `tests/update_sources.test.ts`, `tests/windows_patch_downloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/security_and_api.test.ts`

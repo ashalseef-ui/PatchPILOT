@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { ipv4ToUint32, isValidIpv4 } from '../../shared/utils.ts';
 
 interface IpSpan {
   start: number;
@@ -10,20 +11,7 @@ export function sleepMs(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function isValidIpv4(ip: string): boolean {
-  const parts = ip.split('.');
-  if (parts.length !== 4) return false;
-  return parts.every((p) => {
-    if (!/^\d{1,3}$/.test(p)) return false;
-    const n = Number(p);
-    return n >= 0 && n <= 255;
-  });
-}
-
-function ipToInt(ip: string): number {
-  const [a, b, c, d] = ip.split('.').map(Number);
-  return ((a << 24) | (b << 16) | (c << 8) | d) >>> 0;
-}
+const ipToInt = ipv4ToUint32;
 
 export function intToIp(num: number): string {
   return [

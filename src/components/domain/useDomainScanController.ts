@@ -10,7 +10,7 @@ import type {
 } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
 import type { HostFilterScope } from './DomainScanResultsTable.tsx';
-import { CIDR_SPEED_PRESETS, DEFAULT_PORTS_TEXT, estimateIpv4TargetCount, parsePortsInput } from './DomainScanUtils.ts';
+import { CIDR_SPEED_PRESETS, DEFAULT_PORTS_TEXT, estimateIpv4TargetCount, parsePortsInput } from './domainScanUtils.ts';
 
 export function useDomainScanController(params: {
   kind: 'ad' | 'subnet';

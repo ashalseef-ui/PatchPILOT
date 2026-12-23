@@ -1,4 +1,5 @@
 import type { Asset } from '../../shared/types.ts';
+import { parseIpv4Octets } from '../../shared/utils.ts';
 
 export type AssetGroupByField =
   | 'none'
@@ -120,12 +121,7 @@ export function classifyEnvironmentCriticalityGroup(asset: Asset): string {
 }
 
 function parseIpv4Parts(ip: string): number[] | null {
-  const clean = ip.trim().split('/')[0];
-  const parts = clean.split('.');
-  if (parts.length !== 4) return null;
-  const nums = parts.map((p) => Number(p));
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return nums;
+  return parseIpv4Octets(ip.trim().split('/')[0]);
 }
 
 export function ipToComparableNumber(ip: string): number {

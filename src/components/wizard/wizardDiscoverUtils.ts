@@ -1,4 +1,5 @@
 import type { AssetType, ConnectionMethod } from '../../../shared/types.ts';
+import { isValidIpv4 } from '../../../shared/utils.ts';
 
 export const MANUAL_DEVICE_TYPES: AssetType[] = [
   'Windows Desktop',
@@ -15,12 +16,6 @@ export const MANUAL_DEVICE_TYPES: AssetType[] = [
   'Storage Array',
   'Hypervisor',
 ];
-
-function isValidIpv4(value: string): boolean {
-  const parts = value.split('.');
-  if (parts.length !== 4) return false;
-  return parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) >= 0 && Number(p) <= 255);
-}
 
 function isValidIpv6(value: string): boolean {
   if (!value.includes(':') || !/^[0-9a-fA-F:]+$/.test(value)) return false;

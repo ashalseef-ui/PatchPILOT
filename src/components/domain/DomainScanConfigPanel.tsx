@@ -10,7 +10,7 @@ import {
   DEFAULT_PORTS_TEXT,
   PORT_PROFILE_PRESETS,
   formatDurationEstimate,
-} from './DomainScanUtils.ts';
+} from './domainScanUtils.ts';
 
 interface DomainScanConfigPanelProps {
   isDomain: boolean;

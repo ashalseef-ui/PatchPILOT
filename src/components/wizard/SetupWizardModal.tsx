@@ -18,7 +18,7 @@ import {
   getSetupSteps,
   type SetupStepStatus,
   type WizardStepId,
-} from './WizardStepsMeta.ts';
+} from './wizardStepsMeta.ts';
 
 export { getSetupSteps, type SetupStepStatus, type WizardStepId };
 

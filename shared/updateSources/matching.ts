@@ -1,3 +1,4 @@
+import { escapeCsvCell } from '../utils.ts';
 import { UPDATE_SOURCE_ENTRIES } from './catalog.ts';
 import {
   type CustomUpdateSource,
@@ -152,14 +153,6 @@ export type ExportableUpdateSource = {
   requiredFor: string;
   description: string;
 };
-
-function escapeCsvCell(value: string): string {
-  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
-  if (/[",\n\r]/.test(safe)) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
-}
 
 export function formatAllowlistExport(
   entries: ExportableUpdateSource[],

@@ -4,6 +4,7 @@ import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserAccount } from './shared/types.ts';
+import { getErrorMessage } from './shared/utils.ts';
 import { startDiscoveryScheduler } from './server/domainScan/scheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from './server/engine/context.ts';
 import { recordDailyTrendSnapshot } from './server/engine/reporting.ts';
@@ -26,6 +27,23 @@ import { getPlatformState, runInTenantContext } from './server/storage.ts';
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
+
+function jsonErrorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction): void {
+  console.error('[server] Request error:', err);
+  if (res.headersSent) return;
+  const candidate = err as { status?: number; statusCode?: number } | null;
+  const status =
+    typeof candidate?.status === 'number'
+      ? candidate.status
+      : typeof candidate?.statusCode === 'number'
+        ? candidate.statusCode
+        : 500;
+  const isProdServerErr = status >= 500 && process.env.NODE_ENV === 'production';
+  const message = isProdServerErr
+    ? 'Internal server error.'
+    : getErrorMessage(err, 'Internal server error.');
+  res.status(status).json({ error: message });
+}
 
 export function createApiApp(): express.Express {
   const app = express();
@@ -72,22 +90,7 @@ export function createApiApp(): express.Express {
   });
 
   // Structured JSON error handler for API routes (active in both standalone tests and full server)
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[server] API route error:', err);
-    if (res.headersSent) return;
-    const status =
-      typeof (err as { status?: number })?.status === 'number'
-        ? (err as { status?: number }).status!
-        : typeof (err as { statusCode?: number })?.statusCode === 'number'
-          ? (err as { statusCode?: number }).statusCode!
-          : 500;
-    const isProdServerErr = status >= 500 && process.env.NODE_ENV === 'production';
-    const message =
-      !isProdServerErr && err instanceof Error && err.message
-        ? err.message
-        : 'Internal server error.';
-    res.status(status).json({ error: message });
-  });
+  app.use(jsonErrorHandler);
 
   return app;
 }
@@ -212,22 +215,7 @@ async function createServer(): Promise<void> {
   }
 
   // Global JSON error handler — ensures storage/write errors never masquerade as 200 OK
-  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error('[server] Unhandled route error:', err);
-    if (res.headersSent) return;
-    const status =
-      typeof (err as { status?: number })?.status === 'number'
-        ? (err as { status?: number }).status!
-        : typeof (err as { statusCode?: number })?.statusCode === 'number'
-          ? (err as { statusCode?: number }).statusCode!
-          : 500;
-    const isProdServerErr = status >= 500 && process.env.NODE_ENV === 'production';
-    const message =
-      !isProdServerErr && err instanceof Error && err.message
-        ? err.message
-        : 'Internal server error.';
-    res.status(status).json({ error: message });
-  });
+  app.use(jsonErrorHandler);
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`PatchPilot control plane listening on http://0.0.0.0:${PORT}`);

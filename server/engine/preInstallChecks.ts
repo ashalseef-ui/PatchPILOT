@@ -22,7 +22,7 @@ import { checkAssetDiskPreHealth } from './deploymentHelpers.ts';
 
 export const DEVICE_INSTALL_TIMEOUT_MS = 5 * 60_000;
 export const DEFERRED_RETRY_DELAY_MS = 3 * 60_000;
-export const PRE_INSTALL_PROBE_TIMEOUT_MS = 25_000;
+const PRE_INSTALL_PROBE_TIMEOUT_MS = 25_000;
 
 export function isTransientInstallError(rawError: string | null | undefined): boolean {
   const msg = (rawError || '').trim();
