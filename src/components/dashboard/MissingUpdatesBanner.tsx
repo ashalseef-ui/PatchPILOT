@@ -489,7 +489,7 @@ export function MissingUpdatesBanner({
         <table className="w-full text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-1.5 w-8">
+              <th scope="col" className="px-3 py-1.5 w-8">
                 <input
                   type="checkbox"
                   aria-label="Select all downloadable missing patches"
@@ -507,14 +507,14 @@ export function MissingUpdatesBanner({
                   }}
                 />
               </th>
-              <th className="px-3 py-1.5 font-medium">Update &amp; Repo Details</th>
-              <th className="px-3 py-1.5 font-medium whitespace-nowrap">Version</th>
-              <th className="px-3 py-1.5 font-medium whitespace-nowrap">KB</th>
-              <th className="px-3 py-1.5 font-medium whitespace-nowrap">Size</th>
-              <th className="px-3 py-1.5 font-medium whitespace-nowrap">Source</th>
-              <th className="px-3 py-1.5 font-medium whitespace-nowrap">Notes</th>
+              <th scope="col" className="px-3 py-1.5 font-medium">Update &amp; Repo Details</th>
+              <th scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">Version</th>
+              <th scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">KB</th>
+              <th scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">Size</th>
+              <th scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">Source</th>
+              <th scope="col" className="px-3 py-1.5 font-medium whitespace-nowrap">Notes</th>
               {onScheduleDeployment && (
-                <th className="px-3 py-1.5 font-medium text-right whitespace-nowrap">Action</th>
+                <th scope="col" className="px-3 py-1.5 font-medium text-right whitespace-nowrap">Action</th>
               )}
             </tr>
           </thead>

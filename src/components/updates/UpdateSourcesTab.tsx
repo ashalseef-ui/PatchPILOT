@@ -579,12 +579,12 @@ export function UpdateSourcesTab({
                 <table className="w-full text-left border-collapse text-xs">
                   <thead>
                     <tr className="border-b border-slate-200 text-[11px] text-slate-500 uppercase tracking-wide bg-white">
-                      <th className="py-2 px-4 font-semibold">Endpoint / Domain</th>
-                      <th className="py-2 px-3 font-semibold">Group &amp; Purpose</th>
-                      <th className="py-2 px-3 font-semibold">Type</th>
-                      <th className="py-2 px-3 font-semibold">Protocol</th>
-                      <th className="py-2 px-3 font-semibold">Status</th>
-                      <th className="py-2 px-4 font-semibold text-right">Actions</th>
+                      <th scope="col" className="py-2 px-4 font-semibold">Endpoint / Domain</th>
+                      <th scope="col" className="py-2 px-3 font-semibold">Group &amp; Purpose</th>
+                      <th scope="col" className="py-2 px-3 font-semibold">Type</th>
+                      <th scope="col" className="py-2 px-3 font-semibold">Protocol</th>
+                      <th scope="col" className="py-2 px-3 font-semibold">Status</th>
+                      <th scope="col" className="py-2 px-4 font-semibold text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">

@@ -105,17 +105,22 @@ export async function runSnmpInventoryScan(
           ? 'DES'
           : 'AES';
 
+    const stripConfControl = (val: string) => val.replace(/[\r\n\0]+/g, ' ').trim();
+    const safeSecName = cred.username ? stripConfControl(cred.username) : '';
+    const safeAuthPass = secrets.authPassphrase ? stripConfControl(secrets.authPassphrase) : '';
+    const safePrivPass = secrets.privPassphrase ? stripConfControl(secrets.privPassphrase) : '';
+    const safeContext = snmpCfg?.contextName ? stripConfControl(snmpCfg.contextName) : '';
     const confLines = [
       'defVersion 3',
       `defSecurityLevel ${secLevel}`,
-      ...(cred.username?.trim() ? [`defSecurityName ${cred.username.trim()}`] : []),
-      ...(secLevel !== 'noAuthNoPriv' && secrets.authPassphrase
-        ? [`defAuthType ${authProto}`, `defAuthPassphrase ${secrets.authPassphrase}`]
+      ...(safeSecName ? [`defSecurityName ${safeSecName}`] : []),
+      ...(secLevel !== 'noAuthNoPriv' && safeAuthPass
+        ? [`defAuthType ${authProto}`, `defAuthPassphrase ${safeAuthPass}`]
         : []),
-      ...(secLevel === 'authPriv' && secrets.privPassphrase
-        ? [`defPrivType ${privProto}`, `defPrivPassphrase ${secrets.privPassphrase}`]
+      ...(secLevel === 'authPriv' && safePrivPass
+        ? [`defPrivType ${privProto}`, `defPrivPassphrase ${safePrivPass}`]
         : []),
-      ...(snmpCfg?.contextName ? [`defContext ${snmpCfg.contextName}`] : []),
+      ...(safeContext ? [`defContext ${safeContext}`] : []),
     ];
     fs.writeFileSync(path.join(tmpDir, 'snmp.conf'), `${confLines.join('\n')}\n`, { mode: 0o600 });
 

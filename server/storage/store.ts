@@ -14,6 +14,9 @@ import type {
 } from '../../shared/types.ts';
 import { createLiveDatabase } from './seed.ts';
 import {
+  checkpointSqlite,
+  closeSqlite,
+  deleteTenantFromSqlite,
   getSqliteDatabasePath,
   getSqliteFileSizeBytes,
   loadPlatformFromSqlite,
@@ -180,7 +183,7 @@ function readLegacyTenantJsonShards(tenantId: string): PatchPilotDatabase | null
 
 function bootstrapPlatformAndMigrate(): PlatformState {
   if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   }
 
   // 1. Primary portable SQLite database
@@ -283,20 +286,33 @@ export function getPlatformState(): PlatformState {
 
 export function persistPlatformState(): void {
   if (!platformState) return;
-  // Prune expired revoked JTIs before writing
+  // Prune expired revoked JTIs before writing; restore if SQLite write fails
   const now = Date.now();
+  const prunedJtis: Array<[string, number]> = [];
   for (const [jti, exp] of Object.entries(platformState.revokedSessionJtis)) {
     if (exp < now) {
+      prunedJtis.push([jti, exp]);
       delete platformState.revokedSessionJtis[jti];
     }
   }
   try {
     writePlatformRecord(platformState);
   } catch (err) {
+    for (const [jti, exp] of prunedJtis) {
+      platformState.revokedSessionJtis[jti] = exp;
+    }
     lastPersistError = err instanceof Error ? err.message : 'Failed writing platform state';
     console.error('[storage] CRITICAL: Failed writing SQLite platform tables:', err);
     throw new Error(`Storage persistence error: ${lastPersistError}`);
   }
+}
+
+export function checkpointStorage(): void {
+  checkpointSqlite(DATA_DIR);
+}
+
+export function closeStorage(): void {
+  closeSqlite();
 }
 
 export function runInTenantContext<T>(tenantId: string, fn: () => T): T {
@@ -353,8 +369,19 @@ export function persistTenantDatabase(tenantId = getCurrentTenantId()): void {
 }
 
 export function replaceTenantDatabase(tenantId: string, nextDb: PatchPilotDatabase): void {
+  const hadPrev = tenantDbCache.has(tenantId);
+  const prevDb = tenantDbCache.get(tenantId);
   tenantDbCache.set(tenantId, nextDb);
-  persistTenantDatabase(tenantId);
+  try {
+    persistTenantDatabase(tenantId);
+  } catch (err) {
+    if (hadPrev && prevDb) {
+      tenantDbCache.set(tenantId, prevDb);
+    } else {
+      tenantDbCache.delete(tenantId);
+    }
+    throw err;
+  }
 }
 
 export function registerNewTenant(params: {
@@ -392,11 +419,13 @@ export function registerNewTenant(params: {
   db.users = [adminUser];
 
   writeTenantShards(tenantId, db);
-  tenantDbCache.set(tenantId, db);
 
+  const prevBootstrapClaimed = p.bootstrapClaimed;
+  const credKey = `${tenantId}:${adminUser.id}`;
+  tenantDbCache.set(tenantId, db);
   p.tenants.push(tenant);
   p.emailIndex[normalizedEmail] = { tenantId, userId: adminUser.id };
-  p.userCredentials[`${tenantId}:${adminUser.id}`] = {
+  p.userCredentials[credKey] = {
     userId: adminUser.id,
     tenantId,
     email: normalizedEmail,
@@ -406,7 +435,23 @@ export function registerNewTenant(params: {
     lastLoginAt: now,
   };
   p.bootstrapClaimed = true;
-  persistPlatformState();
+  try {
+    persistPlatformState();
+  } catch (err) {
+    // Roll back in-memory mutations and remove orphan tenant rows
+    tenantDbCache.delete(tenantId);
+    const idx = p.tenants.findIndex((t) => t.id === tenantId);
+    if (idx !== -1) p.tenants.splice(idx, 1);
+    delete p.emailIndex[normalizedEmail];
+    delete p.userCredentials[credKey];
+    p.bootstrapClaimed = prevBootstrapClaimed;
+    try {
+      deleteTenantFromSqlite(DATA_DIR, tenantId);
+    } catch {
+      // Best-effort cleanup of orphan tenant rows
+    }
+    throw err;
+  }
 
   return { tenant, adminUser };
 }
@@ -426,10 +471,11 @@ export function setUserCredential(
   const key = `${tenantId}:${user.id}`;
   const existing = p.userCredentials[key];
   const now = new Date().toISOString();
+  const normalizedEmail = user.email.trim().toLowerCase();
   const record: UserCredentialRecord = {
     userId: user.id,
     tenantId,
-    email: user.email.trim().toLowerCase(),
+    email: normalizedEmail,
     passwordHash,
     tokenVersion: bumpTokenVersion ? (existing?.tokenVersion || 1) + 1 : existing?.tokenVersion || 1,
     updatedAt: now,
@@ -437,9 +483,19 @@ export function setUserCredential(
     resetTokenHash: null,
     resetTokenExpiresAt: null,
   };
+  const prevCred = p.userCredentials[key];
+  const prevEmailEntry = p.emailIndex[normalizedEmail];
   p.userCredentials[key] = record;
-  p.emailIndex[record.email] = { tenantId, userId: user.id };
-  persistPlatformState();
+  p.emailIndex[normalizedEmail] = { tenantId, userId: user.id };
+  try {
+    persistPlatformState();
+  } catch (err) {
+    if (prevCred) p.userCredentials[key] = prevCred;
+    else delete p.userCredentials[key];
+    if (prevEmailEntry) p.emailIndex[normalizedEmail] = prevEmailEntry;
+    else delete p.emailIndex[normalizedEmail];
+    throw err;
+  }
   return record;
 }
 
@@ -448,8 +504,14 @@ export function bumpUserTokenVersion(tenantId: string, userId: string): number {
   const key = `${tenantId}:${userId}`;
   const existing = p.userCredentials[key];
   if (!existing) return 1;
+  const prevVersion = existing.tokenVersion;
   existing.tokenVersion = (existing.tokenVersion || 1) + 1;
-  persistPlatformState();
+  try {
+    persistPlatformState();
+  } catch (err) {
+    existing.tokenVersion = prevVersion;
+    throw err;
+  }
   return existing.tokenVersion;
 }
 
@@ -464,16 +526,32 @@ export function issuePasswordResetToken(tenantId: string, userId: string): {
   }
   const rawToken = crypto.randomBytes(24).toString('base64url');
   const expiresAt = new Date(Date.now() + 30 * 60_000).toISOString();
+  const prevHash = cred.resetTokenHash;
+  const prevExp = cred.resetTokenExpiresAt;
   cred.resetTokenHash = hashOpaqueToken(rawToken);
   cred.resetTokenExpiresAt = expiresAt;
-  persistPlatformState();
+  try {
+    persistPlatformState();
+  } catch (err) {
+    cred.resetTokenHash = prevHash;
+    cred.resetTokenExpiresAt = prevExp;
+    throw err;
+  }
   return { token: rawToken, expiresAt };
 }
 
 export function revokeSessionJti(jti: string, expMs: number): void {
   const p = getPlatformState();
+  const hadPrev = Object.prototype.hasOwnProperty.call(p.revokedSessionJtis, jti);
+  const prevExp = p.revokedSessionJtis[jti];
   p.revokedSessionJtis[jti] = expMs;
-  persistPlatformState();
+  try {
+    persistPlatformState();
+  } catch (err) {
+    if (hadPrev) p.revokedSessionJtis[jti] = prevExp;
+    else delete p.revokedSessionJtis[jti];
+    throw err;
+  }
 }
 
 export function isSessionJtiRevoked(jti: string): boolean {
@@ -487,10 +565,34 @@ export function registerConnectorInPlatform(
   site: string
 ): number {
   const p = getPlatformState();
-  const nextVersion = (p.connectorRegistry[connectorId]?.tokenVersion || 0) + 1;
+  const hadPrev = Object.prototype.hasOwnProperty.call(p.connectorRegistry, connectorId);
+  const prevEntry = p.connectorRegistry[connectorId];
+  const prevAbsVersion = prevEntry ? Math.abs(prevEntry.tokenVersion) : 0;
+  const nextVersion = prevAbsVersion + 1;
   p.connectorRegistry[connectorId] = { tenantId, tokenVersion: nextVersion, site };
-  persistPlatformState();
+  try {
+    persistPlatformState();
+  } catch (err) {
+    if (hadPrev && prevEntry) p.connectorRegistry[connectorId] = prevEntry;
+    else delete p.connectorRegistry[connectorId];
+    throw err;
+  }
   return nextVersion;
+}
+
+export function revokeConnectorInPlatform(connectorId: string, tenantId: string): void {
+  const p = getPlatformState();
+  const entry = p.connectorRegistry[connectorId];
+  if (entry && entry.tenantId === tenantId) {
+    const prevVersion = entry.tokenVersion;
+    entry.tokenVersion = -Math.max(1, Math.abs(entry.tokenVersion));
+    try {
+      persistPlatformState();
+    } catch (err) {
+      entry.tokenVersion = prevVersion;
+      throw err;
+    }
+  }
 }
 
 export function removeConnectorFromPlatform(connectorId: string, tenantId: string): void {
@@ -498,7 +600,12 @@ export function removeConnectorFromPlatform(connectorId: string, tenantId: strin
   const entry = p.connectorRegistry[connectorId];
   if (entry && entry.tenantId === tenantId) {
     delete p.connectorRegistry[connectorId];
-    persistPlatformState();
+    try {
+      persistPlatformState();
+    } catch (err) {
+      p.connectorRegistry[connectorId] = entry;
+      throw err;
+    }
   }
 }
 
@@ -507,6 +614,7 @@ export function verifyConnectorRegistration(
   tenantId: string,
   tokenVersion: number
 ): boolean {
+  if (!Number.isInteger(tokenVersion) || tokenVersion < 1) return false;
   const p = getPlatformState();
   const entry = p.connectorRegistry[connectorId];
   if (!entry) return false;
@@ -519,14 +627,19 @@ export function cleanupTenantPlatformEntries(
   retainedConnectorIds: Set<string>
 ): void {
   const p = getPlatformState();
+  const removedCreds: Array<[string, UserCredentialRecord]> = [];
+  const removedEmails: Array<[string, { tenantId: string; userId: string }]> = [];
+  const removedConns: Array<[string, { tenantId: string; tokenVersion: number; site: string }]> = [];
   let changed = false;
 
   for (const [key, cred] of Object.entries(p.userCredentials)) {
     if (cred.tenantId === tenantId && !retainedUserIds.has(cred.userId)) {
+      removedCreds.push([key, cred]);
       delete p.userCredentials[key];
       const normalizedEmail = cred.email.trim().toLowerCase();
       const idx = p.emailIndex[normalizedEmail];
       if (idx && idx.tenantId === tenantId && idx.userId === cred.userId) {
+        removedEmails.push([normalizedEmail, idx]);
         delete p.emailIndex[normalizedEmail];
       }
       changed = true;
@@ -535,6 +648,7 @@ export function cleanupTenantPlatformEntries(
 
   for (const [email, idx] of Object.entries(p.emailIndex)) {
     if (idx.tenantId === tenantId && !retainedUserIds.has(idx.userId)) {
+      removedEmails.push([email, idx]);
       delete p.emailIndex[email];
       changed = true;
     }
@@ -542,13 +656,21 @@ export function cleanupTenantPlatformEntries(
 
   for (const [connId, entry] of Object.entries(p.connectorRegistry)) {
     if (entry.tenantId === tenantId && !retainedConnectorIds.has(connId)) {
+      removedConns.push([connId, entry]);
       delete p.connectorRegistry[connId];
       changed = true;
     }
   }
 
   if (changed) {
-    persistPlatformState();
+    try {
+      persistPlatformState();
+    } catch (err) {
+      for (const [key, cred] of removedCreds) p.userCredentials[key] = cred;
+      for (const [email, idx] of removedEmails) p.emailIndex[email] = idx;
+      for (const [connId, entry] of removedConns) p.connectorRegistry[connId] = entry;
+      throw err;
+    }
   }
 }
 
@@ -565,6 +687,8 @@ export function getStorageHealth(tenantId = getCurrentTenantId()): StorageHealth
     tenantBytes: getTenantStorageBytes(tenantId),
     vaultEntries: vaultDiag.vaultEntries,
     persistentKeysActive: vaultDiag.persistentKeysActive,
+    vaultLoadError: vaultDiag.vaultLoadError,
+    keyLoadError: vaultDiag.keyLoadError,
     envSecretsConfigured: vaultDiag.envSecretsConfigured,
   };
 }

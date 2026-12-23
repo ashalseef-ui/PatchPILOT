@@ -16,6 +16,15 @@ import {
   requireRole,
   triggerAlertWebhookAsync,
 } from '../security/middleware.ts';
+import {
+  addActivityStep,
+  finishActivity,
+  getActivityAbortSignal,
+  isActivityCancelled,
+  reserveScanSlot,
+  startActivity,
+  updateActivityStep,
+} from '../services/activityTracker.ts';
 import { validateSafeHttpsUrl } from '../security/sso.ts';
 
 export function createUpdatesRouter(): Router {
@@ -28,29 +37,78 @@ export function createUpdatesRouter(): Router {
     asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      if (!requireVaultCredentials(db, req.tenantId!, res)) return;
-      const result = await syncLiveVulnerabilityFeeds(db);
-      db.settings.lastFeedSyncAt = new Date().toISOString();
-
-      appendAudit(
-        db,
-        actor,
-        'LIVE_FEEDS_SYNCED',
-        'UpdateCatalog',
-        'cisa-msrc-epss',
-        'CISA KEV, Microsoft MSRC, NVD & FIRST EPSS Live Feeds',
-        'Prior catalog',
-        `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
-        result.errors.length > 0
-          ? `Synced with warnings: ${result.errors.join('; ')}`
-          : 'Live HTTPS sync completed cleanly'
-      );
-      recordDailyTrendSnapshot(db);
-      persistDatabase();
-      if (result.importedCount > 0 || result.matchedPairs > 0) {
-        triggerAlertWebhookAsync(req.tenantId!, 'KEV / Vulnerability Feed Match', 'Vulnerability', actor);
+      const tenantId = req.tenantId!;
+      if (!requireVaultCredentials(db, tenantId, res)) return;
+      const slot = reserveScanSlot(tenantId);
+      if (!slot.ok) {
+        res.status(409).json({ error: slot.message, activeScan: slot.activeTask });
+        return;
       }
-      res.json(result);
+
+      const actId = startActivity(tenantId, {
+        kind: 'feed-sync',
+        title: 'Threat Feed & Compliance Scan',
+        targetLabel: 'CISA KEV · MSRC · NVD · EPSS',
+        currentStep: 'Fetching live threat advisories and matching fleet compliance',
+        currentCommand: 'syncLiveVulnerabilityFeeds (MSRC + CISA KEV + FIRST EPSS + NVD)',
+      });
+      const stepId = addActivityStep(tenantId, actId, {
+        label: 'Syncing CISA KEV, Microsoft MSRC, EPSS & NVD feeds',
+        command: 'HTTPS GET -> MSRC, CISA KEV, EPSS, NVD + assessAllAssetsAgainstUpdates(db)',
+      });
+      const signal = getActivityAbortSignal(tenantId, actId) ?? undefined;
+
+      try {
+        const result = await syncLiveVulnerabilityFeeds(db, signal);
+        const stopped = Boolean(result.stopped || isActivityCancelled(tenantId, actId));
+        db.settings.lastFeedSyncAt = new Date().toISOString();
+
+        const summary = stopped
+          ? `Stopped by user · +${result.importedCount} updates imported, ${result.matchedPairs} asset assessment(s)`
+          : `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`;
+
+        updateActivityStep(tenantId, actId, stepId, {
+          status: stopped || result.errors.length > 0 ? 'warning' : 'completed',
+          detail: summary,
+        });
+        finishActivity(
+          tenantId,
+          actId,
+          stopped || result.errors.length > 0 ? 'warning' : 'completed',
+          summary
+        );
+
+        appendAudit(
+          db,
+          actor,
+          'LIVE_FEEDS_SYNCED',
+          'UpdateCatalog',
+          'cisa-msrc-epss',
+          'CISA KEV, Microsoft MSRC, NVD & FIRST EPSS Live Feeds',
+          'Prior catalog',
+          summary,
+          stopped
+            ? 'Live threat feed sync cancelled early by user'
+            : result.errors.length > 0
+              ? `Synced with warnings: ${result.errors.join('; ')}`
+              : 'Live HTTPS sync completed cleanly'
+        );
+        recordDailyTrendSnapshot(db);
+        persistDatabase();
+        if (!stopped && (result.importedCount > 0 || result.matchedPairs > 0)) {
+          triggerAlertWebhookAsync(tenantId, 'KEV / Vulnerability Feed Match', 'Vulnerability', actor);
+        }
+        res.json({ ...result, stopped });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Threat feed sync failed.';
+        updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
+        finishActivity(tenantId, actId, 'failed', msg);
+        if (!res.headersSent) {
+          res.status(500).json({ error: msg });
+        }
+      } finally {
+        slot.release();
+      }
     })
   );
 

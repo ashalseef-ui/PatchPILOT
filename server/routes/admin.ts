@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { Router } from 'express';
-import { dispatchAlertWebhook, validateAlertWebhookUrl } from '../services/alerts.ts';
+import { dispatchAlertWebhook, redactWebhookUrl, validateAlertWebhookUrl } from '../services/alerts.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { computeAlerts, resetDatabase, sanitizeForExport } from '../engine/reporting.ts';
 import { buildFullDatabaseExcelBuffer } from '../services/exportExcel.ts';
@@ -198,7 +198,7 @@ export function createAdminRouter(): Router {
       'Alerting',
       'webhook',
       'Test Webhook',
-      targetUrl,
+      redactWebhookUrl(targetUrl),
       result.ok ? `Delivered (HTTP ${result.statusCode})` : result.error || 'Failed',
       'Administrator triggered manual alerting webhook connectivity test'
     );

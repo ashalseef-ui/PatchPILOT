@@ -71,7 +71,17 @@ export function registerAssetCrudRoutes(router: Router): void {
     const db = getDatabase();
     const actor = req.user!;
     const body = (req.body || {}) as Partial<Asset>;
-    if (!body.hostname || !body.ipAddresses?.length || !body.assetType) {
+    const cleanIpAddresses = Array.isArray(body.ipAddresses)
+      ? Array.from(
+          new Set(
+            body.ipAddresses
+              .filter((ip): ip is string => typeof ip === 'string')
+              .map((ip) => ip.trim())
+              .filter(Boolean)
+          )
+        )
+      : [];
+    if (!body.hostname?.trim() || cleanIpAddresses.length === 0 || !body.assetType) {
       res.status(400).json({ error: 'hostname, ipAddresses, and assetType are required.' });
       return;
     }
@@ -79,8 +89,8 @@ export function registerAssetCrudRoutes(router: Router): void {
     const isLoopbackTarget =
       body.connectionMethod === 'Local Host Agent' ||
       ['localhost', '127.0.0.1', '::1'].includes(body.hostname.trim().toLowerCase()) ||
-      body.ipAddresses.some((ip) =>
-        ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(ip.trim().toLowerCase())
+      cleanIpAddresses.some((ip) =>
+        ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(ip.toLowerCase())
       );
 
     const credRes = resolveDiscoveryCredentialId(db, body.credentialRefId);
@@ -93,7 +103,7 @@ export function registerAssetCrudRoutes(router: Router): void {
     const newAsset: Asset = {
       id: `ast-${crypto.randomUUID().slice(0, 8)}`,
       hostname: body.hostname.trim(),
-      ipAddresses: body.ipAddresses,
+      ipAddresses: cleanIpAddresses,
       macAddress: body.macAddress || '00:00:00:00:00:00',
       serialNumber: body.serialNumber || `AST-${Date.now().toString().slice(-6)}`,
       assetType: body.assetType,

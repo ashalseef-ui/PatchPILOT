@@ -17,6 +17,10 @@ import {
   getActivityProgressLabel,
   getActivityProgressPct,
 } from '../../utils/activityProgress.ts';
+import {
+  publishActivitySnapshot,
+  registerActivityPollBridge,
+} from '../../utils/activityStore.ts';
 
 function StatusIcon({ status, className = 'w-3.5 h-3.5 shrink-0' }: { status: ActivityStatus; className?: string }) {
   if (status === 'running') {
@@ -56,7 +60,10 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
     try {
       await api.stopActivity(taskId);
       const data = await api.getActivity();
-      if (mountedRef.current) setSnapshot(data);
+      if (mountedRef.current) {
+        setSnapshot(data);
+        publishActivitySnapshot(data);
+      }
     } catch {
       // Poll will reconcile state
     } finally {
@@ -75,7 +82,10 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
     try {
       await api.stopAllActivities();
       const data = await api.getActivity();
-      if (mountedRef.current) setSnapshot(data);
+      if (mountedRef.current) {
+        setSnapshot(data);
+        publishActivitySnapshot(data);
+      }
     } catch {
       // Poll will reconcile state
     } finally {
@@ -91,13 +101,14 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
     let timer: number | undefined;
     let inFlight = false;
 
-    const poll = async () => {
-      if (inFlight || document.visibilityState === 'hidden') return;
+    const poll = async (ignoreHidden = false) => {
+      if (inFlight || (!ignoreHidden && document.visibilityState === 'hidden')) return;
       inFlight = true;
       try {
         const data = await api.getActivity();
         if (!mountedRef.current) return;
         setSnapshot(data);
+        publishActivitySnapshot(data);
         // Auto-select any newly started active task
         if (data.active.length > 0) {
           setSelectedTaskId((prev) =>
@@ -111,10 +122,12 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
       }
     };
 
+    registerActivityPollBridge(() => poll(true));
     void poll();
-    timer = window.setInterval(poll, hasActive ? 1000 : 4000);
+    timer = window.setInterval(() => void poll(), hasActive ? 1000 : 4000);
     return () => {
       mountedRef.current = false;
+      registerActivityPollBridge(null);
       if (timer) window.clearInterval(timer);
     };
   }, [enabled, hasActive]);
@@ -225,6 +238,7 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
           )}
           <button
             type="button"
+            aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
             className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300/80 bg-white/90 text-[11px] font-medium text-slate-700 hover:bg-white hover:text-slate-900 whitespace-nowrap"
           >
@@ -254,7 +268,14 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
       {/* Slim live progress bar */}
       {primaryTask.status === 'running' && progressPct !== null && (
-        <div className="h-0.5 w-full bg-blue-100 overflow-hidden">
+        <div
+          role="progressbar"
+          aria-label={`${primaryTask.title} progress`}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(progressPct)}
+          className="h-0.5 w-full bg-blue-100 overflow-hidden"
+        >
           <div
             className="h-full bg-blue-600 transition-all duration-300"
             style={{ width: `${Math.max(2, progressPct)}%` }}

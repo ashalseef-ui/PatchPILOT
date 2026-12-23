@@ -272,14 +272,20 @@ export function computeAlerts(db: PatchPilotDatabase): AlertNotification[] {
   }
 
   if (db.settings.alertOnStaleConnector !== false) {
+    const nowMs = Date.now();
+    const CONNECTOR_HEARTBEAT_STALE_MS = 15 * 60_000;
     for (const c of db.connectors) {
-      if (c.status !== 'Online') {
+      const hbMs = Date.parse(c.lastHeartbeatAt);
+      const isStaleHb =
+        c.status === 'Online' && (!Number.isFinite(hbMs) || nowMs - hbMs > CONNECTOR_HEARTBEAT_STALE_MS);
+      if (c.status !== 'Online' || isStaleHb) {
+        const effectiveStatus = isStaleHb ? 'Stale Heartbeat' : c.status;
         alerts.push(
           withAck({
             id: `alr-conn-${c.id}`,
-            severity: c.status === 'Offline' ? 'Critical' : 'Warning',
+            severity: c.status === 'Offline' || isStaleHb ? 'Critical' : 'Warning',
             category: 'Connector',
-            title: `Connector ${c.name} is ${c.status}`,
+            title: `Connector ${c.name} is ${effectiveStatus}`,
             detail: `Site ${c.site} · ${c.managedAssetCount} managed assets affected`,
             timestamp: c.lastHeartbeatAt,
             targetView: 'connectors',

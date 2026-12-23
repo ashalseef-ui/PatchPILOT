@@ -104,12 +104,12 @@ export function AuthGate({
           )}
 
           {error && (
-            <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+            <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800">
               {error}
             </div>
           )}
           {resetInfo && (
-            <div className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
+            <div role="status" className="rounded border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
               {resetInfo}
             </div>
           )}
@@ -117,8 +117,9 @@ export function AuthGate({
           {(mode === 'bootstrap' || mode === 'signup') && (
             <>
               <div>
-                <label className="block font-medium text-slate-700 mb-1">Organization Name</label>
+                <label htmlFor="auth-org-name" className="block font-medium text-slate-700 mb-1">Organization Name</label>
                 <input
+                  id="auth-org-name"
                   required
                   type="text"
                   value={orgName}
@@ -128,8 +129,9 @@ export function AuthGate({
                 />
               </div>
               <div>
-                <label className="block font-medium text-slate-700 mb-1">Your Full Name</label>
+                <label htmlFor="auth-full-name" className="block font-medium text-slate-700 mb-1">Your Full Name</label>
                 <input
+                  id="auth-full-name"
                   required
                   type="text"
                   value={name}
@@ -142,8 +144,9 @@ export function AuthGate({
           )}
 
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Work Email</label>
+            <label htmlFor="auth-email" className="block font-medium text-slate-700 mb-1">Work Email</label>
             <input
+              id="auth-email"
               required
               type="email"
               autoComplete="email"
@@ -158,8 +161,9 @@ export function AuthGate({
 
           {mode === 'reset' && resetRequested && (
             <div>
-              <label className="block font-medium text-slate-700 mb-1">One-Time Reset Token</label>
+              <label htmlFor="auth-reset-token" className="block font-medium text-slate-700 mb-1">One-Time Reset Token</label>
               <input
+                id="auth-reset-token"
                 required
                 type="text"
                 value={resetToken}
@@ -171,10 +175,11 @@ export function AuthGate({
 
           {(mode !== 'reset' || resetRequested) && (
             <div>
-              <label className="block font-medium text-slate-700 mb-1">
+              <label htmlFor="auth-password" className="block font-medium text-slate-700 mb-1">
                 {mode === 'reset' ? 'New Password (min 8 chars)' : 'Password'}
               </label>
               <input
+                id="auth-password"
                 required
                 type="password"
                 autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
@@ -188,8 +193,9 @@ export function AuthGate({
 
           {(mode === 'bootstrap' || mode === 'signup') && (
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Confirm Password</label>
+              <label htmlFor="auth-confirm-password" className="block font-medium text-slate-700 mb-1">Confirm Password</label>
               <input
+                id="auth-confirm-password"
                 required
                 type="password"
                 autoComplete="new-password"

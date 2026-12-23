@@ -1,6 +1,6 @@
 import { Bell, BookOpen, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
-import { getSetupSteps, type WizardStepId } from '../wizard/SetupWizardModal.tsx';
+import { getSetupSteps, type WizardStepId } from '../wizard/wizardStepsMeta.ts';
 
 export function ConsoleHeader({
   title,
@@ -8,6 +8,7 @@ export function ConsoleHeader({
   policyConfirmed,
   unackedAlertsCount,
   authDisabled,
+  mobileNavOpen = false,
   onOpenMobileNav,
   onOpenGlobalSearch,
   onOpenSetupWizard,
@@ -20,6 +21,7 @@ export function ConsoleHeader({
   policyConfirmed: boolean;
   unackedAlertsCount: number;
   authDisabled: boolean;
+  mobileNavOpen?: boolean;
   onOpenMobileNav: () => void;
   onOpenGlobalSearch: () => void;
   onOpenSetupWizard: (step: WizardStepId) => void;
@@ -38,6 +40,7 @@ export function ConsoleHeader({
           type="button"
           onClick={onOpenMobileNav}
           aria-label="Open navigation menu"
+          aria-expanded={mobileNavOpen}
           className="lg:hidden p-2 -ml-2 rounded-md text-slate-600 hover:bg-slate-100"
         >
           <Menu className="w-5 h-5" />
@@ -57,7 +60,7 @@ export function ConsoleHeader({
         >
           <Search className="w-3.5 h-3.5 shrink-0" />
           <span className="hidden md:inline">Search…</span>
-          <kbd className="hidden lg:inline rounded border border-slate-200 bg-white px-1 py-0 text-[10px] font-mono text-slate-400">
+          <kbd className="hidden lg:inline rounded border border-slate-200 bg-white px-1 py-0 text-[10px] font-mono text-slate-500">
             Ctrl K
           </kbd>
         </button>
@@ -111,7 +114,7 @@ export function ConsoleHeader({
 
         <div className="hidden md:block text-right leading-tight">
           <div className="text-xs font-medium text-slate-900">{workspace.currentUser.name}</div>
-          <div className="text-[11px] text-slate-400">{workspace.currentUser.role}</div>
+          <div className="text-[11px] text-slate-500">{workspace.currentUser.role}</div>
         </div>
 
         {!authDisabled && (

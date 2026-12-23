@@ -270,7 +270,8 @@ if ($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue))
   $retried = $false
   if ($st.applied -and $st.uninstallable -ne 0) {
     $retried = $true
-    $alt = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $prod, "MSIPATCHREMOVE=$pat", '/qn', '/norestart', 'REBOOT=REALLYSUPPRESS') -Wait -PassThru
+    $alt = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $prod, "MSIPATCHREMOVE=$pat", '/qn', '/norestart', 'REBOOT=REALLYSUPPRESS') -WindowStyle Hidden -PassThru
+    if ($alt -and -not $alt.WaitForExit(120000)) { try { $alt.Kill() } catch {} }
     Start-Sleep -Seconds 2
     $st = Test-LocalMsiPatch $prod $pat
   }

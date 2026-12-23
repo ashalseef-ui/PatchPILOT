@@ -6,9 +6,11 @@ import {
   RotateCcw,
   ShieldCheck,
   SlidersHorizontal,
+  Square,
   X,
 } from 'lucide-react';
 import { type Dispatch, type SetStateAction, useState } from 'react';
+import { useActiveScan } from '../../utils/activityStore.ts';
 import {
   EMPTY_DASHBOARD_FILTERS,
   type DashboardScopeFilters,
@@ -69,6 +71,11 @@ export function DashboardCommandHeader({
   onDismissChecklist?: () => void;
 }) {
   const [scopeOpen, setScopeOpen] = useState(false);
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const anyScanActive = Boolean(activeScan) || runningFullCheck || discoveringNet;
+  const activeScanHint = activeScan
+    ? `${activeScan.title} is already running. Stop it first or wait for it to finish.`
+    : 'A scan is currently running.';
 
   return (
     <>
@@ -121,8 +128,9 @@ export function DashboardCommandHeader({
             <>
               <button
                 type="button"
-                disabled={discoveringNet || runningFullCheck}
+                disabled={anyScanActive}
                 onClick={onNetDiscovery}
+                title={anyScanActive ? activeScanHint : 'Discover devices across local subnets'}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
               >
                 <Radar
@@ -132,18 +140,39 @@ export function DashboardCommandHeader({
               </button>
               <button
                 type="button"
-                disabled={runningFullCheck}
+                disabled={anyScanActive}
                 onClick={onRunFullCheck}
-                title="Scans devices, syncs latest security updates, and refreshes missing patch counts"
+                title={
+                  anyScanActive
+                    ? activeScanHint
+                    : 'Scans devices, syncs latest security updates, and refreshes missing patch counts'
+                }
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
               >
-                {runningFullCheck ? (
+                {runningFullCheck || activeScan ? (
                   <RefreshCw className="w-3.5 h-3.5 animate-spin" />
                 ) : (
                   <ShieldCheck className="w-3.5 h-3.5" />
                 )}
-                <span>{runningFullCheck ? 'Checking…' : 'Run Full Check'}</span>
+                <span>
+                  {runningFullCheck
+                    ? 'Checking…'
+                    : activeScan
+                      ? 'Scan Running…'
+                      : 'Run Full Check'}
+                </span>
               </button>
+              {anyScanActive && (
+                <button
+                  type="button"
+                  disabled={stoppingScan}
+                  onClick={() => void stopActiveScan()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-red-300 bg-red-50 text-red-800 text-xs font-semibold hover:bg-red-100 disabled:opacity-60 whitespace-nowrap shrink-0 transition-colors"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+                </button>
+              )}
             </>
           )}
         </div>

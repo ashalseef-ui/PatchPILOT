@@ -11,6 +11,7 @@ import {
   PORT_PROFILE_PRESETS,
   formatDurationEstimate,
 } from './domainScanUtils.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 
 interface DomainScanConfigPanelProps {
   isDomain: boolean;
@@ -75,6 +76,8 @@ interface DomainScanConfigPanelProps {
 }
 
 export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const otherScanActive = Boolean(activeScan) && !p.scanning;
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
       <div className="border-b border-slate-100 pb-3">
@@ -484,32 +487,41 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
               <span>Auto-add &amp; scan new devices</span>
             </label>
           )}
-          {p.scanning && (
+          {(p.scanning || otherScanActive) && (
             <button
               type="button"
-              onClick={p.onStopScan}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-300 bg-red-50 text-red-800 text-xs font-semibold hover:bg-red-100 whitespace-nowrap shrink-0"
+              disabled={stoppingScan}
+              onClick={p.scanning ? p.onStopScan : () => void stopActiveScan()}
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg border border-red-300 bg-red-50 text-red-800 text-xs font-semibold hover:bg-red-100 disabled:opacity-60 whitespace-nowrap shrink-0"
             >
               <Square className="w-3.5 h-3.5 fill-current" />
-              <span>Stop Scan</span>
+              <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
             </button>
           )}
           <button
             type="button"
-            disabled={!p.canOperate || p.scanning || p.adScanBlocked}
+            disabled={!p.canOperate || p.scanning || otherScanActive || p.adScanBlocked}
             title={
-              p.adScanBlocked
-                ? p.isNonWindows
-                  ? 'Active Directory scanning requires running PatchPilot on a domain-joined Windows host or selecting a vaulted AD credential'
-                  : 'Join this host to AD or enter a custom domain name'
-                : undefined
+              otherScanActive && activeScan
+                ? `${activeScan.title} is already running. Stop it first or wait for it to finish.`
+                : p.adScanBlocked
+                  ? p.isNonWindows
+                    ? 'Active Directory scanning requires running PatchPilot on a domain-joined Windows host or selecting a vaulted AD credential'
+                    : 'Join this host to AD or enter a custom domain name'
+                  : undefined
             }
             onClick={p.onRunScan}
             className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${p.scanning ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${p.scanning || otherScanActive ? 'animate-spin' : ''}`} />
             <span>
-              {p.scanning ? 'Running in Background…' : p.isDomain ? 'Run Domain Scan' : 'Run CIDR Scan'}
+              {p.scanning
+                ? 'Running in Background…'
+                : otherScanActive
+                  ? 'Scan Running…'
+                  : p.isDomain
+                    ? 'Run Domain Scan'
+                    : 'Run CIDR Scan'}
             </span>
           </button>
         </div>

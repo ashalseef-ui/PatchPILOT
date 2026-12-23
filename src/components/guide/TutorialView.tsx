@@ -3,7 +3,6 @@ import {
   ArrowRight,
   BookOpen,
   CheckCircle2,
-  Download,
   ExternalLink,
   GitFork,
   Search,
@@ -12,7 +11,6 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { WorkspacePayload } from '../../api.ts';
-import { downloadWorkflowFlowchartPdf } from '../../utils/flowchartPdf.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 import { buildTutorialSteps, GLOSSARY_ENTRIES } from './tutorialData.ts';
@@ -78,11 +76,6 @@ export function TutorialView({
     });
   }, [glossarySearch, glossaryCategory]);
 
-  const exportFlowchart = () =>
-    downloadWorkflowFlowchartPdf({
-      orgName: workspace.settings.orgName || workspace.tenant.name,
-    });
-
   return (
     <div className="space-y-3">
       <section className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -103,14 +96,6 @@ export function TutorialView({
               {completedCount} / {steps.length} stages active
             </span>
           </div>
-          <button
-            type="button"
-            onClick={exportFlowchart}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-slate-900 text-white hover:bg-slate-800 text-xs font-medium whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download Flowchart PDF</span>
-          </button>
           <button
             type="button"
             onClick={() => setSelectedStepIdx(4)}
@@ -145,10 +130,6 @@ export function TutorialView({
               <GitFork className="w-4 h-4 text-blue-700 shrink-0" />
               <span>Visual map of the Startup Setup Wizard, 5-view console, on-demand credential popup, and disk persistence.</span>
             </div>
-            <button type="button" onClick={exportFlowchart} className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-700 text-white hover:bg-blue-800 font-medium whitespace-nowrap">
-              <Download className="w-3.5 h-3.5" />
-              <span>Download PDF (A4 Landscape)</span>
-            </button>
           </div>
           <WorkflowFlowchartDiagram />
         </section>

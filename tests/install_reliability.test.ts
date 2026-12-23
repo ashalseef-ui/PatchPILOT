@@ -437,4 +437,23 @@ describe('Robust Install Engine (pre-checks, deferred 3m retry, 5m timeout, tran
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('hardens Windows deploy and verify PowerShell scripts against spaces, IPv4 Kerberos, and hung processes', async () => {
+    const {
+      buildRemoteWindowsDeployPsScript,
+      buildRemoteWindowsVerifyPsScript,
+    } = await import('../server/remoteScan/windowsDeploy.ts');
+    const deployPs = buildRemoteWindowsDeployPsScript();
+    const verifyPs = buildRemoteWindowsVerifyPsScript();
+
+    assert.match(deployPs, /function Invoke-ProcBounded/);
+    assert.match(deployPs, /WaitForExit\(\$timeoutMs\)/);
+    assert.match(deployPs, /New-PSSessionOption -OpenTimeout 15000 -OperationTimeout 300000/);
+    assert.match(deployPs, /if\(\$am -eq 'Kerberos' -and \$isIp\)\{continue\}/);
+    assert.match(deployPs, /Join-Path \$env:SystemRoot 'Temp'/);
+    assert.match(deployPs, /try\{return \(\$rawTxt\|ConvertFrom-Json\)\}catch\{\}/);
+
+    assert.match(verifyPs, /New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 60000/);
+    assert.match(verifyPs, /if\(\$am -eq 'Kerberos' -and \$isIp\)\{continue\}/);
+  });
 });

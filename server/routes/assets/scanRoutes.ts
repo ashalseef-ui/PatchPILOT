@@ -5,6 +5,7 @@ import {
   finishActivity,
   getActivityAbortSignal,
   isActivityCancelled,
+  reserveScanSlot,
   setActivityProgress,
   startActivity,
   updateActivityStep,
@@ -31,6 +32,11 @@ export function registerAssetScanRoutes(router: Router): void {
       const actor = req.user!;
       const tenantId = req.tenantId!;
       if (!requireVaultCredentials(db, tenantId, res)) return;
+      const slot = reserveScanSlot(tenantId);
+      if (!slot.ok) {
+        res.status(409).json({ error: slot.message, activeScan: slot.activeTask });
+        return;
+      }
       const isWindowsLocal = os.platform() === 'win32';
       const localTotalSteps = isWindowsLocal ? 3 : 2;
       const actId = startActivity(tenantId, {
@@ -136,6 +142,8 @@ export function registerAssetScanRoutes(router: Router): void {
         if (!res.headersSent) {
           res.status(500).json({ error: msg });
         }
+      } finally {
+        slot.release();
       }
     })
   );
@@ -183,16 +191,26 @@ export function registerAssetScanRoutes(router: Router): void {
         return;
       }
 
-      const result = await runInventoryScanForTargets({
-        db,
-        tenantId,
-        actor,
-        targets,
-        overrideCredId,
-        ephemeralDomainCtx,
-        activityTitle: 'Manual Read-Only Scan',
-      });
-      res.json(result);
+      const slot = reserveScanSlot(tenantId);
+      if (!slot.ok) {
+        res.status(409).json({ error: slot.message, activeScan: slot.activeTask });
+        return;
+      }
+
+      try {
+        const result = await runInventoryScanForTargets({
+          db,
+          tenantId,
+          actor,
+          targets,
+          overrideCredId,
+          ephemeralDomainCtx,
+          activityTitle: 'Manual Read-Only Scan',
+        });
+        res.json(result);
+      } finally {
+        slot.release();
+      }
     })
   );
 }

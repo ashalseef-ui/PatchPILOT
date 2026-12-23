@@ -389,6 +389,7 @@ export type ActivityKind =
   | 'manual-scan'
   | 'local-scan'
   | 'domain-scan'
+  | 'feed-sync'
   | 'uninstall'
   | 'patch-collect'
   | 'rollback'

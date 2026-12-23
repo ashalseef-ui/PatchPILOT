@@ -9,6 +9,7 @@ import type {
   DomainScanResult,
 } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
+import { refreshActivitySnapshot, stopActiveScanGlobal } from '../../utils/activityStore.ts';
 import type { HostFilterScope } from './DomainScanResultsTable.tsx';
 import { CIDR_SPEED_PRESETS, DEFAULT_PORTS_TEXT, estimateIpv4TargetCount, parsePortsInput } from './domainScanUtils.ts';
 
@@ -332,9 +333,11 @@ export function useDomainScanController(params: {
   };
 
   const handleStopScan = async () => {
-    if (!activeJobId) return;
     try {
-      await api.cancelDomainScanJob(activeJobId);
+      if (activeJobId) {
+        await api.cancelDomainScanJob(activeJobId);
+      }
+      await stopActiveScanGlobal();
       onNotify('Cancellation requested for active scan job.');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to stop scan', true);
@@ -370,6 +373,7 @@ export function useDomainScanController(params: {
       const { jobId, job } = await api.startDomainScanJob(payload);
       setActiveJobId(jobId);
       setActiveJobMeta(job);
+      void refreshActivitySnapshot();
       await refreshJobHistory();
       startPollingJob(jobId, job.startedAt);
       onNotify(`Background ${isDomain ? 'domain' : 'CIDR'} scan started — results persist even if you refresh this tab.`);

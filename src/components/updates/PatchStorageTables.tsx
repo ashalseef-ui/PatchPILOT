@@ -36,10 +36,10 @@ export function RequiredPatchesManifestTable({
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50/70 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2 font-medium">Update</th>
-              <th className="px-3 py-2 font-medium w-24">Devices</th>
-              <th className="px-3 py-2 font-medium w-36">File Status</th>
-              <th className="px-3 py-2 font-medium text-right w-40">Action</th>
+              <th scope="col" className="px-3 py-2 font-medium">Update</th>
+              <th scope="col" className="px-3 py-2 font-medium w-24">Devices</th>
+              <th scope="col" className="px-3 py-2 font-medium w-36">File Status</th>
+              <th scope="col" className="px-3 py-2 font-medium text-right w-40">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
@@ -145,11 +145,11 @@ export function StagedFilesTable({
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50/70 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2 font-medium">File</th>
-              <th className="px-3 py-2 font-medium w-28">Update</th>
-              <th className="px-3 py-2 font-medium w-24">Size</th>
-              <th className="px-3 py-2 font-medium w-32">Added</th>
-              <th className="px-3 py-2 font-medium text-right w-24">Action</th>
+              <th scope="col" className="px-3 py-2 font-medium">File</th>
+              <th scope="col" className="px-3 py-2 font-medium w-28">Update</th>
+              <th scope="col" className="px-3 py-2 font-medium w-24">Size</th>
+              <th scope="col" className="px-3 py-2 font-medium w-32">Added</th>
+              <th scope="col" className="px-3 py-2 font-medium text-right w-24">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">

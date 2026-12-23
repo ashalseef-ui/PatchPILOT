@@ -5,6 +5,7 @@ import {
   finishActivity,
   getActivityAbortSignal,
   requestStopActivity,
+  reserveScanSlot,
   setActivityProgress,
   startActivity,
   updateActivityStep,
@@ -76,6 +77,12 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
         return;
       }
 
+      const slot = reserveScanSlot(tenantId);
+      if (!slot.ok) {
+        res.status(409).json({ error: slot.message, activeScan: slot.activeTask });
+        return;
+      }
+
       const abortController = new AbortController();
       const onClose = () => {
         if (!res.writableEnded) abortController.abort();
@@ -135,6 +142,7 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
       } finally {
         dsActivitySignal?.removeEventListener('abort', onActivityAbort);
         res.off('close', onClose);
+        slot.release();
       }
     })
   );
@@ -183,6 +191,12 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
         return;
       }
       if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralAdAuth?.password) })) {
+        return;
+      }
+
+      const slot = reserveScanSlot(tenantId);
+      if (!slot.ok) {
+        res.status(409).json({ error: slot.message, activeScan: slot.activeTask });
         return;
       }
 
@@ -302,12 +316,14 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
             bgActivitySignal?.removeEventListener('abort', onBgAbort);
             activeDomainScanControllers.delete(`${tenantId}:${jobId}`);
             activeDomainJobActivityIds.delete(`${tenantId}:${jobId}`);
+            slot.release();
           }
         }).catch((ctxErr) => {
           console.error('[domain-scan] Background tenant execution failed:', ctxErr);
           bgActivitySignal?.removeEventListener('abort', onBgAbort);
           activeDomainScanControllers.delete(`${tenantId}:${jobId}`);
           activeDomainJobActivityIds.delete(`${tenantId}:${jobId}`);
+          slot.release();
         });
       });
 

@@ -283,12 +283,17 @@ function WinRm-Uninstall($name,$kbId){
     }
     return $false
   }
+  function Wait-ProcBounded($p,[int]$ms=120000){
+    if(-not $p){return -1}
+    if(-not $p.WaitForExit($ms)){try{$p.Kill()}catch{};return 1460}
+    return [int]$p.ExitCode
+  }
   if($kbId -match '^KB(\d{5,8})$'){
     $dig=$Matches[1]
     $osKb=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
     if($osKb){
-      $pr=Start-Process -FilePath 'wusa.exe' -ArgumentList @('/uninstall',"/kb:$dig",'/quiet','/norestart') -Wait -PassThru
-      $code=[int]$pr.ExitCode
+      $pr=Start-Process -FilePath 'wusa.exe' -ArgumentList @('/uninstall',"/kb:$dig",'/quiet','/norestart') -WindowStyle Hidden -PassThru
+      $code=Wait-ProcBounded $pr 150000
       Start-Sleep -Seconds 2
       $still=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
       if(-not $still -or $code -eq 3010){return [PSCustomObject]@{ok=$true;verifiedRemoved=$true;rebootRequired=($code -eq 3010);commandExecuted="wusa.exe /uninstall /kb:$dig /quiet /norestart";error=$null}}
@@ -299,8 +304,8 @@ function WinRm-Uninstall($name,$kbId){
           foreach($dl in $dismLines){if($dl -match ('(?i)Package Identity\s*:\s*(.*'+[regex]::Escape($kbId)+'.*)$')){$pkgHit=$Matches[1].Trim();break}}
         }
         if($pkgHit){
-          $dp=Start-Process -FilePath 'dism.exe' -ArgumentList @('/online','/remove-package',"/packagename:$pkgHit",'/quiet','/norestart') -Wait -PassThru
-          $dcode=[int]$dp.ExitCode
+          $dp=Start-Process -FilePath 'dism.exe' -ArgumentList @('/online','/remove-package',"/packagename:$pkgHit",'/quiet','/norestart') -WindowStyle Hidden -PassThru
+          $dcode=Wait-ProcBounded $dp 150000
           Start-Sleep -Seconds 2
           $still2=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
           if(-not $still2 -or $dcode -eq 3010){return [PSCustomObject]@{ok=$true;verifiedRemoved=$true;rebootRequired=($dcode -eq 3010);commandExecuted="dism.exe /online /remove-package /packagename:$pkgHit /quiet /norestart";error=$null}}
@@ -360,10 +365,10 @@ function WinRm-Uninstall($name,$kbId){
     if(-not $seenCmds.ContainsKey($line.ToLowerInvariant())){
       $seenCmds[$line.ToLowerInvariant()]=$true
       $execLines+=$line
-      $spArgs=@{FilePath=$exe;Wait=$true;PassThru=$true}
+      $spArgs=@{FilePath=$exe;WindowStyle='Hidden';PassThru=$true}
       if($argStr){$spArgs['ArgumentList']=$argStr}
       $proc=Start-Process @spArgs
-      $lastCode=[int]$proc.ExitCode
+      $lastCode=Wait-ProcBounded $proc 120000
       if($lastCode -eq 3010 -or $lastCode -eq 1641){$anyReboot=$true}
       if($patchGuid){Wait-MsiPatchProc $patchGuid}
       for($w=0;$w -lt 3;$w++){
@@ -379,8 +384,8 @@ function WinRm-Uninstall($name,$kbId){
         }elseif($lastCode -eq 0){
           $altArgs="/i $prodGuid MSIPATCHREMOVE=$patchGuid /qn /norestart REBOOT=REALLYSUPPRESS"
           $execLines+="msiexec.exe $altArgs"
-          $altProc=Start-Process -FilePath 'msiexec.exe' -ArgumentList $altArgs -Wait -PassThru
-          $altCode=[int]$altProc.ExitCode
+          $altProc=Start-Process -FilePath 'msiexec.exe' -ArgumentList $altArgs -WindowStyle Hidden -PassThru
+          $altCode=Wait-ProcBounded $altProc 120000
           if($altCode -eq 3010 -or $altCode -eq 1641){$anyReboot=$true}
           Wait-MsiPatchProc $patchGuid
           Start-Sleep -Seconds 2
@@ -560,8 +565,10 @@ $cimDcomOpt=New-CimSessionOption -Protocol Dcom
 $errs=@()
 foreach($t in $targets){
   $wsManDown=$false
-  $authList=if($auth -eq 'Default' -and -not $cred){@('Kerberos','Default')}elseif($auth -eq 'Default'){@('Default','Negotiate')}else{@($auth)}
+  $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
+  $authList=if($isIp){@('Negotiate','Default')}elseif($auth -eq 'Default' -and -not $cred){@('Kerberos','Default')}elseif($auth -eq 'Default'){@('Default','Negotiate')}else{@($auth)}
   foreach($am in $authList){
+    if($am -eq 'Kerberos' -and $isIp){continue}
     try{
       $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=(Get-Command WinRm-Uninstall).ScriptBlock;ArgumentList=@($pkg,$kb)}
       if($cred){$ia['Credential']=$cred}
@@ -614,7 +621,7 @@ foreach($t in $targets){
         Start-Sleep -Seconds 3
         $stillKb=Get-CimInstance -CimSession $cim -ClassName 'Win32_QuickFixEngineering' -Filter "HotFixID='$kb'" -ErrorAction SilentlyContinue
         if($stillKb){
-          $dismCode='$p=Get-WindowsPackage -Online -ErrorAction SilentlyContinue|Where-Object{$_.PackageName -match ''(?i)'+[regex]::Escape($kb)+''' -and $_.PackageState -eq ''Installed''}|Select-Object -First 1 -ExpandProperty PackageName;if(-not $p){$dl=& dism.exe /online /get-packages /format:list 2>$null;foreach($l in $dl){if($l -match ''(?i)Package Identity\s*:\s*(.*'+[regex]::Escape($kb)+'.*)$''){$p=$Matches[1].Trim();break}}};if($p){$dp=Start-Process dism.exe -ArgumentList @(''/online'',''/remove-package'',(''/packagename:''+$p),''/quiet'',''/norestart'') -Wait -PassThru}'
+          $dismCode='$p=Get-WindowsPackage -Online -ErrorAction SilentlyContinue|Where-Object{$_.PackageName -match ''(?i)'+[regex]::Escape($kb)+''' -and $_.PackageState -eq ''Installed''}|Select-Object -First 1 -ExpandProperty PackageName;if(-not $p){$dl=& dism.exe /online /get-packages /format:list 2>$null;foreach($l in $dl){if($l -match ''(?i)Package Identity\s*:\s*(.*'+[regex]::Escape($kb)+'.*)$''){$p=$Matches[1].Trim();break}}};if($p){$dp=Start-Process dism.exe -ArgumentList @(''/online'',''/remove-package'',(''/packagename:''+$p),''/quiet'',''/norestart'') -WindowStyle Hidden -PassThru;if($dp -and -not $dp.WaitForExit(150000)){try{$dp.Kill()}catch{}}}'
           $dismB64=[Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($dismCode))
           $dismPs="powershell.exe -NoProfile -NonInteractive -EncodedCommand $dismB64"
           $dcr=Invoke-CimMethod -CimSession $cim -ClassName 'Win32_Process' -MethodName 'Create' -Arguments @{CommandLine=$dismPs} -ErrorAction SilentlyContinue

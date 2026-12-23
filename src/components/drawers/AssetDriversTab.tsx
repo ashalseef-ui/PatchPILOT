@@ -158,11 +158,11 @@ export function AssetDriversTab({
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
                 <tr>
-                  <th className="px-3 py-2 font-medium">Device / INF</th>
-                  <th className="px-3 py-2 font-medium">Class</th>
-                  <th className="px-3 py-2 font-medium">Provider / Signer</th>
-                  <th className="px-3 py-2 font-medium">Driver Version / Date</th>
-                  <th className="px-3 py-2 font-medium text-right">Update Check</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Device / INF</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Class</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Provider / Signer</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Driver Version / Date</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">Update Check</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">

@@ -251,7 +251,7 @@ export function GlobalSearchModal({
           ) : (
             Array.from(grouped.entries()).map(([group, entries]) => (
               <div key={group} className="space-y-0.5">
-                <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
+                <div className="px-2.5 py-1 text-[11px] font-medium text-slate-500">
                   {group}
                 </div>
                 {entries.map(({ item, idx }) => {
@@ -260,6 +260,7 @@ export function GlobalSearchModal({
                     <button
                       key={item.id}
                       type="button"
+                      aria-current={selected ? 'true' : undefined}
                       onMouseEnter={() => setActiveIndex(idx)}
                       onClick={() => {
                         item.onSelect();

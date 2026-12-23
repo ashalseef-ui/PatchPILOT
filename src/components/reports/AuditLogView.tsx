@@ -248,11 +248,11 @@ export function AuditLogView({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-3 py-2.5 font-medium">Time</th>
-                <th className="px-3 py-2.5 font-medium">User</th>
-                <th className="px-3 py-2.5 font-medium">Action &amp; Target</th>
-                <th className="px-3 py-2.5 font-medium">Change</th>
-                <th className="px-3 py-2.5 font-medium">Reason</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Time</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">User</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Action &amp; Target</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Change</th>
+                <th scope="col" className="px-3 py-2.5 font-medium">Reason</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">

@@ -57,6 +57,7 @@ export function ConsoleSidebar({
         key={item.id}
         type="button"
         onClick={() => onNavigate(item.id)}
+        aria-current={isActive ? 'page' : undefined}
         className={`w-full flex items-center justify-between px-3 py-2 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
           isActive
             ? 'bg-slate-100 text-slate-900'
@@ -88,6 +89,7 @@ export function ConsoleSidebar({
     <>
       {mobileNavOpen && (
         <div
+          aria-hidden="true"
           onClick={onCloseMobileNav}
           className="fixed inset-0 z-40 bg-slate-900/35 lg:hidden"
         />
@@ -119,7 +121,7 @@ export function ConsoleSidebar({
           </button>
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-3">
+        <nav aria-label="Main navigation" className="flex-1 overflow-y-auto px-3 py-2 space-y-3">
           <div className="space-y-0.5">{coreNav.map(renderNavItem)}</div>
           <div className="space-y-0.5 pt-3 border-t border-slate-100">
             {systemNav.map(renderNavItem)}
@@ -128,7 +130,7 @@ export function ConsoleSidebar({
 
         <div className="px-3.5 py-2.5 border-t border-slate-100 text-xs text-slate-500">
           <div className="font-medium text-slate-800 truncate">{tenantName}</div>
-          <div className="font-mono text-[10px] text-slate-400 mt-0.5">PatchPilot {APP_VERSION}</div>
+          <div className="font-mono text-[10px] text-slate-500 mt-0.5">PatchPilot {APP_VERSION}</div>
         </div>
       </aside>
     </>

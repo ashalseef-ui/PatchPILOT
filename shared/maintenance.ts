@@ -21,14 +21,23 @@ interface MaintenanceWindowEligibilityResult {
   slotNotice?: string;
 }
 
-function resolveTimeZone(tz: string | undefined): { timeZone: string; fellBackToUtc: boolean } {
-  const candidate = (tz || 'UTC').trim() || 'UTC';
+export function isValidIanaTimeZone(tz: string | undefined): boolean {
+  const candidate = (tz || '').trim();
+  if (!candidate) return false;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: candidate });
-    return { timeZone: candidate, fellBackToUtc: false };
+    return true;
   } catch {
-    return { timeZone: 'UTC', fellBackToUtc: true };
+    return false;
   }
+}
+
+function resolveTimeZone(tz: string | undefined): { timeZone: string; fellBackToUtc: boolean } {
+  const candidate = (tz || 'UTC').trim() || 'UTC';
+  if (isValidIanaTimeZone(candidate)) {
+    return { timeZone: candidate, fellBackToUtc: false };
+  }
+  return { timeZone: 'UTC', fellBackToUtc: true };
 }
 
 function parseHhMm(value: string | undefined): number | null {
@@ -55,13 +64,14 @@ function getZonedClockParts(
   requestedTimeZone: string | undefined
 ): {
   resolvedTimeZone: string;
+  fellBackToUtc: boolean;
   localDate: string;
   localWeekday: string;
   weekdayIndex: number;
   minutesOfDay: number;
   localTime: string;
 } {
-  const { timeZone } = resolveTimeZone(requestedTimeZone);
+  const { timeZone, fellBackToUtc } = resolveTimeZone(requestedTimeZone);
   const fmt = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
@@ -91,6 +101,7 @@ function getZonedClockParts(
 
   return {
     resolvedTimeZone: timeZone,
+    fellBackToUtc,
     localDate: `${year}-${month}-${day}`,
     localWeekday: WEEKDAYS[weekdayIndex],
     weekdayIndex,
@@ -98,6 +109,23 @@ function getZonedClockParts(
     localTime: `${hh}:${mm}`,
   };
 }
+
+const WEEKDAY_INDEX_BY_TOKEN: Record<string, number> = {
+  sun: 0,
+  sunday: 0,
+  mon: 1,
+  monday: 1,
+  tue: 2,
+  tuesday: 2,
+  wed: 3,
+  wednesday: 3,
+  thu: 4,
+  thursday: 4,
+  fri: 5,
+  friday: 5,
+  sat: 6,
+  saturday: 6,
+};
 
 function doesWeekdayMatchRule(weekday: string, rule: string | undefined): boolean {
   const normalizedRule = (rule || '').trim().toLowerCase();
@@ -110,13 +138,27 @@ function doesWeekdayMatchRule(weekday: string, rule: string | undefined): boolea
   if (normalizedRule === 'weekends' || normalizedRule === 'sat-sun') {
     return ['saturday', 'sunday'].includes(weekday.toLowerCase());
   }
+  const targetIdx = WEEKDAY_INDEX_BY_TOKEN[weekday.toLowerCase()];
   const tokens = normalizedRule
     .split(/[,/;&|]+/)
     .map((t) => t.trim())
     .filter(Boolean);
   const targetLower = weekday.toLowerCase();
   const targetShort = targetLower.slice(0, 3);
-  return tokens.some((tok) => tok === targetLower || tok === targetShort);
+  return tokens.some((tok) => {
+    if (tok === targetLower || tok === targetShort) return true;
+    const rangeParts = tok.split(/\s*-\s*/);
+    if (rangeParts.length === 2 && targetIdx !== undefined) {
+      const startIdx = WEEKDAY_INDEX_BY_TOKEN[rangeParts[0]];
+      const endIdx = WEEKDAY_INDEX_BY_TOKEN[rangeParts[1]];
+      if (startIdx !== undefined && endIdx !== undefined) {
+        return startIdx <= endIdx
+          ? targetIdx >= startIdx && targetIdx <= endIdx
+          : targetIdx >= startIdx || targetIdx <= endIdx;
+      }
+    }
+    return false;
+  });
 }
 
 export function validateMaintenanceWindowEligibility(
@@ -195,9 +237,12 @@ export function validateMaintenanceWindowEligibility(
   }
 
   const scheduleDesc = `${mw.dayOfWeek} ${mw.startTime}–${mw.endTime} ${clock.resolvedTimeZone}`;
+  const tzNotice = clock.fellBackToUtc
+    ? `Unrecognized timezone "${mw.timezone}" defaulted to UTC.`
+    : undefined;
   const slotNotice = inActiveSlot
-    ? undefined
-    : `Currently outside "${mw.name}" schedule (${scheduleDesc}; current window time is ${clock.localWeekday} ${clock.localDate} ${clock.localTime}). Execution will be blocked until inside the window unless Administrator emergency override is used.`;
+    ? tzNotice
+    : `${tzNotice ? `${tzNotice} ` : ''}Currently outside "${mw.name}" schedule (${scheduleDesc}; current window time is ${clock.localWeekday} ${clock.localDate} ${clock.localTime}). Execution will be blocked until inside the window unless Administrator emergency override is used.`;
 
   const checkTimeWindow = options?.checkTimeWindow ?? true;
   if (checkTimeWindow && !inActiveSlot) {

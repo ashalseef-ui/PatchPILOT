@@ -5,6 +5,7 @@ import {
   HardDriveDownload,
   Search,
   ShieldAlert,
+  Square,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize, resolvePatchSizeBytes } from '../../../shared/patchRepoUtils.ts';
@@ -12,6 +13,7 @@ import { rankVulnerabilitiesByRisk, type RiskTier } from '../../../shared/risk.t
 import type { UpdateItem } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
 import { RiskPriorityList } from './RiskPriorityList.tsx';
 
@@ -19,6 +21,7 @@ export function RiskPriorityTab({
   workspace,
   canOperate,
   syncing,
+  precomputedRisk,
   onSyncFeeds,
   onCollectRequiredPatches,
   onSelectUpdate,
@@ -27,6 +30,7 @@ export function RiskPriorityTab({
   workspace: WorkspacePayload;
   canOperate: boolean;
   syncing: boolean;
+  precomputedRisk?: ReturnType<typeof rankVulnerabilitiesByRisk>;
   onSyncFeeds: () => Promise<void>;
   onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onSelectUpdate: (update: UpdateItem) => void;
@@ -40,6 +44,8 @@ export function RiskPriorityTab({
   const [showFilters, setShowFilters] = useState(false);
   const [downloadingGroup, setDownloadingGroup] = useState<'all' | null>(null);
   const [prechecking, setPrechecking] = useState(false);
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const scanActive = syncing || Boolean(activeScan);
 
   const downloadProgress = usePatchDownloadProgress(downloadingGroup !== null && !prechecking);
 
@@ -98,6 +104,7 @@ export function RiskPriorityTab({
 
   const { rows, summary } = useMemo(
     () =>
+      precomputedRisk ??
       rankVulnerabilitiesByRisk({
         assets: workspace.assets,
         updates: workspace.updates,
@@ -107,6 +114,7 @@ export function RiskPriorityTab({
         riskSlaDays: workspace.settings.riskSlaDays,
       }),
     [
+      precomputedRisk,
       workspace.assets,
       workspace.updates,
       workspace.assetUpdates,
@@ -245,13 +253,25 @@ export function RiskPriorityTab({
               )}
               <button
                 type="button"
-                disabled={syncing}
+                disabled={scanActive}
                 onClick={onSyncFeeds}
+                title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds'}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <DownloadCloud className="w-3.5 h-3.5" />
-                <span>{syncing ? 'Syncing…' : 'Sync Feeds'}</span>
+                <span>{syncing ? 'Syncing…' : activeScan ? 'Scan Running…' : 'Sync Feeds'}</span>
               </button>
+              {scanActive && (
+                <button
+                  type="button"
+                  disabled={stoppingScan}
+                  onClick={() => void stopActiveScan()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 bg-red-50 text-red-800 hover:bg-red-100 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+                </button>
+              )}
             </div>
           )}
         </div>

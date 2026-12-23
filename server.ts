@@ -22,7 +22,7 @@ import { createUninstallsRouter } from './server/routes/uninstalls.ts';
 import { createUpdatesRouter } from './server/routes/updates.ts';
 import { createUpdateSourcesRouter } from './server/routes/updateSources.ts';
 import { createWorkspaceRouter } from './server/routes/workspace.ts';
-import { getPlatformState, runInTenantContext } from './server/storage.ts';
+import { closeStorage, getPlatformState, runInTenantContext } from './server/storage.ts';
 
 dotenv.config();
 
@@ -217,9 +217,28 @@ async function createServer(): Promise<void> {
   // Global JSON error handler — ensures storage/write errors never masquerade as 200 OK
   app.use(jsonErrorHandler);
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`PatchPilot control plane listening on http://0.0.0.0:${PORT}`);
   });
+
+  let shuttingDown = false;
+  const handleShutdown = (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.info(`[server] Received ${signal}; checkpointing storage and shutting down.`);
+    const forceExitTimer = setTimeout(() => {
+      closeStorage();
+      process.exit(1);
+    }, 5000);
+    forceExitTimer.unref();
+    server.close(() => {
+      clearTimeout(forceExitTimer);
+      closeStorage();
+      process.exit(0);
+    });
+  };
+  process.once('SIGTERM', () => handleShutdown('SIGTERM'));
+  process.once('SIGINT', () => handleShutdown('SIGINT'));
 
   startFeedSyncScheduler();
   startDiscoveryScheduler();

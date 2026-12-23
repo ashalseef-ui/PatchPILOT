@@ -5,7 +5,7 @@ import type {
   PendingUpdateCategory,
 } from '../../shared/types.ts';
 import { extractKbId } from '../../shared/uninstall.ts';
-import { cleanStr, parseJsonSafe, runPowerShellPlain } from '../inventory/helpers.ts';
+import { cleanStr, parseJsonSafe, runPowerShellWithFallback } from '../inventory/helpers.ts';
 import {
   buildWinRmConnectionConfig,
   extractPrimaryTargetHost,
@@ -342,6 +342,7 @@ function Get-LocalPending{
       $psi.FileName=$wgCmd
       $psi.Arguments='upgrade --accept-source-agreements --disable-interactivity'
       $psi.UseShellExecute=$false;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true;$psi.CreateNoWindow=$true
+      $psi.StandardOutputEncoding=[System.Text.Encoding]::UTF8;$psi.StandardErrorEncoding=[System.Text.Encoding]::UTF8
       $p=[System.Diagnostics.Process]::Start($psi)
       $soTask=$p.StandardOutput.ReadToEndAsync();$seTask=$p.StandardError.ReadToEndAsync()
       $null=$p.WaitForExit(35000)
@@ -374,6 +375,7 @@ function Test-RemoteReboot($h){
   }catch{}
   return $false
 }
+$winrmSessOpt=New-PSSessionOption -OpenTimeout 10000 -OperationTimeout 60000 -CancelTimeout 5000
 $errs=@()
 foreach($t in $targets){
   $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
@@ -382,7 +384,7 @@ foreach($t in $targets){
   foreach($am in $authList){
     if($am -eq 'Kerberos' -and $isIp){continue}
     try{
-      $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;ScriptBlock=(Get-Command Get-LocalPending).ScriptBlock}
+      $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=(Get-Command Get-LocalPending).ScriptBlock}
       if($cred){$ia['Credential']=$cred}
       if($ssl){$ia['UseSSL']=$true}
       $r=Invoke-Command @ia
@@ -482,12 +484,13 @@ export async function runWindowsPendingUpdatesScan(
   }
 
   const psScript = buildPendingUpdatesPowerShellScript();
-  let psRes = await runPowerShellPlain('powershell.exe', psScript, 90_000, 4 * 1024 * 1024, undefined, stdinPayload, signal);
-  let parsed = parseJsonSafe<RawPendingUpdatesPayload>(psRes.stdout);
-  if (!parsed && !signal?.aborted) {
-    psRes = await runPowerShellPlain('pwsh.exe', psScript, 90_000, 4 * 1024 * 1024, undefined, stdinPayload, signal);
-    parsed = parseJsonSafe<RawPendingUpdatesPayload>(psRes.stdout);
-  }
+  const psRes = await runPowerShellWithFallback(psScript, {
+    timeoutMs: 90_000,
+    maxBuffer: 4 * 1024 * 1024,
+    stdinPayload,
+    signal,
+  });
+  const parsed = parseJsonSafe<RawPendingUpdatesPayload>(psRes.stdout);
 
   if (!parsed) {
     return {

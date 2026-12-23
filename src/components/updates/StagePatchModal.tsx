@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { UpdateItem } from '../../../shared/types.ts';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 function readFileBase64(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -66,6 +67,8 @@ export function StagePatchModal({
     setStageFormError(null);
   }, [open, preselectedUpdateId, updates]);
 
+  useDialogA11y(open, onClose, { disabled: repoBusy === 'stage' });
+
   if (!open) return null;
 
   const handleStageSubmit = async () => {
@@ -129,8 +132,13 @@ export function StagePatchModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs">
-        <h3 className="text-base font-semibold text-slate-900">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="stage-patch-modal-title"
+        className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs"
+      >
+        <h3 id="stage-patch-modal-title" className="text-base font-semibold text-slate-900">
           Stage Patch to Central Local Storage
         </h3>
         <div className="grid grid-cols-2 gap-2">
@@ -165,10 +173,11 @@ export function StagePatchModal({
         </div>
 
         <div>
-          <label className="block font-medium text-slate-700 mb-1">
+          <label htmlFor="stage-patch-update" className="block font-medium text-slate-700 mb-1">
             Link to Advisory / Update (optional)
           </label>
           <select
+            id="stage-patch-update"
             value={stageUpdateId}
             onChange={(e) => setStageUpdateId(e.target.value)}
             className="w-full rounded-lg border border-slate-300 px-2.5 py-2 bg-white"
@@ -184,10 +193,11 @@ export function StagePatchModal({
 
         {stageMode === 'file' ? (
           <div>
-            <label className="block font-medium text-slate-700 mb-1">
+            <label htmlFor="stage-patch-file" className="block font-medium text-slate-700 mb-1">
               Windows Installer / Package (.msu, .cab, .msi, .exe, .msix, .zip, .bin)
             </label>
             <input
+              id="stage-patch-file"
               type="file"
               onChange={(e) => {
                 setStageFileObj(e.target.files?.[0] ?? null);
@@ -204,10 +214,11 @@ export function StagePatchModal({
         ) : (
           <div className="space-y-2.5">
             <div>
-              <label className="block font-medium text-slate-700 mb-1">
+              <label htmlFor="stage-patch-url" className="block font-medium text-slate-700 mb-1">
                 Verified Vendor HTTPS URL (saved on linked update for auto-download)
               </label>
               <input
+                id="stage-patch-url"
                 type="url"
                 value={stageUrl}
                 onChange={(e) => setStageUrl(e.target.value)}
@@ -216,10 +227,11 @@ export function StagePatchModal({
               />
             </div>
             <div>
-              <label className="block font-medium text-slate-700 mb-1">
+              <label htmlFor="stage-patch-filename" className="block font-medium text-slate-700 mb-1">
                 Save As Filename (optional)
               </label>
               <input
+                id="stage-patch-filename"
                 type="text"
                 value={stageFilename}
                 onChange={(e) => setStageFilename(e.target.value)}
@@ -231,10 +243,11 @@ export function StagePatchModal({
         )}
 
         <div>
-          <label className="block font-medium text-slate-700 mb-1">
+          <label htmlFor="stage-patch-sha" className="block font-medium text-slate-700 mb-1">
             Expected SHA-256 Checksum (optional)
           </label>
           <input
+            id="stage-patch-sha"
             type="text"
             value={stageExpectedSha}
             onChange={(e) => setStageExpectedSha(e.target.value)}
@@ -244,7 +257,7 @@ export function StagePatchModal({
         </div>
 
         {stageFormError && (
-          <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
+          <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900">
             {stageFormError}
           </div>
         )}

@@ -61,12 +61,12 @@ export function CredentialsVaultTable({
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3.5 py-2.5 font-semibold">Profile &amp; Scope</th>
-              <th className="px-3.5 py-2.5 font-semibold">Protocol &amp; Port</th>
-              <th className="px-3.5 py-2.5 font-semibold">Identity &amp; Elevation</th>
-              <th className="px-3.5 py-2.5 font-semibold">Bound Assets</th>
-              <th className="px-3.5 py-2.5 font-semibold">Rotation &amp; Verification</th>
-              <th className="px-3.5 py-2.5 font-semibold text-right">Actions</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Profile &amp; Scope</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Protocol &amp; Port</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Identity &amp; Elevation</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Bound Assets</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Rotation &amp; Verification</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold text-right">Actions</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">

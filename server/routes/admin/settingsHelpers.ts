@@ -1,5 +1,6 @@
 import { resolveRiskSlaTargets } from '../../../shared/risk.ts';
 import type { GovernanceSettings } from '../../../shared/types.ts';
+import { redactWebhookUrl } from '../../services/alerts.ts';
 
 export function normalizeSettingsPatch(
   patch: Partial<GovernanceSettings>,
@@ -117,8 +118,9 @@ export function diffGovernanceSettings(
   const prevParts: string[] = [];
   const nextParts: string[] = [];
 
-  const formatVal = (v: unknown): string => {
+  const formatVal = (key: keyof GovernanceSettings, v: unknown): string => {
     if (v === undefined || v === '') return '(empty)';
+    if (key === 'alertWebhookUrl' && typeof v === 'string') return redactWebhookUrl(v);
     if (typeof v === 'object' && v !== null) return JSON.stringify(v);
     return String(v);
   };
@@ -130,8 +132,8 @@ export function diffGovernanceSettings(
     const bSer = typeof b === 'object' && b !== null ? JSON.stringify(b) : b;
     if (aSer === bSer) continue;
     const label = SETTING_LABELS[key] || key;
-    prevParts.push(`${label}: ${formatVal(a)}`);
-    nextParts.push(`${label}: ${formatVal(b)}`);
+    prevParts.push(`${label}: ${formatVal(key, a)}`);
+    nextParts.push(`${label}: ${formatVal(key, b)}`);
   }
 
   return {

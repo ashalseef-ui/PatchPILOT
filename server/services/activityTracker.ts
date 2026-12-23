@@ -13,6 +13,14 @@ const MAX_STEPS_PER_TASK = 80;
 const tasksByTenant = new Map<string, ActivityTask[]>();
 const controllersByKey = new Map<string, AbortController>();
 const stopRequestedKeys = new Set<string>();
+const reservedScanTenants = new Set<string>();
+
+export const SCAN_ACTIVITY_KINDS: ReadonlySet<ActivityKind> = new Set([
+  'manual-scan',
+  'local-scan',
+  'domain-scan',
+  'feed-sync',
+]);
 
 function taskKey(tenantId: string, taskId: string): string {
   return `${tenantId || 'default'}:${taskId}`;
@@ -270,6 +278,51 @@ export function requestStopAllActive(tenantId: string): number {
   return stopped;
 }
 
+export function getActiveScanTask(tenantId: string): ActivityTask | null {
+  const list = getTenantList(tenantId);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const t = list[i];
+    if (t.status === 'running' && SCAN_ACTIVITY_KINDS.has(t.kind)) {
+      return t;
+    }
+  }
+  return null;
+}
+
+export function reserveScanSlot(
+  tenantId: string
+):
+  | { ok: true; release: () => void }
+  | { ok: false; activeTask: ActivityTask | null; message: string } {
+  const key = tenantId || 'default';
+  const activeTask = getActiveScanTask(key);
+  if (activeTask) {
+    const targetSuffix = activeTask.targetLabel ? ` (${activeTask.targetLabel})` : '';
+    return {
+      ok: false,
+      activeTask,
+      message: `Another scan ("${activeTask.title}"${targetSuffix}) is already running. Stop it first or wait for it to finish.`,
+    };
+  }
+  if (reservedScanTenants.has(key)) {
+    return {
+      ok: false,
+      activeTask: null,
+      message: 'Another scan is currently starting. Please wait or stop the active scan first.',
+    };
+  }
+  reservedScanTenants.add(key);
+  let released = false;
+  return {
+    ok: true,
+    release: () => {
+      if (released) return;
+      released = true;
+      reservedScanTenants.delete(key);
+    },
+  };
+}
+
 export function getActivitySnapshot(tenantId: string): ActivitySnapshot {
   const list = getTenantList(tenantId);
   const active = list
@@ -291,6 +344,7 @@ export function clearActivityForTests(tenantId?: string): void {
   if (tenantId) {
     const prefix = `${tenantId || 'default'}:`;
     tasksByTenant.delete(tenantId);
+    reservedScanTenants.delete(tenantId || 'default');
     for (const k of Array.from(controllersByKey.keys())) {
       if (k.startsWith(prefix)) controllersByKey.delete(k);
     }
@@ -301,5 +355,6 @@ export function clearActivityForTests(tenantId?: string): void {
     tasksByTenant.clear();
     controllersByKey.clear();
     stopRequestedKeys.clear();
+    reservedScanTenants.clear();
   }
 }

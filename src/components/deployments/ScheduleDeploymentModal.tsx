@@ -2,6 +2,7 @@ import { HardDriveDownload, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
 import { PatchDownloadProgressBar } from '../updates/PatchDownloadProgressBar.tsx';
 
@@ -95,19 +96,29 @@ export function ScheduleDeploymentModal({
     }
   };
 
+  useDialogA11y(true, onClose, { disabled: busy || downloading });
+
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!busy && !downloading && e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl max-h-[90vh] overflow-y-auto">
-        <h3 className="text-base font-semibold text-slate-900">Deploy Update</h3>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="schedule-deploy-modal-title"
+        className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl max-h-[90vh] overflow-y-auto"
+      >
+        <h3 id="schedule-deploy-modal-title" className="text-base font-semibold text-slate-900">
+          Deploy Update
+        </h3>
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Update</label>
+            <label htmlFor="schedule-deploy-update" className="block font-medium text-slate-700 mb-1">Update</label>
             <select
+              id="schedule-deploy-update"
               value={schedUpdateId}
               onChange={(e) => onUpdateChange(e.target.value)}
               className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
@@ -164,7 +175,7 @@ export function ScheduleDeploymentModal({
           </div>
 
           <div className="space-y-2">
-            <label className="block font-medium text-slate-700">Target Devices</label>
+            <div className="block font-medium text-slate-700">Target Devices</div>
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
@@ -206,6 +217,7 @@ export function ScheduleDeploymentModal({
                     <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
+                      aria-label="Filter target devices"
                       value={deviceQuery}
                       onChange={(e) => setDeviceQuery(e.target.value)}
                       placeholder="Filter by hostname, IP, OS, or site…"
@@ -300,12 +312,15 @@ export function ScheduleDeploymentModal({
 
         <div className="flex justify-end gap-2">
           <button
+            type="button"
+            disabled={busy || downloading}
             onClick={onClose}
-            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700"
+            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700 disabled:opacity-45"
           >
             Cancel
           </button>
           <button
+            type="button"
             disabled={busy || downloading || !schedUpdateId || !staged || effectiveTargetCount === 0}
             title={
               !staged

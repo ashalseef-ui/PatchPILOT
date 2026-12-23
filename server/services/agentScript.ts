@@ -129,7 +129,8 @@ for($w=0;$w -lt 6;$w++){$alive=@(Get-CimInstance Win32_Process -Filter "Name='ms
 if($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)){
   $st=Test-LocalMsiPatch $prod $pat
   if($st.applied -and $st.uninstallable -ne 0){
-    Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i',$prod,"MSIPATCHREMOVE=$pat",'/qn','/norestart','REBOOT=REALLYSUPPRESS') -Wait -PassThru|Out-Null
+    $altP=Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i',$prod,"MSIPATCHREMOVE=$pat",'/qn','/norestart','REBOOT=REALLYSUPPRESS') -WindowStyle Hidden -PassThru
+    if($altP -and -not $altP.WaitForExit(120000)){try{$altP.Kill()}catch{}}
     Start-Sleep -Seconds 2
     $st=Test-LocalMsiPatch $prod $pat
   }
@@ -179,8 +180,9 @@ if($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)){
           try {
             await execFileAsync('msiexec.exe', ['/package', mspPkg, '/uninstall', mspPat, '/qn', '/norestart'], { timeout: 180000, windowsHide: true });
           } catch (err) {
-            if (err && (err.code === 3010 || err.code === 1641)) anyReboot = true;
-            else if (!(err && (err.code === 1605 || err.code === 1642))) {
+            const rc = Number(err && err.code);
+            if (rc === 3010 || rc === 1641) anyReboot = true;
+            else if (rc !== 1605 && rc !== 1642) {
               return { ok: false, summary: String(err && (err.stderr || err.message) || \`Office/MSP patch uninstall failed for "\${clean}".\`) };
             }
           }
@@ -204,7 +206,8 @@ if($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)){
             await execFileAsync('msiexec.exe', ['/x', guid, '/qn', '/norestart'], { timeout: 180000, windowsHide: true });
             continue;
           } catch (err) {
-            if (err && (err.code === 3010 || err.code === 1641)) { anyReboot = true; continue; }
+            const rc = Number(err && err.code);
+            if (rc === 3010 || rc === 1641) { anyReboot = true; continue; }
           }
         } else {
           continue;
@@ -289,6 +292,7 @@ async function apiRequest(reqPath, method = 'GET', body) {
       'X-Connector-Id': CONNECTOR_ID,
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30000),
   });
   if (!res.ok) {
     throw new Error(\`Control plane \${method} \${reqPath} failed (\${res.status}): \${await res.text()}\`);
@@ -711,9 +715,14 @@ async function runSinglePass() {
 async function run() {
   await runSinglePass();
   if (WATCH_MODE) {
+    let passInFlight = false;
     console.log(\`Polling for queued jobs every \${Math.round(WATCH_INTERVAL_MS / 1000)}s...\`);
     setInterval(() => {
-      runSinglePass().catch((e) => console.error('Agent pass error:', e.message));
+      if (passInFlight) return;
+      passInFlight = true;
+      runSinglePass()
+        .catch((e) => console.error('Agent pass error:', e.message))
+        .finally(() => { passInFlight = false; });
     }, WATCH_INTERVAL_MS);
   }
 }

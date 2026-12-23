@@ -122,7 +122,7 @@ export function DashboardPostureMatrix({
           <table className="w-full text-left border-collapse text-xs">
             <thead>
               <tr className="border-b border-slate-100 bg-slate-50/70 text-[11px] font-semibold uppercase tracking-wide text-slate-500">
-                <th className="py-1.5 px-3">
+                <th scope="col" className="py-1.5 px-3">
                   <button
                     type="button"
                     onClick={() => onToggleMatrixSort('hostname')}
@@ -132,9 +132,9 @@ export function DashboardPostureMatrix({
                     {renderSortIcon('hostname')}
                   </button>
                 </th>
-                <th className="py-1.5 px-2.5">Role &amp; OS</th>
-                <th className="py-1.5 px-2.5">Health</th>
-                <th className="py-1.5 px-2.5 text-right">
+                <th scope="col" className="py-1.5 px-2.5">Role &amp; OS</th>
+                <th scope="col" className="py-1.5 px-2.5">Health</th>
+                <th scope="col" className="py-1.5 px-2.5 text-right">
                   <button
                     type="button"
                     onClick={() => onToggleMatrixSort('compliance')}
@@ -144,7 +144,7 @@ export function DashboardPostureMatrix({
                     {renderSortIcon('compliance')}
                   </button>
                 </th>
-                <th className="py-1.5 px-2.5 text-right">
+                <th scope="col" className="py-1.5 px-2.5 text-right">
                   <button
                     type="button"
                     onClick={() => onToggleMatrixSort('risk')}
@@ -154,8 +154,8 @@ export function DashboardPostureMatrix({
                     {renderSortIcon('risk')}
                   </button>
                 </th>
-                <th className="py-1.5 px-2.5 text-right">Apps</th>
-                <th className="py-1.5 px-2.5 text-right">
+                <th scope="col" className="py-1.5 px-2.5 text-right">Apps</th>
+                <th scope="col" className="py-1.5 px-2.5 text-right">
                   <button
                     type="button"
                     onClick={() => onToggleMatrixSort('disk')}
@@ -165,7 +165,7 @@ export function DashboardPostureMatrix({
                     {renderSortIcon('disk')}
                   </button>
                 </th>
-                <th className="py-1.5 px-3 text-right">
+                <th scope="col" className="py-1.5 px-3 text-right">
                   <button
                     type="button"
                     onClick={() => onToggleMatrixSort('lastScan')}
@@ -181,8 +181,15 @@ export function DashboardPostureMatrix({
               {(showAllMatrix ? filteredMatrixRows : filteredMatrixRows.slice(0, 10)).map((row) => (
                 <tr
                   key={row.asset.id}
+                  tabIndex={0}
                   onClick={() => onSelectAsset(row.asset)}
-                  className="hover:bg-slate-50/80 cursor-pointer transition-colors"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelectAsset(row.asset);
+                    }
+                  }}
+                  className="hover:bg-slate-50/80 cursor-pointer transition-colors focus-visible:bg-blue-50/50"
                 >
                   <td className="py-1.5 px-3 max-w-[220px]">
                     <div className="font-medium text-slate-900 truncate">{row.asset.hostname}</div>

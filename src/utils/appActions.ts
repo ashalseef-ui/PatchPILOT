@@ -391,25 +391,43 @@ export function buildAppHandlers(ctx: {
     }, 'Rollback failed');
   };
 
-  const handleDiscoverLocal = async (verb: 'Discovered' | 'Scan complete') => {
-    if (!(await ensureCredentialsConfigured('Scan Local Host', 'Local Host'))) return;
+  const triggerImmediateActivityPoll = () => {
+    window.setTimeout(() => {
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
+    }, 120);
+  };
+
+  const handleDiscoverLocal = async (verb: 'Discovered' | 'Scan complete'): Promise<boolean> => {
+    if (!(await ensureCredentialsConfigured('Scan Local Host', 'Local Host'))) return false;
+    let wasStopped = false;
     await runAndRefresh(async () => {
+      triggerImmediateActivityPoll();
       const res = await api.discoverLocalHost();
+      wasStopped = Boolean(res.stopped);
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       return {
-        msg:
-          verb === 'Discovered'
+        msg: res.stopped
+          ? `Local host scan stopped early (${res.asset.hostname} local inventory saved).`
+          : verb === 'Discovered'
             ? `Discovered local host ${res.asset.hostname} (${res.softwareCount} live packages, ${res.matchedPairs} advisory match(es)).`
             : `Scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`,
+        err: res.stopped,
       };
     }, verb === 'Discovered' ? 'Local host discovery failed' : 'Local host scan failed');
+    return !wasStopped;
   };
 
   const handleSyncFeeds = async () => {
     if (!(await ensureCredentialsConfigured('Sync Security Threat Feeds', 'CISA KEV, MSRC & EPSS'))) return;
     await runAndRefresh(async () => {
+      triggerImmediateActivityPoll();
       const res = await api.syncLiveFeeds();
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       return {
-        msg: `Synced CISA KEV (${res.kevFetched}), MSRC (${res.msrcFetched}) & EPSS (${res.epssEnrichedCount} scored): +${res.importedCount} updates, ${res.ransomwareLinkedCount} ransomware-linked, ${res.matchedPairs} pairs matched.`,
+        msg: res.stopped
+          ? `Threat feed sync stopped early (+${res.importedCount} updates imported, ${res.matchedPairs} pairs matched).`
+          : `Synced CISA KEV (${res.kevFetched}), MSRC (${res.msrcFetched}) & EPSS (${res.epssEnrichedCount} scored): +${res.importedCount} updates, ${res.ransomwareLinkedCount} ransomware-linked, ${res.matchedPairs} pairs matched.`,
+        err: res.stopped,
       };
     }, 'Feed sync failed');
   };
@@ -417,7 +435,9 @@ export function buildAppHandlers(ctx: {
   const handleDiscover = async (ids?: string[]): Promise<boolean> => {
     if (!(await ensureCredentialsConfigured('Scan Endpoints', ids?.length ? `${ids.length} selected device(s)` : 'All Endpoints'))) return false;
     try {
+      triggerImmediateActivityPoll();
       const res = await api.discoverAssets(ids);
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       await refreshWorkspace();
       const parts = [
         res.credentialedCount ? ` · ${res.credentialedCount} credentialed` : '',
@@ -426,16 +446,20 @@ export function buildAppHandlers(ctx: {
         res.inventoryWarningCount ? `, ${res.inventoryWarningCount} reachable without inventory` : '',
       ].join('');
       const hasWarn = Boolean(
+        res.stopped ||
         (res.discoveredCount === 0 && res.unreachableCount > 0 && !res.queuedConnectorCount) ||
         res.authFailedCount ||
         res.inventoryWarningCount
       );
       notify(
-        `Manual scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
+        res.stopped
+          ? `Scan stopped by user: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.`
+          : `Manual scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
         hasWarn
       );
-      return true;
+      return !res.stopped;
     } catch (err) {
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       notify(err instanceof Error ? err.message : 'Scan failed', true);
       return false;
     }
@@ -457,7 +481,10 @@ export function buildAppHandlers(ctx: {
     handleDiscoverOne: async (assetId: string) => {
       if (!(await ensureCredentialsConfigured('Scan Device', assetId))) return;
       await runAndRefresh(async () => {
+        triggerImmediateActivityPoll();
         const res = await api.discoverAssets([assetId]);
+        void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
+        if (res.stopped) return { msg: 'Device scan stopped by user.', err: true };
         if (res.queuedConnectorCount) return { msg: 'Direct probe unreachable; queued Discovery job for the asset’s Online connector.' };
         if (res.authFailedCount) return { msg: 'Credentialed scan failed authentication — inspect error details or rotate secret.', err: true };
         if (res.inventoryWarningCount) return { msg: res.lastInventoryWarning || 'Host is reachable, but no hardware/software inventory was collected.', err: true };

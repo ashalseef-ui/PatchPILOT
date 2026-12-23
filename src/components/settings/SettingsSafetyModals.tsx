@@ -1,5 +1,6 @@
 import { Download } from 'lucide-react';
 import { useState } from 'react';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export function ClearAllDatabaseModal({
   onClose,
@@ -12,6 +13,8 @@ export function ClearAllDatabaseModal({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useDialogA11y(true, onClose, { disabled: busy });
+
   return (
     <div
       onClick={(e) => {
@@ -19,8 +22,15 @@ export function ClearAllDatabaseModal({
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs">
-        <h3 className="text-base font-semibold text-slate-900">Export Excel &amp; Clear All</h3>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="clear-all-modal-title"
+        className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl text-xs"
+      >
+        <h3 id="clear-all-modal-title" className="text-base font-semibold text-slate-900">
+          Export Excel &amp; Clear All
+        </h3>
         <p className="text-slate-600 leading-relaxed">
           This will automatically download a full Excel backup (
           <span className="font-mono">.xlsx</span>) of all assets, hardware specs, software
@@ -32,10 +42,11 @@ export function ClearAllDatabaseModal({
           fails, no data will be deleted.
         </p>
         <div>
-          <label className="block font-medium text-slate-700 mb-1">
+          <label htmlFor="clear-all-confirm-input" className="block font-medium text-slate-700 mb-1">
             Type <span className="font-mono text-red-700">CLEAR ALL</span> to confirm
           </label>
           <input
+            id="clear-all-confirm-input"
             type="text"
             autoFocus
             disabled={busy}
@@ -46,7 +57,7 @@ export function ClearAllDatabaseModal({
           />
         </div>
         {error && (
-          <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800">
+          <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800">
             {error}
           </div>
         )}

@@ -80,10 +80,15 @@ async function apiRequest<T>(reqPath: string, method = 'GET', body?: unknown): P
       'X-Connector-Id': CONNECTOR_ID,
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(30_000),
   });
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Control plane ${method} ${reqPath} failed (${res.status}): ${text}`);
+    const hint =
+      res.status === 401
+        ? ' Token may be expired, rotated, or revoked—update PATCHPILOT_CONNECTOR_TOKEN and PATCHPILOT_CONNECTOR_SIGNING_KEY.'
+        : '';
+    throw new Error(`Control plane ${method} ${reqPath} failed (${res.status}): ${text}${hint}`);
   }
   return (await res.json()) as T;
 }
@@ -225,11 +230,18 @@ async function runPass(): Promise<void> {
 async function main(): Promise<void> {
   await runPass();
   if (WATCH_MODE) {
+    let passInFlight = false;
     console.log(`Watching for queued connector jobs every ${Math.round(WATCH_INTERVAL_MS / 1000)}s...`);
     setInterval(() => {
-      runPass().catch((err) => {
-        console.error('Connector watch pass failed:', err instanceof Error ? err.message : err);
-      });
+      if (passInFlight) return;
+      passInFlight = true;
+      runPass()
+        .catch((err) => {
+          console.error('Connector watch pass failed:', err instanceof Error ? err.message : err);
+        })
+        .finally(() => {
+          passInFlight = false;
+        });
     }, WATCH_INTERVAL_MS);
   }
 }

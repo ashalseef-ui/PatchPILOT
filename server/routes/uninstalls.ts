@@ -3,7 +3,6 @@ import type { UninstallJob, UserAccount } from '../../shared/types.ts';
 import {
   getDatabase,
   persistDatabase,
-  requireVaultCredentials,
 } from '../engine/context.ts';
 import {
   approveUninstallJob,
@@ -17,8 +16,9 @@ import {
   requireAuth,
   requireRole,
 } from '../security/middleware.ts';
-import { buildEphemeralDomainCredentialContext, type VaultedCredentialContext } from '../remoteScan.ts';
+import { type VaultedCredentialContext } from '../remoteScan.ts';
 import { DEFAULT_TENANT_ID, runInTenantContext } from '../storage.ts';
+import { resolveActionCredentials } from './actionHelpers.ts';
 
 const ASYNC_UNINSTALL_FAST_WINDOW_MS = 2_500;
 
@@ -119,26 +119,11 @@ export function createUninstallsRouter(): Router {
       domainUsername?: unknown;
       domainPassword?: unknown;
     };
-    const overrideCredentialRefId =
-      typeof body.credentialRefId === 'string' && body.credentialRefId.trim()
-        ? body.credentialRefId.trim()
-        : null;
-    if (
-      overrideCredentialRefId &&
-      !db.credentialRefs.some((c) => c.id === overrideCredentialRefId)
-    ) {
-      res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
-      return;
-    }
-    const { ctx: ephemeralDomainCtx, error: domainCredError } =
-      buildEphemeralDomainCredentialContext(body.domainUsername, body.domainPassword);
-    if (domainCredError) {
-      res.status(400).json({ error: domainCredError });
-      return;
-    }
-    if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
-      return;
-    }
+    const resolvedCreds = resolveActionCredentials(db, req.tenantId!, res, body, {
+      notFoundMessage: 'Selected vaulted credential profile was not found.',
+    });
+    if (!resolvedCreds) return;
+    const { overrideCredentialRefId, ephemeralDomainCtx } = resolvedCreds;
     try {
       let job = createUninstallJob(
         db,
@@ -197,18 +182,15 @@ export function createUninstallsRouter(): Router {
       domainUsername?: unknown;
       domainPassword?: unknown;
     };
-    const { ctx: ephemeralDomainCtx, error: domainCredError } =
-      buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
-    if (domainCredError) {
-      res.status(400).json({ error: domainCredError });
-      return;
-    }
-    if (
-      executeIfReady &&
-      !requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })
-    ) {
-      return;
-    }
+    const resolvedCreds = resolveActionCredentials(
+      db,
+      req.tenantId!,
+      res,
+      { domainUsername, domainPassword },
+      { skipVaultCheck: !executeIfReady }
+    );
+    if (!resolvedCreds) return;
+    const { ephemeralDomainCtx } = resolvedCreds;
     try {
       const job = approveUninstallJob(db, req.params.id, actor);
       persistDatabase();
@@ -240,31 +222,20 @@ export function createUninstallsRouter(): Router {
         domainPassword?: unknown;
         asyncExecution?: boolean;
       };
-      const overrideCredentialRefId =
-        typeof credentialRefId === 'string' && credentialRefId.trim()
-          ? credentialRefId.trim()
-          : null;
-      if (
-        overrideCredentialRefId &&
-        !db.credentialRefs.some((c) => c.id === overrideCredentialRefId)
-      ) {
-        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
-        return;
-      }
-      const { ctx: ephemeralDomainCtx, error: domainCredError } =
-        buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
-      if (domainCredError) {
-        res.status(400).json({ error: domainCredError });
-        return;
-      }
       const job = (db.uninstallJobs ?? []).find((j) => j.id === req.params.id);
       if (!job) {
         res.status(404).json({ error: 'Uninstall job not found.' });
         return;
       }
-      if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
-        return;
-      }
+      const resolvedCreds = resolveActionCredentials(
+        db,
+        req.tenantId!,
+        res,
+        { credentialRefId, domainUsername, domainPassword },
+        { notFoundMessage: 'Selected vaulted credential profile was not found.' }
+      );
+      if (!resolvedCreds) return;
+      const { overrideCredentialRefId, ephemeralDomainCtx } = resolvedCreds;
       try {
         const result = await executeUninstallWithAsyncWindow(req.tenantId, job, actor, {
           asyncExecution: Boolean(asyncExecution),

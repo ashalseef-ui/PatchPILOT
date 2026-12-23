@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
+import { isValidIanaTimeZone } from '../../shared/maintenance.ts';
 import type { ApprovalRequest, DeploymentTarget } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import {
@@ -30,7 +31,7 @@ import {
   triggerAlertWebhookAsync,
 } from '../security/middleware.ts';
 import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
-import { buildEphemeralDomainCredentialContext } from '../remoteScan.ts';
+import { parseOptionalTargetAssetIds, resolveActionCredentials } from './actionHelpers.ts';
 
 export function createDeploymentsRouter(): Router {
   const router = Router();
@@ -199,21 +200,49 @@ export function createDeploymentsRouter(): Router {
       res.status(400).json({ error: 'name, assetGroup, startTime, and endTime are required.' });
       return;
     }
+    const isValidTime = (v: string): boolean => {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(v.trim());
+      if (!m) return false;
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      return Number.isInteger(hh) && Number.isInteger(mm) && hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
+    };
+    if (!isValidTime(body.startTime) || !isValidTime(body.endTime)) {
+      res.status(400).json({ error: 'startTime and endTime must use 24-hour HH:MM format.' });
+      return;
+    }
+    const timezone = (body.timezone || 'America/New_York').trim();
+    if (!isValidIanaTimeZone(timezone)) {
+      res.status(400).json({ error: `Unrecognized IANA timezone "${timezone}".` });
+      return;
+    }
+    const maxConcRaw = Number(body.maxConcurrentJobs ?? 5);
+    const maxConcurrentJobs = Number.isFinite(maxConcRaw)
+      ? Math.max(1, Math.min(50, Math.round(maxConcRaw)))
+      : 5;
+    const failPctRaw = Number(body.failureThresholdPercent ?? 20);
+    const failureThresholdPercent = Number.isFinite(failPctRaw)
+      ? Math.max(1, Math.min(100, Math.round(failPctRaw)))
+      : 20;
+    const blackoutDates = Array.isArray(body.blackoutDates)
+      ? body.blackoutDates.map((d) => String(d).trim()).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+      : [];
+
     const win = {
       id: `mw-${crypto.randomUUID().slice(0, 8)}`,
-      name: body.name,
-      assetGroup: body.assetGroup,
+      name: body.name.trim().slice(0, 120),
+      assetGroup: body.assetGroup.trim().slice(0, 120),
       recurrence: body.recurrence || 'Weekly',
-      dayOfWeek: body.dayOfWeek || 'Sunday',
-      startTime: body.startTime,
-      endTime: body.endTime,
+      dayOfWeek: (body.dayOfWeek || 'Sunday').trim().slice(0, 64),
+      startTime: body.startTime.trim(),
+      endTime: body.endTime.trim(),
       nextRunAt: body.nextRunAt || new Date(Date.now() + 86400_000).toISOString(),
-      timezone: body.timezone || 'America/New_York',
-      blackoutDates: body.blackoutDates || [],
-      maxConcurrentJobs: Number(body.maxConcurrentJobs ?? 5),
+      timezone,
+      blackoutDates,
+      maxConcurrentJobs,
       preHealthChecks: body.preHealthChecks || ['Connector reachable', 'Disk space check'],
       postHealthChecks: body.postHealthChecks || ['Verification scan'],
-      failureThresholdPercent: Number(body.failureThresholdPercent ?? 20),
+      failureThresholdPercent,
       rebootCoordination: body.rebootCoordination || 'Staggered',
       sequencingStrategy: body.sequencingStrategy || 'Rolling',
       active: true,
@@ -552,35 +581,20 @@ export function createDeploymentsRouter(): Router {
       targetAssetIds?: unknown;
     };
 
-    let validatedTargetAssetIds: string[] | undefined;
-    if (targetAssetIds !== undefined) {
-      if (
-        !Array.isArray(targetAssetIds) ||
-        !targetAssetIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 128)
-      ) {
-        res.status(400).json({ error: 'targetAssetIds must be an array of valid asset IDs.' });
-        return;
-      }
-      validatedTargetAssetIds = Array.from(new Set(targetAssetIds.map((id) => id.trim())));
-      if (validatedTargetAssetIds.length === 0) {
-        res.status(400).json({ error: 'Select at least one target device to install.' });
-        return;
-      }
-    }
-
-    const overrideCredId = typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
-    if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
-      res.status(400).json({ error: 'Selected credential profile was not found.' });
-      return;
-    }
-    const { ctx: ephemeralDomainCtx, error: ephemeralErr } = buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
-    if (ephemeralErr) {
-      res.status(400).json({ error: ephemeralErr });
-      return;
-    }
-    if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
-      return;
-    }
+    const targetIdsCheck = parseOptionalTargetAssetIds(
+      targetAssetIds,
+      res,
+      'Select at least one target device to install.'
+    );
+    if (!targetIdsCheck.ok) return;
+    const resolvedCreds = resolveActionCredentials(db, req.tenantId!, res, {
+      credentialRefId,
+      domainUsername,
+      domainPassword,
+    });
+    if (!resolvedCreds) return;
+    const { overrideCredentialRefId: overrideCredId, ephemeralDomainCtx } = resolvedCreds;
+    const validatedTargetAssetIds = targetIdsCheck.targetAssetIds;
     try {
       const result = await runDeploymentExecution(db, req.params.id, actor, {
         tenantId: req.tenantId!,
@@ -617,19 +631,13 @@ export function createDeploymentsRouter(): Router {
       domainUsername?: string;
       domainPassword?: string;
     };
-    const overrideCredId = typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
-    if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
-      res.status(400).json({ error: 'Selected credential profile was not found.' });
-      return;
-    }
-    const { ctx: ephemeralDomainCtx, error: ephemeralErr } = buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
-    if (ephemeralErr) {
-      res.status(400).json({ error: ephemeralErr });
-      return;
-    }
-    if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
-      return;
-    }
+    const resolvedCreds = resolveActionCredentials(db, req.tenantId!, res, {
+      credentialRefId,
+      domainUsername,
+      domainPassword,
+    });
+    if (!resolvedCreds) return;
+    const { overrideCredentialRefId: overrideCredId, ephemeralDomainCtx } = resolvedCreds;
     try {
       const result = await verifyRebootedDeployment(db, req.params.id, actor, {
         tenantId: req.tenantId!,
@@ -667,41 +675,22 @@ export function createDeploymentsRouter(): Router {
     }
     const cleanReason = typeof reason === 'string' ? reason.trim().slice(0, 500) : undefined;
 
-    let validatedTargetAssetIds: string[] | undefined;
-    if (targetAssetIds !== undefined) {
-      if (
-        !Array.isArray(targetAssetIds) ||
-        !targetAssetIds.every((id) => typeof id === 'string' && id.trim().length > 0 && id.length <= 128)
-      ) {
-        res.status(400).json({ error: 'targetAssetIds must be an array of valid asset IDs.' });
-        return;
-      }
-      validatedTargetAssetIds = Array.from(new Set(targetAssetIds.map((id) => id.trim())));
-      if (validatedTargetAssetIds.length === 0) {
-        res.status(400).json({ error: 'Select at least one target device to roll back.' });
-        return;
-      }
-    }
-
-    const overrideCredId =
-      typeof credentialRefId === 'string' && credentialRefId.trim() ? credentialRefId.trim() : null;
-    if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
-      res.status(400).json({ error: 'Selected credential profile was not found.' });
-      return;
-    }
-    const { ctx: ephemeralDomainCtx, error: ephemeralErr } =
-      buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
-    if (ephemeralErr) {
-      res.status(400).json({ error: ephemeralErr });
-      return;
-    }
-    if (
-      !requireVaultCredentials(db, req.tenantId!, res, {
-        allowInline: Boolean(ephemeralDomainCtx) || Boolean(recordOnly),
-      })
-    ) {
-      return;
-    }
+    const targetIdsCheck = parseOptionalTargetAssetIds(
+      targetAssetIds,
+      res,
+      'Select at least one target device to roll back.'
+    );
+    if (!targetIdsCheck.ok) return;
+    const resolvedCreds = resolveActionCredentials(
+      db,
+      req.tenantId!,
+      res,
+      { credentialRefId, domainUsername, domainPassword },
+      { allowWithoutVault: Boolean(recordOnly) }
+    );
+    if (!resolvedCreds) return;
+    const { overrideCredentialRefId: overrideCredId, ephemeralDomainCtx } = resolvedCreds;
+    const validatedTargetAssetIds = targetIdsCheck.targetAssetIds;
 
     try {
       const result = await executeDeploymentRollback(db, req.params.id, actor, cleanReason, {

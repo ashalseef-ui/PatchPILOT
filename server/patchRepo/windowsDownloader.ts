@@ -16,7 +16,7 @@ import {
   isPathWithinDir,
   replaceFileSafe,
 } from './paths.ts';
-import { pinnedHttpsFetch, validateSafeHttpsUrl } from '../security/sso.ts';
+import { pinnedHttpsFetch, validateAndResolveSafeHttpsUrl } from '../security/sso.ts';
 
 export { isAllowedMicrosoftDownloadHost };
 
@@ -228,14 +228,14 @@ export async function streamHttpsDownloadToDisk(
   assertSufficientDiskSpace(resolvedDestDir, opts.estimatedBytes ?? 0, label, opts.getFreeBytes);
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    const parsedUrl = await validateSafeHttpsUrl(currentUrl, label);
+    const { url: parsedUrl, address: pinnedAddress, family: pinnedFamily } =
+      await validateAndResolveSafeHttpsUrl(currentUrl, label);
     if (opts.allowedHostCheck && !opts.allowedHostCheck(parsedUrl.hostname)) {
       throw new Error(`${label} host (${parsedUrl.hostname}) is not in the allowed vendor domains.`);
     }
 
     const address = parsedUrl.toString();
     const hostname = stripIpv6Brackets(parsedUrl.hostname);
-    const resolvedIp = await (await import('node:dns')).promises.lookup(hostname, { verbatim: true });
 
     const hopResult = await new Promise<{ redirectUrl: string } | StreamedDownloadResult>((resolve, reject) => {
       let settled = false;
@@ -264,9 +264,9 @@ export async function streamHttpsDownloadToDisk(
           servername: net.isIP(hostname) ? undefined : hostname,
           lookup: (_host, lOpts, cb) => {
             if (typeof lOpts === 'object' && lOpts !== null && lOpts.all) {
-              cb(null, [{ address: resolvedIp.address, family: resolvedIp.family }]);
+              cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
             } else {
-              cb(null, resolvedIp.address, resolvedIp.family);
+              cb(null, pinnedAddress, pinnedFamily);
             }
           },
         },

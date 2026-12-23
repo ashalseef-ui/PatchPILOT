@@ -1,29 +1,81 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthStatusResponse, TenantRecord, UserAccount } from '../shared/types.ts';
 import { api, setMemorySessionToken, setOnUnauthorized, type WorkspacePayload } from './api.ts';
-import { ActionCredentialModal, type ActionCredentialChoice, type ActionCredentialPromptRequest } from './components/credentials/ActionCredentialModal.tsx';
-import { AssetsView } from './components/assets/AssetsView.tsx';
+import type { ActionCredentialChoice, ActionCredentialPromptRequest } from './components/credentials/ActionCredentialModal.tsx';
 import { AuthGate } from './components/auth/AuthGate.tsx';
-import { DashboardView, type NavView } from './components/dashboard/DashboardView.tsx';
-import { DeploymentsView } from './components/deployments/DeploymentsView.tsx';
-import { AssetDetailDrawer, DeploymentDetailDrawer, UpdateDetailDrawer } from './components/drawers/index.ts';
-import { DomainScanView } from './components/domain/DomainScanView.tsx';
+import type { NavView } from './components/dashboard/DashboardView.tsx';
 import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { LiveActivityStrip } from './components/dashboard/LiveActivityStrip.tsx';
 import { ConsoleHeader } from './components/layout/ConsoleHeader.tsx';
 import { ConsoleSidebar, PRIMARY_NAV, type PrimaryView } from './components/layout/ConsoleSidebar.tsx';
-import { AlertsDrawer } from './components/modals/AlertsDrawer.tsx';
-import { ConfirmDownloadModal, type DownloadConfirmRequest } from './components/modals/ConfirmDownloadModal.tsx';
-import { ExcludeAssetModal } from './components/modals/ExcludeAssetModal.tsx';
-import { GlobalSearchModal } from './components/modals/GlobalSearchModal.tsx';
-import { SettingsView, type SettingsTab } from './components/settings/SettingsView.tsx';
-import { SetupWizardModal, type WizardStepId } from './components/wizard/SetupWizardModal.tsx';
-import { SoftwareCatalogTab } from './components/assets/SoftwareCatalogTab.tsx';
-import { TutorialView } from './components/guide/TutorialView.tsx';
+import type { DownloadConfirmRequest } from './components/modals/ConfirmDownloadModal.tsx';
+import type { SettingsTab } from './components/settings/SettingsView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
-import { UpdatesView } from './components/updates/UpdatesView.tsx';
+import type { WizardStepId } from './components/wizard/wizardStepsMeta.ts';
 import { buildAppHandlers } from './utils/appActions.ts';
 import { downloadBlob } from './utils/download.ts';
+
+const DashboardView = lazy(() =>
+  import('./components/dashboard/DashboardView.tsx').then((m) => ({ default: m.DashboardView }))
+);
+const AssetsView = lazy(() =>
+  import('./components/assets/AssetsView.tsx').then((m) => ({ default: m.AssetsView }))
+);
+const SoftwareCatalogTab = lazy(() =>
+  import('./components/assets/SoftwareCatalogTab.tsx').then((m) => ({ default: m.SoftwareCatalogTab }))
+);
+const DomainScanView = lazy(() =>
+  import('./components/domain/DomainScanView.tsx').then((m) => ({ default: m.DomainScanView }))
+);
+const UpdatesView = lazy(() =>
+  import('./components/updates/UpdatesView.tsx').then((m) => ({ default: m.UpdatesView }))
+);
+const DeploymentsView = lazy(() =>
+  import('./components/deployments/DeploymentsView.tsx').then((m) => ({ default: m.DeploymentsView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/settings/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
+);
+const AssetDetailDrawer = lazy(() =>
+  import('./components/drawers/AssetDetailDrawer.tsx').then((m) => ({ default: m.AssetDetailDrawer }))
+);
+const UpdateDetailDrawer = lazy(() =>
+  import('./components/drawers/UpdateDetailDrawer.tsx').then((m) => ({ default: m.UpdateDetailDrawer }))
+);
+const DeploymentDetailDrawer = lazy(() =>
+  import('./components/drawers/DeploymentDetailDrawer.tsx').then((m) => ({ default: m.DeploymentDetailDrawer }))
+);
+const AlertsDrawer = lazy(() =>
+  import('./components/modals/AlertsDrawer.tsx').then((m) => ({ default: m.AlertsDrawer }))
+);
+const ExcludeAssetModal = lazy(() =>
+  import('./components/modals/ExcludeAssetModal.tsx').then((m) => ({ default: m.ExcludeAssetModal }))
+);
+const GlobalSearchModal = lazy(() =>
+  import('./components/modals/GlobalSearchModal.tsx').then((m) => ({ default: m.GlobalSearchModal }))
+);
+const ActionCredentialModal = lazy(() =>
+  import('./components/credentials/ActionCredentialModal.tsx').then((m) => ({ default: m.ActionCredentialModal }))
+);
+const ConfirmDownloadModal = lazy(() =>
+  import('./components/modals/ConfirmDownloadModal.tsx').then((m) => ({ default: m.ConfirmDownloadModal }))
+);
+const TutorialView = lazy(() =>
+  import('./components/guide/TutorialView.tsx').then((m) => ({ default: m.TutorialView }))
+);
+const SetupWizardModal = lazy(() =>
+  import('./components/wizard/SetupWizardModal.tsx').then((m) => ({ default: m.SetupWizardModal }))
+);
+
+function ViewLoadingFallback() {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-6 space-y-2.5 animate-pulse">
+      <div className="h-3.5 bg-slate-100 rounded w-1/4" />
+      <div className="h-2.5 bg-slate-100 rounded w-2/3" />
+      <div className="h-2.5 bg-slate-100 rounded w-1/2" />
+    </div>
+  );
+}
 
 export type { PrimaryView };
 
@@ -365,6 +417,13 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#f7f8fa] text-slate-900 flex">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:rounded-md focus:bg-blue-700 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
+
       <ConsoleSidebar
         activeView={activeView}
         failedDeploymentsCount={workspace.summary.failedDeployments.length}
@@ -381,6 +440,7 @@ export default function App() {
           policyConfirmed={policyConfirmed}
           unackedAlertsCount={unackedAlertsCount}
           authDisabled={Boolean(authStatus?.authDisabled)}
+          mobileNavOpen={mobileNavOpen}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
           onOpenSetupWizard={(step) => { setSetupWizardStep(step); setSetupWizardOpen(true); }}
@@ -408,402 +468,444 @@ export default function App() {
 
         {toast && (
           <div className="fixed top-4 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
-            <div role="status" className={`pointer-events-auto rounded-lg border px-4 py-3 text-xs shadow-lg flex items-start justify-between gap-3 ${toast.isError ? 'border-red-300 bg-red-50 text-red-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
+            <div
+              role={toast.isError ? 'alert' : 'status'}
+              aria-live={toast.isError ? 'assertive' : 'polite'}
+              className={`pointer-events-auto rounded-lg border px-4 py-3 text-xs shadow-lg flex items-start justify-between gap-3 ${toast.isError ? 'border-red-300 bg-red-50 text-red-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}
+            >
               <span className="leading-relaxed break-words">{toast.message}</span>
               <button type="button" onClick={() => setToast(null)} className="font-semibold shrink-0 hover:underline">Dismiss</button>
             </div>
           </div>
         )}
 
-        <main className="flex-1 p-2.5 sm:p-3 lg:p-4 max-w-[1600px] mx-auto w-full">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-2.5 sm:p-3 lg:p-4 max-w-[1600px] mx-auto w-full focus:outline-none">
           <ErrorBoundary scope={`${activeView.replace('-', ' ')} view`} resetKey={activeView}>
-            {activeView === 'dashboard' && (
-              <DashboardView
-                workspace={workspace}
-                canOperate={canOperate}
-                onNavigate={navigateTo}
-                onRefreshWorkspace={refreshWorkspace}
-                onDiscoverLocal={() => h.handleDiscoverLocal('Discovered')}
-                onDiscoverAll={async () => { await h.handleDiscover(); }}
-                onRunAutoDiscovery={async () => {
-                  if (!(await h.ensureCredentialsConfigured('Find Devices (Auto-Discovery)', 'Network Subnets'))) return;
-                  await h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed');
-                }}
-                onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
-                onSyncFeeds={h.handleSyncFeeds}
-                onSelectAsset={(a) => setSelectedAssetId(a.id)}
-                onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
-                onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
-                policyConfirmed={policyConfirmed}
-                checklistDismissed={checklistDismissed}
-                onOpenSetupWizard={(step) => { setSetupWizardStep(step || 'credentials'); setSetupWizardOpen(true); }}
-                onDismissChecklist={() => {
-                  setChecklistDismissed(true);
-                  try { localStorage.setItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
-                }}
-              />
-            )}
-
-            {activeView === 'assets' && (
-              <div className="space-y-3">
-                <SectionTabs
-                  ariaLabel="Assets sections"
-                  active={assetsTab}
-                  onChange={setAssetsTab}
-                  tabs={[
-                    { id: 'inventory', label: 'Inventory', count: workspace.assets.length },
-                    { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
-                    { id: 'domain', label: 'Domain Scan' },
-                    { id: 'cidr', label: 'CIDR Scan' },
-                  ]}
-                />
-                {assetsTab === 'software' ? (
-                  <SoftwareCatalogTab workspace={workspace} onSelectAsset={(a) => setSelectedAssetId(a.id)} />
-                ) : assetsTab === 'inventory' ? (
-                  <AssetsView
-                    workspace={workspace}
-                    canOperate={canOperate}
-                    initialFilters={viewFilterHint}
-                    onSelectAsset={(a) => setSelectedAssetId(a.id)}
-                    onDiscoverLocal={() => h.handleDiscoverLocal('Scan complete')}
-                    onDiscover={h.handleDiscover}
-                    onCreateAsset={(payload) => h.runAndRefresh(async () => { await api.createAsset(payload); return { msg: 'Asset registered as Stale/Unscanned until manually scanned.' }; }, 'Create failed')}
-                    onImportCsv={(rows) => h.runAndRefresh(async () => ({ msg: `Imported ${(await api.importAssetsCsv(rows)).importedCount} asset(s) via CSV.` }), 'CSV import failed')}
-                    onBulkUpdateAssets={(payload) =>
-                      h.runAndRefresh(async () => {
-                        const res = await api.bulkUpdateAssets(payload);
-                        const skipped = res.skippedCount ?? 0;
-                        return { msg: skipped > 0 ? `Updated metadata for ${res.updatedCount} asset(s); skipped ${skipped} missing asset ID(s).` : `Updated metadata for ${res.updatedCount} selected asset(s).`, err: skipped > 0 };
-                      }, 'Bulk update failed')
-                    }
-                    onBulkDeleteAssets={(assetIds) =>
-                      h.runAndRefresh(async () => {
-                        const res = await api.bulkDeleteAssets(assetIds);
-                        if (selectedAssetId && assetIds.includes(selectedAssetId)) setSelectedAssetId(null);
-                        const skipped = res.skippedCount ?? 0;
-                        return { msg: skipped > 0 ? `Removed ${res.deletedCount} asset(s); skipped ${skipped} missing asset ID(s).` : `Removed ${res.deletedCount} asset(s) from inventory.`, err: skipped > 0 };
-                      }, 'Bulk delete failed')
-                    }
-                    onAutoGroupAssets={(payload) =>
-                      h.runAndRefresh(async () => {
-                        const res = await api.autoGroupAssets(payload);
-                        const issues = [res.skippedCount > 0 ? `${res.skippedCount} skipped` : '', res.conflictCount > 0 ? `${res.conflictCount} conflict(s)` : ''].filter(Boolean);
-                        return { msg: issues.length > 0 ? `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel} (${issues.join(', ')}).` : `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`, err: issues.length > 0 };
-                      }, 'Auto-grouping failed', true)
-                    }
-                    onSaveFilter={async (view, name, criteria) => {
-                      await api.saveFilter(view, name, criteria);
-                      await refreshWorkspace();
-                      notify(`Saved filter "${name}".`);
-                    }}
-                    onRefreshWorkspace={refreshWorkspace}
-                    onNotify={notify}
-                  />
-                ) : (
-                  <DomainScanView
-                    key={assetsTab}
-                    kind={assetsTab === 'cidr' ? 'subnet' : 'ad'}
-                    canOperate={canOperate}
-                    initialProfiles={workspace.discoveryProfiles || []}
-                    credentialRefs={workspace.credentialRefs || []}
-                    settings={workspace.settings}
-                    onImported={refreshWorkspace}
-                    onRefreshWorkspace={refreshWorkspace}
-                    onNotify={notify}
-                    onOpenAssets={() => setAssetsTab('inventory')}
-                    onSwitchToCidr={() => setAssetsTab('cidr')}
-                    onPromptAddCredentials={(title, target) => h.ensureCredentialsConfigured(title, target)}
-                  />
-                )}
-              </div>
-            )}
-
-            {activeView === 'updates' && (
-              <UpdatesView
-                workspace={workspace}
-                canOperate={canOperate}
-                isAdmin={isAdmin}
-                initialTab={updatesInitialTab}
-                canManageExclusions={canManageExclusions}
-                canRevokeExclusions={canApprove}
-                onSelectAsset={(a) => setSelectedAssetId(a.id)}
-                onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
-                onRevokeExclusion={(excId) => h.runAndRefresh(async () => { await api.revokeExclusion(excId); return { msg: 'Exclusion revoked and returned to Pending.' }; }, 'Revoke failed')}
-                onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
-                onScheduleDeployment={(updateId) => { setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
-                onSyncFeeds={h.handleSyncFeeds}
-                onImportUpdate={(payload) => h.runAndRefresh(async () => { await api.importUpdateMetadata(payload); return { msg: 'Imported advisory into live update catalog.' }; }, 'Import failed')}
-                onSavePatchRepoConfig={async (payload) => {
-                  const res = await api.updatePatchRepoConfig(payload);
-                  await refreshWorkspace();
-                  notify(`${res.settings.patchRepoMode === 'shared' ? 'Shared folder' : 'Central repository'} saved & verified at ${res.resolvedPatchRepoPath} (${res.scannedCount} file(s), ${res.matchedCount} linked).`);
-                }}
-                onScanPatchRepo={async () => {
-                  if (!(await h.ensureCredentialsConfigured('Scan Patch Repository', 'Local Patch Storage'))) return;
-                  await h.runAndRefresh(async () => {
-                    const res = await api.scanPatchRepo();
-                    return { msg: `Scanned ${res.repoPath}: ${res.scannedCount} staged file(s), ${res.matchedCount} matched to updates.` };
-                  }, 'Repository scan failed');
-                }}
-                onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
-                onStagePatchFile={async (payload) => {
-                  if (!(await h.ensureCredentialsConfigured('Stage Patch File', payload.filename))) return;
-                  const res = await api.stagePatchFile(payload);
-                  await refreshWorkspace();
-                  notify(`Staged ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
-                }}
-                onCollectPatchFromUrl={handleCollectPatchFromUrlWithConfirm}
-                onDeleteStagedPatch={(id) => h.runAndRefresh(async () => { await api.deleteStagedPatch(id); return { msg: 'Removed staged patch file from local repository.' }; }, 'Delete failed')}
-                onUninstallPatches={(patches, reason) => h.handleUninstallPatches(patches, reason)}
-                onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
-                onNotify={notify}
-              />
-            )}
-
-            {activeView === 'deployments' && (
-              <div className="space-y-3">
-                <DeploymentsView
+            <Suspense fallback={<ViewLoadingFallback />}>
+              {activeView === 'dashboard' && (
+                <DashboardView
                   workspace={workspace}
                   canOperate={canOperate}
-                  preselectedUpdateId={schedulePreselectedUpdateId}
-                  onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                  onNavigate={navigateTo}
+                  onRefreshWorkspace={refreshWorkspace}
+                  onDiscoverLocal={() => h.handleDiscoverLocal('Discovered')}
+                  onDiscoverAll={() => h.handleDiscover()}
+                  onRunAutoDiscovery={async () => {
+                    if (!(await h.ensureCredentialsConfigured('Find Devices (Auto-Discovery)', 'Network Subnets'))) return;
+                    await h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed');
+                  }}
                   onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
-                  onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
-                  onRefresh={refreshWorkspace}
-                  onNotify={notify}
-                  onCreateDeployment={(payload) =>
-                    h.runAndRefresh(async () => {
-                      const res = await api.createDeployment(payload);
-                      setSchedulePreselectedUpdateId(null);
-                      return { msg: `Deployment "${res.deployment.name}" queued and ready to execute.` };
-                    }, 'Schedule failed')
-                  }
+                  onSyncFeeds={h.handleSyncFeeds}
+                  onSelectAsset={(a) => setSelectedAssetId(a.id)}
+                  onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+                  onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                  policyConfirmed={policyConfirmed}
+                  checklistDismissed={checklistDismissed}
+                  onOpenSetupWizard={(step) => { setSetupWizardStep(step || 'credentials'); setSetupWizardOpen(true); }}
+                  onDismissChecklist={() => {
+                    setChecklistDismissed(true);
+                    try { localStorage.setItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
+                  }}
                 />
-              </div>
-            )}
+              )}
 
-            {activeView === 'settings' && (
-              <SettingsView
-                workspace={workspace}
-                isAdmin={isAdmin}
-                canOperate={canOperate}
-                initialTab={settingsTab}
-                initialAuditSubTab={reportsTab === 'exports' ? 'reports' : 'log'}
-                onNotify={notify}
-                onRefreshWorkspace={refreshWorkspace}
-                onRegisterConnector={async (payload) => {
-                  const res = await api.registerConnector(payload);
-                  await refreshWorkspace();
-                  notify(`Registered connector ${res.connector.name} with short-lived token.`);
-                  return res;
-                }}
-                onRotateToken={async (connId) => {
-                  const res = await api.rotateConnectorToken(connId);
-                  await refreshWorkspace();
-                  notify(`Rotated short-lived token for ${connId} (previous token revoked).`);
-                  return res;
-                }}
-                onDeleteConnector={(connId) => h.runAndRefresh(async () => { await api.deleteConnector(connId); return { msg: `Removed connector ${connId} and revoked its token.` }; }, 'Failed to remove connector')}
-                onCaptureBackups={async (assetIds) => {
-                  if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', `${assetIds.length} device(s)`))) return;
-                  await h.runAndRefresh(async () => {
-                    const res = await api.captureBackups(assetIds);
-                    return {
-                      msg: res.errors.length > 0 ? `Captured ${res.created.length} backup(s); ${res.errors.length} unreachable/failed (${res.errors[0]}).` : `Captured ${res.created.length} verified configuration backup(s).`,
-                      err: res.created.length === 0 && res.errors.length > 0,
-                    };
-                  }, 'Backup failed');
-                }}
-                onExportCsv={(reportType, filters) =>
-                  h.runAndRefresh(async () => {
-                    const res = await api.exportReportCsv(reportType, filters);
-                    downloadBlob(new Blob([res.csv], { type: 'text/csv;charset=utf-8;' }), res.filename);
-                    return { msg: `Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).` };
-                  }, 'Export failed')
-                }
-                onUpdateSettings={(patch) => h.runAndRefresh(async () => { await api.updateSettings(patch); return { msg: 'Governance policy updated.' }; }, 'Update failed')}
-                onClearAll={h.handleClearAll}
-              />
-            )}
+              {activeView === 'assets' && (
+                <div className="space-y-3">
+                  <SectionTabs
+                    ariaLabel="Assets sections"
+                    active={assetsTab}
+                    onChange={setAssetsTab}
+                    tabs={[
+                      { id: 'inventory', label: 'Inventory', count: workspace.assets.length },
+                      { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
+                      { id: 'domain', label: 'Domain Scan' },
+                      { id: 'cidr', label: 'CIDR Scan' },
+                    ]}
+                  />
+                  {assetsTab === 'software' ? (
+                    <SoftwareCatalogTab workspace={workspace} onSelectAsset={(a) => setSelectedAssetId(a.id)} />
+                  ) : assetsTab === 'inventory' ? (
+                    <AssetsView
+                      workspace={workspace}
+                      canOperate={canOperate}
+                      initialFilters={viewFilterHint}
+                      onSelectAsset={(a) => setSelectedAssetId(a.id)}
+                      onDiscoverLocal={async () => { await h.handleDiscoverLocal('Scan complete'); }}
+                      onDiscover={h.handleDiscover}
+                      onCreateAsset={(payload) => h.runAndRefresh(async () => { await api.createAsset(payload); return { msg: 'Asset registered as Stale/Unscanned until manually scanned.' }; }, 'Create failed')}
+                      onImportCsv={(rows) => h.runAndRefresh(async () => ({ msg: `Imported ${(await api.importAssetsCsv(rows)).importedCount} asset(s) via CSV.` }), 'CSV import failed')}
+                      onBulkUpdateAssets={(payload) =>
+                        h.runAndRefresh(async () => {
+                          const res = await api.bulkUpdateAssets(payload);
+                          const skipped = res.skippedCount ?? 0;
+                          return { msg: skipped > 0 ? `Updated metadata for ${res.updatedCount} asset(s); skipped ${skipped} missing asset ID(s).` : `Updated metadata for ${res.updatedCount} selected asset(s).`, err: skipped > 0 };
+                        }, 'Bulk update failed')
+                      }
+                      onBulkDeleteAssets={(assetIds) =>
+                        h.runAndRefresh(async () => {
+                          const res = await api.bulkDeleteAssets(assetIds);
+                          if (selectedAssetId && assetIds.includes(selectedAssetId)) setSelectedAssetId(null);
+                          const skipped = res.skippedCount ?? 0;
+                          return { msg: skipped > 0 ? `Removed ${res.deletedCount} asset(s); skipped ${skipped} missing asset ID(s).` : `Removed ${res.deletedCount} asset(s) from inventory.`, err: skipped > 0 };
+                        }, 'Bulk delete failed')
+                      }
+                      onAutoGroupAssets={(payload) =>
+                        h.runAndRefresh(async () => {
+                          const res = await api.autoGroupAssets(payload);
+                          const issues = [res.skippedCount > 0 ? `${res.skippedCount} skipped` : '', res.conflictCount > 0 ? `${res.conflictCount} conflict(s)` : ''].filter(Boolean);
+                          return { msg: issues.length > 0 ? `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel} (${issues.join(', ')}).` : `Auto-grouped ${res.updatedCount} asset(s) into ${res.groupCount} group(s) via ${payload.strategyLabel}.`, err: issues.length > 0 };
+                        }, 'Auto-grouping failed', true)
+                      }
+                      onSaveFilter={async (view, name, criteria) => {
+                        await api.saveFilter(view, name, criteria);
+                        await refreshWorkspace();
+                        notify(`Saved filter "${name}".`);
+                      }}
+                      onRefreshWorkspace={refreshWorkspace}
+                      onNotify={notify}
+                    />
+                  ) : (
+                    <DomainScanView
+                      key={assetsTab}
+                      kind={assetsTab === 'cidr' ? 'subnet' : 'ad'}
+                      canOperate={canOperate}
+                      initialProfiles={workspace.discoveryProfiles || []}
+                      credentialRefs={workspace.credentialRefs || []}
+                      settings={workspace.settings}
+                      onImported={refreshWorkspace}
+                      onRefreshWorkspace={refreshWorkspace}
+                      onNotify={notify}
+                      onOpenAssets={() => setAssetsTab('inventory')}
+                      onSwitchToCidr={() => setAssetsTab('cidr')}
+                      onPromptAddCredentials={(title, target) => h.ensureCredentialsConfigured(title, target)}
+                    />
+                  )}
+                </div>
+              )}
+
+              {activeView === 'updates' && (
+                <UpdatesView
+                  workspace={workspace}
+                  canOperate={canOperate}
+                  isAdmin={isAdmin}
+                  initialTab={updatesInitialTab}
+                  canManageExclusions={canManageExclusions}
+                  canRevokeExclusions={canApprove}
+                  onSelectAsset={(a) => setSelectedAssetId(a.id)}
+                  onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
+                  onRevokeExclusion={(excId) => h.runAndRefresh(async () => { await api.revokeExclusion(excId); return { msg: 'Exclusion revoked and returned to Pending.' }; }, 'Revoke failed')}
+                  onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+                  onScheduleDeployment={(updateId) => { setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
+                  onSyncFeeds={h.handleSyncFeeds}
+                  onImportUpdate={(payload) => h.runAndRefresh(async () => { await api.importUpdateMetadata(payload); return { msg: 'Imported advisory into live update catalog.' }; }, 'Import failed')}
+                  onSavePatchRepoConfig={async (payload) => {
+                    const res = await api.updatePatchRepoConfig(payload);
+                    await refreshWorkspace();
+                    notify(`${res.settings.patchRepoMode === 'shared' ? 'Shared folder' : 'Central repository'} saved & verified at ${res.resolvedPatchRepoPath} (${res.scannedCount} file(s), ${res.matchedCount} linked).`);
+                  }}
+                  onScanPatchRepo={async () => {
+                    if (!(await h.ensureCredentialsConfigured('Scan Patch Repository', 'Local Patch Storage'))) return;
+                    await h.runAndRefresh(async () => {
+                      const res = await api.scanPatchRepo();
+                      return { msg: `Scanned ${res.repoPath}: ${res.scannedCount} staged file(s), ${res.matchedCount} matched to updates.` };
+                    }, 'Repository scan failed');
+                  }}
+                  onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
+                  onStagePatchFile={async (payload) => {
+                    if (!(await h.ensureCredentialsConfigured('Stage Patch File', payload.filename))) return;
+                    const res = await api.stagePatchFile(payload);
+                    await refreshWorkspace();
+                    notify(`Staged ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
+                  }}
+                  onCollectPatchFromUrl={handleCollectPatchFromUrlWithConfirm}
+                  onDeleteStagedPatch={(id) => h.runAndRefresh(async () => { await api.deleteStagedPatch(id); return { msg: 'Removed staged patch file from local repository.' }; }, 'Delete failed')}
+                  onUninstallPatches={(patches, reason) => h.handleUninstallPatches(patches, reason)}
+                  onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
+                  onNotify={notify}
+                />
+              )}
+
+              {activeView === 'deployments' && (
+                <div className="space-y-3">
+                  <DeploymentsView
+                    workspace={workspace}
+                    canOperate={canOperate}
+                    preselectedUpdateId={schedulePreselectedUpdateId}
+                    onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+                    onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
+                    onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
+                    onRefresh={refreshWorkspace}
+                    onNotify={notify}
+                    onCreateDeployment={(payload) =>
+                      h.runAndRefresh(async () => {
+                        const res = await api.createDeployment(payload);
+                        setSchedulePreselectedUpdateId(null);
+                        return { msg: `Deployment "${res.deployment.name}" queued and ready to execute.` };
+                      }, 'Schedule failed')
+                    }
+                  />
+                </div>
+              )}
+
+              {activeView === 'settings' && (
+                <SettingsView
+                  workspace={workspace}
+                  isAdmin={isAdmin}
+                  canOperate={canOperate}
+                  initialTab={settingsTab}
+                  initialAuditSubTab={reportsTab === 'exports' ? 'reports' : 'log'}
+                  onNotify={notify}
+                  onRefreshWorkspace={refreshWorkspace}
+                  onRegisterConnector={async (payload) => {
+                    const res = await api.registerConnector(payload);
+                    await refreshWorkspace();
+                    notify(`Registered connector ${res.connector.name} with short-lived token.`);
+                    return res;
+                  }}
+                  onRotateToken={async (connId) => {
+                    const res = await api.rotateConnectorToken(connId);
+                    await refreshWorkspace();
+                    notify(`Rotated short-lived token for ${connId} (previous token revoked).`);
+                    return res;
+                  }}
+                  onDeleteConnector={(connId) => h.runAndRefresh(async () => { await api.deleteConnector(connId); return { msg: `Removed connector ${connId} and revoked its token.` }; }, 'Failed to remove connector')}
+                  onCaptureBackups={async (assetIds) => {
+                    if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', `${assetIds.length} device(s)`))) return;
+                    await h.runAndRefresh(async () => {
+                      const res = await api.captureBackups(assetIds);
+                      return {
+                        msg: res.errors.length > 0 ? `Captured ${res.created.length} backup(s); ${res.errors.length} unreachable/failed (${res.errors[0]}).` : `Captured ${res.created.length} verified configuration backup(s).`,
+                        err: res.created.length === 0 && res.errors.length > 0,
+                      };
+                    }, 'Backup failed');
+                  }}
+                  onExportCsv={(reportType, filters) =>
+                    h.runAndRefresh(async () => {
+                      const res = await api.exportReportCsv(reportType, filters);
+                      downloadBlob(new Blob([res.csv], { type: 'text/csv;charset=utf-8;' }), res.filename);
+                      return { msg: `Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).` };
+                    }, 'Export failed')
+                  }
+                  onUpdateSettings={(patch) => h.runAndRefresh(async () => { await api.updateSettings(patch); return { msg: 'Governance policy updated.' }; }, 'Update failed')}
+                  onClearAll={h.handleClearAll}
+                />
+              )}
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>
 
-      <AssetDetailDrawer
-        asset={selectedAsset}
-        workspace={workspace}
-        canOperate={canOperate}
-        onClose={() => setSelectedAssetId(null)}
-        onDiscoverOne={h.handleDiscoverOne}
-        onCaptureBackup={async (assetId) => {
-          if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', assetId))) return;
-          await h.runAndRefresh(async () => {
-            const res = await api.captureBackups([assetId]);
-            return { msg: res.created.length > 0 ? 'Configuration backup captured and SHA-256 verified.' : res.errors[0] || 'Backup failed', err: res.created.length === 0 };
-          }, 'Backup capture failed');
-        }}
-        onUpdateAsset={(assetId, patch) => h.runAndRefresh(async () => { await api.updateAssetMetadata(assetId, patch); return { msg: 'Asset grouping & metadata updated.' }; }, 'Asset update failed')}
-        onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
-        onSelectUpdate={(u) => { setSelectedAssetId(null); setSelectedUpdateId(u.id); }}
-        onPreCheckExistingFiles={async () => {
-          if (!(await h.ensureCredentialsConfigured('Check Existing Patch Files', 'Local Patch Storage'))) return workspace.stagedPatches ?? [];
-          const res = await api.scanPatchRepo();
-          await refreshWorkspace();
-          return res.stagedPatches;
-        }}
-        onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
-        onScheduleDeployment={(updateId) => { setSelectedAssetId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
-        onUninstallSoftware={(assetId, items, reason) =>
-          h.runUninstallBatch({
-            kind: 'software',
-            title: items.length === 1 ? `Remove ${items[0].name}` : `Remove ${items.length} packages`,
-            items: items.map((sw) => ({ packageName: sw.name, targetAssetIds: [assetId], sourceCategory: sw.sourceCategory })),
-            targetAssetIds: [assetId],
-            reason,
-          })
-        }
-        onUninstallPatches={(assetId, patches, reason) => h.handleUninstallPatches(patches, reason, [assetId])}
-        onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
-        onInstallMsi={async (assetId, payload) => {
-          const targetAsset = workspace.assets.find((a) => a.id === assetId);
-          const needsFirstCred = !hasUsableCredentials && !credentialsReadyRef.current;
-          const choice = await promptForActionCredentials({
-            actionLabel: 'Install Software',
-            title: `Install ${payload.packageName || payload.filename}`,
-            targetLabel: targetAsset?.hostname || assetId,
-            detail: needsFirstCred
-              ? 'No credentials are saved yet. Enter a login below to continue — saving it to the vault unlocks future scans and tasks automatically.'
-              : undefined,
-            summaryLines: [
-              `Installs ${payload.packageName || payload.filename} silently on ${targetAsset?.hostname || 'selected device'}`,
-              'Verifies installation after running',
-              'Action is recorded in the audit log',
-            ],
-            preferredCredentialRefId: targetAsset?.credentialRefId || null,
-            allowDefaultSession: false,
-            defaultSaveToVault: needsFirstCred,
-            confirmLabel: 'Authorize & Install',
-            tone: 'primary',
-          });
-          if (!choice) return { ok: false, verified: false, status: 'failed' as const, message: '', commandExecuted: '', logs: [], cancelled: true };
-          const credsPayload = await h.resolveActionCredPayload(choice, [assetId]);
-          return api.installAssetMsi(assetId, { ...payload, ...credsPayload });
-        }}
-        onNotify={(msg, err) => notify(msg, err)}
-      />
+      {selectedAsset && (
+        <Suspense fallback={null}>
+          <AssetDetailDrawer
+            asset={selectedAsset}
+            workspace={workspace}
+            canOperate={canOperate}
+            onClose={() => setSelectedAssetId(null)}
+            onDiscoverOne={h.handleDiscoverOne}
+            onCaptureBackup={async (assetId) => {
+              if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', assetId))) return;
+              await h.runAndRefresh(async () => {
+                const res = await api.captureBackups([assetId]);
+                return { msg: res.created.length > 0 ? 'Configuration backup captured and SHA-256 verified.' : res.errors[0] || 'Backup failed', err: res.created.length === 0 };
+              }, 'Backup capture failed');
+            }}
+            onUpdateAsset={(assetId, patch) => h.runAndRefresh(async () => { await api.updateAssetMetadata(assetId, patch); return { msg: 'Asset grouping & metadata updated.' }; }, 'Asset update failed')}
+            onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
+            onSelectUpdate={(u) => { setSelectedAssetId(null); setSelectedUpdateId(u.id); }}
+            onPreCheckExistingFiles={async () => {
+              if (!(await h.ensureCredentialsConfigured('Check Existing Patch Files', 'Local Patch Storage'))) return workspace.stagedPatches ?? [];
+              const res = await api.scanPatchRepo();
+              await refreshWorkspace();
+              return res.stagedPatches;
+            }}
+            onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
+            onScheduleDeployment={(updateId) => { setSelectedAssetId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
+            onUninstallSoftware={(assetId, items, reason) =>
+              h.runUninstallBatch({
+                kind: 'software',
+                title: items.length === 1 ? `Remove ${items[0].name}` : `Remove ${items.length} packages`,
+                items: items.map((sw) => ({ packageName: sw.name, targetAssetIds: [assetId], sourceCategory: sw.sourceCategory })),
+                targetAssetIds: [assetId],
+                reason,
+              })
+            }
+            onUninstallPatches={(assetId, patches, reason) => h.handleUninstallPatches(patches, reason, [assetId])}
+            onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
+            onInstallMsi={async (assetId, payload) => {
+              const targetAsset = workspace.assets.find((a) => a.id === assetId);
+              const needsFirstCred = !hasUsableCredentials && !credentialsReadyRef.current;
+              const choice = await promptForActionCredentials({
+                actionLabel: 'Install Software',
+                title: `Install ${payload.packageName || payload.filename}`,
+                targetLabel: targetAsset?.hostname || assetId,
+                detail: needsFirstCred
+                  ? 'No credentials are saved yet. Enter a login below to continue — saving it to the vault unlocks future scans and tasks automatically.'
+                  : undefined,
+                summaryLines: [
+                  `Installs ${payload.packageName || payload.filename} silently on ${targetAsset?.hostname || 'selected device'}`,
+                  'Verifies installation after running',
+                  'Action is recorded in the audit log',
+                ],
+                preferredCredentialRefId: targetAsset?.credentialRefId || null,
+                allowDefaultSession: false,
+                defaultSaveToVault: needsFirstCred,
+                confirmLabel: 'Authorize & Install',
+                tone: 'primary',
+              });
+              if (!choice) return { ok: false, verified: false, status: 'failed' as const, message: '', commandExecuted: '', logs: [], cancelled: true };
+              const credsPayload = await h.resolveActionCredPayload(choice, [assetId]);
+              return api.installAssetMsi(assetId, { ...payload, ...credsPayload });
+            }}
+            onNotify={(msg, err) => notify(msg, err)}
+          />
+        </Suspense>
+      )}
 
-      <UpdateDetailDrawer
-        update={selectedUpdate}
-        workspace={workspace}
-        canOperate={canOperate}
-        onClose={() => setSelectedUpdateId(null)}
-        onScheduleDeployment={(updateId) => { setSelectedUpdateId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
-      />
+      {selectedUpdate && (
+        <Suspense fallback={null}>
+          <UpdateDetailDrawer
+            update={selectedUpdate}
+            workspace={workspace}
+            canOperate={canOperate}
+            onClose={() => setSelectedUpdateId(null)}
+            onScheduleDeployment={(updateId) => { setSelectedUpdateId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
+          />
+        </Suspense>
+      )}
 
-      <DeploymentDetailDrawer
-        deployment={selectedDeployment}
-        workspace={workspace}
-        canOperate={canOperate}
-        onClose={() => setSelectedDeploymentId(null)}
-        onExecute={(depId, options) => h.handleExecuteDeployment(depId, options)}
-        onRebootVerify={async (depId) => {
-          if (!(await h.ensureCredentialsConfigured('Verify Rebooted Deployment', depId))) return;
-          await h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed');
-        }}
-        onRollback={(depId, reason, options) => h.handleRollbackDeployment(depId, reason, options)}
-        onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
-      />
+      {selectedDeployment && (
+        <Suspense fallback={null}>
+          <DeploymentDetailDrawer
+            deployment={selectedDeployment}
+            workspace={workspace}
+            canOperate={canOperate}
+            onClose={() => setSelectedDeploymentId(null)}
+            onExecute={(depId, options) => h.handleExecuteDeployment(depId, options)}
+            onRebootVerify={async (depId) => {
+              if (!(await h.ensureCredentialsConfigured('Verify Rebooted Deployment', depId))) return;
+              await h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed');
+            }}
+            onRollback={(depId, reason, options) => h.handleRollbackDeployment(depId, reason, options)}
+            onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
+          />
+        </Suspense>
+      )}
 
-      <AlertsDrawer
-        open={alertsOpen}
-        alerts={workspace.alerts}
-        unackedAlertsCount={unackedAlertsCount}
-        onClose={() => setAlertsOpen(false)}
-        onNavigate={navigateTo}
-        onSelectDeploymentId={setSelectedDeploymentId}
-        onSelectUpdateId={setSelectedUpdateId}
-        onAcknowledgeAlert={(alertId) => h.runAndRefresh(async () => { await api.acknowledgeAlert(alertId); return { msg: 'Alert acknowledged and recorded in audit log.' }; }, 'Acknowledge failed')}
-      />
+      {alertsOpen && (
+        <Suspense fallback={null}>
+          <AlertsDrawer
+            open={alertsOpen}
+            alerts={workspace.alerts}
+            unackedAlertsCount={unackedAlertsCount}
+            onClose={() => setAlertsOpen(false)}
+            onNavigate={navigateTo}
+            onSelectDeploymentId={setSelectedDeploymentId}
+            onSelectUpdateId={setSelectedUpdateId}
+            onAcknowledgeAlert={(alertId) => h.runAndRefresh(async () => { await api.acknowledgeAlert(alertId); return { msg: 'Alert acknowledged and recorded in audit log.' }; }, 'Acknowledge failed')}
+          />
+        </Suspense>
+      )}
 
-      <ExcludeAssetModal
-        target={excludeTarget}
-        onClose={() => setExcludeTarget(null)}
-        onSubmit={(payload) => h.runAndRefresh(async () => { await api.createExclusion(payload); setExcludeTarget(null); return { msg: 'Exclusion recorded and audit logged.' }; }, 'Exclusion failed')}
-      />
+      {excludeTarget && (
+        <Suspense fallback={null}>
+          <ExcludeAssetModal
+            target={excludeTarget}
+            onClose={() => setExcludeTarget(null)}
+            onSubmit={(payload) => h.runAndRefresh(async () => { await api.createExclusion(payload); setExcludeTarget(null); return { msg: 'Exclusion recorded and audit logged.' }; }, 'Exclusion failed')}
+          />
+        </Suspense>
+      )}
 
       {tutorialModalOpen && (
         <div role="dialog" aria-modal="true" aria-label="Patch Management Workflow Guide" onClick={(e) => { if (e.target === e.currentTarget) setTutorialModalOpen(false); }} className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-sm p-2 sm:p-4">
           <div className="w-full max-w-5xl max-h-[95vh] max-h-[95dvh] sm:max-h-[90dvh] bg-white rounded-lg sm:rounded-xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
             <div className="overflow-y-auto flex-1 p-3 sm:p-4">
-              <TutorialView workspace={workspace} onNavigate={(v, hint) => { setTutorialModalOpen(false); navigateTo(v, hint); }} onClose={() => setTutorialModalOpen(false)} />
+              <Suspense fallback={<ViewLoadingFallback />}>
+                <TutorialView workspace={workspace} onNavigate={(v, hint) => { setTutorialModalOpen(false); navigateTo(v, hint); }} onClose={() => setTutorialModalOpen(false)} />
+              </Suspense>
             </div>
           </div>
         </div>
       )}
 
       {setupWizardOpen && (
-        <SetupWizardModal
-          workspace={workspace}
-          isAdmin={isAdmin}
-          canOperate={canOperate}
-          initialStep={setupWizardStep}
-          policyConfirmed={policyConfirmed}
-          runOnStartup={wizardRunOnStartup}
-          onToggleRunOnStartup={(enabled) => {
-            setWizardRunOnStartup(enabled);
-            try {
-              localStorage.setItem(`patchpilot_setup_startup_${workspace.tenant.id}`, enabled ? '1' : '0');
-            } catch { /* ignore */ }
-          }}
-          onPolicyConfirmed={() => {
-            setPolicyConfirmed(true);
-            try { localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
-          }}
-          onClose={() => {
-            setSetupWizardOpen(false);
-          }}
-          onFinish={() => {
-            setSetupWizardOpen(false);
-            setPolicyConfirmed(true);
-            try {
-              localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1');
-            } catch { /* ignore */ }
-            notify('Startup setup complete. Your workspace is ready for patch operations.');
-          }}
-          onRefreshWorkspace={refreshWorkspace}
-          onNavigate={navigateTo}
-          onNotify={notify}
-          onPromptAddCredentials={(title, target) => h.ensureCredentialsConfigured(title, target)}
-        />
+        <Suspense fallback={null}>
+          <SetupWizardModal
+            workspace={workspace}
+            isAdmin={isAdmin}
+            canOperate={canOperate}
+            initialStep={setupWizardStep}
+            policyConfirmed={policyConfirmed}
+            runOnStartup={wizardRunOnStartup}
+            onToggleRunOnStartup={(enabled) => {
+              setWizardRunOnStartup(enabled);
+              try {
+                localStorage.setItem(`patchpilot_setup_startup_${workspace.tenant.id}`, enabled ? '1' : '0');
+              } catch { /* ignore */ }
+            }}
+            onPolicyConfirmed={() => {
+              setPolicyConfirmed(true);
+              try { localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
+            }}
+            onClose={() => {
+              setSetupWizardOpen(false);
+            }}
+            onFinish={() => {
+              setSetupWizardOpen(false);
+              setPolicyConfirmed(true);
+              try {
+                localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1');
+              } catch { /* ignore */ }
+              notify('Startup setup complete. Your workspace is ready for patch operations.');
+            }}
+            onRefreshWorkspace={refreshWorkspace}
+            onNavigate={navigateTo}
+            onNotify={notify}
+            onPromptAddCredentials={(title, target) => h.ensureCredentialsConfigured(title, target)}
+          />
+        </Suspense>
       )}
 
-      <ActionCredentialModal
-        request={credPrompt?.request ?? null}
-        credentialRefs={workspace.credentialRefs}
-        isAdmin={isAdmin}
-        onResolve={resolveCredPrompt}
-      />
+      {credPrompt && (
+        <Suspense fallback={null}>
+          <ActionCredentialModal
+            request={credPrompt.request}
+            credentialRefs={workspace.credentialRefs}
+            isAdmin={isAdmin}
+            onResolve={resolveCredPrompt}
+          />
+        </Suspense>
+      )}
 
-      <ConfirmDownloadModal
-        request={downloadConfirm?.request ?? null}
-        onResolve={resolveDownloadConfirm}
-        onChangeLocation={() => {
-          setSelectedAssetId(null);
-          setActiveView('updates');
-          setUpdatesInitialTab('repo');
-          notify('Click "Change Folder" under Patch Storage to choose a different download directory.');
-        }}
-      />
+      {downloadConfirm && (
+        <Suspense fallback={null}>
+          <ConfirmDownloadModal
+            request={downloadConfirm.request}
+            onResolve={resolveDownloadConfirm}
+            onChangeLocation={() => {
+              setSelectedAssetId(null);
+              setActiveView('updates');
+              setUpdatesInitialTab('repo');
+              notify('Click "Change Folder" under Patch Storage to choose a different download directory.');
+            }}
+          />
+        </Suspense>
+      )}
 
-      <GlobalSearchModal
-        open={globalSearchOpen}
-        workspace={workspace}
-        onClose={() => setGlobalSearchOpen(false)}
-        onNavigate={navigateTo}
-        onSelectAsset={(a) => setSelectedAssetId(a.id)}
-        onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
-        onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
-      />
+      {globalSearchOpen && (
+        <Suspense fallback={null}>
+          <GlobalSearchModal
+            open={globalSearchOpen}
+            workspace={workspace}
+            onClose={() => setGlobalSearchOpen(false)}
+            onNavigate={navigateTo}
+            onSelectAsset={(a) => setSelectedAssetId(a.id)}
+            onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+            onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

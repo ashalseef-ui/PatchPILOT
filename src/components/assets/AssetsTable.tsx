@@ -1,6 +1,7 @@
-import { ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Square } from 'lucide-react';
 import React from 'react';
 import type { Asset } from '../../../shared/types.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 import type { AssetGroupBucket, AssetGroupByField, AssetSortField } from '../../utils/assetManagement.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
@@ -53,6 +54,9 @@ export function AssetsTable({
   onScanLocalHost?: () => void;
   onAddAsset?: () => void;
 }) {
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const scanActive = Boolean(activeScan);
+
   const SortHeader = ({ field, label }: { field: AssetSortField; label: string }) => (
     <button
       onClick={() => onToggleSort(field)}
@@ -76,7 +80,7 @@ export function AssetsTable({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-3 py-2.5 w-9">
+                <th scope="col" className="px-3 py-2.5 w-9">
                   <input
                     type="checkbox"
                     aria-label="Select visible assets"
@@ -84,15 +88,15 @@ export function AssetsTable({
                     onChange={() => onToggleSelectMany(visibleAssets.map((a) => a.id))}
                   />
                 </th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="hostname" label="Hostname" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="ip" label="IP" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="group" label="Group · Site" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="assetType" label="Type" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="os" label="OS / Build" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="ram" label="Hardware" /></th>
-                <th className="px-3 py-2.5 font-medium text-right"><SortHeader field="softwareCount" label="Apps" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="health" label="Health" /></th>
-                <th className="px-3 py-2.5 font-medium"><SortHeader field="lastScanAt" label="Last Scan" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="hostname" label="Hostname" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="ip" label="IP" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="group" label="Group · Site" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="assetType" label="Type" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="os" label="OS / Build" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="ram" label="Hardware" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium text-right"><SortHeader field="softwareCount" label="Apps" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="health" label="Health" /></th>
+                <th scope="col" className="px-3 py-2.5 font-medium"><SortHeader field="lastScanAt" label="Last Scan" /></th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -102,13 +106,28 @@ export function AssetsTable({
                     <div>{emptyMessage}</div>
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       {totalAssetCount === 0 && canOperate && onScanLocalHost && (
-                        <button
-                          type="button"
-                          onClick={onScanLocalHost}
-                          className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800"
-                        >
-                          Scan This PC
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={scanActive}
+                            onClick={onScanLocalHost}
+                            title={activeScan ? `${activeScan.title} is already running` : 'Scan this computer'}
+                            className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            {activeScan ? 'Scan Running…' : 'Scan This PC'}
+                          </button>
+                          {scanActive && (
+                            <button
+                              type="button"
+                              disabled={stoppingScan}
+                              onClick={() => void stopActiveScan()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 bg-red-50 text-red-800 hover:bg-red-100 disabled:opacity-60"
+                            >
+                              <Square className="w-3 h-3 fill-current" />
+                              <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+                            </button>
+                          )}
+                        </>
                       )}
                       {totalAssetCount === 0 && canOperate && onAddAsset && (
                         <button
@@ -222,13 +241,28 @@ export function AssetsTable({
             <div>{emptyMessage}</div>
             <div className="flex flex-wrap items-center justify-center gap-2">
               {totalAssetCount === 0 && canOperate && onScanLocalHost && (
-                <button
-                  type="button"
-                  onClick={onScanLocalHost}
-                  className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-medium"
-                >
-                  Scan This PC
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={scanActive}
+                    onClick={onScanLocalHost}
+                    title={activeScan ? `${activeScan.title} is already running` : 'Scan this computer'}
+                    className="px-3 py-1.5 rounded-lg bg-blue-700 text-white font-medium disabled:opacity-50"
+                  >
+                    {activeScan ? 'Scan Running…' : 'Scan This PC'}
+                  </button>
+                  {scanActive && (
+                    <button
+                      type="button"
+                      disabled={stoppingScan}
+                      onClick={() => void stopActiveScan()}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-red-300 bg-red-50 text-red-800 font-semibold disabled:opacity-60"
+                    >
+                      <Square className="w-3 h-3 fill-current" />
+                      <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+                    </button>
+                  )}
+                </>
               )}
               {totalAssetCount === 0 && canOperate && onAddAsset && (
                 <button

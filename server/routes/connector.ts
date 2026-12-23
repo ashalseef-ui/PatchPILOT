@@ -18,8 +18,11 @@ import {
   triggerAlertWebhookAsync,
 } from '../security/middleware.ts';
 import {
+  getPlatformState,
+  persistPlatformState,
   registerConnectorInPlatform,
   removeConnectorFromPlatform,
+  revokeConnectorInPlatform,
 } from '../storage.ts';
 import { deriveConnectorHmacKey, issueConnectorToken } from '../security/vault.ts';
 
@@ -132,7 +135,17 @@ export function createConnectorRouter(): Router {
     };
     const prev = `${conn.name} (${conn.site}, ${conn.hostname})`;
     if (name?.trim()) conn.name = name.trim().slice(0, 80);
-    if (site?.trim()) conn.site = site.trim().slice(0, 80);
+    if (site?.trim()) {
+      conn.site = site.trim().slice(0, 80);
+      const reg = getPlatformState().connectorRegistry[conn.id];
+      if (reg && reg.tenantId === req.tenantId!) {
+        reg.site = conn.site;
+        persistPlatformState();
+      }
+      conn.managedAssetCount = db.assets.filter(
+        (a) => a.connectorId === conn.id || (!a.connectorId && a.site === conn.site)
+      ).length;
+    }
     if (hostname?.trim()) conn.hostname = hostname.trim().slice(0, 120);
     appendAudit(
       db,
@@ -157,7 +170,7 @@ export function createConnectorRouter(): Router {
       res.status(404).json({ error: 'Connector not found.' });
       return;
     }
-    removeConnectorFromPlatform(conn.id, req.tenantId!);
+    revokeConnectorInPlatform(conn.id, req.tenantId!);
     conn.status = 'Offline';
     conn.tokenExpiresAt = new Date(0).toISOString();
     appendAudit(

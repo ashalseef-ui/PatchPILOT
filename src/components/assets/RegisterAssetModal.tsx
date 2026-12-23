@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Asset, AssetType, ConnectionMethod } from '../../../shared/types.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 const ASSET_TYPES: AssetType[] = [
   'Windows Desktop',
@@ -50,23 +51,33 @@ export function RegisterAssetModal({
   const [osOrFirmware, setOsOrFirmware] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useDialogA11y(true, onClose, { disabled: busy });
+
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!busy && e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
-        <h3 className="text-base font-semibold text-slate-900">Add Infrastructure Asset</h3>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="register-asset-modal-title"
+        className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl"
+      >
+        <h3 id="register-asset-modal-title" className="text-base font-semibold text-slate-900">
+          Add Infrastructure Asset
+        </h3>
         <p className="text-xs text-slate-500">
           Run a scan on each device to capture hardware, registry, and on-device software versions.
           Credentials are requested only when making changes.
         </p>
         <div className="space-y-3 text-xs">
           <div>
-            <label className="block font-medium text-slate-700 mb-1">Hostname *</label>
+            <label htmlFor="reg-asset-hostname" className="block font-medium text-slate-700 mb-1">Hostname *</label>
             <input
+              id="reg-asset-hostname"
               value={hostname}
               onChange={(e) => {
                 const val = e.target.value;
@@ -80,8 +91,9 @@ export function RegisterAssetModal({
             />
           </div>
           <div>
-            <label className="block font-medium text-slate-700 mb-1">IP / DNS Target *</label>
+            <label htmlFor="reg-asset-ip" className="block font-medium text-slate-700 mb-1">IP / DNS Target *</label>
             <input
+              id="reg-asset-ip"
               value={ip}
               onChange={(e) => setIp(e.target.value)}
               placeholder="e.g. 192.168.1.50"
@@ -90,8 +102,9 @@ export function RegisterAssetModal({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Asset Group</label>
+              <label htmlFor="reg-asset-group" className="block font-medium text-slate-700 mb-1">Asset Group</label>
               <input
+                id="reg-asset-group"
                 list="add-group-suggestions"
                 value={groupTag}
                 onChange={(e) => setGroupTag(e.target.value)}
@@ -105,8 +118,9 @@ export function RegisterAssetModal({
               </datalist>
             </div>
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Site</label>
+              <label htmlFor="reg-asset-site" className="block font-medium text-slate-700 mb-1">Site</label>
               <input
+                id="reg-asset-site"
                 value={site}
                 onChange={(e) => setSite(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
@@ -115,8 +129,9 @@ export function RegisterAssetModal({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Asset Type</label>
+              <label htmlFor="reg-asset-type" className="block font-medium text-slate-700 mb-1">Asset Type</label>
               <select
+                id="reg-asset-type"
                 value={assetType}
                 onChange={(e) => setAssetType(e.target.value as AssetType)}
                 className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
@@ -129,8 +144,9 @@ export function RegisterAssetModal({
               </select>
             </div>
             <div>
-              <label className="block font-medium text-slate-700 mb-1">Method</label>
+              <label htmlFor="reg-asset-method" className="block font-medium text-slate-700 mb-1">Method</label>
               <select
+                id="reg-asset-method"
                 value={connectionMethod}
                 onChange={(e) => setConnectionMethod(e.target.value as ConnectionMethod)}
                 className="w-full rounded-lg border border-slate-300 px-2.5 py-2"
@@ -144,10 +160,11 @@ export function RegisterAssetModal({
             </div>
           </div>
           <div>
-            <label className="block font-medium text-slate-700 mb-1">
+            <label htmlFor="reg-asset-os" className="block font-medium text-slate-700 mb-1">
               OS / Firmware (optional)
             </label>
             <input
+              id="reg-asset-os"
               value={osOrFirmware}
               onChange={(e) => setOsOrFirmware(e.target.value)}
               placeholder="Populated automatically after manual scan"
@@ -157,12 +174,15 @@ export function RegisterAssetModal({
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button
+            type="button"
+            disabled={busy}
             onClick={onClose}
-            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700"
+            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700 disabled:opacity-45"
           >
             Cancel
           </button>
           <button
+            type="button"
             disabled={busy || !hostname.trim() || !ip.trim()}
             onClick={async () => {
               if (busy || !hostname.trim() || !ip.trim()) return;

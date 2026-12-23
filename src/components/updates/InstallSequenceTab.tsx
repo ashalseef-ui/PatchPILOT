@@ -315,11 +315,11 @@ export function InstallSequenceTab({
                   <table className="w-full text-xs text-left">
                     <thead className="bg-slate-50/60 border-b border-slate-200 text-slate-600">
                       <tr>
-                        <th className="px-3 py-2 font-medium w-12">#</th>
-                        <th className="px-3 py-2 font-medium">Update</th>
-                        <th className="px-3 py-2 font-medium w-28">Affected</th>
-                        <th className="px-3 py-2 font-medium w-28">Storage</th>
-                        <th className="px-3 py-2 font-medium text-right w-40">Action</th>
+                        <th scope="col" className="px-3 py-2 font-medium w-12">#</th>
+                        <th scope="col" className="px-3 py-2 font-medium">Update</th>
+                        <th scope="col" className="px-3 py-2 font-medium w-28">Affected</th>
+                        <th scope="col" className="px-3 py-2 font-medium w-28">Storage</th>
+                        <th scope="col" className="px-3 py-2 font-medium text-right w-40">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">

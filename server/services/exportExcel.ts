@@ -1,5 +1,5 @@
-import * as XLSX from 'xlsx';
 import type { PatchPilotDatabase } from '../../shared/types.ts';
+import { buildXlsxBuffer, type XlsxSheetInput } from './xlsxWriter.ts';
 
 const MAX_CELL_LENGTH = 32000;
 
@@ -25,28 +25,36 @@ function safeCell(value: unknown): string | number | boolean {
   return str;
 }
 
-function sanitizeRows<T extends Record<string, unknown>>(rows: T[]): Array<Record<string, string | number | boolean>> {
-  return rows.map((row) => {
-    const out: Record<string, string | number | boolean> = {};
-    for (const [k, v] of Object.entries(row)) {
-      out[k] = safeCell(v);
-    }
-    return out;
-  });
-}
-
 function appendSheet(
-  wb: XLSX.WorkBook,
+  sheets: XlsxSheetInput[],
   sheetName: string,
   rows: Array<Record<string, unknown>>,
   emptyHeaders: string[] = ['Status']
 ): void {
   const safeName = sheetName.slice(0, 31);
-  const ws =
-    rows.length > 0
-      ? XLSX.utils.json_to_sheet(sanitizeRows(rows))
-      : XLSX.utils.aoa_to_sheet([emptyHeaders, ['No records']]);
-  XLSX.utils.book_append_sheet(wb, ws, safeName);
+  if (rows.length === 0) {
+    sheets.push({
+      name: safeName,
+      headers: emptyHeaders,
+      rows: [['No records']],
+    });
+    return;
+  }
+  const headerSet = new Set<string>();
+  const sanitized = rows.map((row) => {
+    const out: Record<string, string | number | boolean> = {};
+    for (const [k, v] of Object.entries(row)) {
+      headerSet.add(k);
+      out[k] = safeCell(v);
+    }
+    return out;
+  });
+  const headers = Array.from(headerSet);
+  sheets.push({
+    name: safeName,
+    headers,
+    rows: sanitized.map((row) => headers.map((h) => (h in row ? row[h] : ''))),
+  });
 }
 
 /**
@@ -61,7 +69,7 @@ export function buildFullDatabaseExcelBuffer(
   const filename = `patchpilot-full-backup-${stamp}.xlsx`;
 
   const assetHostById = new Map(db.assets.map((a) => [a.id, a.hostname]));
-  const wb = XLSX.utils.book_new();
+  const wb: XlsxSheetInput[] = [];
 
   appendSheet(wb, 'Summary', [
     { Field: 'Exported At (UTC)', Value: exportedAt },
@@ -301,6 +309,6 @@ export function buildFullDatabaseExcelBuffer(
     ['key', 'value']
   );
 
-  const buffer = XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
-  return { buffer, filename, sheetCount: wb.SheetNames.length };
+  const buffer = buildXlsxBuffer(wb);
+  return { buffer, filename, sheetCount: wb.length };
 }

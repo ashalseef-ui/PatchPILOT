@@ -137,10 +137,10 @@ export function ComplianceView({
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
-                    <th className="px-3 py-2 font-medium">Device</th>
-                    <th className="px-3 py-2 font-medium">Update</th>
-                    <th className="px-3 py-2 font-medium w-36">Status</th>
-                    <th className="px-3 py-2 font-medium text-right w-24">Action</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Device</th>
+                    <th scope="col" className="px-3 py-2 font-medium">Update</th>
+                    <th scope="col" className="px-3 py-2 font-medium w-36">Status</th>
+                    <th scope="col" className="px-3 py-2 font-medium text-right w-24">Action</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -228,10 +228,10 @@ export function ComplianceView({
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3 py-2 font-medium">Device / Update</th>
-                  <th className="px-3 py-2 font-medium">Reason</th>
-                  <th className="px-3 py-2 font-medium w-28">Expires</th>
-                  <th className="px-3 py-2 font-medium text-right w-24">Action</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Device / Update</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Reason</th>
+                  <th scope="col" className="px-3 py-2 font-medium w-28">Expires</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right w-24">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">

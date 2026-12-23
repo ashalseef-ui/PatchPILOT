@@ -2,6 +2,7 @@ import { Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AutoGroupRule } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export function ManageGroupsModal({
   workspace,
@@ -33,17 +34,24 @@ export function ManageGroupsModal({
     }
   }, [existingGroups, renameFromGroup]);
 
+  useDialogA11y(true, onClose, { disabled: busy });
+
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!busy && e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl text-xs">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manage-groups-modal-title"
+        className="w-full max-w-2xl max-h-[85vh] overflow-y-auto rounded-lg bg-white border border-slate-200 p-4 space-y-3.5 shadow-xl text-xs"
+      >
         <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
           <div>
-            <h3 className="text-base font-semibold text-slate-900">
+            <h3 id="manage-groups-modal-title" className="text-base font-semibold text-slate-900">
               Manage Asset Groups &amp; Auto-Group Rules
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
@@ -75,6 +83,7 @@ export function ManageGroupsModal({
             <div className="space-y-2">
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-lg border border-slate-200 bg-slate-50 p-3">
                 <select
+                  aria-label="Group to rename"
                   value={renameFromGroup}
                   onChange={(e) => setRenameFromGroup(e.target.value)}
                   className="sm:col-span-5 rounded border border-slate-300 bg-white px-2.5 py-1.5"
@@ -86,6 +95,7 @@ export function ManageGroupsModal({
                   ))}
                 </select>
                 <input
+                  aria-label="New or target group name"
                   value={renameToGroup}
                   onChange={(e) => setRenameToGroup(e.target.value)}
                   placeholder="New or target group (e.g. HQ / Workstations)"
@@ -130,6 +140,7 @@ export function ManageGroupsModal({
                       <span className="font-mono text-[10px] text-slate-400">({count})</span>
                       <button
                         type="button"
+                        aria-label={`Clear group ${g} from ${count} assets`}
                         title={`Clear group "${g}" from ${count} asset(s)`}
                         onClick={async () => {
                           setBusy(true);
@@ -200,12 +211,14 @@ export function ManageGroupsModal({
 
           <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
             <input
+              aria-label="Rule name"
               value={ruleName}
               onChange={(e) => setRuleName(e.target.value)}
               placeholder="Rule name (e.g. Finance Department)"
               className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
             />
             <select
+              aria-label="Match field"
               value={ruleField}
               onChange={(e) => setRuleField(e.target.value as AutoGroupRule['field'])}
               className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
@@ -221,6 +234,7 @@ export function ManageGroupsModal({
               <option value="domain">Domain / Workgroup</option>
             </select>
             <select
+              aria-label="Match operator"
               value={ruleOp}
               onChange={(e) => setRuleOp(e.target.value as AutoGroupRule['op'])}
               className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
@@ -232,18 +246,21 @@ export function ManageGroupsModal({
               <option value="cidrPrefix">IP Prefix (e.g. 10.20.)</option>
             </select>
             <input
+              aria-label="Match pattern"
               value={rulePattern}
               onChange={(e) => setRulePattern(e.target.value)}
               placeholder="Match pattern (e.g. FIN- or 10.20.1.)"
               className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
             />
             <input
+              aria-label="Target group"
               value={ruleTargetGroup}
               onChange={(e) => setRuleTargetGroup(e.target.value)}
               placeholder="Target group (Parent / Child)"
               className="sm:col-span-4 rounded border border-slate-300 bg-white px-2.5 py-1.5"
             />
             <input
+              aria-label="Optional tag"
               value={ruleAddTag}
               onChange={(e) => setRuleAddTag(e.target.value)}
               placeholder="Optional tag"

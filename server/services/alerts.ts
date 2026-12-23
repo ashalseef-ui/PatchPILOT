@@ -9,6 +9,19 @@ interface WebhookDispatchResult {
   error?: string;
 }
 
+export function redactWebhookUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '(empty)';
+  try {
+    const parsed = new URL(trimmed);
+    const hasPath = parsed.pathname && parsed.pathname !== '/';
+    const hasQuery = Boolean(parsed.search);
+    return `${parsed.origin}${hasPath || hasQuery ? '/•••' : ''}`;
+  } catch {
+    return '(invalid URL)';
+  }
+}
+
 export async function validateAlertWebhookUrl(rawUrl: string): Promise<string> {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';

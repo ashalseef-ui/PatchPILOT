@@ -43,8 +43,12 @@ export function filterAuditEvents(
   const action = String(query.action || 'ALL');
   const dateFrom = String(query.dateFrom || '').trim();
   const dateTo = String(query.dateTo || '').trim();
-  const fromTs = dateFrom ? new Date(dateFrom).getTime() : null;
-  const toTs = dateTo ? new Date(`${dateTo}T23:59:59.999Z`).getTime() : null;
+  const fromTs = dateFrom
+    ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateFrom) ? `${dateFrom}T00:00:00.000Z` : dateFrom).getTime()
+    : null;
+  const toTs = dateTo
+    ? new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateTo) ? `${dateTo}T23:59:59.999Z` : dateTo).getTime()
+    : null;
 
   return auditLog.filter((e) => {
     if (action !== 'ALL' && e.action !== action) return false;

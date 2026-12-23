@@ -146,6 +146,8 @@ export interface StorageHealthInfo {
   tenantBytes: number;
   vaultEntries: number;
   persistentKeysActive: boolean;
+  vaultLoadError?: string | null;
+  keyLoadError?: string | null;
   envSecretsConfigured: {
     sessionSecret: boolean;
     connectorSecret: boolean;

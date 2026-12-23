@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export function ModalShell({
   variant = 'modal',
@@ -27,6 +28,8 @@ export function ModalShell({
   children: ReactNode;
 }) {
   const isDrawer = variant === 'drawer';
+  useDialogA11y(true, onClose);
+
   return (
     <div
       onClick={(e) => {
@@ -93,7 +96,7 @@ export function StatCard({
   label,
   value,
   subtext,
-  labelClassName = 'text-[11px] uppercase tracking-wide font-semibold text-slate-400',
+  labelClassName = 'text-[11px] uppercase tracking-wide font-semibold text-slate-500',
   valueClassName = 'text-slate-900',
   subtextClassName = 'text-slate-500',
 }: {

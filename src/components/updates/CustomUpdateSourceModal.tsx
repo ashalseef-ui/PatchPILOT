@@ -50,6 +50,7 @@ export function CustomUpdateSourceModal({
 }) {
   return (
     <ModalShell
+      titleId="custom-update-source-title"
       title={editingSource ? 'Edit Custom Update Source' : 'Add Custom Update Source'}
       subtitle="Add an approved vendor download host or internal allowlist domain (HTTPS only)."
       onClose={onClose}
@@ -75,14 +76,15 @@ export function CustomUpdateSourceModal({
     >
       <form id="custom-update-source-form" onSubmit={onSubmit} className="space-y-3">
         {formError && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
             {formError}
           </div>
         )}
 
         <div className="space-y-1">
-          <label className="block text-[11px] font-medium text-slate-700">Source Name</label>
+          <label htmlFor="cus-label" className="block text-[11px] font-medium text-slate-700">Source Name</label>
           <input
+            id="cus-label"
             type="text"
             value={formLabel}
             onChange={(e) => onLabelChange(e.target.value)}
@@ -93,8 +95,9 @@ export function CustomUpdateSourceModal({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="space-y-1">
-            <label className="block text-[11px] font-medium text-slate-700">Category</label>
+            <label htmlFor="cus-category" className="block text-[11px] font-medium text-slate-700">Category</label>
             <select
+              id="cus-category"
               value={formCategory}
               onChange={(e) => onCategoryChange(e.target.value as UpdateSourceCategoryId)}
               className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-xs text-slate-900 bg-white"
@@ -107,8 +110,9 @@ export function CustomUpdateSourceModal({
             </select>
           </div>
           <div className="space-y-1">
-            <label className="block text-[11px] font-medium text-slate-700">Protocol</label>
+            <label htmlFor="cus-protocol" className="block text-[11px] font-medium text-slate-700">Protocol</label>
             <select
+              id="cus-protocol"
               value={formProtocol}
               onChange={(e) => onProtocolChange(e.target.value as UpdateSourceProtocol)}
               className="w-full px-2.5 py-1.5 rounded-md border border-slate-300 text-xs text-slate-900 bg-white"
@@ -121,10 +125,11 @@ export function CustomUpdateSourceModal({
         </div>
 
         <div className="space-y-1">
-          <label className="block text-[11px] font-medium text-slate-700">
+          <label htmlFor="cus-host" className="block text-[11px] font-medium text-slate-700">
             Host Pattern (domain or *.wildcard)
           </label>
           <input
+            id="cus-host"
             type="text"
             value={formHost}
             onChange={(e) => onHostChange(e.target.value)}
@@ -134,10 +139,11 @@ export function CustomUpdateSourceModal({
         </div>
 
         <div className="space-y-1">
-          <label className="block text-[11px] font-medium text-slate-700">
+          <label htmlFor="cus-url" className="block text-[11px] font-medium text-slate-700">
             Direct HTTPS URL (optional, used for link checks)
           </label>
           <input
+            id="cus-url"
             type="url"
             value={formUrl}
             onChange={(e) => onUrlChange(e.target.value)}
@@ -147,10 +153,11 @@ export function CustomUpdateSourceModal({
         </div>
 
         <div className="space-y-1">
-          <label className="block text-[11px] font-medium text-slate-700">
+          <label htmlFor="cus-desc" className="block text-[11px] font-medium text-slate-700">
             Description / Purpose
           </label>
           <textarea
+            id="cus-desc"
             rows={2}
             value={formDescription}
             onChange={(e) => onDescriptionChange(e.target.value)}

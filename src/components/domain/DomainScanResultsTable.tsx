@@ -247,7 +247,7 @@ export function DomainScanResultsTable({
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 text-slate-500 uppercase tracking-wide text-[10px] sticky top-0 z-10">
                 <tr>
-                  <th className="w-10 px-4 py-2.5">
+                  <th scope="col" className="w-10 px-4 py-2.5">
                     <input
                       type="checkbox"
                       aria-label="Toggle all visible hosts"
@@ -261,18 +261,18 @@ export function DomainScanResultsTable({
                       }}
                     />
                   </th>
-                  <th className="px-3 py-2.5 font-semibold">Hostname</th>
-                  <th className="px-3 py-2.5 font-semibold">IPv4</th>
-                  <th className="px-3 py-2.5 font-semibold">OS / Role Hint</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Hostname</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">IPv4</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">OS / Role Hint</th>
                   {isDomain && (
                     <>
-                      <th className="px-3 py-2.5 font-semibold">Group / Sub-Group</th>
-                      <th className="px-3 py-2.5 font-semibold">AD Details</th>
+                      <th scope="col" className="px-3 py-2.5 font-semibold">Group / Sub-Group</th>
+                      <th scope="col" className="px-3 py-2.5 font-semibold">AD Details</th>
                     </>
                   )}
-                  <th className="px-3 py-2.5 font-semibold">Open Ports</th>
-                  <th className="px-3 py-2.5 font-semibold">Source</th>
-                  <th className="px-3 py-2.5 font-semibold">Status</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Open Ports</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Source</th>
+                  <th scope="col" className="px-3 py-2.5 font-semibold">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -281,8 +281,15 @@ export function DomainScanResultsTable({
                   return (
                     <tr
                       key={h.id}
+                      tabIndex={0}
                       onClick={() => onToggleHost(h.id)}
-                      className={`cursor-pointer transition-colors ${
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onToggleHost(h.id);
+                        }
+                      }}
+                      className={`cursor-pointer transition-colors focus-visible:bg-blue-50/60 ${
                         checked ? 'bg-blue-50/40' : 'hover:bg-slate-50'
                       }`}
                     >

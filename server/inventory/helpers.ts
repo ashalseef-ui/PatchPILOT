@@ -363,7 +363,11 @@ export function runPowerShellPlain(
       if (signal) {
         onAbort = () => {
           try {
-            child.kill();
+            if (os.platform() === 'win32' && child.pid) {
+              execFile('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {});
+            } else {
+              child.kill();
+            }
           } catch {
             // Ignore already-exited child
           }

@@ -19,9 +19,11 @@ function isBlockedIpv4(ip: string): boolean {
 
 function isBlockedIpv6(ip: string): boolean {
   const low = ip.toLowerCase();
+  if (low.includes('%')) return true;
   if (low === '::1' || low === '::') return true;
   if (low.startsWith('fc') || low.startsWith('fd')) return true;
   if (low.startsWith('fe80:')) return true;
+  if (low.startsWith('ff')) return true;
   if (low.startsWith('::ffff:')) {
     return isBlockedIpv4(low.slice(7));
   }
@@ -55,7 +57,7 @@ export async function validateAndResolveSafeHttpsUrl(
     throw new Error(`${label} cannot include embedded credentials.`);
   }
   const host = stripIpv6Brackets(parsed.hostname.toLowerCase());
-  if (!host || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+  if (!host || host.includes('%') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
     throw new Error(`${label} host is not allowed.`);
   }
   const ipFamily = net.isIP(host);
@@ -220,12 +222,17 @@ export async function testOidcDiscovery(issuerUrl: string): Promise<{
   if (res.status < 200 || res.status >= 300) {
     throw new Error(`OIDC discovery returned HTTP ${res.status}.`);
   }
-  const doc = JSON.parse(res.body.toString('utf8')) as {
+  let doc: {
     issuer?: string;
     authorization_endpoint?: string;
     token_endpoint?: string;
     jwks_uri?: string;
   };
+  try {
+    doc = JSON.parse(res.body.toString('utf8')) as typeof doc;
+  } catch {
+    throw new Error('OIDC discovery endpoint did not return valid JSON.');
+  }
   if (!doc.authorization_endpoint || !doc.token_endpoint) {
     throw new Error('Discovery document missing authorization_endpoint or token_endpoint.');
   }

@@ -260,7 +260,7 @@ export function AssetSoftwareTab({
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
               <tr>
                 {canOperate && onUninstallSoftware && (
-                  <th className="px-3 py-2 w-8">
+                  <th scope="col" className="px-3 py-2 w-8">
                     <input
                       type="checkbox"
                       aria-label="Select all uninstallable software"
@@ -279,12 +279,12 @@ export function AssetSoftwareTab({
                     />
                   </th>
                 )}
-                <th className="px-3 py-2 font-medium">Software / Package</th>
-                <th className="px-3 py-2 font-medium">Exact Version</th>
-                <th className="px-3 py-2 font-medium">Source</th>
-                <th className="px-3 py-2 font-medium">Publisher</th>
+                <th scope="col" className="px-3 py-2 font-medium">Software / Package</th>
+                <th scope="col" className="px-3 py-2 font-medium">Exact Version</th>
+                <th scope="col" className="px-3 py-2 font-medium">Source</th>
+                <th scope="col" className="px-3 py-2 font-medium">Publisher</th>
                 {onUninstallSoftware && (
-                  <th className="px-3 py-2 font-medium text-right">Action</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">Action</th>
                 )}
               </tr>
             </thead>

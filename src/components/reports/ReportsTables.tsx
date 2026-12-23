@@ -74,11 +74,11 @@ export function ExecutiveSummarySection({
         <table className="w-full text-xs text-left border border-slate-200">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2 font-medium">Severity</th>
-              <th className="px-3 py-2 font-medium text-right">Verified Compliant</th>
-              <th className="px-3 py-2 font-medium text-right">Non-Compliant</th>
-              <th className="px-3 py-2 font-medium text-right">Excluded</th>
-              <th className="px-3 py-2 font-medium text-right">Rate</th>
+              <th scope="col" className="px-3 py-2 font-medium">Severity</th>
+              <th scope="col" className="px-3 py-2 font-medium text-right">Verified Compliant</th>
+              <th scope="col" className="px-3 py-2 font-medium text-right">Non-Compliant</th>
+              <th scope="col" className="px-3 py-2 font-medium text-right">Excluded</th>
+              <th scope="col" className="px-3 py-2 font-medium text-right">Rate</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200 tabular-nums font-mono">
@@ -111,12 +111,12 @@ export function MissingUpdatesTable({ rows }: { rows: MissingUpdateReportRow[] }
         <table className="w-full text-xs text-left border border-slate-200">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2 font-medium">Hostname</th>
-              <th className="px-3 py-2 font-medium">Site</th>
-              <th className="px-3 py-2 font-medium">Update / Type</th>
-              <th className="px-3 py-2 font-medium">Severity</th>
-              <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium">Evidence</th>
+              <th scope="col" className="px-3 py-2 font-medium">Hostname</th>
+              <th scope="col" className="px-3 py-2 font-medium">Site</th>
+              <th scope="col" className="px-3 py-2 font-medium">Update / Type</th>
+              <th scope="col" className="px-3 py-2 font-medium">Severity</th>
+              <th scope="col" className="px-3 py-2 font-medium">Status</th>
+              <th scope="col" className="px-3 py-2 font-medium">Evidence</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
@@ -168,10 +168,10 @@ export function UnreachableAssetsTable({ assets }: { assets: Asset[] }) {
       <table className="w-full text-xs text-left border border-slate-200">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
           <tr>
-            <th className="px-3 py-2 font-medium">Hostname</th>
-            <th className="px-3 py-2 font-medium">Site / Type</th>
-            <th className="px-3 py-2 font-medium">Health</th>
-            <th className="px-3 py-2 font-medium">Discovery Error</th>
+            <th scope="col" className="px-3 py-2 font-medium">Hostname</th>
+            <th scope="col" className="px-3 py-2 font-medium">Site / Type</th>
+            <th scope="col" className="px-3 py-2 font-medium">Health</th>
+            <th scope="col" className="px-3 py-2 font-medium">Discovery Error</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200">
@@ -217,11 +217,11 @@ export function ExclusionsTable({
       <table className="w-full text-xs text-left border border-slate-200">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
           <tr>
-            <th className="px-3 py-2 font-medium">Asset</th>
-            <th className="px-3 py-2 font-medium">Update</th>
-            <th className="px-3 py-2 font-medium">Reason</th>
-            <th className="px-3 py-2 font-medium">Owner / Approver</th>
-            <th className="px-3 py-2 font-medium">Expires</th>
+            <th scope="col" className="px-3 py-2 font-medium">Asset</th>
+            <th scope="col" className="px-3 py-2 font-medium">Update</th>
+            <th scope="col" className="px-3 py-2 font-medium">Reason</th>
+            <th scope="col" className="px-3 py-2 font-medium">Owner / Approver</th>
+            <th scope="col" className="px-3 py-2 font-medium">Expires</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200">
@@ -261,10 +261,10 @@ export function EolInventoryTable({ assets }: { assets: Asset[] }) {
       <table className="w-full text-xs text-left border border-slate-200">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
           <tr>
-            <th className="px-3 py-2 font-medium">Hostname</th>
-            <th className="px-3 py-2 font-medium">OS / Firmware</th>
-            <th className="px-3 py-2 font-medium">Support Status</th>
-            <th className="px-3 py-2 font-medium">EOL Date</th>
+            <th scope="col" className="px-3 py-2 font-medium">Hostname</th>
+            <th scope="col" className="px-3 py-2 font-medium">OS / Firmware</th>
+            <th scope="col" className="px-3 py-2 font-medium">Support Status</th>
+            <th scope="col" className="px-3 py-2 font-medium">EOL Date</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200">
@@ -298,10 +298,10 @@ export function DeploymentsReportTable({ deployments }: { deployments: Deploymen
       <table className="w-full text-xs text-left border border-slate-200">
         <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
           <tr>
-            <th className="px-3 py-2 font-medium">Deployment</th>
-            <th className="px-3 py-2 font-medium">Status</th>
-            <th className="px-3 py-2 font-medium">Verified / Failed</th>
-            <th className="px-3 py-2 font-medium">Notes</th>
+            <th scope="col" className="px-3 py-2 font-medium">Deployment</th>
+            <th scope="col" className="px-3 py-2 font-medium">Status</th>
+            <th scope="col" className="px-3 py-2 font-medium">Verified / Failed</th>
+            <th scope="col" className="px-3 py-2 font-medium">Notes</th>
           </tr>
         </thead>
         <tbody className="divide-y divide-slate-200">

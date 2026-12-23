@@ -8,7 +8,7 @@ import type {
 import {
   execFileAsync,
   parseJsonSafe,
-  runPowerShellPlain,
+  runPowerShellWithFallback,
 } from '../inventory/helpers.ts';
 import {
   buildWinRmConnectionConfig,
@@ -217,23 +217,31 @@ try {
     $res | ConvertTo-Json -Compress -Depth 4
     exit 0
   }
+  $winrmSessOpt = New-PSSessionOption -OpenTimeout 8000 -OperationTimeout 15000 -CancelTimeout 4000
   $lastErr = $null
   foreach ($tgt in $targets) {
-    try {
-      $icm = @{
-        ComputerName = $tgt
-        Port = $tPort
-        Authentication = $auth
-        ScriptBlock = $probeScript
-        ErrorAction = 'Stop'
+    $isIp = $tgt -match '^(\d{1,3}\.){3}\d{1,3}$'
+    $authList = if ($isIp) { @('Negotiate', 'Default') } elseif ($auth -eq 'Kerberos') { @('Kerberos', 'Default') } elseif ($auth -eq 'Negotiate') { @('Negotiate', 'Default') } else { @('Kerberos', 'Negotiate', 'Default') }
+    foreach ($am in $authList) {
+      if ($am -eq 'Kerberos' -and $isIp) { continue }
+      try {
+        $icm = @{
+          ComputerName = $tgt
+          Port = $tPort
+          Authentication = $am
+          SessionOption = $winrmSessOpt
+          ScriptBlock = $probeScript
+          ErrorAction = 'Stop'
+        }
+        if ($ssl) { $icm.UseSSL = $true }
+        if ($cred) { $icm.Credential = $cred }
+        $res = Invoke-Command @icm
+        $res | ConvertTo-Json -Compress -Depth 4
+        exit 0
+      } catch {
+        $lastErr = $_.Exception.Message
+        if ($lastErr -match 'cannot connect to the destination|WinRM service|connection.*refused|timed out') { break }
       }
-      if ($ssl) { $icm.UseSSL = $true }
-      if ($cred) { $icm.Credential = $cred }
-      $res = Invoke-Command @icm
-      $res | ConvertTo-Json -Compress -Depth 4
-      exit 0
-    } catch {
-      $lastErr = $_.Exception.Message
     }
   }
   @{ ok = $false; pendingShutdown = $false; pendingReboot = $false; installerLockActive = $false; reason = $lastErr } | ConvertTo-Json -Compress -Depth 4
@@ -284,15 +292,12 @@ export async function runPreInstallSafetyCheck(
           }
         : buildWinRmConnectionConfig({ host, explicitPort, fallbackIp, ctx: options.credCtx });
       const stdinPayload = JSON.stringify({ local: options.isLocal, ...winRmCfg });
-      const psRes = await runPowerShellPlain(
-        'powershell.exe',
-        buildWindowsSafetyProbeScript(),
-        PRE_INSTALL_PROBE_TIMEOUT_MS,
-        512 * 1024,
-        undefined,
+      const psRes = await runPowerShellWithFallback(buildWindowsSafetyProbeScript(), {
+        timeoutMs: PRE_INSTALL_PROBE_TIMEOUT_MS,
+        maxBuffer: 512 * 1024,
         stdinPayload,
-        options.signal
-      );
+        signal: options.signal,
+      });
       const parsed = parseJsonSafe<RawWindowsSafetyProbe>(psRes.stdout);
       if (parsed?.ok) {
         pendingShutdown = Boolean(parsed.pendingShutdown);

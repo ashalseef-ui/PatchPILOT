@@ -31,7 +31,7 @@
   }
 
   *:focus-visible {
-    outline: 2px solid rgb(29 78 216 / 0.35);
+    outline: 2px solid rgb(29 78 216 / 0.85);
     outline-offset: 2px;
   }
 }

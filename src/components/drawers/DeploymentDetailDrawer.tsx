@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { Deployment } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function DeploymentDetailDrawer({
@@ -42,6 +43,8 @@ export function DeploymentDetailDrawer({
     setBusy(false);
   }, [deployment?.id]);
 
+  useDialogA11y(Boolean(deployment), onClose);
+
   if (!deployment) return null;
   const update = workspace.updates.find((u) => u.id === deployment.updateId);
   const targets = workspace.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
@@ -75,11 +78,16 @@ export function DeploymentDetailDrawer({
       }}
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
     >
-      <div className="w-full sm:max-w-2xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="deployment-drawer-title"
+        className="w-full sm:max-w-2xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl"
+      >
         <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-slate-200">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-base font-semibold text-slate-900 truncate">{deployment.name}</h2>
+              <h2 id="deployment-drawer-title" className="text-base font-semibold text-slate-900 truncate">{deployment.name}</h2>
               <StatusBadge label={deployment.status} />
             </div>
             <p className="text-xs text-slate-500 mt-1">
@@ -88,6 +96,7 @@ export function DeploymentDetailDrawer({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close deployment details"
             className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
@@ -144,6 +153,7 @@ export function DeploymentDetailDrawer({
                 run the post-reboot verification scan to confirm active version/build.
               </p>
               <button
+                type="button"
                 disabled={busy}
                 onClick={async () => {
                   setBusy(true);
@@ -171,6 +181,7 @@ export function DeploymentDetailDrawer({
                 </div>
                 <div className="flex flex-wrap gap-2 items-center">
                   <button
+                    type="button"
                     disabled={!canRun || busy}
                     onClick={async () => {
                       setBusy(true);
@@ -186,6 +197,7 @@ export function DeploymentDetailDrawer({
                     <span>{busy ? 'Dispatching...' : 'Run Live Execution'}</span>
                   </button>
                   <button
+                    type="button"
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
@@ -375,6 +387,7 @@ export function DeploymentDetailDrawer({
                 <div className="font-semibold text-slate-800">Rollback</div>
                 <button
                   type="button"
+                  aria-expanded={showMoreRollback}
                   onClick={() => setShowMoreRollback((v) => !v)}
                   className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
                 >
@@ -394,12 +407,14 @@ export function DeploymentDetailDrawer({
               )}
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
+                  aria-label="Optional rollback reason"
                   value={rollbackReason}
                   onChange={(e) => setRollbackReason(e.target.value)}
                   placeholder="Optional reason..."
                   className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
                 />
                 <button
+                  type="button"
                   disabled={busy}
                   onClick={async () => {
                     setBusy(true);
@@ -532,6 +547,7 @@ export function DeploymentDetailDrawer({
           <section>
             <button
               type="button"
+              aria-expanded={showJobLog}
               onClick={() => setShowJobLog((v) => !v)}
               className="text-xs font-medium text-slate-600 hover:text-slate-900"
             >

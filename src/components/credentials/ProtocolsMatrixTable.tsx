@@ -18,12 +18,12 @@ export function ProtocolsMatrixTable({
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3.5 py-2.5 font-semibold">Protocol</th>
-              <th className="px-3.5 py-2.5 font-semibold">Category &amp; Auth Type</th>
-              <th className="px-3.5 py-2.5 font-semibold">Transport &amp; Default Port</th>
-              <th className="px-3.5 py-2.5 font-semibold">Security Posture &amp; Notes</th>
-              <th className="px-3.5 py-2.5 font-semibold">Compatible Asset Types</th>
-              {isAdmin && <th className="px-3.5 py-2.5 font-semibold text-right">Use</th>}
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Protocol</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Category &amp; Auth Type</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Transport &amp; Default Port</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Security Posture &amp; Notes</th>
+              <th scope="col" className="px-3.5 py-2.5 font-semibold">Compatible Asset Types</th>
+              {isAdmin && <th scope="col" className="px-3.5 py-2.5 font-semibold text-right">Use</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">

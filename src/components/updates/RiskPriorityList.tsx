@@ -1,7 +1,8 @@
-import { Play } from 'lucide-react';
+import { Play, Square } from 'lucide-react';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import type { RankedVulnerabilityRow, RiskTier } from '../../../shared/risk.ts';
 import type { UpdateItem } from '../../../shared/types.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 function tierTextColor(tier: RiskTier): string {
@@ -32,6 +33,9 @@ export function RiskPriorityList({
   onSelectUpdate: (update: UpdateItem) => void;
   onScheduleDeployment?: (updateId: string) => void;
 }) {
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const scanActive = syncing || Boolean(activeScan);
+
   return (
     <>
       {/* Desktop Table */}
@@ -40,11 +44,11 @@ export function RiskPriorityList({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-3 py-2 font-medium w-24">Risk</th>
-                <th className="px-3 py-2 font-medium">Update</th>
-                <th className="px-3 py-2 font-medium w-28">Affected</th>
-                <th className="px-3 py-2 font-medium w-28">Storage</th>
-                <th className="px-3 py-2 font-medium text-right w-36">Action</th>
+                <th scope="col" className="px-3 py-2 font-medium w-24">Risk</th>
+                <th scope="col" className="px-3 py-2 font-medium">Update</th>
+                <th scope="col" className="px-3 py-2 font-medium w-28">Affected</th>
+                <th scope="col" className="px-3 py-2 font-medium w-28">Storage</th>
+                <th scope="col" className="px-3 py-2 font-medium text-right w-36">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -58,14 +62,28 @@ export function RiskPriorityList({
                     </div>
                     <div className="flex items-center justify-center gap-2">
                       {totalRowsCount === 0 && canOperate && (
-                        <button
-                          type="button"
-                          disabled={syncing}
-                          onClick={onSyncFeeds}
-                          className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
-                        >
-                          {syncing ? 'Checking…' : 'Sync Feeds'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={scanActive}
+                            onClick={onSyncFeeds}
+                            title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds'}
+                            className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            {syncing ? 'Checking…' : activeScan ? 'Scan Running…' : 'Sync Feeds'}
+                          </button>
+                          {scanActive && (
+                            <button
+                              type="button"
+                              disabled={stoppingScan}
+                              onClick={() => void stopActiveScan()}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 bg-red-50 text-red-800 hover:bg-red-100 disabled:opacity-60"
+                            >
+                              <Square className="w-3 h-3 fill-current" />
+                              <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+                            </button>
+                          )}
+                        </>
                       )}
                       {hasActiveFilters && (
                         <button

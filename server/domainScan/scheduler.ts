@@ -4,7 +4,9 @@ import {
   addActivityStep,
   finishActivity,
   getActivityAbortSignal,
+  getActiveScanTask,
   isActivityCancelled,
+  reserveScanSlot,
   setActivityProgress,
   startActivity,
   updateActivityStep,
@@ -214,8 +216,15 @@ export async function runAutoDiscoveryForCurrentTenant(
   if (!hasUsableVaultCredentials(db, tenantId)) {
     throw new Error(CREDENTIALS_REQUIRED_ERROR);
   }
+  const slot = reserveScanSlot(tenantId);
+  if (!slot.ok) {
+    const err = new Error(slot.message) as Error & { statusCode?: number };
+    err.statusCode = 409;
+    throw err;
+  }
   const credRes = resolveDiscoveryCredentialId(db, opts?.credentialRefId);
   if (credRes.error) {
+    slot.release();
     throw new Error(credRes.error);
   }
   const assignedCredentialId = credRes.credentialRefId;
@@ -436,6 +445,8 @@ export async function runAutoDiscoveryForCurrentTenant(
       err instanceof Error ? err.message : 'Auto-discovery sweep failed.'
     );
     throw err;
+  } finally {
+    slot.release();
   }
 }
 
@@ -458,6 +469,7 @@ export function startDiscoveryScheduler(): void {
           const due =
             !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
           if (!due) return;
+          if (getActiveScanTask(tenant.id)) return;
 
           activeTenants.add(tenant.id);
           try {

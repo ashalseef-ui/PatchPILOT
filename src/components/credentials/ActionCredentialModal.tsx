@@ -1,6 +1,7 @@
 import { Eye, EyeOff, KeyRound, ShieldCheck, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { CredentialRef } from '../../../shared/types.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 type ActionCredentialMode = 'vault' | 'ephemeral' | 'default';
 
@@ -84,17 +85,7 @@ export function ActionCredentialModal({
     }
   }, [request, defaultVaultId, usableVaultCreds.length, isAdmin]);
 
-  useEffect(() => {
-    if (!request) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.stopPropagation();
-        onResolve(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [request, onResolve]);
+  useDialogA11y(Boolean(request), () => onResolve(null));
 
   if (!request) return null;
 

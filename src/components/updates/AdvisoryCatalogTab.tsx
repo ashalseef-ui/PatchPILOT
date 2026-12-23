@@ -1,7 +1,8 @@
-import { DownloadCloud, Plus, Search } from 'lucide-react';
+import { DownloadCloud, Plus, Search, Square } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import type { UpdateItem } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function AdvisoryCatalogTab({
@@ -20,6 +21,8 @@ export function AdvisoryCatalogTab({
   const [search, setSearch] = useState('');
   const [severityFilter, setSeverityFilter] = useState('ALL');
   const [syncing, setSyncing] = useState(false);
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const scanActive = syncing || Boolean(activeScan);
 
   const stagedSet = useMemo(() => {
     const s = new Set<string>();
@@ -77,7 +80,7 @@ export function AdvisoryCatalogTab({
         {canOperate && (
           <div className="flex items-center gap-2 shrink-0">
             <button
-              disabled={syncing}
+              disabled={scanActive}
               onClick={async () => {
                 setSyncing(true);
                 try {
@@ -86,11 +89,23 @@ export function AdvisoryCatalogTab({
                   setSyncing(false);
                 }
               }}
+              title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds'}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
               <DownloadCloud className="w-3.5 h-3.5" />
-              <span>{syncing ? 'Syncing…' : 'Sync Feeds'}</span>
+              <span>{syncing ? 'Syncing…' : activeScan ? 'Scan Running…' : 'Sync Feeds'}</span>
             </button>
+            {scanActive && (
+              <button
+                type="button"
+                disabled={stoppingScan}
+                onClick={() => void stopActiveScan()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 bg-red-50 text-red-800 hover:bg-red-100 disabled:opacity-60 whitespace-nowrap"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+              </button>
+            )}
             <button
               onClick={onOpenImport}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
@@ -107,10 +122,10 @@ export function AdvisoryCatalogTab({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-3 py-2 font-medium">Update</th>
-                <th className="px-3 py-2 font-medium w-32">Severity</th>
-                <th className="px-3 py-2 font-medium w-28">Storage</th>
-                <th className="px-3 py-2 font-medium text-right w-28">Fixed</th>
+                <th scope="col" className="px-3 py-2 font-medium">Update</th>
+                <th scope="col" className="px-3 py-2 font-medium w-32">Severity</th>
+                <th scope="col" className="px-3 py-2 font-medium w-28">Storage</th>
+                <th scope="col" className="px-3 py-2 font-medium text-right w-28">Fixed</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">

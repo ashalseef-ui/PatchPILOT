@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
 import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
-import { getSetupSteps, type WizardStepId } from '../wizard/SetupWizardModal.tsx';
+import { getSetupSteps, type WizardStepId } from '../wizard/wizardStepsMeta.ts';
 import {
   applyScopeFilters,
   computeDashboardAnalytics,
@@ -67,8 +67,8 @@ export function DashboardView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
-  onDiscoverLocal: () => Promise<void>;
-  onDiscoverAll?: () => Promise<void>;
+  onDiscoverLocal: () => Promise<boolean | void>;
+  onDiscoverAll?: () => Promise<boolean | void>;
   onSyncFeeds: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
   onRunAutoDiscovery?: () => Promise<void>;
@@ -260,10 +260,17 @@ export function DashboardView({
   };
   const handleRunFullCheck = () =>
     runBusyAction(setRunningFullCheck, async () => {
+      let step1Completed = true;
       if (assets.length > 0 && onDiscoverAll) {
-        await onDiscoverAll();
+        const res = await onDiscoverAll();
+        if (res === false) step1Completed = false;
       } else {
-        await onDiscoverLocal();
+        const res = await onDiscoverLocal();
+        if (res === false) step1Completed = false;
+      }
+      if (!step1Completed) {
+        setFullCheckSummary('Full check stopped early by user.');
+        return;
       }
       await onSyncFeeds();
       setFullCheckSummary(

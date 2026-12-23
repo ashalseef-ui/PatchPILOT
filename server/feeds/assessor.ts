@@ -449,6 +449,6 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
   return createdOrUpdated;
 }
 
-export function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase) {
-  return syncThreatIntelFeeds(db, assessAllAssetsAgainstUpdates);
+export function syncLiveVulnerabilityFeeds(db: PatchPilotDatabase, signal?: AbortSignal) {
+  return syncThreatIntelFeeds(db, assessAllAssetsAgainstUpdates, signal);
 }

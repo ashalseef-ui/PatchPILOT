@@ -40,6 +40,8 @@ export function initSqliteSchema(db: DatabaseSync): void {
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
+    PRAGMA wal_autocheckpoint = 1000;
+    PRAGMA temp_store = MEMORY;
 
     CREATE TABLE IF NOT EXISTS platform_meta (
       key TEXT PRIMARY KEY,

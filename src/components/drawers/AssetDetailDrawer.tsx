@@ -1,4 +1,4 @@
-import { AlertTriangle, Archive, RefreshCw, Upload, X } from 'lucide-react';
+import { AlertTriangle, Archive, RefreshCw, Square, Upload, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type {
   Asset,
@@ -14,6 +14,8 @@ import {
   type UninstallBatchOutcome,
 } from '../../../shared/uninstall.ts';
 import type { WorkspacePayload } from '../../api.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 import {
   AssetDriversTab,
   AssetHardwareTab,
@@ -109,6 +111,8 @@ export function AssetDetailDrawer({
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const scanActive = busy || Boolean(activeScan);
   const [activeTab, setActiveTab] = useState<
     'overview' | 'hardware' | 'software' | 'patches' | 'updates'
   >('overview');
@@ -136,6 +140,8 @@ export function AssetDetailDrawer({
       ).sort(),
     [workspace.assets]
   );
+
+  useDialogA11y(Boolean(asset), onClose);
 
   if (!asset) return null;
 
@@ -175,11 +181,16 @@ export function AssetDetailDrawer({
       }}
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
     >
-      <div className="w-full sm:max-w-3xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="asset-drawer-title"
+        className="w-full sm:max-w-3xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl"
+      >
         <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-slate-200">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-lg font-semibold text-slate-900 font-mono truncate">
+              <h2 id="asset-drawer-title" className="text-lg font-semibold text-slate-900 font-mono truncate">
                 {asset.hostname}
               </h2>
               <StatusBadge label={asset.connectorHealth} compact />
@@ -191,6 +202,7 @@ export function AssetDetailDrawer({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close asset details"
             className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
@@ -200,7 +212,7 @@ export function AssetDetailDrawer({
         </div>
 
         {/* Clean 5-Tab Bar */}
-        <div className="flex items-center gap-1 px-4 py-2 border-b border-slate-200 bg-slate-50 overflow-x-auto">
+        <div role="tablist" aria-label="Device details sections" className="flex items-center gap-1 px-4 py-2 border-b border-slate-200 bg-slate-50 overflow-x-auto">
           {(
             [
               { id: 'overview', label: 'Overview' },
@@ -230,6 +242,9 @@ export function AssetDetailDrawer({
           ).map((tab) => (
             <button
               key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={activeTab === tab.id}
               onClick={() => {
                 setActiveTab(tab.id);
                 if (tab.id !== 'software') setShowMsiInstaller(false);
@@ -283,7 +298,8 @@ export function AssetDetailDrawer({
           {canOperate && (
             <div className="flex flex-wrap items-center gap-2">
               <button
-                disabled={busy}
+                type="button"
+                disabled={scanActive}
                 onClick={async () => {
                   setBusy(true);
                   try {
@@ -292,11 +308,23 @@ export function AssetDetailDrawer({
                     setBusy(false);
                   }
                 }}
+                title={activeScan ? `${activeScan.title} is already running` : 'Scan this endpoint'}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${busy ? 'animate-spin' : ''}`} />
-                <span>{busy ? 'Scanning...' : 'Scan Device'}</span>
+                <RefreshCw className={`w-3.5 h-3.5 ${scanActive ? 'animate-spin' : ''}`} />
+                <span>{busy ? 'Scanning...' : activeScan ? 'Scan Running…' : 'Scan Device'}</span>
               </button>
+              {scanActive && (
+                <button
+                  type="button"
+                  disabled={stoppingScan}
+                  onClick={() => void stopActiveScan()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-red-300 bg-red-50 text-red-800 hover:bg-red-100 disabled:opacity-60 whitespace-nowrap"
+                >
+                  <Square className="w-3 h-3 fill-current" />
+                  <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+                </button>
+              )}
               {activeTab === 'software' && onInstallMsi && (
                 <button
                   type="button"
@@ -313,6 +341,7 @@ export function AssetDetailDrawer({
               )}
               {supportsBackup && (
                 <button
+                  type="button"
                   disabled={busy}
                   onClick={async () => {
                     setBusy(true);

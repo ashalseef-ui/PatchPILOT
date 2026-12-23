@@ -53,6 +53,12 @@ import {
   runPreInstallSafetyCheck,
   withTimeoutAbort,
 } from './preInstallChecks.ts';
+import {
+  cancelDeferredInstallRetries,
+  registerDeferredRetryTimer,
+} from './retryTimers.ts';
+
+export { cancelDeferredInstallRetries };
 
 export {
   applyConnectorJobResult,
@@ -96,39 +102,6 @@ export interface RunDeploymentExecutionOptions {
   deployExecutor?: DeployExecutorFn;
 }
 
-const deferredRetryTimers = new Map<string, NodeJS.Timeout>();
-
-function deferredTimerKey(deploymentId: string, assetId: string): string {
-  return `${deploymentId}:${assetId}`;
-}
-
-/**
- * Cancels scheduled 3-minute deferred install retry timers for a deployment (or single asset).
- * Returns the number of pending timers cleared.
- */
-export function cancelDeferredInstallRetries(deploymentId: string, assetId?: string): number {
-  let cleared = 0;
-  if (assetId) {
-    const key = deferredTimerKey(deploymentId, assetId);
-    const timer = deferredRetryTimers.get(key);
-    if (timer) {
-      clearTimeout(timer);
-      deferredRetryTimers.delete(key);
-      cleared++;
-    }
-    return cleared;
-  }
-  const prefix = `${deploymentId}:`;
-  for (const [key, timer] of Array.from(deferredRetryTimers.entries())) {
-    if (key.startsWith(prefix)) {
-      clearTimeout(timer);
-      deferredRetryTimers.delete(key);
-      cleared++;
-    }
-  }
-  return cleared;
-}
-
 function scheduleDeferredInstallRetry(params: {
   tenantId: string;
   deploymentId: string;
@@ -139,11 +112,7 @@ function scheduleDeferredInstallRetry(params: {
   directDbForTest?: PatchPilotDatabase;
 }): void {
   const { tenantId, deploymentId, assetId, actor, delayMs, options, directDbForTest } = params;
-  cancelDeferredInstallRetries(deploymentId, assetId);
-  const key = deferredTimerKey(deploymentId, assetId);
-
-  const timer = setTimeout(() => {
-    deferredRetryTimers.delete(key);
+  registerDeferredRetryTimer(deploymentId, assetId, delayMs, () => {
     const runPass = async () => {
       try {
         const db = directDbForTest ?? getTenantDatabase(tenantId);
@@ -184,12 +153,7 @@ function scheduleDeferredInstallRetry(params: {
     } else {
       void runPass();
     }
-  }, Math.max(10, delayMs));
-
-  if (typeof timer.unref === 'function') {
-    timer.unref();
-  }
-  deferredRetryTimers.set(key, timer);
+  });
 }
 
 function formatDelayLabel(delayMs: number): string {
@@ -330,9 +294,15 @@ export async function runDeploymentExecution(
     reportByAssetId.set(entry.assetId, entry);
   };
 
-  if (primaryConnector && primaryConnector.status === 'Offline') {
+  const hbMs = primaryConnector ? Date.parse(primaryConnector.lastHeartbeatAt) : NaN;
+  const connectorHeartbeatStale =
+    Boolean(primaryConnector && primaryConnector.status === 'Online') &&
+    (!Number.isFinite(hbMs) || Date.now() - hbMs > 15 * 60_000);
+  if (primaryConnector && (primaryConnector.status === 'Offline' || connectorHeartbeatStale)) {
     deployment.status = 'Paused';
-    deployment.pausedReason = `Assigned connector ${primaryConnector.name} (${primaryConnector.site}) is Offline; deployment paused before dispatch.`;
+    deployment.pausedReason = connectorHeartbeatStale
+      ? `Assigned connector ${primaryConnector.name} (${primaryConnector.site}) missed heartbeats (>15m); deployment paused before dispatch.`
+      : `Assigned connector ${primaryConnector.name} (${primaryConnector.site}) is Offline; deployment paused before dispatch.`;
     db.jobs.unshift({
       id: jobId,
       deploymentId: deployment.id,

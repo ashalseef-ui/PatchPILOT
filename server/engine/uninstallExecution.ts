@@ -53,11 +53,14 @@ export async function executeUninstallJob(
 
   if (job.maintenanceWindowId) {
     const mw = db.maintenanceWindows.find((m) => m.id === job.maintenanceWindowId);
+    if (!mw && !job.outsideWindowOverride) {
+      throw new Error('Assigned maintenance window was not found.');
+    }
     if (mw) {
       const mwCheck = validateMaintenanceWindowEligibility(
         mw,
         job.outsideWindowOverride,
-        job.overrideReason || undefined,
+        undefined,
         { checkTimeWindow: true }
       );
       if (!mwCheck.valid) {

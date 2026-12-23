@@ -182,7 +182,7 @@ export const api = {
   getStorageHealth: () => apiFetch<StorageHealthInfo>('/api/storage/health'),
 
   discoverLocalHost: () =>
-    sendJson<{ asset: Asset; softwareCount: number; created: boolean; matchedPairs: number }>('POST', '/api/assets/discover-local'),
+    sendJson<{ asset: Asset; softwareCount: number; created: boolean; matchedPairs: number; stopped?: boolean }>('POST', '/api/assets/discover-local'),
   discoverAssets: (assetIds?: string[], credentialRefId?: string | null, domainCreds?: { username: string; password: string } | null) =>
     sendJson<{
       discoveredCount: number;
@@ -281,7 +281,7 @@ export const api = {
     }>('POST', '/api/assets/auto-group', payload),
 
   syncLiveFeeds: () =>
-    sendJson<{ importedCount: number; kevFetched: number; msrcFetched: number; ransomwareLinkedCount: number; epssEnrichedCount: number; matchedPairs: number; errors: string[] }>(
+    sendJson<{ importedCount: number; kevFetched: number; msrcFetched: number; ransomwareLinkedCount: number; epssEnrichedCount: number; matchedPairs: number; stopped?: boolean; errors: string[] }>(
       'POST',
       '/api/updates/sync-feeds'
     ),

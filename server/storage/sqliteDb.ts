@@ -27,8 +27,47 @@ let activeSqlitePath: string | null = null;
 let exitHookRegistered = false;
 const sqliteCollectionHashes = new Map<string, string>();
 
-function digestPayload(payload: unknown): string {
-  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('base64');
+function safeJsonParse<T>(raw: string, context: string): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : 'invalid JSON';
+    throw new Error(`Corrupt JSON in SQLite ${context}: ${reason}`);
+  }
+}
+
+function hashStrings(parts: string[]): string {
+  const hash = crypto.createHash('sha256');
+  for (let i = 0; i < parts.length; i++) {
+    hash.update(String(parts[i].length));
+    hash.update(':');
+    hash.update(parts[i]);
+    hash.update('|');
+  }
+  return hash.digest('base64');
+}
+
+function serializeItemsOnce(items: ReadonlyArray<unknown>): { serialized: string[]; digest: string } {
+  const serialized = new Array<string>(items.length);
+  const hash = crypto.createHash('sha256');
+  for (let i = 0; i < items.length; i++) {
+    const json = JSON.stringify(items[i]);
+    serialized[i] = json;
+    hash.update(String(json.length));
+    hash.update(':');
+    hash.update(json);
+    hash.update('|');
+  }
+  return { serialized, digest: hash.digest('base64') };
+}
+
+function clearTenantCollectionHashes(tenantId: string): void {
+  const marker = `::${tenantId}::`;
+  for (const key of sqliteCollectionHashes.keys()) {
+    if (key.includes(marker)) {
+      sqliteCollectionHashes.delete(key);
+    }
+  }
 }
 
 export function getSqliteDatabasePath(dataDir: string): string {
@@ -39,15 +78,29 @@ export function getSqliteDatabasePath(dataDir: string): string {
   return path.join(dataDir, 'patchpilot.sqlite');
 }
 
+export function closeSqlite(): void {
+  const instance = sqliteInstance;
+  sqliteInstance = null;
+  activeSqlitePath = null;
+  sqliteCollectionHashes.clear();
+  if (!instance) return;
+  try {
+    instance.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  } catch {
+    // Best-effort checkpoint before closing handle
+  }
+  try {
+    instance.close();
+  } catch {
+    // Safe best-effort close
+  }
+}
+
 function registerExitCheckpoint(): void {
   if (exitHookRegistered) return;
   exitHookRegistered = true;
   process.once('exit', () => {
-    try {
-      sqliteInstance?.close();
-    } catch {
-      // Safe best-effort close on process exit
-    }
+    closeSqlite();
   });
 }
 
@@ -57,21 +110,20 @@ function openSqliteDatabase(dataDir: string): DatabaseSync {
     return sqliteInstance;
   }
   if (sqliteInstance) {
-    try {
-      sqliteInstance.close();
-    } catch {
-      // Ignore close errors when switching test data directories
-    }
-    sqliteInstance = null;
-    activeSqlitePath = null;
+    closeSqlite();
   }
   sqliteCollectionHashes.clear();
   const dir = path.dirname(targetPath);
   if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   const db = new DatabaseSync(targetPath);
   initSqliteSchema(db);
+  try {
+    fs.chmodSync(targetPath, 0o600);
+  } catch {
+    // Windows filesystems ignore POSIX chmod
+  }
   sqliteInstance = db;
   activeSqlitePath = targetPath;
   registerExitCheckpoint();
@@ -114,7 +166,10 @@ export function loadPlatformFromSqlite(dataDir: string): PlatformState | null {
     billingEmail: r.billing_email,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
-    ssoConfig: JSON.parse(r.sso_config_json),
+    ssoConfig: safeJsonParse<TenantRecord['ssoConfig']>(
+      r.sso_config_json,
+      `tenants[${r.id}].sso_config_json`
+    ),
   }));
 
   const credRows = db
@@ -303,38 +358,50 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
     lastLoginAt: r.last_login_at,
   }));
 
-  const parseJsonRows = <T>(sql: string): T[] => {
-    const rows = db.prepare(sql).all(tenantId) as Array<{ data_json: string }>;
-    return rows.map((r) => JSON.parse(r.data_json) as T);
+  const parseJsonRows = <T>(table: string, sql: string): T[] => {
+    const rows = db.prepare(sql).all(tenantId) as Array<{ id: string; data_json: string }>;
+    return rows.map((r) => safeJsonParse<T>(r.data_json, `${table}[${tenantId}:${r.id}].data_json`));
   };
 
   const assets = parseJsonRows<Asset>(
-    'SELECT data_json FROM assets WHERE tenant_id = ? ORDER BY sort_order ASC'
+    'assets',
+    'SELECT id, data_json FROM assets WHERE tenant_id = ? ORDER BY sort_order ASC'
   );
   const installedSoftware = parseJsonRows<InstalledSoftware>(
-    'SELECT data_json FROM installed_software WHERE tenant_id = ? ORDER BY sort_order ASC'
+    'installed_software',
+    'SELECT id, data_json FROM installed_software WHERE tenant_id = ? ORDER BY sort_order ASC'
   );
   const updates = parseJsonRows<UpdateItem>(
-    'SELECT data_json FROM updates WHERE tenant_id = ? ORDER BY sort_order ASC'
+    'updates',
+    'SELECT id, data_json FROM updates WHERE tenant_id = ? ORDER BY sort_order ASC'
   );
   const assetUpdates = parseJsonRows<AssetUpdate>(
-    'SELECT data_json FROM asset_updates WHERE tenant_id = ? ORDER BY sort_order ASC'
+    'asset_updates',
+    'SELECT id, data_json FROM asset_updates WHERE tenant_id = ? ORDER BY sort_order ASC'
   );
   const auditLog = parseJsonRows<AuditEvent>(
-    'SELECT data_json FROM audit_log WHERE tenant_id = ? ORDER BY sort_order ASC'
+    'audit_log',
+    'SELECT id, data_json FROM audit_log WHERE tenant_id = ? ORDER BY sort_order ASC'
   );
 
   const docRows = db
     .prepare(
-      'SELECT doc_type, data_json FROM tenant_documents WHERE tenant_id = ? ORDER BY doc_type ASC, sort_order ASC'
+      'SELECT doc_type, item_id, data_json FROM tenant_documents WHERE tenant_id = ? ORDER BY doc_type ASC, sort_order ASC'
     )
-    .all(tenantId) as Array<{ doc_type: TenantDocCollectionKey; data_json: string }>;
+    .all(tenantId) as Array<{ doc_type: TenantDocCollectionKey; item_id: string; data_json: string }>;
 
   const docsByType = new Map<TenantDocCollectionKey, unknown[]>();
   for (const key of TENANT_DOC_KEYS) docsByType.set(key, []);
   for (const row of docRows) {
     const arr = docsByType.get(row.doc_type);
-    if (arr) arr.push(JSON.parse(row.data_json));
+    if (arr) {
+      arr.push(
+        safeJsonParse<unknown>(
+          row.data_json,
+          `tenant_documents[${tenantId}:${row.doc_type}:${row.item_id}].data_json`
+        )
+      );
+    }
   }
 
   return {
@@ -361,13 +428,19 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
     discoveryProfiles: docsByType.get('discoveryProfiles') as PatchPilotDatabase['discoveryProfiles'],
     domainScanJobs: docsByType.get('domainScanJobs') as PatchPilotDatabase['domainScanJobs'],
     uninstallJobs: docsByType.get('uninstallJobs') as PatchPilotDatabase['uninstallJobs'],
-    settings: JSON.parse(stateRow.settings_json) as GovernanceSettings,
-    acknowledgedAlerts: JSON.parse(stateRow.acknowledged_alerts_json) as Record<
-      string,
-      { by: string; at: string }
-    >,
+    settings: safeJsonParse<GovernanceSettings>(
+      stateRow.settings_json,
+      `tenant_state[${tenantId}].settings_json`
+    ),
+    acknowledgedAlerts: safeJsonParse<Record<string, { by: string; at: string }>>(
+      stateRow.acknowledged_alerts_json,
+      `tenant_state[${tenantId}].acknowledged_alerts_json`
+    ),
     lastAutoGroupUndo: stateRow.last_auto_group_undo_json
-      ? (JSON.parse(stateRow.last_auto_group_undo_json) as AutoGroupUndoSnapshot)
+      ? safeJsonParse<AutoGroupUndoSnapshot>(
+          stateRow.last_auto_group_undo_json,
+          `tenant_state[${tenantId}].last_auto_group_undo_json`
+        )
       : null,
   };
 }
@@ -377,11 +450,14 @@ export function saveTenantToSqlite(
   tenantId: string,
   tenantDb: PatchPilotDatabase
 ): void {
+  if (!tenantId || typeof tenantId !== 'string') {
+    throw new Error('Cannot save tenant database without a valid tenantId.');
+  }
   const db = openSqliteDatabase(dataDir);
+  const hashPrefix = `${activeSqlitePath || dataDir}::${tenantId}::`;
   const pendingHashUpdates: Array<[string, string]> = [];
-  const shouldWrite = (bucket: string, payload: unknown): boolean => {
-    const cacheKey = `${activeSqlitePath || dataDir}::${tenantId}::${bucket}`;
-    const nextDigest = digestPayload(payload);
+  const shouldWriteDigest = (bucket: string, nextDigest: string): boolean => {
+    const cacheKey = `${hashPrefix}${bucket}`;
     if (sqliteCollectionHashes.get(cacheKey) === nextDigest) {
       return false;
     }
@@ -390,12 +466,10 @@ export function saveTenantToSqlite(
   };
 
   withSqliteTransaction(db, () => {
-    const statePayload = [
-      tenantDb.settings,
-      tenantDb.acknowledgedAlerts ?? {},
-      tenantDb.lastAutoGroupUndo ?? null,
-    ];
-    if (shouldWrite('state', statePayload)) {
+    const settingsJson = JSON.stringify(tenantDb.settings);
+    const ackJson = JSON.stringify(tenantDb.acknowledgedAlerts ?? {});
+    const undoJson = tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null;
+    if (shouldWriteDigest('state', hashStrings([settingsJson, ackJson, undoJson ?? 'null']))) {
       const now = new Date().toISOString();
       db.prepare(
         `INSERT INTO tenant_state (tenant_id, settings_json, acknowledged_alerts_json, last_auto_group_undo_json, updated_at)
@@ -405,16 +479,11 @@ export function saveTenantToSqlite(
            acknowledged_alerts_json = excluded.acknowledged_alerts_json,
            last_auto_group_undo_json = excluded.last_auto_group_undo_json,
            updated_at = excluded.updated_at`
-      ).run(
-        tenantId,
-        JSON.stringify(tenantDb.settings),
-        JSON.stringify(tenantDb.acknowledgedAlerts ?? {}),
-        tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null,
-        now
-      );
+      ).run(tenantId, settingsJson, ackJson, undoJson, now);
     }
 
-    if (shouldWrite('users', tenantDb.users)) {
+    const usersPack = serializeItemsOnce(tenantDb.users);
+    if (shouldWriteDigest('users', usersPack.digest)) {
       db.prepare('DELETE FROM users WHERE tenant_id = ?').run(tenantId);
       const insertUser = db.prepare(
         'INSERT OR REPLACE INTO users (tenant_id, id, email, name, role, department, active, password_set, last_login_at, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -435,7 +504,8 @@ export function saveTenantToSqlite(
       });
     }
 
-    if (shouldWrite('assets', tenantDb.assets)) {
+    const assetsPack = serializeItemsOnce(tenantDb.assets);
+    if (shouldWriteDigest('assets', assetsPack.digest)) {
       db.prepare('DELETE FROM assets WHERE tenant_id = ?').run(tenantId);
       const insertAsset = db.prepare(
         `INSERT OR REPLACE INTO assets (
@@ -463,12 +533,13 @@ export function saveTenantToSqlite(
           a.lastScanAt ?? null,
           a.credentialRefId ?? null,
           i,
-          JSON.stringify(a)
+          assetsPack.serialized[i]
         );
       });
     }
 
-    if (shouldWrite('installedSoftware', tenantDb.installedSoftware)) {
+    const swPack = serializeItemsOnce(tenantDb.installedSoftware);
+    if (shouldWriteDigest('installedSoftware', swPack.digest)) {
       db.prepare('DELETE FROM installed_software WHERE tenant_id = ?').run(tenantId);
       const insertSw = db.prepare(
         'INSERT OR REPLACE INTO installed_software (tenant_id, id, asset_id, name, vendor, version, source_category, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -483,12 +554,13 @@ export function saveTenantToSqlite(
           s.version,
           s.sourceCategory ?? null,
           i,
-          JSON.stringify(s)
+          swPack.serialized[i]
         );
       });
     }
 
-    if (shouldWrite('updates', tenantDb.updates)) {
+    const updatesPack = serializeItemsOnce(tenantDb.updates);
+    if (shouldWriteDigest('updates', updatesPack.digest)) {
       db.prepare('DELETE FROM updates WHERE tenant_id = ?').run(tenantId);
       const insertUpd = db.prepare(
         'INSERT OR REPLACE INTO updates (tenant_id, id, external_id, severity, update_type, known_exploited, release_date, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -503,12 +575,13 @@ export function saveTenantToSqlite(
           u.knownExploited ? 1 : 0,
           u.releaseDate,
           i,
-          JSON.stringify(u)
+          updatesPack.serialized[i]
         );
       });
     }
 
-    if (shouldWrite('assetUpdates', tenantDb.assetUpdates)) {
+    const auPack = serializeItemsOnce(tenantDb.assetUpdates);
+    if (shouldWriteDigest('assetUpdates', auPack.digest)) {
       db.prepare('DELETE FROM asset_updates WHERE tenant_id = ?').run(tenantId);
       const insertAu = db.prepare(
         'INSERT OR REPLACE INTO asset_updates (tenant_id, id, asset_id, update_id, status, updated_at, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
@@ -522,12 +595,13 @@ export function saveTenantToSqlite(
           au.status,
           au.updatedAt,
           i,
-          JSON.stringify(au)
+          auPack.serialized[i]
         );
       });
     }
 
-    if (shouldWrite('auditLog', tenantDb.auditLog)) {
+    const auditPack = serializeItemsOnce(tenantDb.auditLog);
+    if (shouldWriteDigest('auditLog', auditPack.digest)) {
       db.prepare('DELETE FROM audit_log WHERE tenant_id = ?').run(tenantId);
       const insertAudit = db.prepare(
         'INSERT OR REPLACE INTO audit_log (tenant_id, id, timestamp, actor_user_id, action, target_type, target_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
@@ -542,7 +616,7 @@ export function saveTenantToSqlite(
           ev.targetType,
           ev.targetId,
           i,
-          JSON.stringify(ev)
+          auditPack.serialized[i]
         );
       });
     }
@@ -556,18 +630,50 @@ export function saveTenantToSqlite(
     for (const key of TENANT_DOC_KEYS) {
       const items = tenantDb[key];
       const safeItems = Array.isArray(items) ? items : [];
-      if (!shouldWrite(`doc:${key}`, safeItems)) continue;
+      const docPack = serializeItemsOnce(safeItems);
+      if (!shouldWriteDigest(`doc:${key}`, docPack.digest)) continue;
       deleteDocStmt.run(tenantId, key);
       safeItems.forEach((item, i) => {
         const rec = item as { id?: string; date?: string };
         const itemId = rec.id || (key === 'trendHistory' && rec.date ? `${rec.date}-${i}` : `${key}-${i}`);
-        insertDoc.run(tenantId, key, itemId, i, JSON.stringify(item));
+        insertDoc.run(tenantId, key, itemId, i, docPack.serialized[i]);
       });
     }
   });
 
   for (const [cacheKey, digest] of pendingHashUpdates) {
     sqliteCollectionHashes.set(cacheKey, digest);
+  }
+}
+
+export function deleteTenantFromSqlite(dataDir: string, tenantId: string): void {
+  if (!tenantId) return;
+  const db = openSqliteDatabase(dataDir);
+  withSqliteTransaction(db, () => {
+    db.prepare('DELETE FROM tenant_state WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM users WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM assets WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM installed_software WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM updates WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM asset_updates WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM audit_log WHERE tenant_id = ?').run(tenantId);
+    db.prepare('DELETE FROM tenant_documents WHERE tenant_id = ?').run(tenantId);
+  });
+  clearTenantCollectionHashes(tenantId);
+}
+
+export function verifySqliteIntegrity(dataDir: string): { ok: boolean; details: string[] } {
+  try {
+    const db = openSqliteDatabase(dataDir);
+    const rows = db.prepare('PRAGMA quick_check').all() as Array<{ quick_check: string }>;
+    const details = rows.map((r) => String(r.quick_check));
+    const ok = details.length === 1 && details[0].toLowerCase() === 'ok';
+    return { ok, details };
+  } catch (err) {
+    return {
+      ok: false,
+      details: [err instanceof Error ? err.message : 'Integrity check failed'],
+    };
   }
 }
 

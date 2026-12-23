@@ -51,12 +51,12 @@ export function DeploymentsJobsTable({
         <table className="w-full text-xs text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2.5 font-medium">Deployment</th>
-              <th className="px-3 py-2.5 font-medium">Update</th>
-              <th className="px-3 py-2.5 font-medium">Status</th>
-              <th className="px-3 py-2.5 font-medium">Results</th>
-              <th className="px-3 py-2.5 font-medium">Requester &amp; Created</th>
-              <th className="px-3 py-2.5 font-medium text-right">Inspect</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Deployment</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Update</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Results</th>
+              <th scope="col" className="px-3 py-2.5 font-medium">Requester &amp; Created</th>
+              <th scope="col" className="px-3 py-2.5 font-medium text-right">Inspect</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">

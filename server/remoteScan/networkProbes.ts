@@ -224,6 +224,7 @@ export async function runSshInventoryScan(
     const args: string[] = [
       '-l', username, '-p', String(port),
       '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=6',
+      '-o', 'ServerAliveInterval=5', '-o', 'ServerAliveCountMax=2',
       '-o', 'NumberOfPasswordPrompts=1', '-o', `UserKnownHostsFile=${knownHostsTarget}`,
     ];
     const envOverrides: Record<string, string | undefined> = {};

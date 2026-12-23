@@ -6,7 +6,7 @@ import {
   type CollectedSoftwareItem,
   cleanStr,
   parseJsonSafe,
-  runPowerShellPlain,
+  runPowerShellWithFallback,
 } from '../inventory/helpers.ts';
 import {
   type RawWinHwPayload,
@@ -281,13 +281,19 @@ function Collect-Win($s,$targetName){
 ` +
       buildWinRmShortErrPs(180) +
       String.raw`
+$winrmSessOpt=New-PSSessionOption -OpenTimeout 10000 -OperationTimeout 60000 -CancelTimeout 5000
+$cimWsManOpt=New-CimSessionOption -Protocol Wsman
+$cimWsManOpt.Timeout=New-TimeSpan -Seconds 20
+$cimDcomOpt=New-CimSessionOption -Protocol Dcom
 $errs=@()
 foreach($t in $targets){
   $wsManDown=$false
-  $authList=if($auth -eq 'Default' -and -not $cred){@('Kerberos','Default')}elseif($auth -eq 'Default'){@('Default','Negotiate')}else{@($auth)}
+  $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
+  $authList=if($isIp){@('Negotiate','Default')}elseif($auth -eq 'Default' -and -not $cred){@('Kerberos','Default')}elseif($auth -eq 'Default'){@('Default','Negotiate')}else{@($auth)}
   foreach($am in $authList){
+    if($am -eq 'Kerberos' -and $isIp){continue}
     try{
-      $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;ScriptBlock=(Get-Command Collect-Win).ScriptBlock}
+      $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=(Get-Command Collect-Win).ScriptBlock}
       if($cred){$ia['Credential']=$cred}
       if($ssl){$ia['UseSSL']=$true}
       $r=Invoke-Command @ia
@@ -311,7 +317,7 @@ foreach($t in $targets){
     try{
       $ca=@{ComputerName=$t;ErrorAction='Stop'}
       if($cred){$ca['Credential']=$cred}
-      if($proto -eq 'Dcom'){$ca['SessionOption']=(New-CimSessionOption -Protocol Dcom)}
+      $ca['SessionOption']=if($proto -eq 'Dcom'){$cimDcomOpt}else{$cimWsManOpt}
       $cim=New-CimSession @ca
       $r=Collect-Win $cim $t
       if($r -and $r.hardware){
@@ -326,13 +332,13 @@ foreach($t in $targets){
 [PSCustomObject]@{ok=$false;transport=$null;os=$null;hostname=$null;hardware=$null;software=@();error=($errs -join ' | ')}|ConvertTo-Json -Depth 3 -Compress
 `.trim();
 
-    let psRes = await runPowerShellPlain('powershell.exe', psScript, 90_000, 24 * 1024 * 1024, undefined, stdinPayload, signal);
-    let parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
-
-    if (!parsed && !signal?.aborted) {
-      psRes = await runPowerShellPlain('pwsh.exe', psScript, 90_000, 24 * 1024 * 1024, undefined, stdinPayload, signal);
-      parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
-    }
+    const psRes = await runPowerShellWithFallback(psScript, {
+      timeoutMs: 90_000,
+      maxBuffer: 24 * 1024 * 1024,
+      stdinPayload,
+      signal,
+    });
+    const parsed = parseJsonSafe<RawRemoteWindowsPayload>(psRes.stdout);
 
     if (parsed?.ok) {
       const transportLabel = parsed.transport || (cred ? cred.protocol : 'Windows Integrated Auth (WinRM/CIM)');

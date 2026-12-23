@@ -308,6 +308,9 @@ export function abortTenantDomainScans(tenantId: string): void {
   }
 }
 
+const WEBHOOK_COOLDOWN_MS = 60_000;
+const recentWebhookDispatches = new Map<string, number>();
+
 export function triggerAlertWebhookAsync(
   tenantId: string,
   eventLabel: string,
@@ -315,6 +318,7 @@ export function triggerAlertWebhookAsync(
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>
 ): void {
   setImmediate(() => {
+    if (!getTenantById(tenantId)) return;
     runInTenantContext(tenantId, async () => {
       try {
         const db = getDatabase();
@@ -329,6 +333,21 @@ export function triggerAlertWebhookAsync(
           (a) => a.category === categoryFilter && !a.acknowledged
         );
         if (matching.length === 0) return;
+
+        const nowMs = Date.now();
+        if (recentWebhookDispatches.size > 500) {
+          for (const [k, exp] of recentWebhookDispatches.entries()) {
+            if (exp <= nowMs) recentWebhookDispatches.delete(k);
+          }
+        }
+        const fingerprint = matching
+          .map((a) => `${a.id}:${a.severity}`)
+          .sort()
+          .join('|');
+        const cooldownKey = `${tenantId}:${categoryFilter}:${eventLabel}:${fingerprint}`;
+        const cooldownUntil = recentWebhookDispatches.get(cooldownKey) ?? 0;
+        if (cooldownUntil > nowMs) return;
+        recentWebhookDispatches.set(cooldownKey, nowMs + WEBHOOK_COOLDOWN_MS);
 
         const res = await dispatchAlertWebhook(db, eventLabel, matching);
         appendAudit(

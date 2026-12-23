@@ -163,10 +163,10 @@ export function AssetHardwareTab({
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3 py-2 font-medium">Slot</th>
-                  <th className="px-3 py-2 font-medium">Capacity / Type</th>
-                  <th className="px-3 py-2 font-medium">Speed</th>
-                  <th className="px-3 py-2 font-medium">Part #</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Slot</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Capacity / Type</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Speed</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Part #</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
@@ -201,10 +201,10 @@ export function AssetHardwareTab({
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3 py-2 font-medium">GPU Name</th>
-                  <th className="px-3 py-2 font-medium">VRAM</th>
-                  <th className="px-3 py-2 font-medium">Driver Version</th>
-                  <th className="px-3 py-2 font-medium">Driver Date</th>
+                  <th scope="col" className="px-3 py-2 font-medium">GPU Name</th>
+                  <th scope="col" className="px-3 py-2 font-medium">VRAM</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Driver Version</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Driver Date</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
@@ -278,10 +278,10 @@ export function AssetHardwareTab({
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3 py-2 font-medium">Model</th>
-                  <th className="px-3 py-2 font-medium">Type / Bus</th>
-                  <th className="px-3 py-2 font-medium text-right">Size</th>
-                  <th className="px-3 py-2 font-medium">Health / Serial</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Model</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Type / Bus</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">Size</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Health / Serial</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
@@ -319,11 +319,11 @@ export function AssetHardwareTab({
             <table className="w-full text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3 py-2 font-medium">Mount / Drive</th>
-                  <th className="px-3 py-2 font-medium">FS / Label</th>
-                  <th className="px-3 py-2 font-medium text-right">Used</th>
-                  <th className="px-3 py-2 font-medium text-right">Free</th>
-                  <th className="px-3 py-2 font-medium text-right">Total</th>
+                  <th scope="col" className="px-3 py-2 font-medium">Mount / Drive</th>
+                  <th scope="col" className="px-3 py-2 font-medium">FS / Label</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">Used</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">Free</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right">Total</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">
@@ -375,10 +375,10 @@ export function AssetHardwareTab({
           <table className="w-full text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-3 py-2 font-medium">Interface</th>
-                <th className="px-3 py-2 font-medium">IP / Gateway</th>
-                <th className="px-3 py-2 font-medium">MAC / Link</th>
-                <th className="px-3 py-2 font-medium">Family / DNS</th>
+                <th scope="col" className="px-3 py-2 font-medium">Interface</th>
+                <th scope="col" className="px-3 py-2 font-medium">IP / Gateway</th>
+                <th scope="col" className="px-3 py-2 font-medium">MAC / Link</th>
+                <th scope="col" className="px-3 py-2 font-medium">Family / DNS</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200 font-mono text-[11px] tabular-nums">

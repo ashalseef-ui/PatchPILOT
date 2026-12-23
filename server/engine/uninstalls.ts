@@ -76,7 +76,7 @@ export function createUninstallJob(
     const mwCheck = validateMaintenanceWindowEligibility(
       mw,
       Boolean(input.outsideWindowOverride),
-      input.overrideReason,
+      undefined,
       { checkTimeWindow: true }
     );
     if (!mwCheck.valid) {

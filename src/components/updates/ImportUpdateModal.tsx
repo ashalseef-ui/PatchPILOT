@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { Severity, UpdateItem, UpdateType } from '../../../shared/types.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export function ImportUpdateModal({
   open,
@@ -24,27 +25,36 @@ export function ImportUpdateModal({
   const [importDownloadUrl, setImportDownloadUrl] = useState('');
   const [importing, setImporting] = useState(false);
 
+  useDialogA11y(open, onClose, { disabled: importing });
+
   if (!open) return null;
 
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!importing && e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
-        <h3 className="text-base font-semibold text-slate-900">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-update-modal-title"
+        className="w-full max-w-md rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl"
+      >
+        <h3 id="import-update-modal-title" className="text-base font-semibold text-slate-900">
           Import Update Catalog Metadata
         </h3>
         <div className="space-y-2.5 text-xs">
           <input
+            aria-label="Update ID"
             value={extId}
             onChange={(e) => setExtId(e.target.value)}
             placeholder="Update ID (e.g. FIREFOX-133.0.3)"
             className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono"
           />
           <input
+            aria-label="Update title"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Update Title"
@@ -52,6 +62,7 @@ export function ImportUpdateModal({
           />
           <div className="grid grid-cols-2 gap-2">
             <select
+              aria-label="Update type"
               value={uType}
               onChange={(e) => setUType(e.target.value as UpdateType)}
               className="rounded-lg border border-slate-300 px-2.5 py-2"
@@ -62,6 +73,7 @@ export function ImportUpdateModal({
               <option value="Firmware">Firmware</option>
             </select>
             <select
+              aria-label="Severity"
               value={sev}
               onChange={(e) => setSev(e.target.value as Severity)}
               className="rounded-lg border border-slate-300 px-2.5 py-2"
@@ -74,12 +86,14 @@ export function ImportUpdateModal({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <input
+              aria-label="Vendor"
               value={vendor}
               onChange={(e) => setVendor(e.target.value)}
               placeholder="Vendor"
               className="rounded-lg border border-slate-300 px-3 py-2"
             />
             <input
+              aria-label="CVSS score"
               value={cvss}
               onChange={(e) => setCvss(e.target.value)}
               placeholder="CVSS (e.g. 8.1)"
@@ -87,6 +101,7 @@ export function ImportUpdateModal({
             />
           </div>
           <input
+            aria-label="Target version"
             value={targetVer}
             onChange={(e) => setTargetVer(e.target.value)}
             placeholder="Target Version"
@@ -94,12 +109,14 @@ export function ImportUpdateModal({
           />
           <div className="grid grid-cols-2 gap-2">
             <input
+              aria-label="CVEs (comma-separated)"
               value={cvesInput}
               onChange={(e) => setCvesInput(e.target.value)}
               placeholder="CVEs (comma-separated)"
               className="rounded-lg border border-slate-300 px-3 py-2 font-mono"
             />
             <input
+              aria-label="EPSS percentage"
               value={importEpssPct}
               onChange={(e) => setImportEpssPct(e.target.value)}
               placeholder="EPSS % (optional)"
@@ -108,6 +125,7 @@ export function ImportUpdateModal({
           </div>
           <input
             type="url"
+            aria-label="Direct vendor HTTPS download URL"
             value={importDownloadUrl}
             onChange={(e) => setImportDownloadUrl(e.target.value)}
             placeholder="Direct Vendor HTTPS Download URL (optional, for auto-download)"
@@ -134,12 +152,15 @@ export function ImportUpdateModal({
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button
+            type="button"
+            disabled={importing}
             onClick={onClose}
-            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700"
+            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700 disabled:opacity-45"
           >
             Cancel
           </button>
           <button
+            type="button"
             disabled={importing || !extId.trim() || !title.trim()}
             onClick={async () => {
               if (importing || !extId.trim() || !title.trim()) return;

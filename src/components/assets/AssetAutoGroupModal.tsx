@@ -1,6 +1,7 @@
 import { Layers, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import type { Asset } from '../../../shared/types.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import {
   buildAutoGroupPreview,
   type AutoGroupStrategy,
@@ -141,12 +142,11 @@ export function AssetAutoGroupModal({
     }
   };
 
+  useDialogA11y(true, onClose, { disabled: applying });
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onClose();
-      } else if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !applying && totalAssetsToUpdate > 0) {
+      if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !applying && totalAssetsToUpdate > 0) {
         e.preventDefault();
         void handleApply();
       }
@@ -260,10 +260,11 @@ export function AssetAutoGroupModal({
           {/* Strategy Options */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 border border-slate-200 rounded-md p-3">
             <div>
-              <label className="block font-medium text-slate-700 mb-1">
+              <label htmlFor="autogroup-prefix" className="block font-medium text-slate-700 mb-1">
                 Group Name Prefix (optional)
               </label>
               <input
+                id="autogroup-prefix"
                 value={prefix}
                 onChange={(e) => setPrefix(e.target.value)}
                 placeholder={strategy.startsWith('subnet') ? 'e.g. LAN-' : 'e.g. Fleet-'}
@@ -273,9 +274,9 @@ export function AssetAutoGroupModal({
 
             {strategy === 'nameSeries' && (
               <div className="sm:col-span-2">
-                <label className="block font-medium text-slate-700 mb-1">
+                <div className="block font-medium text-slate-700 mb-1">
                   Name Series Pattern
-                </label>
+                </div>
                 <SegmentedToggle
                   value={seriesMode}
                   onChange={setSeriesMode}
@@ -291,8 +292,9 @@ export function AssetAutoGroupModal({
             {strategy === 'customRule' && (
               <>
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Target Field</label>
+                  <label htmlFor="autogroup-custom-field" className="block font-medium text-slate-700 mb-1">Target Field</label>
                   <select
+                    id="autogroup-custom-field"
                     value={customField}
                     onChange={(e) => setCustomField(e.target.value as CustomRuleField)}
                     className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -306,8 +308,9 @@ export function AssetAutoGroupModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Match Operator</label>
+                  <label htmlFor="autogroup-custom-op" className="block font-medium text-slate-700 mb-1">Match Operator</label>
                   <select
+                    id="autogroup-custom-op"
                     value={customOp}
                     onChange={(e) => setCustomOp(e.target.value as CustomRuleOp)}
                     className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
@@ -320,10 +323,11 @@ export function AssetAutoGroupModal({
                   </select>
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block font-medium text-slate-700 mb-1">
+                  <label htmlFor="autogroup-custom-pattern" className="block font-medium text-slate-700 mb-1">
                     Match Value / Pattern
                   </label>
                   <input
+                    id="autogroup-custom-pattern"
                     value={customPattern}
                     onChange={(e) => setCustomPattern(e.target.value)}
                     placeholder={
@@ -337,8 +341,9 @@ export function AssetAutoGroupModal({
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-slate-700 mb-1">Assign Group Name</label>
+                  <label htmlFor="autogroup-custom-group" className="block font-medium text-slate-700 mb-1">Assign Group Name</label>
                   <input
+                    id="autogroup-custom-group"
                     value={customGroupName}
                     onChange={(e) => setCustomGroupName(e.target.value)}
                     placeholder="Finance Workstations"

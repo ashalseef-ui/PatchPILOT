@@ -14,6 +14,7 @@ import {
 } from '../../engine/context.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
 import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
+import { getActiveScanTask, reserveScanSlot } from '../../services/activityTracker.ts';
 import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { runInTenantContext } from '../../storage.ts';
@@ -247,7 +248,8 @@ export function registerAssetDomainImportRoutes(router: Router): void {
       const shouldStartAutoScan =
         Boolean(autoScanNewHosts) &&
         createdAssets.length > 0 &&
-        hasUsableVaultCredentials(db, tenantId);
+        hasUsableVaultCredentials(db, tenantId) &&
+        !getActiveScanTask(tenantId);
 
       assessAllAssetsAgainstUpdates(db);
       appendAudit(
@@ -266,20 +268,27 @@ export function registerAssetDomainImportRoutes(router: Router): void {
       if (shouldStartAutoScan) {
         const targetIds = createdAssets.map((a) => a.id);
         setImmediate(() => {
+          const slot = reserveScanSlot(tenantId);
+          if (!slot.ok) return;
           void runInTenantContext(tenantId, async () => {
-            const liveDb = getDatabase();
-            const liveTargets = liveDb.assets.filter((a) => targetIds.includes(a.id));
-            if (liveTargets.length === 0) return;
-            await runInventoryScanForTargets({
-              db: liveDb,
-              tenantId,
-              actor,
-              targets: liveTargets,
-              activityTitle: `Post-Import Inventory Scan (${liveTargets.length} new)`,
-              auditAction: 'CIDR_AUTO_INVENTORY_EXECUTED',
-              auditReason: 'Automatic hardware, software, 3rd-party & update scan after import',
-            });
+            try {
+              const liveDb = getDatabase();
+              const liveTargets = liveDb.assets.filter((a) => targetIds.includes(a.id));
+              if (liveTargets.length === 0) return;
+              await runInventoryScanForTargets({
+                db: liveDb,
+                tenantId,
+                actor,
+                targets: liveTargets,
+                activityTitle: `Post-Import Inventory Scan (${liveTargets.length} new)`,
+                auditAction: 'CIDR_AUTO_INVENTORY_EXECUTED',
+                auditReason: 'Automatic hardware, software, 3rd-party & update scan after import',
+              });
+            } finally {
+              slot.release();
+            }
           }).catch((err) => {
+            slot.release();
             console.error('[domain-import] Background inventory scan failed:', err);
           });
         });
@@ -322,9 +331,12 @@ export function registerAssetDomainImportRoutes(router: Router): void {
         });
         res.json({ result, settings: getDatabase().settings });
       } catch (err) {
-        res.status(400).json({
-          error: err instanceof Error ? err.message : 'Auto-discovery sweep failed.',
-        });
+        const msg = err instanceof Error ? err.message : 'Auto-discovery sweep failed.';
+        const statusCode =
+          err && typeof err === 'object' && 'statusCode' in err && (err as { statusCode?: number }).statusCode === 409
+            ? 409
+            : 400;
+        res.status(statusCode).json({ error: msg });
       }
     })
   );

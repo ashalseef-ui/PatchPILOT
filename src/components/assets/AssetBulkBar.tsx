@@ -1,6 +1,7 @@
-import { ChevronDown, ChevronUp, Download, RefreshCw, Tag, Trash2, Users } from 'lucide-react';
+import { ChevronDown, ChevronUp, Download, RefreshCw, Square, Tag, Trash2, Users } from 'lucide-react';
 import { useState } from 'react';
 import type { CredentialRef, Criticality, EnvironmentType } from '../../../shared/types.ts';
+import { useActiveScan } from '../../utils/activityStore.ts';
 
 export function AssetBulkBar({
   selectedCount,
@@ -46,6 +47,8 @@ export function AssetBulkBar({
   const [critValue, setCritValue] = useState<Criticality | ''>('');
   const [credValue, setCredValue] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
+  const scanActive = busy || Boolean(activeScan);
 
   if (selectedCount === 0) return null;
 
@@ -96,13 +99,25 @@ export function AssetBulkBar({
         <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            disabled={busy}
+            disabled={scanActive}
             onClick={onScanSelected}
+            title={activeScan ? `${activeScan.title} is already running` : 'Scan selected devices'}
             className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-blue-700 text-white font-medium hover:bg-blue-800 disabled:opacity-50"
           >
-            <RefreshCw className={`w-3 h-3 ${busy ? 'animate-spin' : ''}`} />
-            <span>{busy ? 'Scanning...' : 'Scan'}</span>
+            <RefreshCw className={`w-3 h-3 ${scanActive ? 'animate-spin' : ''}`} />
+            <span>{busy ? 'Scanning...' : activeScan ? 'Scan Running…' : 'Scan'}</span>
           </button>
+          {scanActive && (
+            <button
+              type="button"
+              disabled={stoppingScan}
+              onClick={() => void stopActiveScan()}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-300 bg-white text-red-700 font-semibold hover:bg-red-50 disabled:opacity-60"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" />
+              <span>{stoppingScan ? 'Stopping…' : 'Stop Scan'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setShowAdvanced((v) => !v)}

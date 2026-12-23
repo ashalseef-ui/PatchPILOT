@@ -455,11 +455,11 @@ export function ConnectorsView({
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
-                    <th className="px-3 py-2.5 font-medium">Job</th>
-                    <th className="px-3 py-2.5 font-medium">Connector</th>
-                    <th className="px-3 py-2.5 font-medium">State</th>
-                    <th className="px-3 py-2.5 font-medium">Retries</th>
-                    <th className="px-3 py-2.5 font-medium">Updated</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Job</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Connector</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">State</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Retries</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Updated</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">
@@ -560,10 +560,10 @@ export function ConnectorsView({
               <table className="w-full text-xs text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                   <tr>
-                    <th className="px-3 py-2.5 font-medium">Device</th>
-                    <th className="px-3 py-2.5 font-medium">Summary</th>
-                    <th className="px-3 py-2.5 font-medium">Captured</th>
-                    <th className="px-3 py-2.5 font-medium">Status</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Device</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Summary</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Captured</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200">

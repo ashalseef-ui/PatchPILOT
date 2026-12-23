@@ -88,7 +88,12 @@ export function SoftwareCatalogTab({
     [workspace.assets]
   );
 
-  const aggregatedApps = useMemo<AggregatedSoftwareRow[]>(() => {
+  const sortedAssetsForSelect = useMemo(
+    () => workspace.assets.slice().sort((a, b) => a.hostname.localeCompare(b.hostname)),
+    [workspace.assets]
+  );
+
+  const baseAggregatedApps = useMemo<AggregatedSoftwareRow[]>(() => {
     const map = new Map<
       string,
       {
@@ -136,7 +141,6 @@ export function SoftwareCatalogTab({
       }
     }
 
-    const q = search.trim().toLowerCase();
     return Array.from(map.entries())
       .map(([key, item]) => ({
         key,
@@ -149,17 +153,20 @@ export function SoftwareCatalogTab({
         sourceCategories: Array.from(item.sourceCategories).sort(),
         latestSeen: item.latestSeen,
       }))
-      .filter((row) => {
-        if (!q) return true;
-        return (
-          row.name.toLowerCase().includes(q) ||
-          row.vendor.toLowerCase().includes(q) ||
-          row.versions.some((v) => v.toLowerCase().includes(q)) ||
-          row.hostNames.some((h) => h.toLowerCase().includes(q))
-        );
-      })
       .sort((a, b) => b.hostIds.length - a.hostIds.length || a.name.localeCompare(b.name));
-  }, [workspace.installedSoftware, assetById, platformFilter, sourceFilter, assetFilter, search]);
+  }, [workspace.installedSoftware, assetById, platformFilter, sourceFilter, assetFilter]);
+
+  const aggregatedApps = useMemo<AggregatedSoftwareRow[]>(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return baseAggregatedApps;
+    return baseAggregatedApps.filter(
+      (row) =>
+        row.name.toLowerCase().includes(q) ||
+        row.vendor.toLowerCase().includes(q) ||
+        row.versions.some((v) => v.toLowerCase().includes(q)) ||
+        row.hostNames.some((h) => h.toLowerCase().includes(q))
+    );
+  }, [baseAggregatedApps, search]);
 
   const filteredPlatformAssets = useMemo(() => {
     const rawSearch = search.trim();
@@ -416,14 +423,11 @@ export function SoftwareCatalogTab({
             className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
           >
             <option value="ALL">All Endpoints ({workspace.assets.length})</option>
-            {workspace.assets
-              .slice()
-              .sort((a, b) => a.hostname.localeCompare(b.hostname))
-              .map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.hostname}
-                </option>
-              ))}
+            {sortedAssetsForSelect.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.hostname}
+              </option>
+            ))}
           </select>
 
           <select
@@ -452,14 +456,14 @@ export function SoftwareCatalogTab({
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3.5 py-2.5 font-medium">Endpoint</th>
-                  <th className="px-3.5 py-2.5 font-medium">Endpoint Type</th>
-                  <th className="px-3.5 py-2.5 font-medium">OS Platform</th>
-                  <th className="px-3.5 py-2.5 font-medium">OS / Firmware Version</th>
-                  <th className="px-3.5 py-2.5 font-medium">Kernel / Arch</th>
-                  <th className="px-3.5 py-2.5 font-medium">Dept · Criticality</th>
-                  <th className="px-3.5 py-2.5 font-medium text-right">Packages</th>
-                  <th className="px-3.5 py-2.5 font-medium">Last Scanned</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Endpoint</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Endpoint Type</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">OS Platform</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">OS / Firmware Version</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Kernel / Arch</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Dept · Criticality</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium text-right">Packages</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Last Scanned</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -537,12 +541,12 @@ export function SoftwareCatalogTab({
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3.5 py-2.5 font-medium">Application / Package</th>
-                  <th className="px-3.5 py-2.5 font-medium">Publisher / Maintainer</th>
-                  <th className="px-3.5 py-2.5 font-medium">OS Platforms</th>
-                  <th className="px-3.5 py-2.5 font-medium">Detected Version(s)</th>
-                  <th className="px-3.5 py-2.5 font-medium">Sources</th>
-                  <th className="px-3.5 py-2.5 font-medium text-right">Hosts</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Application / Package</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Publisher / Maintainer</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">OS Platforms</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Detected Version(s)</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Sources</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium text-right">Hosts</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -594,13 +598,13 @@ export function SoftwareCatalogTab({
             <table className="w-full text-xs text-left">
               <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
                 <tr>
-                  <th className="px-3.5 py-2.5 font-medium">Endpoint</th>
-                  <th className="px-3.5 py-2.5 font-medium">Platform</th>
-                  <th className="px-3.5 py-2.5 font-medium">Software / Package</th>
-                  <th className="px-3.5 py-2.5 font-medium">Publisher</th>
-                  <th className="px-3.5 py-2.5 font-medium">Version</th>
-                  <th className="px-3.5 py-2.5 font-medium">Source</th>
-                  <th className="px-3.5 py-2.5 font-medium">Arch / Size</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Endpoint</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Platform</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Software / Package</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Publisher</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Version</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Source</th>
+                  <th scope="col" className="px-3.5 py-2.5 font-medium">Arch / Size</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">

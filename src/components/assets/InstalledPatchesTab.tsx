@@ -129,13 +129,15 @@ export function InstalledPatchesTab({
     [filtered]
   );
 
+  const selectedKeySet = useMemo(() => new Set(selectedKeys), [selectedKeys]);
+
   const allVisibleChecked =
     selectableVisible.length > 0 &&
-    selectableVisible.every((p) => selectedKeys.includes(p.key));
+    selectableVisible.every((p) => selectedKeySet.has(p.key));
 
   const selectedPatches = useMemo(
-    () => filtered.filter((p) => selectedKeys.includes(p.key)),
-    [filtered, selectedKeys]
+    () => filtered.filter((p) => selectedKeySet.has(p.key)),
+    [filtered, selectedKeySet]
   );
 
   useEffect(() => {
@@ -403,7 +405,7 @@ export function InstalledPatchesTab({
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 sticky top-0">
               <tr>
                 {canOperate && (
-                  <th className="px-3 py-2.5 w-8">
+                  <th scope="col" className="px-3 py-2.5 w-8">
                     <input
                       type="checkbox"
                       aria-label="Select all uninstallable installed patches"
@@ -422,12 +424,12 @@ export function InstalledPatchesTab({
                     />
                   </th>
                 )}
-                <th className="px-4 py-2.5 font-medium">Installed Patch / Related Update</th>
-                <th className="px-4 py-2.5 font-medium">Type</th>
-                <th className="px-4 py-2.5 font-medium">Installed Version</th>
-                <th className="px-4 py-2.5 font-medium">Status</th>
-                <th className="px-4 py-2.5 font-medium text-right">Hosts</th>
-                <th className="px-4 py-2.5 font-medium text-right">Uninstall / Rollback</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">Installed Patch / Related Update</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">Type</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">Installed Version</th>
+                <th scope="col" className="px-4 py-2.5 font-medium">Status</th>
+                <th scope="col" className="px-4 py-2.5 font-medium text-right">Hosts</th>
+                <th scope="col" className="px-4 py-2.5 font-medium text-right">Uninstall / Rollback</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
@@ -455,7 +457,7 @@ export function InstalledPatchesTab({
                 </tr>
               ) : (
                 filtered.slice(0, 150).map((patch) => {
-                  const checked = selectedKeys.includes(patch.key);
+                  const checked = selectedKeySet.has(patch.key);
                   return (
                     <tr
                       key={patch.key}

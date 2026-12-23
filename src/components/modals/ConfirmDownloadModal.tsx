@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import type { PatchDownloadPreflight } from '../../../shared/types.ts';
 import { api } from '../../api.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export interface DownloadConfirmRequest {
   title: string;
@@ -67,6 +68,8 @@ export function ConfirmDownloadModal({
     }
     void loadPreflight(request);
   }, [request]);
+
+  useDialogA11y(Boolean(request), () => onResolve('cancel'));
 
   if (!request) return null;
 

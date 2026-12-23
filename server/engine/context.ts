@@ -39,6 +39,8 @@ export function persistDatabase(): void {
   persistTenantDatabase(getCurrentTenantId());
 }
 
+const MAX_AUDIT_LOG_EVENTS = 5000;
+
 export function appendAudit(
   db: PatchPilotDatabase,
   actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
@@ -67,5 +69,8 @@ export function appendAudit(
     correlationId: correlationId || `corr-${crypto.randomUUID().slice(0, 8)}`,
   };
   db.auditLog.unshift(evt);
+  if (db.auditLog.length > MAX_AUDIT_LOG_EVENTS) {
+    db.auditLog.length = MAX_AUDIT_LOG_EVENTS;
+  }
   return evt;
 }

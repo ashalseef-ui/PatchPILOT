@@ -12,6 +12,7 @@ import {
 } from '../adapters/types.ts';
 import { compareComparableVersions, isComparableVersion } from '../adapters/versions.ts';
 import { parseJsonSafe, runPowerShellPlain } from '../inventory/helpers.ts';
+import { sanitizePatchFilename } from '../patchRepo/paths.ts';
 import {
   WINRM_PS_CONFIG_PRELUDE,
   type VaultedCredentialContext,
@@ -140,8 +141,18 @@ $execStagedOrWua={
   }
 
   function Invoke-WuaViaSystemTask([string]$kbArg,[string]$uidArg,[string]$titleArg,[string]$extArg,[string]$taskWorkDir,[bool]$directRun){
-    $outJson=Join-Path $taskWorkDir ('wua-res-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.json')
-    $psFile=Join-Path $taskWorkDir ('wua-run-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.ps1')
+    $wuaDir=$taskWorkDir
+    $ownWuaDir=$false
+    if(-not $directRun -and ($taskWorkDir -match '\s' -or -not $taskWorkDir)){
+      try{
+        $candDir=Join-Path (Join-Path $env:SystemRoot 'Temp') ('pp-wua-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+        New-Item -ItemType Directory -Path $candDir -Force -ErrorAction Stop|Out-Null
+        $wuaDir=$candDir
+        $ownWuaDir=$true
+      }catch{}
+    }
+    $outJson=Join-Path $wuaDir ('wua-res-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.json')
+    $psFile=Join-Path $wuaDir ('wua-run-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.ps1')
     $kbDig=if($kbArg -match '^KB(\d{4,8})$'){$Matches[1]}else{''}
 
     $wuaInner = @'
@@ -224,17 +235,18 @@ try{
     }
 
     Set-Content -LiteralPath $psFile -Value $wuaInner -Encoding UTF8
-    $argJsonPath=Join-Path $taskWorkDir ('wua-args-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.json')
+    $argJsonPath=Join-Path $wuaDir ('wua-args-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.json')
     [PSCustomObject]@{kbIn=$kbArg;kbDigIn=$kbDig;uidIn=$uidArg;titleIn=$titleArg;extIn=$extArg;outPath=$outJson}|ConvertTo-Json -Compress|Set-Content -LiteralPath $argJsonPath -Encoding UTF8
 
-    $wrapFile=Join-Path $taskWorkDir ('wua-wrap-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.ps1')
+    $wrapFile=Join-Path $wuaDir ('wua-wrap-' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.ps1')
     $escArgJson=$argJsonPath.Replace("'","''")
     $escPsFile=$psFile.Replace("'","''")
     $wrapBody = '$a = Get-Content -LiteralPath ''' + $escArgJson + ''' -Raw | ConvertFrom-Json' + [Environment]::NewLine + '& ''' + $escPsFile + ''' $a.kbIn $a.kbDigIn $a.uidIn $a.titleIn $a.extIn $a.outPath'
     Set-Content -LiteralPath $wrapFile -Value $wrapBody -Encoding UTF8
 
     $taskName='PatchPilotWUA_' + [guid]::NewGuid().ToString('N').Substring(0,10)
-    $trCmd='powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $wrapFile + '"'
+    $quotedWrap=if($wrapFile -match '\s'){'\"' + $wrapFile + '\"'}else{$wrapFile}
+    $trCmd='powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + $quotedWrap
     try{
       $cOut=& schtasks.exe /Create /TN $taskName /TR $trCmd /SC ONCE /ST 00:00 /RU SYSTEM /F 2>&1
       if($LASTEXITCODE -ne 0){
@@ -248,14 +260,43 @@ try{
         if(Test-Path -LiteralPath $outJson){
           Start-Sleep -Milliseconds 300
           $rawTxt=(Get-Content -LiteralPath $outJson -Raw -ErrorAction SilentlyContinue)
-          if($rawTxt){return ($rawTxt|ConvertFrom-Json)}
+          if($rawTxt){
+            try{return ($rawTxt|ConvertFrom-Json)}catch{}
+          }
         }
         Start-Sleep -Seconds 2
       }
       return [PSCustomObject]@{ok=$false;notFound=$false;rebootRequired=$false;commandExecuted="schtasks /Run $taskName";details=$null;error="Timed out waiting for Windows Update Agent to install $extArg on $env:COMPUTERNAME."}
     }finally{
       try{& schtasks.exe /Delete /TN $taskName /F 2>$null|Out-Null}catch{}
+      if($ownWuaDir -and (Test-Path -LiteralPath $wuaDir)){
+        try{Remove-Item -LiteralPath $wuaDir -Recurse -Force -ErrorAction SilentlyContinue}catch{}
+      }
     }
+  }
+
+  function Invoke-ProcBounded([string]$exe,[string[]]$argList,[int]$timeoutMs=240000){
+    $quoted=@($argList|ForEach-Object{
+      $a=[string]$_
+      if($a.Length -eq 0){'""'}
+      elseif($a -match '[\s"]'){
+        $esc=$a -replace '(\\*)"','$1$1\"'
+        $esc=$esc -replace '(\\+)$','$1$1'
+        '"'+$esc+'"'
+      }else{$a}
+    })
+    $psi=New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName=$exe
+    $psi.Arguments=($quoted -join ' ')
+    $psi.UseShellExecute=$false
+    $psi.CreateNoWindow=$true
+    $p=[System.Diagnostics.Process]::Start($psi)
+    if(-not $p){return -1}
+    if(-not $p.WaitForExit($timeoutMs)){
+      try{$p.Kill()}catch{}
+      return 1460
+    }
+    return [int]$p.ExitCode
   }
 
   function Install-StagedArchiveOrBinary([string]$targetFile,[string]$displayName,[string]$stageDir){
@@ -266,7 +307,7 @@ try{
       }
       $cabDir=Join-Path $stageDir 'cabs'
       New-Item -ItemType Directory -Path $cabDir -Force|Out-Null
-      $exp=Start-Process -FilePath 'expand.exe' -ArgumentList @('-F:*',$targetFile,$cabDir) -Wait -PassThru -WindowStyle Hidden
+      $expCode=Invoke-ProcBounded 'expand.exe' @('-F:*',$targetFile,$cabDir) 120000
       $cabs=@(Get-ChildItem -LiteralPath $cabDir -Filter '*.cab' -Recurse -ErrorAction SilentlyContinue|Where-Object{$_.Name -notmatch '^WSUSSCAN\.cab$'})
       if($cabs.Count -gt 0){
         $ordered=@($cabs|Where-Object{$_.Name -match '(?i)ssu|servicing'}) + @($cabs|Where-Object{$_.Name -notmatch '(?i)ssu|servicing'})
@@ -274,13 +315,11 @@ try{
         foreach($cab in $ordered){
           $dArgs=@('/Online','/Add-Package',('/PackagePath:' + $cab.FullName),'/Quiet','/NoRestart')
           $cmds+=('dism.exe ' + ($dArgs -join ' '))
-          $dp=Start-Process -FilePath 'dism.exe' -ArgumentList $dArgs -Wait -PassThru -WindowStyle Hidden
-          $dc=[int]$dp.ExitCode
+          $dc=Invoke-ProcBounded 'dism.exe' $dArgs 240000
           if($dc -eq 3010 -or $dc -eq 1641){$anyRb=$true}
           elseif($dc -ne 0 -and $dc -ne 2359302){
             $mArgs=@('/Online','/Add-Package',('/PackagePath:' + $targetFile),'/Quiet','/NoRestart')
-            $dp2=Start-Process -FilePath 'dism.exe' -ArgumentList $mArgs -Wait -PassThru -WindowStyle Hidden
-            $dc2=[int]$dp2.ExitCode
+            $dc2=Invoke-ProcBounded 'dism.exe' $mArgs 240000
             if($dc2 -eq 3010 -or $dc2 -eq 1641){$anyRb=$true;$cmds+=('dism.exe ' + ($mArgs -join ' '))}
             elseif($dc2 -eq 0 -or $dc2 -eq 2359302){$cmds+=('dism.exe ' + ($mArgs -join ' '))}
             else{
@@ -291,26 +330,23 @@ try{
         return [PSCustomObject]@{ok=$true;rebootRequired=($anyRb -or (Test-RbReg));alreadyInstalled=$false;commandExecuted=($cmds -join '; ');details="Installed $($ordered.Count) cabinet package(s) from $displayName via DISM.";error=$null}
       }else{
         $mArgs=@('/Online','/Add-Package',('/PackagePath:' + $targetFile),'/Quiet','/NoRestart')
-        $dp=Start-Process -FilePath 'dism.exe' -ArgumentList $mArgs -Wait -PassThru -WindowStyle Hidden
-        $dc=[int]$dp.ExitCode
+        $dc=Invoke-ProcBounded 'dism.exe' $mArgs 240000
         if($dc -eq 3010 -or $dc -eq 1641 -or $dc -eq 0 -or $dc -eq 2359302){
           $rb=($dc -eq 3010 -or $dc -eq 1641 -or (Test-RbReg))
           return [PSCustomObject]@{ok=$true;rebootRequired=$rb;alreadyInstalled=($dc -eq 2359302);commandExecuted=('dism.exe ' + ($mArgs -join ' '));details="Processed $displayName via DISM (exit $dc).";error=$null}
         }
         if($runningLocally){
-          $wp=Start-Process -FilePath 'wusa.exe' -ArgumentList @($targetFile,'/quiet','/norestart') -Wait -PassThru -WindowStyle Hidden
-          $wc=[int]$wp.ExitCode
+          $wc=Invoke-ProcBounded 'wusa.exe' @($targetFile,'/quiet','/norestart') 240000
           if($wc -eq 0 -or $wc -eq 3010 -or $wc -eq 1641 -or $wc -eq 2359302){
             return [PSCustomObject]@{ok=$true;rebootRequired=($wc -eq 3010 -or $wc -eq 1641);alreadyInstalled=($wc -eq 2359302);commandExecuted="wusa.exe '$displayName' /quiet /norestart";details="Installed $displayName via wusa.exe (exit $wc).";error=$null}
           }
         }
-        return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted=('dism.exe ' + ($mArgs -join ' '));error="DISM exited with code $dc (expand.exe exited $($exp.ExitCode)) for $displayName."}
+        return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted=('dism.exe ' + ($mArgs -join ' '));error="DISM exited with code $dc (expand.exe exited $expCode) for $displayName."}
       }
     }
     if($ext -eq '.cab'){
       $cArgs=@('/Online','/Add-Package',('/PackagePath:' + $targetFile),'/Quiet','/NoRestart')
-      $dp=Start-Process -FilePath 'dism.exe' -ArgumentList $cArgs -Wait -PassThru -WindowStyle Hidden
-      $dc=[int]$dp.ExitCode
+      $dc=Invoke-ProcBounded 'dism.exe' $cArgs 240000
       if($dc -eq 0 -or $dc -eq 3010 -or $dc -eq 1641 -or $dc -eq 2359302){
         return [PSCustomObject]@{ok=$true;rebootRequired=($dc -eq 3010 -or $dc -eq 1641 -or (Test-RbReg));alreadyInstalled=($dc -eq 2359302);commandExecuted=('dism.exe ' + ($cArgs -join ' '));details="Installed $displayName via DISM (exit $dc).";error=$null}
       }
@@ -319,8 +355,7 @@ try{
     if($ext -eq '.msi' -or $ext -eq '.msp'){
       $flag=if($ext -eq '.msp'){'/p'}else{'/i'}
       $mArgs=@($flag,$targetFile,'/qn','/norestart')
-      $mp=Start-Process -FilePath 'msiexec.exe' -ArgumentList $mArgs -Wait -PassThru -WindowStyle Hidden
-      $mc=[int]$mp.ExitCode
+      $mc=Invoke-ProcBounded 'msiexec.exe' $mArgs 240000
       if($mc -eq 0 -or $mc -eq 3010 -or $mc -eq 1641){
         return [PSCustomObject]@{ok=$true;rebootRequired=($mc -eq 3010 -or $mc -eq 1641);alreadyInstalled=$false;commandExecuted="msiexec.exe $flag '$displayName' /qn /norestart";details="Installed $displayName via Windows Installer (exit $mc).";error=$null}
       }
@@ -331,8 +366,7 @@ try{
       return [PSCustomObject]@{ok=$true;rebootRequired=$false;alreadyInstalled=$false;commandExecuted="Add-AppxPackage -Path '$displayName'";details="Installed modern package $displayName.";error=$null}
     }
     if($ext -eq '.exe'){
-      $ep=Start-Process -FilePath $targetFile -ArgumentList @('/quiet','/norestart') -Wait -PassThru -WindowStyle Hidden
-      $ec=[int]$ep.ExitCode
+      $ec=Invoke-ProcBounded $targetFile @('/quiet','/norestart') 240000
       if($ec -eq 0 -or $ec -eq 3010 -or $ec -eq 1641){
         return [PSCustomObject]@{ok=$true;rebootRequired=($ec -eq 3010 -or $ec -eq 1641);alreadyInstalled=$false;commandExecuted="'$displayName' /quiet /norestart";details="Executed silent installer $displayName (exit $ec).";error=$null}
       }
@@ -396,9 +430,9 @@ try{
       if($wg){
         foreach($hint in (Get-ProductMatches $hintsJoined)){
           $wArgs=@('upgrade','--name',$hint,'--exact','--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
-          $wp=Start-Process -FilePath $wg -ArgumentList $wArgs -Wait -PassThru -WindowStyle Hidden
-          if([int]$wp.ExitCode -eq 0 -or [int]$wp.ExitCode -eq -1978335189){
-            return [PSCustomObject]@{ok=$true;rebootRequired=false;alreadyInstalled=([int]$wp.ExitCode -eq -1978335189);commandExecuted="winget.exe upgrade --name '$hint' --exact --silent";details="Upgraded $hint via winget on $env:COMPUTERNAME.";error=$null}
+          $wc=Invoke-ProcBounded $wg $wArgs 240000
+          if($wc -eq 0 -or $wc -eq -1978335189){
+            return [PSCustomObject]@{ok=$true;rebootRequired=$false;alreadyInstalled=($wc -eq -1978335189);commandExecuted="winget.exe upgrade --name '$hint' --exact --silent";details="Upgraded $hint via winget on $env:COMPUTERNAME.";error=$null}
           }
         }
       }
@@ -700,10 +734,13 @@ export async function runRemoteWindowsDeploy(
         `Staged patch file missing on disk before deployment: ${verifiedStaged.filename}`
       );
     }
-    const liveSha = crypto
-      .createHash('sha256')
-      .update(fs.readFileSync(verifiedStaged.absolutePath))
-      .digest('hex');
+    const liveSha = await new Promise<string>((resolve, reject) => {
+      const hash = crypto.createHash('sha256');
+      const stream = fs.createReadStream(verifiedStaged!.absolutePath);
+      stream.on('data', (chunk) => hash.update(chunk));
+      stream.on('error', reject);
+      stream.on('end', () => resolve(hash.digest('hex')));
+    });
     if (liveSha !== verifiedStaged.sha256.toLowerCase()) {
       return failDeploy(
         'Remote Windows WinRM',
@@ -761,7 +798,7 @@ export async function runRemoteWindowsDeploy(
     targetVersion: update.targetVersion || '',
     productHints,
     stagedFilePath: verifiedStaged ? verifiedStaged.absolutePath : '',
-    stagedFilename: verifiedStaged ? verifiedStaged.filename : '',
+    stagedFilename: verifiedStaged ? sanitizePatchFilename(verifiedStaged.filename) : '',
     stagedSha256: verifiedStaged ? verifiedStaged.sha256 : '',
   });
 

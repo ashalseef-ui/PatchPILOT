@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { AssetType } from '../../../shared/types.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 interface CsvAssetRow {
   hostname: string;
@@ -22,21 +23,34 @@ export function ImportCsvModal({
   const [csvText, setCsvText] = useState('');
   const [busy, setBusy] = useState(false);
 
+  useDialogA11y(true, onClose, { disabled: busy });
+
   return (
     <div
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (!busy && e.target === e.currentTarget) onClose();
       }}
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
     >
-      <div className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl">
-        <h3 className="text-base font-semibold text-slate-900">Import Assets via CSV</h3>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="import-csv-modal-title"
+        className="w-full max-w-lg rounded-lg bg-white border border-slate-200 p-4 space-y-3 shadow-xl"
+      >
+        <h3 id="import-csv-modal-title" className="text-base font-semibold text-slate-900">
+          Import Assets via CSV
+        </h3>
         <p className="text-xs text-slate-600">
           Format:{' '}
           <span className="font-mono">hostname,ip,assetType,site,department,osOrFirmware</span>.
           Imported assets stay Unscanned until you run a manual scan.
         </p>
+        <label htmlFor="import-csv-textarea" className="sr-only">
+          CSV asset rows
+        </label>
         <textarea
+          id="import-csv-textarea"
           rows={5}
           value={csvText}
           onChange={(e) => setCsvText(e.target.value)}
@@ -45,12 +59,15 @@ export function ImportCsvModal({
         />
         <div className="flex justify-end gap-2">
           <button
+            type="button"
+            disabled={busy}
             onClick={onClose}
-            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700"
+            className="px-3.5 py-2 text-xs rounded-lg border border-slate-300 text-slate-700 disabled:opacity-45"
           >
             Cancel
           </button>
           <button
+            type="button"
             disabled={busy || !csvText.trim()}
             onClick={async () => {
               if (busy) return;

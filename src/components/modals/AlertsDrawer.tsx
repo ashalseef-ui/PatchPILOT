@@ -1,5 +1,6 @@
 import { Bell, Check, ExternalLink, X } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
@@ -22,6 +23,8 @@ export function AlertsDrawer({
   onSelectUpdateId: (updateId: string) => void;
   onAcknowledgeAlert: (alertId: string) => Promise<void>;
 }) {
+  useDialogA11y(open, onClose);
+
   if (!open) return null;
 
   return (
@@ -51,6 +54,7 @@ export function AlertsDrawer({
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             aria-label="Close operational alerts"
             className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100"
@@ -89,6 +93,7 @@ export function AlertsDrawer({
                   <p className="text-slate-600 leading-relaxed">{alr.detail}</p>
                   <div className="flex items-center justify-between gap-2 pt-1 flex-wrap">
                     <button
+                      type="button"
                       onClick={() => {
                         onClose();
                         onNavigate(alr.targetView as NavView);
@@ -113,6 +118,7 @@ export function AlertsDrawer({
                       </span>
                     ) : (
                       <button
+                        type="button"
                         onClick={() => void onAcknowledgeAlert(alr.id)}
                         className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-300 bg-white text-slate-700 font-medium hover:bg-slate-50"
                       >

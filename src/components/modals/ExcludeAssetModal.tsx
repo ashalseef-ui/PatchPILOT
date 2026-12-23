@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export function ExcludeAssetModal({
   target,
@@ -20,6 +21,8 @@ export function ExcludeAssetModal({
   const [excludeExpires, setExcludeExpires] = useState(
     new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10)
   );
+
+  useDialogA11y(Boolean(target), onClose);
 
   if (!target) return null;
 
@@ -44,8 +47,9 @@ export function ExcludeAssetModal({
           business justification, and expiration date.
         </p>
         <div>
-          <label className="block font-medium text-slate-700 mb-1">Risk Owner *</label>
+          <label htmlFor="exclude-risk-owner" className="block font-medium text-slate-700 mb-1">Risk Owner *</label>
           <input
+            id="exclude-risk-owner"
             value={excludeOwner}
             onChange={(e) => setExcludeOwner(e.target.value)}
             placeholder="e.g. App Platform Lead"
@@ -53,10 +57,11 @@ export function ExcludeAssetModal({
           />
         </div>
         <div>
-          <label className="block font-medium text-slate-700 mb-1">
+          <label htmlFor="exclude-reason" className="block font-medium text-slate-700 mb-1">
             Justification &amp; Compensating Controls *
           </label>
           <textarea
+            id="exclude-reason"
             rows={3}
             value={excludeReason}
             onChange={(e) => setExcludeReason(e.target.value)}
@@ -65,8 +70,9 @@ export function ExcludeAssetModal({
           />
         </div>
         <div>
-          <label className="block font-medium text-slate-700 mb-1">Expiration Date *</label>
+          <label htmlFor="exclude-expires" className="block font-medium text-slate-700 mb-1">Expiration Date *</label>
           <input
+            id="exclude-expires"
             type="date"
             value={excludeExpires}
             onChange={(e) => setExcludeExpires(e.target.value)}
@@ -75,12 +81,14 @@ export function ExcludeAssetModal({
         </div>
         <div className="flex justify-end gap-2 pt-2">
           <button
+            type="button"
             onClick={onClose}
             className="px-3.5 py-2 rounded-lg border border-slate-300 text-slate-700"
           >
             Cancel
           </button>
           <button
+            type="button"
             disabled={!excludeOwner.trim() || !excludeReason.trim() || !excludeExpires}
             onClick={async () => {
               if (!excludeOwner.trim() || !excludeReason.trim() || !excludeExpires) return;

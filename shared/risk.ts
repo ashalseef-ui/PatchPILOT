@@ -161,7 +161,8 @@ export function computeVulnerabilityRiskScore(params: {
   if (update.kevDueDate) {
     const dueMs = Date.parse(update.kevDueDate);
     if (Number.isFinite(dueMs)) {
-      daysUntilDue = Math.ceil((dueMs - nowMs) / 86_400_000);
+      const rawDays = Math.ceil((dueMs - nowMs) / 86_400_000);
+      daysUntilDue = rawDays === 0 ? 0 : rawDays;
       if (daysUntilDue < 0) {
         kevDueUrgency = 6;
         isOverdueKev = true;

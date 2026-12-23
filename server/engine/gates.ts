@@ -191,24 +191,38 @@ export function applyApprovalDecision(
     return { ok: false, statusCode: 400, error: `Approval already finalized as ${approval.status}.` };
   }
 
+  if (actor.role !== 'Administrator' && actor.role !== 'Approver') {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: `Access denied for role "${actor.role}". Only Administrator or Approver may decide approvals.`,
+    };
+  }
+
   const activeApprovers = db.users.filter(
     (u) => u.active && (u.role === 'Administrator' || u.role === 'Approver')
   );
   const dualControlEnforced = activeApprovers.length >= 2;
-  const otherApproverExists = activeApprovers.some((u) => u.id !== approval.requestedByUserId);
+  const otherApprovers = activeApprovers.filter((u) => u.id !== approval.requestedByUserId);
+  const hasOtherApproverApproval = approval.decisions.some(
+    (d) => d.decision === 'Approved' && d.approverUserId !== approval.requestedByUserId
+  );
   const isAdmin = actor.role === 'Administrator';
 
   if (
     decision === 'Approved' &&
     approval.requestedByUserId === actor.id &&
     approval.riskLevel !== 'Standard' &&
-    ((dualControlEnforced && otherApproverExists) || !isAdmin)
+    ((dualControlEnforced &&
+      otherApprovers.length > 0 &&
+      (!hasOtherApproverApproval || otherApprovers.length >= 2)) ||
+      !isAdmin)
   ) {
     return {
       ok: false,
       statusCode: 403,
       error:
-        'Segregation of duties enforced: The requester cannot approve their own high-risk or critical production deployment.',
+        'Segregation of duties enforced: Another independent approver must approve this high-risk or critical production deployment.',
     };
   }
 

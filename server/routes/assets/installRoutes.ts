@@ -24,6 +24,7 @@ import {
 } from '../../engine/context.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { resolveVaultedCredentialContext } from '../../remoteScan.ts';
+import { resolveActionCredentials } from '../actionHelpers.ts';
 
 export function registerAssetInstallRoutes(router: Router): void {
   router.post(
@@ -81,23 +82,19 @@ export function registerAssetInstallRoutes(router: Router): void {
         return;
       }
 
-      const overrideCredId =
-        typeof (req.body as { credentialRefId?: unknown })?.credentialRefId === 'string' &&
-        String((req.body as { credentialRefId?: string }).credentialRefId).trim()
-          ? String((req.body as { credentialRefId?: string }).credentialRefId).trim()
-          : null;
-      if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
-        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
-        return;
-      }
-      const hasInlineDomain =
-        typeof (req.body as { domainUsername?: unknown })?.domainUsername === 'string' &&
-        Boolean((req.body as { domainUsername?: string }).domainUsername?.trim()) &&
-        typeof (req.body as { domainPassword?: unknown })?.domainPassword === 'string' &&
-        Boolean((req.body as { domainPassword?: string }).domainPassword?.length);
-      if (!requireVaultCredentials(db, tenantId, res, { allowInline: hasInlineDomain })) {
-        return;
-      }
+      const resolvedCreds = resolveActionCredentials(
+        db,
+        tenantId,
+        res,
+        (req.body || {}) as {
+          credentialRefId?: unknown;
+          domainUsername?: unknown;
+          domainPassword?: unknown;
+        },
+        { notFoundMessage: 'Selected vaulted credential profile was not found.' }
+      );
+      if (!resolvedCreds) return;
+      const overrideCredId = resolvedCreds.overrideCredentialRefId;
 
       const rawToken = typeof siteToken === 'string' && siteToken.trim()
         ? siteToken.trim()
@@ -345,7 +342,7 @@ if ($hit) {
               assetId: asset.id,
               name: detectedSoftwareName || packageName || cleanName,
               vendor: isSentinelInstaller ? 'SentinelOne, Inc.' : 'Verified Vendor',
-              version: detectedSoftwareVersion || (isSentinelInstaller ? '26.2.3.158' : 'Installed'),
+              version: detectedSoftwareVersion || 'Installed',
               installDate: new Date().toISOString(),
               source: 'MSI',
               sourceCategory: 'On-Device',
@@ -407,7 +404,9 @@ if ($hit) {
           detail: msg,
         });
         finishActivity(tenantId, actId, 'failed', msg);
-        res.status(400).json({ error: msg });
+        if (!res.headersSent) {
+          res.status(400).json({ error: msg });
+        }
       } finally {
         if (targetPath) {
           try {
@@ -491,7 +490,7 @@ if ($hit) {
           assetId: asset.id,
           name: cleanName,
           vendor: (typeof vendor === 'string' && vendor.trim() ? vendor.trim() : (isSentinelSoftware ? 'SentinelOne, Inc.' : 'Verified Vendor')),
-          version: (typeof version === 'string' && version.trim() ? version.trim() : (isSentinelSoftware ? '26.2.3.158' : 'Installed')),
+          version: (typeof version === 'string' && version.trim() ? version.trim() : 'Installed'),
           installDate: new Date().toISOString(),
           source: 'MSI',
           sourceCategory: 'On-Device',

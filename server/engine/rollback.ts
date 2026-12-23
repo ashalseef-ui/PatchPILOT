@@ -40,7 +40,7 @@ import {
   resolveWindowsDeployCredentialContext,
 } from './deploymentHelpers.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';
-import { cancelDeferredInstallRetries } from './deployments.ts';
+import { cancelDeferredInstallRetries } from './retryTimers.ts';
 import { doesSoftwareMatchPackage } from './uninstallHelpers.ts';
 
 const ROLLBACKABLE_TARGET_STATUSES = new Set<DeploymentTarget['status']>([

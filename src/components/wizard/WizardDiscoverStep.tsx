@@ -16,6 +16,10 @@ import {
   getActivityProgressLabel,
   getActivityProgressPct,
 } from '../../utils/activityProgress.ts';
+import {
+  SCAN_ACTIVITY_KINDS,
+  publishActivitySnapshot,
+} from '../../utils/activityStore.ts';
 import { buildAutoGroupPreview, type AutoGroupStrategy } from '../../utils/assetManagement.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
 import {
@@ -87,7 +91,8 @@ export function WizardDiscoverStep({
     if (preferred) setCredentialRefId(preferred.id);
   }, [credentials, credentialRefId]);
 
-  const activeTask: ActivityTask | null = activitySnapshot?.active?.[0] ?? null;
+  const activeTask: ActivityTask | null =
+    activitySnapshot?.active?.find((t) => SCAN_ACTIVITY_KINDS.has(t.kind)) ?? null;
   const hasActiveBackendScan = Boolean(activeTask);
   const localActionBusy = sweepingCidr || addingManual;
   const isScanning = localActionBusy || hasActiveBackendScan;
@@ -101,13 +106,16 @@ export function WizardDiscoverStep({
         const data = await api.getActivity();
         if (!mountedRef.current) return;
         setActivitySnapshot(data);
-        if (data.active.length > 0) {
+        publishActivitySnapshot(data);
+        const activeScanTask = data.active.find((t) => SCAN_ACTIVITY_KINDS.has(t.kind));
+        if (activeScanTask) {
           hadActiveTaskRef.current = true;
-          setLastTaskId(data.active[0].id);
+          setLastTaskId(activeScanTask.id);
         } else if (hadActiveTaskRef.current) {
           hadActiveTaskRef.current = false;
           setCompletedScanInSession(true);
-          if (data.recent.length > 0) setLastTaskId(data.recent[0].id);
+          const recentScan = data.recent.find((t) => SCAN_ACTIVITY_KINDS.has(t.kind));
+          if (recentScan) setLastTaskId(recentScan.id);
         }
       } catch {
         // Transient network hiccup; next poll will reconcile
@@ -153,6 +161,7 @@ export function WizardDiscoverStep({
       await api.stopAllActivities();
       const data = await api.getActivity();
       if (mountedRef.current) setActivitySnapshot(data);
+      publishActivitySnapshot(data);
       onNotify('Stop requested — halting active scan...');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Unable to stop scan.', true);
@@ -516,7 +525,7 @@ export function WizardDiscoverStep({
             </p>
           </div>
           <div className="flex items-center gap-1.5">
-            {sweepingCidr && (
+            {isScanning && !addingManual && (
               <button
                 type="button"
                 disabled={stoppingScan}

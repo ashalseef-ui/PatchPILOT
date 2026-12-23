@@ -31,6 +31,35 @@ function ensureDataDir(): void {
   }
 }
 
+let keyLoadError: string | null = null;
+let vaultLoadError: string | null = null;
+
+function backupCorruptFile(filePath: string): string | null {
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const backupPath = `${filePath}.corrupt.${stamp}.bak`;
+    fs.copyFileSync(filePath, backupPath);
+    try {
+      fs.chmodSync(backupPath, 0o600);
+    } catch {
+      // Windows filesystems ignore POSIX chmod
+    }
+    return backupPath;
+  } catch {
+    return null;
+  }
+}
+
+function hasNonEmptyVaultFile(): boolean {
+  try {
+    if (!fs.existsSync(VAULT_FILE)) return false;
+    return fs.statSync(VAULT_FILE).size > 2;
+  } catch {
+    return false;
+  }
+}
+
 function atomicWriteJsonRestricted(filePath: string, payload: unknown): void {
   ensureDataDir();
   const dir = path.dirname(filePath);
@@ -38,8 +67,15 @@ function atomicWriteJsonRestricted(filePath: string, payload: unknown): void {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  const serialized = JSON.stringify(payload);
   try {
-    fs.writeFileSync(tmpFile, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+    const fd = fs.openSync(tmpFile, 'w', 0o600);
+    try {
+      fs.writeFileSync(fd, serialized, 'utf8');
+      fs.fsyncSync(fd);
+    } finally {
+      fs.closeSync(fd);
+    }
     try {
       fs.renameSync(tmpFile, filePath);
     } catch (err) {
@@ -55,6 +91,16 @@ function atomicWriteJsonRestricted(filePath: string, payload: unknown): void {
       fs.chmodSync(filePath, 0o600);
     } catch {
       // Windows filesystems ignore POSIX chmod
+    }
+    try {
+      const dirFd = fs.openSync(dir, 'r');
+      try {
+        fs.fsyncSync(dirFd);
+      } finally {
+        fs.closeSync(dirFd);
+      }
+    } catch {
+      // Best-effort directory fsync (unsupported on Windows/some virtual filesystems)
     }
   } finally {
     try {
@@ -72,10 +118,22 @@ function loadOrCreatePersistedKeys(): {
   persistentKeysActive: boolean;
 } {
   let persisted: Partial<PersistedKeyBundle> = {};
+  let keysCorrupt = false;
   if (fs.existsSync(KEYS_FILE)) {
     try {
-      persisted = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8')) as Partial<PersistedKeyBundle>;
-    } catch {
+      const parsed = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8')) as Partial<PersistedKeyBundle>;
+      if (parsed && typeof parsed === 'object') {
+        persisted = parsed;
+      } else {
+        keysCorrupt = true;
+      }
+    } catch (err) {
+      keysCorrupt = true;
+      const backupPath = backupCorruptFile(KEYS_FILE);
+      keyLoadError = backupPath
+        ? 'Persisted key file was unreadable and was backed up before recovery.'
+        : 'Persisted key file was unreadable.';
+      console.error('[vault] Corrupt persisted key bundle:', err instanceof Error ? err.message : err);
       persisted = {};
     }
   }
@@ -119,8 +177,14 @@ function loadOrCreatePersistedKeys(): {
             return crypto.randomBytes(32).toString('hex');
           })();
 
-  let persistentKeysActive = true;
-  if (changed && (!sessionFromEnv || !connectorFromEnv || !vaultFromEnv)) {
+  // Refuse to silently overwrite a corrupt key file when an existing vault store depends on it.
+  const refuseOverwriteForExistingVault = keysCorrupt && !vaultFromEnv && hasNonEmptyVaultFile();
+  let persistentKeysActive = !refuseOverwriteForExistingVault;
+  if (refuseOverwriteForExistingVault) {
+    keyLoadError =
+      'Persisted key file was unreadable while an existing encrypted vault is present. Restore the key file backup instead of rotating keys.';
+    console.error('[vault] Refusing to overwrite corrupt key file because vault-store.json exists.');
+  } else if (changed && (!sessionFromEnv || !connectorFromEnv || !vaultFromEnv)) {
     try {
       atomicWriteJsonRestricted(KEYS_FILE, {
         sessionSecret: sessionFromEnv ? persisted.sessionSecret || '' : sessionSecret,
@@ -149,15 +213,21 @@ function loadVaultFromDisk(): void {
   if (!fs.existsSync(VAULT_FILE)) return;
   try {
     const raw = JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8')) as Record<string, VaultEntry>;
-    if (raw && typeof raw === 'object') {
-      for (const [k, v] of Object.entries(raw)) {
-        if (v && typeof v.encryptedPayload === 'string' && v.iv && v.tag) {
-          serverVault.set(k, v);
-        }
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+      throw new Error('Vault file root is not an object.');
+    }
+    for (const [k, v] of Object.entries(raw)) {
+      if (v && typeof v.encryptedPayload === 'string' && v.iv && v.tag) {
+        serverVault.set(k, v);
       }
     }
+    vaultLoadError = null;
   } catch (err) {
-    console.error('[vault] Unable to load persisted vault file:', err);
+    const backupPath = backupCorruptFile(VAULT_FILE);
+    vaultLoadError = backupPath
+      ? 'Encrypted vault file was unreadable and was backed up before continuing.'
+      : 'Encrypted vault file was unreadable.';
+    console.error('[vault] Unable to load persisted vault file:', err instanceof Error ? err.message : err);
   }
 }
 
@@ -174,6 +244,8 @@ loadVaultFromDisk();
 export function getVaultDiagnostics(): {
   vaultEntries: number;
   persistentKeysActive: boolean;
+  vaultLoadError: string | null;
+  keyLoadError: string | null;
   envSecretsConfigured: {
     sessionSecret: boolean;
     connectorSecret: boolean;
@@ -184,6 +256,8 @@ export function getVaultDiagnostics(): {
   return {
     vaultEntries: serverVault.size,
     persistentKeysActive: resolvedKeys.persistentKeysActive,
+    vaultLoadError,
+    keyLoadError,
     envSecretsConfigured: {
       sessionSecret: Boolean(
         process.env.PATCHPILOT_SESSION_SECRET && process.env.PATCHPILOT_SESSION_SECRET.trim().length >= 16
@@ -207,6 +281,9 @@ export function storeVaultSecret(
   secretMaterial: string,
   tenantId = 'tenant-default'
 ): { keyVersion: number } {
+  if (!vaultKeyId || typeof vaultKeyId !== 'string') {
+    throw new Error('Invalid vault key identifier.');
+  }
   const existing = serverVault.get(vaultKeyId);
   const keyVersion = (existing?.keyVersion || 0) + 1;
   const iv = crypto.randomBytes(12);
@@ -223,7 +300,13 @@ export function storeVaultSecret(
     keyVersion,
     updatedAt: new Date().toISOString(),
   });
-  flushVaultToDisk();
+  try {
+    flushVaultToDisk();
+  } catch (err) {
+    if (existing) serverVault.set(vaultKeyId, existing);
+    else serverVault.delete(vaultKeyId);
+    throw err;
+  }
   return { keyVersion };
 }
 
@@ -255,7 +338,12 @@ export function deleteVaultSecret(vaultKeyId: string, tenantId: string): boolean
   const entry = serverVault.get(vaultKeyId);
   if (!entry || entry.tenantId !== tenantId) return false;
   serverVault.delete(vaultKeyId);
-  flushVaultToDisk();
+  try {
+    flushVaultToDisk();
+  } catch (err) {
+    serverVault.set(vaultKeyId, entry);
+    throw err;
+  }
   return true;
 }
 
@@ -375,7 +463,11 @@ export function issueConnectorToken(
   token: string;
   expiresAt: string;
 } {
-  const exp = Date.now() + ttlMinutes * 60 * 1000;
+  const safeTtlMinutes =
+    typeof ttlMinutes === 'number' && Number.isFinite(ttlMinutes)
+      ? Math.max(5, Math.min(10080, Math.round(ttlMinutes)))
+      : 60;
+  const exp = Date.now() + safeTtlMinutes * 60 * 1000;
   const payload: ConnectorTokenClaims = { connectorId, tenantId, site, tokenVersion, exp };
   const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
   const sig = crypto
@@ -407,7 +499,14 @@ export function verifyConnectorToken(token: string | undefined | null): Connecto
     const claims = JSON.parse(
       Buffer.from(encoded, 'base64url').toString('utf8')
     ) as ConnectorTokenClaims;
-    if (!claims.exp || claims.exp < Date.now() || !claims.connectorId || !claims.tenantId) {
+    if (
+      !claims.exp ||
+      claims.exp < Date.now() ||
+      !claims.connectorId ||
+      !claims.tenantId ||
+      !Number.isInteger(claims.tokenVersion) ||
+      claims.tokenVersion < 1
+    ) {
       return null;
     }
     return claims;
