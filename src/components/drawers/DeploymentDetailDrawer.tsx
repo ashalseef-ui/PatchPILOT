@@ -30,11 +30,15 @@ export function DeploymentDetailDrawer({
 }) {
   const [rollbackReason, setRollbackReason] = useState<string>('');
   const [recordOnly, setRecordOnly] = useState<boolean>(false);
+  const [showMoreRollback, setShowMoreRollback] = useState<boolean>(false);
+  const [showJobLog, setShowJobLog] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     setRollbackReason('');
     setRecordOnly(false);
+    setShowMoreRollback(false);
+    setShowJobLog(false);
     setBusy(false);
   }, [deployment?.id]);
 
@@ -77,9 +81,6 @@ export function DeploymentDetailDrawer({
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="text-base font-semibold text-slate-900 truncate">{deployment.name}</h2>
               <StatusBadge label={deployment.status} />
-              <span className="font-mono text-[11px] text-slate-500">
-                {deployment.adapterMode}
-              </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
               {update?.externalId} · Requested by {deployment.requestedByName} ·{' '}
@@ -165,7 +166,7 @@ export function DeploymentDetailDrawer({
               <div className="border border-slate-200 rounded-lg p-3.5 bg-slate-50 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-xs font-semibold text-slate-800">
-                    Execution Controls ({deployment.adapterMode})
+                    Actions
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-2 items-center">
@@ -268,7 +269,6 @@ export function DeploymentDetailDrawer({
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-600">
-                      <span>{et.adapterUsed}</span>
                       {et.verifiedInstalled && (
                         <span className="text-emerald-700 font-medium">Post-install verified</span>
                       )}
@@ -308,9 +308,6 @@ export function DeploymentDetailDrawer({
                   </span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
-                    {deployment.rollbackSummary.mode}
-                  </span>
                   <StatusBadge label={deployment.rollbackSummary.overallStatus} compact />
                 </div>
               </div>
@@ -358,21 +355,11 @@ export function DeploymentDetailDrawer({
                               ? 'Awaiting connector'
                               : rt.mode === 'control-plane-only'
                                 ? 'Record only'
-                                : rt.adapterUsed}
+                                : 'Pending'}
                         </span>
                         <StatusBadge label={rt.status} compact />
                       </div>
                     </div>
-                    {rt.commandExecuted && (
-                      <div className="font-mono text-[10px] text-slate-500 break-words">
-                        {rt.commandExecuted}
-                      </div>
-                    )}
-                    {rt.preBackupId && (
-                      <div className="text-[10px] text-slate-600">
-                        Pre-change backup attached: <span className="font-mono">{rt.preBackupId}</span>
-                      </div>
-                    )}
                     {rt.error && (
                       <div className="text-[10px] text-red-700 break-words">{rt.error}</div>
                     )}
@@ -384,27 +371,32 @@ export function DeploymentDetailDrawer({
 
           {canRollback && (
             <div className="border border-slate-200 rounded-lg p-3.5 space-y-2.5 text-xs">
-              <div className="font-semibold text-slate-800">Rollback Controls</div>
-              <p className="text-slate-600">{deployment.rollbackPlan}</p>
-              <p className="text-[11px] text-slate-500">
-                Executes live patch/package removal and post-rollback verification via local host,
-                WinRM/CIM (with your authorized credentials), or an Online On-Premises Connector.
-                Pre-change backups are attached automatically when available.
-              </p>
-              <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={recordOnly}
-                  onChange={(e) => setRecordOnly(e.target.checked)}
-                  className="rounded border-slate-300"
-                />
-                <span>Record rollback only (skip live device uninstall command)</span>
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <div className="font-semibold text-slate-800">Rollback</div>
+                <button
+                  type="button"
+                  onClick={() => setShowMoreRollback((v) => !v)}
+                  className="text-[11px] font-medium text-slate-500 hover:text-slate-800"
+                >
+                  {showMoreRollback ? 'Hide options' : 'More options'}
+                </button>
+              </div>
+              {showMoreRollback && (
+                <label className="flex items-center gap-2 text-[11px] text-slate-600 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={recordOnly}
+                    onChange={(e) => setRecordOnly(e.target.checked)}
+                    className="rounded border-slate-300"
+                  />
+                  <span>Record rollback only (skip uninstall command)</span>
+                </label>
+              )}
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
                   value={rollbackReason}
                   onChange={(e) => setRollbackReason(e.target.value)}
-                  placeholder="Optional rollback reason..."
+                  placeholder="Optional reason..."
                   className="flex-1 rounded-lg border border-slate-300 px-3 py-1.5"
                 />
                 <button
@@ -431,8 +423,8 @@ export function DeploymentDetailDrawer({
           )}
 
           <section>
-            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
-              Target Devices ({targets.length})
+            <h3 className="text-xs font-semibold text-slate-700 mb-2">
+              Target devices ({targets.length})
             </h3>
             <div className="border border-slate-200 rounded-lg divide-y divide-slate-200">
               {targets.map((t) => {
@@ -538,34 +530,42 @@ export function DeploymentDetailDrawer({
           </section>
 
           <section>
-            <h3 className="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2">
-              Timestamped Job Log ({events.length})
-            </h3>
-            {events.length === 0 ? (
-              <p className="text-xs text-slate-500 border border-slate-200 rounded-lg p-3">
-                No execution events recorded yet.
-              </p>
-            ) : (
-              <div className="border border-slate-200 rounded-lg bg-slate-950 text-slate-100 p-3 font-mono text-[11px] space-y-1.5 max-h-60 overflow-y-auto">
-                {events.map((ev) => (
-                  <div key={ev.id} className="leading-relaxed">
-                    <span className="text-slate-400 tabular-nums">
-                      [{formatShortDate(ev.timestamp)}]
-                    </span>{' '}
-                    <span
-                      className={
-                        ev.level === 'ERROR'
-                          ? 'text-red-400'
-                          : ev.level === 'WARN'
-                            ? 'text-amber-300'
-                            : 'text-emerald-300'
-                      }
-                    >
-                      {ev.level}
-                    </span>{' '}
-                    <span>{ev.message}</span>
+            <button
+              type="button"
+              onClick={() => setShowJobLog((v) => !v)}
+              className="text-xs font-medium text-slate-600 hover:text-slate-900"
+            >
+              {showJobLog ? 'Hide job log' : `Show job log (${events.length})`}
+            </button>
+            {showJobLog && (
+              <div className="mt-2">
+                {events.length === 0 ? (
+                  <p className="text-xs text-slate-500 border border-slate-200 rounded-lg p-3">
+                    No execution events recorded yet.
+                  </p>
+                ) : (
+                  <div className="border border-slate-200 rounded-lg bg-slate-950 text-slate-100 p-3 font-mono text-[11px] space-y-1.5 max-h-60 overflow-y-auto">
+                    {events.map((ev) => (
+                      <div key={ev.id} className="leading-relaxed">
+                        <span className="text-slate-400 tabular-nums">
+                          [{formatShortDate(ev.timestamp)}]
+                        </span>{' '}
+                        <span
+                          className={
+                            ev.level === 'ERROR'
+                              ? 'text-red-400'
+                              : ev.level === 'WARN'
+                                ? 'text-amber-300'
+                                : 'text-emerald-300'
+                          }
+                        >
+                          {ev.level}
+                        </span>{' '}
+                        <span>{ev.message}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
+                )}
               </div>
             )}
           </section>

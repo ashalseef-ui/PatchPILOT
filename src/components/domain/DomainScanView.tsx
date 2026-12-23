@@ -15,6 +15,7 @@ export function DomainScanView({
   onNotify,
   onOpenAssets,
   onSwitchToCidr,
+  onPromptAddCredentials,
 }: {
   kind: 'ad' | 'subnet';
   canOperate: boolean;
@@ -26,6 +27,7 @@ export function DomainScanView({
   onNotify: (msg: string, isError?: boolean) => void;
   onOpenAssets: () => void;
   onSwitchToCidr?: () => void;
+  onPromptAddCredentials?: (actionTitle?: string, targetLabel?: string) => Promise<boolean>;
 }) {
   const c = useDomainScanController({
     kind,
@@ -35,6 +37,7 @@ export function DomainScanView({
     onImported,
     onRefreshWorkspace,
     onNotify,
+    onPromptAddCredentials,
   });
 
   return (

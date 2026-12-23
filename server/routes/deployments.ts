@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { ApprovalRequest, DeploymentTarget } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../engine/context.ts';
 import {
   cancelDeferredInstallRetries,
   executeDeploymentRollback,
@@ -145,6 +150,7 @@ export function createDeploymentsRouter(): Router {
   router.post('/backups/capture', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
+    if (!requireVaultCredentials(db, req.tenantId!, res)) return;
     const { assetIds } = (req.body || {}) as { assetIds?: string[] };
     if (!Array.isArray(assetIds) || assetIds.length === 0) {
       res.status(400).json({ error: 'assetIds required.' });
@@ -572,6 +578,9 @@ export function createDeploymentsRouter(): Router {
       res.status(400).json({ error: ephemeralErr });
       return;
     }
+    if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
+      return;
+    }
     try {
       const result = await runDeploymentExecution(db, req.params.id, actor, {
         tenantId: req.tenantId!,
@@ -616,6 +625,9 @@ export function createDeploymentsRouter(): Router {
     const { ctx: ephemeralDomainCtx, error: ephemeralErr } = buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
     if (ephemeralErr) {
       res.status(400).json({ error: ephemeralErr });
+      return;
+    }
+    if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
       return;
     }
     try {
@@ -681,6 +693,13 @@ export function createDeploymentsRouter(): Router {
       buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
     if (ephemeralErr) {
       res.status(400).json({ error: ephemeralErr });
+      return;
+    }
+    if (
+      !requireVaultCredentials(db, req.tenantId!, res, {
+        allowInline: Boolean(ephemeralDomainCtx) || Boolean(recordOnly),
+      })
+    ) {
       return;
     }
 

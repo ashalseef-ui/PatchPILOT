@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, HardDriveDownload, Search } from 'lucide-react';
+import { HardDriveDownload, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
@@ -30,9 +30,10 @@ export function ScheduleDeploymentModal({
   onClose: () => void;
   onSubmit: () => Promise<void>;
 }) {
+  void rollbackPlan;
+  void onRollbackPlanChange;
   const [downloading, setDownloading] = useState(false);
   const [prechecking, setPrechecking] = useState(false);
-  const [showNote, setShowNote] = useState(Boolean(rollbackPlan));
   const [targetMode, setTargetMode] = useState<'all' | 'selected'>(
     selectedAssetIds.length > 0 ? 'selected' : 'all'
   );
@@ -121,14 +122,13 @@ export function ScheduleDeploymentModal({
               (staged ? (
                 <div className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-emerald-900 flex items-center justify-between gap-2">
                   <span className="font-medium truncate">
-                    Ready in storage: {staged.filename} ({formatByteSize(staged.sizeBytes)})
+                    Ready: {staged.filename} ({formatByteSize(staged.sizeBytes)})
                   </span>
-                  <span className="font-mono text-[10px] text-emerald-800 shrink-0">SHA-256 verified</span>
                 </div>
               ) : (
                 <div className="mt-2 rounded border border-amber-200 bg-amber-50 overflow-hidden text-amber-950">
                   <div className="px-3 py-1.5 flex flex-wrap items-center justify-between gap-2">
-                    <span>Download to local storage required (online patching is disabled).</span>
+                    <span>Download required before deploying.</span>
                     {onDownloadUpdate && (
                       <button
                         type="button"
@@ -278,10 +278,10 @@ export function ScheduleDeploymentModal({
           {schedUpdateId && effectiveTargetCount === 0 && (
             <div className="rounded border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
               {workspace.assets.length === 0
-                ? 'No devices are enrolled yet. Add or scan devices before deploying.'
+                ? 'No devices added yet.'
                 : targetMode === 'selected'
-                  ? 'Select at least one device above to continue.'
-                  : `No devices are currently eligible for ${selUpd?.externalId || 'this update'} (already excluded, not applicable, or not yet scanned). Switch to "Pick specific devices" to target a device directly or run a scan first.`}
+                  ? 'Select at least one device.'
+                  : `No eligible devices for ${selUpd?.externalId || 'this update'}. Choose specific devices or run a scan first.`}
             </div>
           )}
 
@@ -296,31 +296,6 @@ export function ScheduleDeploymentModal({
             </div>
           )}
 
-          <div className="border border-slate-200 rounded-lg overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowNote((v) => !v)}
-              className="w-full px-3 py-2 bg-slate-50/70 flex items-center justify-between text-[11px] font-medium text-slate-700 hover:bg-slate-50"
-            >
-              <span>Optional rollback note</span>
-              {showNote ? (
-                <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
-              ) : (
-                <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-              )}
-            </button>
-            {showNote && (
-              <div className="p-2.5 border-t border-slate-200">
-                <input
-                  type="text"
-                  value={rollbackPlan}
-                  onChange={(e) => onRollbackPlanChange(e.target.value)}
-                  placeholder="Leave blank for automatic rollback on failure"
-                  className="w-full text-xs rounded border border-slate-300 px-2.5 py-1.5 bg-white"
-                />
-              </div>
-            )}
-          </div>
         </div>
 
         <div className="flex justify-end gap-2">

@@ -5,7 +5,13 @@ import {
   resolveDiscoveryCredentialId,
   runAutoDiscoveryForCurrentTenant,
 } from '../../domainScan/scheduler.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  hasUsableVaultCredentials,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../../engine/context.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
 import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
 import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
@@ -238,7 +244,10 @@ export function registerAssetDomainImportRoutes(router: Router): void {
       const assignedCredName = assignedCredentialId
         ? db.credentialRefs.find((c) => c.id === assignedCredentialId)?.name || null
         : null;
-      const shouldStartAutoScan = Boolean(autoScanNewHosts) && createdAssets.length > 0;
+      const shouldStartAutoScan =
+        Boolean(autoScanNewHosts) &&
+        createdAssets.length > 0 &&
+        hasUsableVaultCredentials(db, tenantId);
 
       assessAllAssetsAgainstUpdates(db);
       appendAudit(
@@ -291,6 +300,7 @@ export function registerAssetDomainImportRoutes(router: Router): void {
     requireRole(['Administrator', 'Operator']),
     asyncHandler(async (req: AuthedRequest, res) => {
       const actor = req.user!;
+      if (!requireVaultCredentials(getDatabase(), req.tenantId!, res)) return;
       const body = (req.body || {}) as {
         cidrOverride?: string;
         autoEnroll?: boolean;

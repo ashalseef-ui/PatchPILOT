@@ -16,7 +16,12 @@ import {
   startActivity,
   updateActivityStep,
 } from '../../services/activityTracker.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../../engine/context.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { resolveVaultedCredentialContext } from '../../remoteScan.ts';
 
@@ -83,6 +88,14 @@ export function registerAssetInstallRoutes(router: Router): void {
           : null;
       if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
         res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+        return;
+      }
+      const hasInlineDomain =
+        typeof (req.body as { domainUsername?: unknown })?.domainUsername === 'string' &&
+        Boolean((req.body as { domainUsername?: string }).domainUsername?.trim()) &&
+        typeof (req.body as { domainPassword?: unknown })?.domainPassword === 'string' &&
+        Boolean((req.body as { domainPassword?: string }).domainPassword?.length);
+      if (!requireVaultCredentials(db, tenantId, res, { allowInline: hasInlineDomain })) {
         return;
       }
 
@@ -412,6 +425,7 @@ if ($hit) {
     requireRole(['Administrator', 'Operator']),
     (req: AuthedRequest, res) => {
       const db = getDatabase();
+      if (!requireVaultCredentials(db, req.tenantId!, res)) return;
       const asset = db.assets.find((a) => a.id === req.params.id);
       if (!asset) {
         res.status(404).json({ error: 'Asset not found.' });

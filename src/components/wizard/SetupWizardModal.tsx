@@ -36,6 +36,7 @@ export function SetupWizardModal({
   onRefreshWorkspace,
   onNavigate,
   onNotify,
+  onPromptAddCredentials,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
@@ -50,6 +51,7 @@ export function SetupWizardModal({
   onRefreshWorkspace: () => Promise<void>;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
   onNotify: (message: string, isError?: boolean) => void;
+  onPromptAddCredentials?: (actionTitle?: string, targetLabel?: string) => Promise<boolean>;
 }) {
   const steps = useMemo(
     () => getSetupSteps(workspace, policyConfirmed),
@@ -386,6 +388,7 @@ export function SetupWizardModal({
                 onNotify={onNotify}
                 onInlineError={setInlineError}
                 onScanStateChange={handleScanStateChange}
+                onPromptAddCredentials={onPromptAddCredentials}
               />
             )}
 

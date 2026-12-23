@@ -1,6 +1,10 @@
 import { Router } from 'express';
 import type { UninstallJob, UserAccount } from '../../shared/types.ts';
-import { getDatabase, persistDatabase } from '../engine/context.ts';
+import {
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../engine/context.ts';
 import {
   approveUninstallJob,
   cancelUninstallJob,
@@ -132,6 +136,9 @@ export function createUninstallsRouter(): Router {
       res.status(400).json({ error: domainCredError });
       return;
     }
+    if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
+      return;
+    }
     try {
       let job = createUninstallJob(
         db,
@@ -196,6 +203,12 @@ export function createUninstallsRouter(): Router {
       res.status(400).json({ error: domainCredError });
       return;
     }
+    if (
+      executeIfReady &&
+      !requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })
+    ) {
+      return;
+    }
     try {
       const job = approveUninstallJob(db, req.params.id, actor);
       persistDatabase();
@@ -247,6 +260,9 @@ export function createUninstallsRouter(): Router {
       const job = (db.uninstallJobs ?? []).find((j) => j.id === req.params.id);
       if (!job) {
         res.status(404).json({ error: 'Uninstall job not found.' });
+        return;
+      }
+      if (!requireVaultCredentials(db, req.tenantId!, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
         return;
       }
       try {

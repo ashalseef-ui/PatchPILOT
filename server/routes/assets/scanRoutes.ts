@@ -9,7 +9,12 @@ import {
   startActivity,
   updateActivityStep,
 } from '../../services/activityTracker.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../../feeds.ts';
 import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
@@ -25,6 +30,7 @@ export function registerAssetScanRoutes(router: Router): void {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
+      if (!requireVaultCredentials(db, tenantId, res)) return;
       const isWindowsLocal = os.platform() === 'win32';
       const localTotalSteps = isWindowsLocal ? 3 : 2;
       const actId = startActivity(tenantId, {
@@ -161,6 +167,9 @@ export function registerAssetScanRoutes(router: Router): void {
         buildEphemeralDomainCredentialContext(domainUsername, domainPassword);
       if (domainCredError) {
         res.status(400).json({ error: domainCredError });
+        return;
+      }
+      if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
         return;
       }
 

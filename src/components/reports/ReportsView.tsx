@@ -73,7 +73,7 @@ export function ReportsView({
       <div className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-200 pb-4">
           <div>
-            <div className="text-xs font-mono text-slate-500 uppercase">
+            <div className="text-xs text-slate-500">
               {workspace.settings.orgName}
             </div>
             <h3 className="text-lg font-bold text-slate-900">

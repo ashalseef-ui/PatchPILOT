@@ -20,8 +20,50 @@ export function buildAppHandlers(ctx: {
   refreshWorkspace: () => Promise<void>;
   notify: NotifyFn;
   promptForActionCredentials: (req: ActionCredentialPromptRequest) => Promise<ActionCredentialChoice | null>;
+  credentialsReadyRef?: { current: boolean };
 }) {
-  const { workspace, refreshWorkspace, notify, promptForActionCredentials } = ctx;
+  const { workspace, refreshWorkspace, notify, promptForActionCredentials, credentialsReadyRef } = ctx;
+
+  const hasUsableCredentials = (): boolean =>
+    Boolean(
+      credentialsReadyRef?.current ||
+      (workspace.credentialRefs ?? []).some((c) => c.secretPresent !== false)
+    );
+
+  const ensureCredentialsConfigured = async (
+    actionTitle = 'Add credentials to continue',
+    targetLabel = 'Credential Vault',
+    opts?: { allowOneTime?: boolean }
+  ): Promise<boolean> => {
+    if (hasUsableCredentials()) return true;
+    const choice = await promptForActionCredentials({
+      actionLabel: 'Credentials Required',
+      title: actionTitle,
+      targetLabel,
+      detail: opts?.allowOneTime
+        ? 'No credentials are saved yet. Enter a login below to continue — saving it to the vault unlocks future scans and tasks automatically.'
+        : 'No credentials are saved yet. Add a login below to save to your encrypted Credential Vault before continuing.',
+      allowDefaultSession: false,
+      defaultSaveToVault: true,
+      requireSaveToVault: !opts?.allowOneTime,
+      confirmLabel: opts?.allowOneTime ? 'Continue' : 'Save & Continue',
+      tone: 'primary',
+    });
+    if (!choice) return false;
+    const resolved = await resolveActionCredPayload(choice);
+    if (resolved.credentialRefId) {
+      if (credentialsReadyRef) credentialsReadyRef.current = true;
+      return true;
+    }
+    if (opts?.allowOneTime && resolved.domainUsername && resolved.domainPassword) {
+      return true;
+    }
+    notify(
+      'Unable to save credentials to the vault. Sign in as an Administrator or add them in Settings → Credentials.',
+      true
+    );
+    return false;
+  };
 
   const runAction = async (fn: () => Promise<void>, fallbackError: string, rethrow = false) => {
     try {
@@ -68,6 +110,7 @@ export function buildAppHandlers(ctx: {
           secrets: { password: choice.password },
           ...(bindAssetIds.length > 0 ? { bindAssetIds } : {}),
         });
+        if (credentialsReadyRef) credentialsReadyRef.current = true;
         await refreshWorkspace();
         notify(
           bindAssetIds.length > 0
@@ -111,16 +154,22 @@ export function buildAppHandlers(ctx: {
     try {
       const uniqueAssetIds = Array.from(new Set(opts.targetAssetIds));
       const singleAsset = uniqueAssetIds.length === 1 ? workspace.assets.find((a) => a.id === uniqueAssetIds[0]) : undefined;
+      const needsFirstCred = !hasUsableCredentials();
       const choice = await promptForActionCredentials({
         actionLabel: opts.kind === 'patch' ? 'Uninstall Patch' : 'Uninstall Software',
         title: opts.title,
         targetLabel: singleAsset?.hostname || (uniqueAssetIds.length === 1 ? uniqueAssetIds[0] : `${uniqueAssetIds.length} endpoint(s)`),
+        detail: needsFirstCred
+          ? 'No credentials are saved yet. Enter a login below to continue — saving it to the vault unlocks future scans and tasks automatically.'
+          : undefined,
         summaryLines: [
           `Removes ${opts.items.length} ${opts.kind === 'patch' ? 'update(s)' : 'app(s)'} from ${uniqueAssetIds.length} device${uniqueAssetIds.length === 1 ? '' : 's'}`,
           'A restart may be needed to finish removal',
           'Action is recorded in the audit log',
         ],
         preferredCredentialRefId: singleAsset?.credentialRefId || null,
+        allowDefaultSession: false,
+        defaultSaveToVault: needsFirstCred,
         confirmLabel: 'Authorize & Uninstall',
         tone: 'danger',
       });
@@ -227,6 +276,7 @@ export function buildAppHandlers(ctx: {
       !isRollback &&
       (dep?.status === 'Failed' || dep?.status === 'Partially Completed' || dep?.status === 'Paused') &&
       failedCount > 0;
+    const needsFirstCred = !isRecordOnly && !hasUsableCredentials();
     const choice = await promptForActionCredentials({
       actionLabel: isRollback
         ? isRecordOnly
@@ -237,6 +287,11 @@ export function buildAppHandlers(ctx: {
           : 'Execute Update Deployment',
       title: dep ? (isRollback ? `Rollback ${dep.name}` : isRetry ? `Retry ${dep.name}` : dep.name) : `${isRollback ? 'Rollback' : 'Deployment'} ${deploymentId}`,
       targetLabel: depAssetIds.length === 1 ? singleAsset?.hostname || '1 device' : `${isRetry ? failedCount : depAssetIds.length} device(s)`,
+      detail: needsFirstCred
+        ? 'No credentials are saved yet. Enter a login below to continue — saving it to the vault unlocks future scans and tasks automatically.'
+        : undefined,
+      allowDefaultSession: isRecordOnly ? undefined : !needsFirstCred,
+      defaultSaveToVault: needsFirstCred,
       summaryLines: isRollback
         ? isRecordOnly
           ? [
@@ -336,8 +391,9 @@ export function buildAppHandlers(ctx: {
     }, 'Rollback failed');
   };
 
-  const handleDiscoverLocal = (verb: 'Discovered' | 'Scan complete') =>
-    runAndRefresh(async () => {
+  const handleDiscoverLocal = async (verb: 'Discovered' | 'Scan complete') => {
+    if (!(await ensureCredentialsConfigured('Scan Local Host', 'Local Host'))) return;
+    await runAndRefresh(async () => {
       const res = await api.discoverLocalHost();
       return {
         msg:
@@ -346,16 +402,20 @@ export function buildAppHandlers(ctx: {
             : `Scan complete: ${res.asset.hostname} (${res.softwareCount} software & runtime items collected, ${res.matchedPairs} advisory match(es)).`,
       };
     }, verb === 'Discovered' ? 'Local host discovery failed' : 'Local host scan failed');
+  };
 
-  const handleSyncFeeds = () =>
-    runAndRefresh(async () => {
+  const handleSyncFeeds = async () => {
+    if (!(await ensureCredentialsConfigured('Sync Security Threat Feeds', 'CISA KEV, MSRC & EPSS'))) return;
+    await runAndRefresh(async () => {
       const res = await api.syncLiveFeeds();
       return {
         msg: `Synced CISA KEV (${res.kevFetched}), MSRC (${res.msrcFetched}) & EPSS (${res.epssEnrichedCount} scored): +${res.importedCount} updates, ${res.ransomwareLinkedCount} ransomware-linked, ${res.matchedPairs} pairs matched.`,
       };
     }, 'Feed sync failed');
+  };
 
   const handleDiscover = async (ids?: string[]): Promise<boolean> => {
+    if (!(await ensureCredentialsConfigured('Scan Endpoints', ids?.length ? `${ids.length} selected device(s)` : 'All Endpoints'))) return false;
     try {
       const res = await api.discoverAssets(ids);
       await refreshWorkspace();
@@ -393,8 +453,10 @@ export function buildAppHandlers(ctx: {
     handleDiscoverLocal,
     handleSyncFeeds,
     handleDiscover,
-    handleDiscoverOne: (assetId: string) =>
-      runAndRefresh(async () => {
+    ensureCredentialsConfigured,
+    handleDiscoverOne: async (assetId: string) => {
+      if (!(await ensureCredentialsConfigured('Scan Device', assetId))) return;
+      await runAndRefresh(async () => {
         const res = await api.discoverAssets([assetId]);
         if (res.queuedConnectorCount) return { msg: 'Direct probe unreachable; queued Discovery job for the asset’s Online connector.' };
         if (res.authFailedCount) return { msg: 'Credentialed scan failed authentication — inspect error details or rotate secret.', err: true };
@@ -405,7 +467,8 @@ export function buildAppHandlers(ctx: {
             : 'Manual scan confirmed asset unreachable.',
           err: res.unreachableCount > 0,
         };
-      }, 'Manual scan failed'),
+      }, 'Manual scan failed');
+    },
     handleClearAll: async () => {
       const { blob, filename, sheets, exportReceipt } = await api.exportAllDataExcel();
       downloadBlob(blob, filename);

@@ -1,4 +1,4 @@
-import { KeyRound } from 'lucide-react';
+import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import {
   CREDENTIAL_CATEGORIES,
@@ -80,6 +80,7 @@ export function CredentialFormDrawer({
   const [showMoreProtocols, setShowMoreProtocols] = useState(
     Boolean(form.editingId) || form.protocol !== 'Domain User / Password'
   );
+  const [showMoreOptions, setShowMoreOptions] = useState(false);
   const isRecommendedWin = form.protocol === 'Domain User / Password';
 
   return (
@@ -88,8 +89,8 @@ export function CredentialFormDrawer({
       titleId="cred-form-title"
       closeLabel="Close credential editor"
       icon={<KeyRound className="w-4 h-4 text-blue-700" />}
-      title={form.editingId ? 'Edit Credential Profile Metadata' : 'Add Vaulted Credential Profile'}
-      subtitle="Secret payloads are encrypted server-side with AES-256-GCM and never stored in browser storage."
+      title={form.editingId ? 'Edit Credential' : 'Add Credential'}
+      subtitle="Encrypted and stored securely on the server."
       bodyClassName="p-3.5 space-y-3"
       onClose={onClose}
       footer={
@@ -108,10 +109,10 @@ export function CredentialFormDrawer({
             className="px-4 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50"
           >
             {form.savingForm
-              ? 'Encrypting & Saving…'
+              ? 'Saving…'
               : form.editingId
-                ? 'Save Metadata Changes'
-                : 'Encrypt & Store Profile'}
+                ? 'Save Changes'
+                : 'Save Credential'}
           </button>
         </>
       }
@@ -186,31 +187,12 @@ export function CredentialFormDrawer({
         </div>
       </div>
 
-      <div
-        className={`rounded-lg border p-3 space-y-1 ${
-          activeDef.securityPosture === 'Legacy'
-            ? 'border-amber-200 bg-amber-50/70 text-amber-950'
-            : 'border-slate-200 bg-slate-50 text-slate-700'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <span className="font-semibold">
-            {activeDef.category} · {activeDef.authType} · {activeDef.transport}
-          </span>
-          <StatusBadge
-            label={activeDef.securityPosture}
-            toneOverride={
-              activeDef.securityPosture === 'Recommended'
-                ? 'success'
-                : activeDef.securityPosture === 'Legacy'
-                  ? 'warning'
-                  : 'neutral'
-            }
-            compact
-          />
+      {activeDef.securityPosture === 'Legacy' && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-[11px] text-amber-950 flex items-start justify-between gap-2">
+          <span>{activeDef.securityNote}</span>
+          <StatusBadge label="Legacy" toneOverride="warning" compact />
         </div>
-        <p className="text-[11px] leading-relaxed">{activeDef.securityNote}</p>
-      </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
         {activeDef.supportsUsername && (
@@ -386,10 +368,8 @@ export function CredentialFormDrawer({
       )}
 
       {!form.editingId ? (
-        <div className="rounded-lg border border-slate-200 p-3.5 space-y-3 bg-slate-50/70">
-          <div className="font-semibold text-slate-900">
-            Encrypted Secret Material (AES-256-GCM Vaulted)
-          </div>
+        <div className="rounded-lg border border-slate-200 p-3 space-y-2.5 bg-slate-50/70">
+          <div className="font-medium text-slate-800">Password / Secret</div>
           {activeDef.secretFields.map((field) => (
             <div key={field.key}>
               <label className="block font-medium text-slate-700 mb-1">
@@ -427,85 +407,104 @@ export function CredentialFormDrawer({
         </div>
       )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label className="block font-medium text-slate-700 mb-1">Target Scope Label</label>
-          <input
-            value={form.scope}
-            onChange={(e) => onChange({ scope: e.target.value })}
-            placeholder="e.g. Production Subnets · Site HQ"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2"
-          />
-        </div>
-        <div>
-          <label className="block font-medium text-slate-700 mb-1">Rotation Policy</label>
-          <select
-            value={form.rotationDays}
-            onChange={(e) => onChange({ rotationDays: Number(e.target.value) })}
-            className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-          >
-            {ROTATION_INTERVAL_OPTIONS.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="sm:col-span-2">
-          <label className="block font-medium text-slate-700 mb-1">Description (Optional)</label>
-          <input
-            value={form.description}
-            onChange={(e) => onChange({ description: e.target.value })}
-            placeholder="Operational notes, least-privilege scope, or PAM owner"
-            className="w-full rounded-lg border border-slate-300 px-3 py-2"
-          />
-        </div>
-      </div>
+      <div className="border border-slate-200 rounded-lg overflow-hidden">
+        <button
+          type="button"
+          onClick={() => setShowMoreOptions((v) => !v)}
+          className="w-full px-3 py-2 bg-slate-50/70 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
+        >
+          <span>More options</span>
+          {showMoreOptions ? (
+            <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
+          ) : (
+            <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
+          )}
+        </button>
 
-      <div>
-        <div className="font-medium text-slate-700 mb-1.5">Compatible Asset Types</div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-          {ALL_ASSET_TYPES.map((at) => {
-            const checked = form.assetTypes.includes(at);
-            return (
-              <label
-                key={at}
-                className={`flex items-center gap-2 rounded border px-2.5 py-1.5 cursor-pointer ${
-                  checked
-                    ? 'border-blue-300 bg-blue-50/70 text-blue-950'
-                    : 'border-slate-200 bg-white text-slate-700'
-                }`}
-              >
+        {showMoreOptions && (
+          <div className="p-3 border-t border-slate-200 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Scope label</label>
+                <input
+                  value={form.scope}
+                  onChange={(e) => onChange({ scope: e.target.value })}
+                  placeholder="e.g. Office HQ"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1">Rotation schedule</label>
+                <select
+                  value={form.rotationDays}
+                  onChange={(e) => onChange({ rotationDays: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
+                >
+                  {ROTATION_INTERVAL_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block font-medium text-slate-700 mb-1">Notes</label>
+                <input
+                  value={form.description}
+                  onChange={(e) => onChange({ description: e.target.value })}
+                  placeholder="Optional notes"
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="font-medium text-slate-700 mb-1.5">Compatible device types</div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                {ALL_ASSET_TYPES.map((at) => {
+                  const checked = form.assetTypes.includes(at);
+                  return (
+                    <label
+                      key={at}
+                      className={`flex items-center gap-2 rounded border px-2.5 py-1.5 cursor-pointer ${
+                        checked
+                          ? 'border-blue-300 bg-blue-50/70 text-blue-950'
+                          : 'border-slate-200 bg-white text-slate-700'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) =>
+                          onChange({
+                            assetTypes: e.target.checked
+                              ? [...form.assetTypes, at]
+                              : form.assetTypes.filter((x) => x !== at),
+                          })
+                        }
+                      />
+                      <span className="truncate">{at}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            {!form.editingId && (
+              <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 cursor-pointer">
                 <input
                   type="checkbox"
-                  checked={checked}
-                  onChange={(e) =>
-                    onChange({
-                      assetTypes: e.target.checked
-                        ? [...form.assetTypes, at]
-                        : form.assetTypes.filter((x) => x !== at),
-                    })
-                  }
+                  checked={form.autoBindOnSave}
+                  onChange={(e) => onChange({ autoBindOnSave: e.target.checked })}
                 />
-                <span className="truncate">{at}</span>
+                <span className="text-slate-800">
+                  Auto-assign to matching unassigned devices
+                </span>
               </label>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        )}
       </div>
-
-      {!form.editingId && (
-        <label className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2.5 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={form.autoBindOnSave}
-            onChange={(e) => onChange({ autoBindOnSave: e.target.checked })}
-          />
-          <span className="text-slate-800">
-            Auto-bind unassigned compatible fleet assets immediately on save
-          </span>
-        </label>
-      )}
     </ModalShell>
   );
 }

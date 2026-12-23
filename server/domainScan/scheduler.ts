@@ -10,7 +10,13 @@ import {
   updateActivityStep,
 } from '../services/activityTracker.ts';
 import { scanDomainAndNetwork, suggestLocalCidrs } from '../domainScan.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import {
+  CREDENTIALS_REQUIRED_ERROR,
+  appendAudit,
+  getDatabase,
+  hasUsableVaultCredentials,
+  persistDatabase,
+} from '../engine/context.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds.ts';
 import { applySavedAutoGroupRules } from './groupRules.ts';
 import { runInventoryScanForTargets } from '../inventory/batchScan.ts';
@@ -205,6 +211,9 @@ export async function runAutoDiscoveryForCurrentTenant(
   }
 ): Promise<AutoDiscoveryRunResult> {
   const db = getDatabase();
+  if (!hasUsableVaultCredentials(db, tenantId)) {
+    throw new Error(CREDENTIALS_REQUIRED_ERROR);
+  }
   const credRes = resolveDiscoveryCredentialId(db, opts?.credentialRefId);
   if (credRes.error) {
     throw new Error(credRes.error);
@@ -441,6 +450,7 @@ export function startDiscoveryScheduler(): void {
           const db = getDatabase();
           const intervalHours = db.settings.autoDiscoveryIntervalHours || 0;
           if (db.settings.manualScanOnly || intervalHours <= 0) return;
+          if (!hasUsableVaultCredentials(db, tenant.id)) return;
 
           const lastMs = db.settings.lastAutoDiscoveryAt
             ? Date.parse(db.settings.lastAutoDiscoveryAt)

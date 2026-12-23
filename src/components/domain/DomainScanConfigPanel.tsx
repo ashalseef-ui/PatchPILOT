@@ -500,7 +500,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
             title={
               p.adScanBlocked
                 ? p.isNonWindows
-                  ? 'Active Directory scanning requires running PatchPilot on a domain-joined Windows host'
+                  ? 'Active Directory scanning requires running PatchPilot on a domain-joined Windows host or selecting a vaulted AD credential'
                   : 'Join this host to AD or enter a custom domain name'
                 : undefined
             }

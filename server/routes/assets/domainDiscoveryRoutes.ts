@@ -14,7 +14,12 @@ import {
   parseIpv4TargetSpans,
   scanDomainAndNetwork,
 } from '../../domainScan.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../../engine/context.ts';
 import {
   type AuthedRequest,
   activeDomainScanControllers,
@@ -65,6 +70,9 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
       );
       if (authErr) {
         res.status(400).json({ error: authErr });
+        return;
+      }
+      if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralAdAuth?.password) })) {
         return;
       }
 
@@ -172,6 +180,9 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
       );
       if (authErr) {
         res.status(400).json({ error: authErr });
+        return;
+      }
+      if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralAdAuth?.password) })) {
         return;
       }
 

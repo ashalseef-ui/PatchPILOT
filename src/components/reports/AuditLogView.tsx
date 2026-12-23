@@ -45,6 +45,7 @@ export function AuditLogView({
   const [exporting, setExporting] = useState(false);
   const [retentionDays, setRetentionDays] = useState(workspace.settings.auditRetentionDays || 365);
   const [archiving, setArchiving] = useState(false);
+  const [showRetention, setShowRetention] = useState(false);
   const [page, setPage] = useState(1);
   const pageSize = 25;
 
@@ -100,37 +101,17 @@ export function AuditLogView({
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {isAdmin && (
-              <div className="inline-flex items-center gap-1.5 text-xs border border-slate-200 rounded-lg px-2 py-1 bg-slate-50">
-                <span className="text-[11px] text-slate-500">Retention (d):</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={3650}
-                  value={retentionDays}
-                  onChange={(e) => setRetentionDays(Math.max(1, Number(e.target.value) || 365))}
-                  className="w-16 font-mono text-[11px] border border-slate-300 bg-white rounded px-1.5 py-0.5"
-                />
-                <button
-                  disabled={archiving}
-                  onClick={async () => {
-                    setArchiving(true);
-                    try {
-                      const res = await api.archiveAuditLog(retentionDays);
-                      await onRefreshWorkspace?.();
-                      onNotify?.(
-                        `Retention applied (${res.retentionDays}d): pruned ${res.archivedCount}, kept ${res.retainedCount} event(s).`
-                      );
-                    } catch (err) {
-                      onNotify?.(err instanceof Error ? err.message : 'Archive failed', true);
-                    } finally {
-                      setArchiving(false);
-                    }
-                  }}
-                  className="px-2 py-0.5 text-[11px] font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-45"
-                >
-                  {archiving ? 'Archiving…' : 'Archive Old'}
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setShowRetention((v) => !v)}
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border ${
+                  showRetention
+                    ? 'border-blue-300 bg-blue-50 text-blue-800'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                Retention
+              </button>
             )}
             <button
               disabled={exporting}
@@ -166,16 +147,50 @@ export function AuditLogView({
             </button>
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-6 gap-2.5">
+        {isAdmin && showRetention && (
+          <div className="flex flex-wrap items-center gap-2 text-xs border-t border-slate-200 pt-2.5">
+            <span className="text-slate-600">Keep events for</span>
+            <input
+              type="number"
+              min={1}
+              max={3650}
+              value={retentionDays}
+              onChange={(e) => setRetentionDays(Math.max(1, Number(e.target.value) || 365))}
+              className="w-16 font-mono text-xs border border-slate-300 bg-white rounded px-2 py-1"
+            />
+            <span className="text-slate-600">days</span>
+            <button
+              disabled={archiving}
+              onClick={async () => {
+                setArchiving(true);
+                try {
+                  const res = await api.archiveAuditLog(retentionDays);
+                  await onRefreshWorkspace?.();
+                  onNotify?.(
+                    `Retention applied (${res.retentionDays}d): pruned ${res.archivedCount}, kept ${res.retainedCount} event(s).`
+                  );
+                } catch (err) {
+                  onNotify?.(err instanceof Error ? err.message : 'Archive failed', true);
+                } finally {
+                  setArchiving(false);
+                }
+              }}
+              className="px-2.5 py-1 text-xs font-medium rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+            >
+              {archiving ? 'Archiving…' : 'Archive old events'}
+            </button>
+          </div>
+        )}
+        <div className="grid grid-cols-1 sm:grid-cols-5 gap-2">
           <div className="sm:col-span-2 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2" />
             <input
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder="Search actor, target, reason, correlation ID..."
+              placeholder="Search user, action, target, reason..."
               className="w-full pl-9 pr-3 py-1.5 text-xs rounded-lg border border-slate-300"
             />
           </div>
@@ -205,28 +220,26 @@ export function AuditLogView({
             }}
             className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
           />
-          <input
-            type="date"
-            aria-label="Audit to date"
-            value={dateTo}
-            onChange={(e) => {
-              setDateTo(e.target.value);
-              setPage(1);
-            }}
-            className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
-          />
-          {hasActiveFilters ? (
-            <button
-              onClick={resetFilters}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100"
-            >
-              Reset Filters
-            </button>
-          ) : (
-            <div className="flex items-center justify-end text-xs text-slate-400 px-1">
-              Date &amp; action filters
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              aria-label="Audit to date"
+              value={dateTo}
+              onChange={(e) => {
+                setDateTo(e.target.value);
+                setPage(1);
+              }}
+              className="w-full min-w-0 text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-mono"
+            />
+            {hasActiveFilters && (
+              <button
+                onClick={resetFilters}
+                className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
+              >
+                Reset
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -235,18 +248,17 @@ export function AuditLogView({
           <table className="w-full text-xs text-left">
             <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
               <tr>
-                <th className="px-3 py-2.5 font-medium">Timestamp</th>
-                <th className="px-3 py-2.5 font-medium">Actor &amp; Role</th>
+                <th className="px-3 py-2.5 font-medium">Time</th>
+                <th className="px-3 py-2.5 font-medium">User</th>
                 <th className="px-3 py-2.5 font-medium">Action &amp; Target</th>
-                <th className="px-3 py-2.5 font-medium">State Transition</th>
+                <th className="px-3 py-2.5 font-medium">Change</th>
                 <th className="px-3 py-2.5 font-medium">Reason</th>
-                <th className="px-3 py-2.5 font-medium">Correlation ID</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {pageItems.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
+                  <td colSpan={5} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
                     <div>No audit events match your active filters.</div>
                     {hasActiveFilters && (
                       <button
@@ -274,16 +286,12 @@ export function AuditLogView({
                       </div>
                       <div className="text-slate-700">{ev.targetLabel}</div>
                     </td>
-                    <td className="px-3 py-2.5 text-[11px] text-slate-600 max-w-xs break-words">
-                      <div>From: {formatReadableAuditValue(ev.previousValue)}</div>
-                      <div className="font-medium text-slate-900">
-                        To: {formatReadableAuditValue(ev.newValue)}
-                      </div>
+                    <td className="px-3 py-2.5 text-[11px] text-slate-700 max-w-xs break-words">
+                      <span className="text-slate-500">{formatReadableAuditValue(ev.previousValue)}</span>
+                      {' → '}
+                      <span className="font-medium text-slate-900">{formatReadableAuditValue(ev.newValue)}</span>
                     </td>
                     <td className="px-3 py-2.5 text-slate-700 max-w-xs">{ev.reason}</td>
-                    <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500 whitespace-nowrap">
-                      {ev.correlationId}
-                    </td>
                   </tr>
                 ))
               )}

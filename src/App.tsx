@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AuthStatusResponse, TenantRecord, UserAccount } from '../shared/types.ts';
 import { api, setMemorySessionToken, setOnUnauthorized, type WorkspacePayload } from './api.ts';
 import { ActionCredentialModal, type ActionCredentialChoice, type ActionCredentialPromptRequest } from './components/credentials/ActionCredentialModal.tsx';
@@ -65,6 +65,13 @@ export default function App() {
     resolve: (outcome: 'confirm' | 'cancel' | 'change-location') => void;
   } | null>(null);
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
+  const credentialsReadyRef = useRef(false);
+
+  useEffect(() => {
+    credentialsReadyRef.current = Boolean(
+      workspace?.credentialRefs.some((c) => c.secretPresent !== false)
+    );
+  }, [workspace?.credentialRefs]);
 
   const promptForActionCredentials = useCallback(
     (request: ActionCredentialPromptRequest): Promise<ActionCredentialChoice | null> =>
@@ -300,7 +307,10 @@ export default function App() {
     refreshWorkspace,
     notify,
     promptForActionCredentials,
+    credentialsReadyRef,
   });
+
+  const hasUsableCredentials = workspace.credentialRefs.some((c) => c.secretPresent !== false);
 
   const handleCollectRequiredPatchesWithConfirm = async (
     updateIds?: string[],
@@ -311,6 +321,7 @@ export default function App() {
       (updateIds?.length
         ? `${updateIds.length} Selected Patch${updateIds.length === 1 ? '' : 'es'}`
         : 'Required Windows Patches');
+    if (!(await h.ensureCredentialsConfigured('Download Required Patches', title))) return;
     const decision = await promptForDownloadConfirm({
       title,
       categoryLabel,
@@ -331,6 +342,7 @@ export default function App() {
     filename?: string;
     expectedSha256?: string;
   }): Promise<boolean> => {
+    if (!(await h.ensureCredentialsConfigured('Download Patch from URL', payload.filename || payload.url))) return false;
     const matched = payload.updateId
       ? workspace.updates.find((u) => u.id === payload.updateId)
       : undefined;
@@ -379,6 +391,21 @@ export default function App() {
 
         <LiveActivityStrip enabled={Boolean(workspace)} />
 
+        {!hasUsableCredentials && !(activeView === 'settings' && settingsTab === 'credentials') && (
+          <div className="mx-2.5 sm:mx-3 lg:mx-4 mt-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2 no-print">
+            <span>
+              <strong className="font-semibold">No credentials saved yet:</strong> Starting any scan or task will prompt you to add credentials first.
+            </span>
+            <button
+              type="button"
+              onClick={() => navigateTo('credentials')}
+              className="px-3 py-1 rounded-md bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 whitespace-nowrap shrink-0"
+            >
+              Add Credentials
+            </button>
+          </div>
+        )}
+
         {toast && (
           <div className="fixed top-4 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
             <div role="status" className={`pointer-events-auto rounded-lg border px-4 py-3 text-xs shadow-lg flex items-start justify-between gap-3 ${toast.isError ? 'border-red-300 bg-red-50 text-red-950' : 'border-emerald-300 bg-emerald-50 text-emerald-950'}`}>
@@ -398,7 +425,10 @@ export default function App() {
                 onRefreshWorkspace={refreshWorkspace}
                 onDiscoverLocal={() => h.handleDiscoverLocal('Discovered')}
                 onDiscoverAll={async () => { await h.handleDiscover(); }}
-                onRunAutoDiscovery={() => h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed')}
+                onRunAutoDiscovery={async () => {
+                  if (!(await h.ensureCredentialsConfigured('Find Devices (Auto-Discovery)', 'Network Subnets'))) return;
+                  await h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed');
+                }}
                 onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
                 onSyncFeeds={h.handleSyncFeeds}
                 onSelectAsset={(a) => setSelectedAssetId(a.id)}
@@ -482,6 +512,7 @@ export default function App() {
                     onNotify={notify}
                     onOpenAssets={() => setAssetsTab('inventory')}
                     onSwitchToCidr={() => setAssetsTab('cidr')}
+                    onPromptAddCredentials={(title, target) => h.ensureCredentialsConfigured(title, target)}
                   />
                 )}
               </div>
@@ -507,14 +538,16 @@ export default function App() {
                   await refreshWorkspace();
                   notify(`${res.settings.patchRepoMode === 'shared' ? 'Shared folder' : 'Central repository'} saved & verified at ${res.resolvedPatchRepoPath} (${res.scannedCount} file(s), ${res.matchedCount} linked).`);
                 }}
-                onScanPatchRepo={() =>
-                  h.runAndRefresh(async () => {
+                onScanPatchRepo={async () => {
+                  if (!(await h.ensureCredentialsConfigured('Scan Patch Repository', 'Local Patch Storage'))) return;
+                  await h.runAndRefresh(async () => {
                     const res = await api.scanPatchRepo();
                     return { msg: `Scanned ${res.repoPath}: ${res.scannedCount} staged file(s), ${res.matchedCount} matched to updates.` };
-                  }, 'Repository scan failed')
-                }
+                  }, 'Repository scan failed');
+                }}
                 onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
                 onStagePatchFile={async (payload) => {
+                  if (!(await h.ensureCredentialsConfigured('Stage Patch File', payload.filename))) return;
                   const res = await api.stagePatchFile(payload);
                   await refreshWorkspace();
                   notify(`Staged ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
@@ -571,15 +604,16 @@ export default function App() {
                   return res;
                 }}
                 onDeleteConnector={(connId) => h.runAndRefresh(async () => { await api.deleteConnector(connId); return { msg: `Removed connector ${connId} and revoked its token.` }; }, 'Failed to remove connector')}
-                onCaptureBackups={(assetIds) =>
-                  h.runAndRefresh(async () => {
+                onCaptureBackups={async (assetIds) => {
+                  if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', `${assetIds.length} device(s)`))) return;
+                  await h.runAndRefresh(async () => {
                     const res = await api.captureBackups(assetIds);
                     return {
                       msg: res.errors.length > 0 ? `Captured ${res.created.length} backup(s); ${res.errors.length} unreachable/failed (${res.errors[0]}).` : `Captured ${res.created.length} verified configuration backup(s).`,
                       err: res.created.length === 0 && res.errors.length > 0,
                     };
-                  }, 'Backup failed')
-                }
+                  }, 'Backup failed');
+                }}
                 onExportCsv={(reportType, filters) =>
                   h.runAndRefresh(async () => {
                     const res = await api.exportReportCsv(reportType, filters);
@@ -601,16 +635,18 @@ export default function App() {
         canOperate={canOperate}
         onClose={() => setSelectedAssetId(null)}
         onDiscoverOne={h.handleDiscoverOne}
-        onCaptureBackup={(assetId) =>
-          h.runAndRefresh(async () => {
+        onCaptureBackup={async (assetId) => {
+          if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', assetId))) return;
+          await h.runAndRefresh(async () => {
             const res = await api.captureBackups([assetId]);
             return { msg: res.created.length > 0 ? 'Configuration backup captured and SHA-256 verified.' : res.errors[0] || 'Backup failed', err: res.created.length === 0 };
-          }, 'Backup capture failed')
-        }
+          }, 'Backup capture failed');
+        }}
         onUpdateAsset={(assetId, patch) => h.runAndRefresh(async () => { await api.updateAssetMetadata(assetId, patch); return { msg: 'Asset grouping & metadata updated.' }; }, 'Asset update failed')}
         onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
         onSelectUpdate={(u) => { setSelectedAssetId(null); setSelectedUpdateId(u.id); }}
         onPreCheckExistingFiles={async () => {
+          if (!(await h.ensureCredentialsConfigured('Check Existing Patch Files', 'Local Patch Storage'))) return workspace.stagedPatches ?? [];
           const res = await api.scanPatchRepo();
           await refreshWorkspace();
           return res.stagedPatches;
@@ -630,16 +666,22 @@ export default function App() {
         onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
         onInstallMsi={async (assetId, payload) => {
           const targetAsset = workspace.assets.find((a) => a.id === assetId);
+          const needsFirstCred = !hasUsableCredentials && !credentialsReadyRef.current;
           const choice = await promptForActionCredentials({
             actionLabel: 'Install Software',
             title: `Install ${payload.packageName || payload.filename}`,
             targetLabel: targetAsset?.hostname || assetId,
+            detail: needsFirstCred
+              ? 'No credentials are saved yet. Enter a login below to continue — saving it to the vault unlocks future scans and tasks automatically.'
+              : undefined,
             summaryLines: [
               `Installs ${payload.packageName || payload.filename} silently on ${targetAsset?.hostname || 'selected device'}`,
               'Verifies installation after running',
               'Action is recorded in the audit log',
             ],
             preferredCredentialRefId: targetAsset?.credentialRefId || null,
+            allowDefaultSession: false,
+            defaultSaveToVault: needsFirstCred,
             confirmLabel: 'Authorize & Install',
             tone: 'primary',
           });
@@ -664,7 +706,10 @@ export default function App() {
         canOperate={canOperate}
         onClose={() => setSelectedDeploymentId(null)}
         onExecute={(depId, options) => h.handleExecuteDeployment(depId, options)}
-        onRebootVerify={(depId) => h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed')}
+        onRebootVerify={async (depId) => {
+          if (!(await h.ensureCredentialsConfigured('Verify Rebooted Deployment', depId))) return;
+          await h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed');
+        }}
         onRollback={(depId, reason, options) => h.handleRollbackDeployment(depId, reason, options)}
         onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
       />
@@ -728,6 +773,7 @@ export default function App() {
           onRefreshWorkspace={refreshWorkspace}
           onNavigate={navigateTo}
           onNotify={notify}
+          onPromptAddCredentials={(title, target) => h.ensureCredentialsConfigured(title, target)}
         />
       )}
 

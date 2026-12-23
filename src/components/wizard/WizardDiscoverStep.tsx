@@ -34,6 +34,7 @@ export function WizardDiscoverStep({
   onNotify,
   onInlineError,
   onScanStateChange,
+  onPromptAddCredentials,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
@@ -43,6 +44,7 @@ export function WizardDiscoverStep({
   onNotify: (message: string, isError?: boolean) => void;
   onInlineError: (err: string | null) => void;
   onScanStateChange?: (state: { isScanning: boolean; hasCompletedScan: boolean }) => void;
+  onPromptAddCredentials?: (actionTitle?: string, targetLabel?: string) => Promise<boolean>;
 }) {
   const [cidrOverride, setCidrOverride] = useState(workspace.settings.autoDiscoveryCidrs || '');
   const [credentialRefId, setCredentialRefId] = useState<string>('');
@@ -70,6 +72,7 @@ export function WizardDiscoverStep({
   const hadActiveTaskRef = useRef(false);
 
   const credentials = workspace.credentialRefs || [];
+  const hasUsableCredentials = credentials.some((c) => c.secretPresent !== false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -160,6 +163,17 @@ export function WizardDiscoverStep({
   const handleSubnetSweep = async () => {
     onInlineError(null);
     setDiscoverFeedback(null);
+    if (!hasUsableCredentials) {
+      if (onPromptAddCredentials) {
+        const ready = await onPromptAddCredentials('Run Subnet Sweep', cidrOverride.trim() || 'Local Subnet');
+        if (!ready) return;
+      } else {
+        const msg = 'No credentials are configured. Add at least one credential profile with a saved secret in the Credentials step before scanning.';
+        setDiscoverFeedback({ ok: false, msg });
+        onNotify(msg, true);
+        return;
+      }
+    }
     setSweepingCidr(true);
     setStoppingScan(false);
     try {
@@ -372,6 +386,12 @@ export function WizardDiscoverStep({
           </select>
         </div>
       </div>
+
+      {!hasUsableCredentials && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          <strong className="font-semibold">Credentials needed to scan:</strong> Clicking <strong>Run Subnet Sweep</strong> will prompt you to add and save a login before starting.
+        </div>
+      )}
 
       {(displayedTask || localActionBusy) && (
         <WizardScanProgressCard

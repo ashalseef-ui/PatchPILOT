@@ -114,7 +114,6 @@ export function AssetDetailDrawer({
   >('overview');
   const [hwSubTab, setHwSubTab] = useState<'specs' | 'drivers'>('specs');
   const [showMsiInstaller, setShowMsiInstaller] = useState(false);
-  const [drawerWidthMode, setDrawerWidthMode] = useState<'normal' | 'wide' | 'max'>('normal');
 
   useEffect(() => {
     setActiveTab('overview');
@@ -169,13 +168,6 @@ export function AssetDetailDrawer({
     'Storage Array',
   ].includes(asset.assetType);
 
-  const widthClass =
-    drawerWidthMode === 'max'
-      ? 'w-full max-w-full'
-      : drawerWidthMode === 'wide'
-        ? 'w-full sm:max-w-5xl'
-        : 'w-full sm:max-w-3xl';
-
   return (
     <div
       onClick={(e) => {
@@ -183,7 +175,7 @@ export function AssetDetailDrawer({
       }}
       className="fixed inset-0 z-50 flex justify-end bg-slate-900/35 backdrop-blur-[1px]"
     >
-      <div className={`${widthClass} bg-white h-full border-l border-slate-200 flex flex-col shadow-xl transition-all duration-200`}>
+      <div className="w-full sm:max-w-3xl bg-white h-full border-l border-slate-200 flex flex-col shadow-xl">
         <div className="flex items-start justify-between gap-3 px-4 py-3 border-b border-slate-200">
           <div className="min-w-0 flex-1">
             <div className="flex items-center gap-2 flex-wrap">
@@ -198,25 +190,13 @@ export function AssetDetailDrawer({
               {asset.internetFacing ? ' · Internet-facing' : ''}
             </p>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() =>
-                setDrawerWidthMode((m) => (m === 'normal' ? 'wide' : m === 'wide' ? 'max' : 'normal'))
-              }
-              title={`Resize drawer (current: ${drawerWidthMode}). Click to expand.`}
-              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 bg-white text-[11px] font-medium text-slate-700 hover:bg-slate-50 shrink-0 font-mono"
-            >
-              <span>{drawerWidthMode === 'max' ? '⤢ Max' : drawerWidthMode === 'wide' ? '⤡ Wide' : '⤢ Standard'}</span>
-            </button>
-            <button
-              onClick={onClose}
-              aria-label="Close asset details"
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
+          <button
+            onClick={onClose}
+            aria-label="Close asset details"
+            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
+          >
+            <X className="w-5 h-5" />
+          </button>
         </div>
 
         {/* Clean 5-Tab Bar */}
@@ -226,7 +206,7 @@ export function AssetDetailDrawer({
               { id: 'overview', label: 'Overview' },
               {
                 id: 'hardware',
-                label: 'Hardware & Drivers',
+                label: 'Hardware',
                 count: missingCounts.Firmware + missingCounts.Driver,
                 highlight: true,
               },
@@ -237,12 +217,12 @@ export function AssetDetailDrawer({
               },
               {
                 id: 'patches',
-                label: 'Installed Patches',
+                label: 'Patches',
                 count: installedPatchCount,
               },
               {
                 id: 'updates',
-                label: 'Missing/Updates',
+                label: 'Updates',
                 count: totalMissingCount,
                 highlight: true,
               },

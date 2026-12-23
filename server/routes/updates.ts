@@ -1,7 +1,12 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import type { AssetUpdate, AssetUpdateStatus, UpdateItem } from '../../shared/types.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, syncLiveVulnerabilityFeeds } from '../feeds.ts';
 import {
@@ -23,6 +28,7 @@ export function createUpdatesRouter(): Router {
     asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      if (!requireVaultCredentials(db, req.tenantId!, res)) return;
       const result = await syncLiveVulnerabilityFeeds(db);
       db.settings.lastFeedSyncAt = new Date().toISOString();
 

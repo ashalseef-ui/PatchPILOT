@@ -25,6 +25,8 @@ export interface ActionCredentialPromptRequest {
   confirmLabel?: string;
   tone?: 'primary' | 'danger';
   allowDefaultSession?: boolean;
+  defaultSaveToVault?: boolean;
+  requireSaveToVault?: boolean;
 }
 
 export function ActionCredentialModal({
@@ -67,20 +69,20 @@ export function ActionCredentialModal({
     setUsername('');
     setPassword('');
     setShowPassword(false);
-    setSaveToVault(false);
+    setSaveToVault(Boolean(isAdmin && (request.requireSaveToVault || request.defaultSaveToVault)));
     setVaultLabel('');
     setError(null);
     if (defaultVaultId && usableVaultCreds.length > 0) {
       setMode('vault');
       setSelectedCredId(defaultVaultId);
-    } else if (request.allowDefaultSession !== false) {
-      setMode('default');
-      setSelectedCredId('');
-    } else {
+    } else if (usableVaultCreds.length === 0 || request.allowDefaultSession === false) {
       setMode('ephemeral');
       setSelectedCredId('');
+    } else {
+      setMode('default');
+      setSelectedCredId('');
     }
-  }, [request, defaultVaultId, usableVaultCreds.length]);
+  }, [request, defaultVaultId, usableVaultCreds.length, isAdmin]);
 
   useEffect(() => {
     if (!request) return;
@@ -115,11 +117,12 @@ export function ActionCredentialModal({
         setError('Enter both a username and password, or switch to a vaulted/session option.');
         return;
       }
+      const shouldSave = Boolean(isAdmin && (request.requireSaveToVault || saveToVault));
       onResolve({
         mode: 'ephemeral',
         username: trimmedUser,
         password,
-        ...(isAdmin && saveToVault
+        ...(shouldSave
           ? { saveToVault: true, vaultLabel: vaultLabel.trim() || undefined }
           : {}),
       });
@@ -262,7 +265,11 @@ export function ActionCredentialModal({
                 <div className="flex-1 min-w-0 space-y-2">
                   <div className="font-semibold text-slate-900 flex items-center gap-1.5">
                     <KeyRound className="w-3.5 h-3.5 text-slate-600 shrink-0" />
-                    <span>Enter one-time login (memory only)</span>
+                    <span>
+                      {request.requireSaveToVault && isAdmin
+                        ? 'Add credentials to save & continue'
+                        : 'Enter one-time login (memory only)'}
+                    </span>
                   </div>
                   {mode === 'ephemeral' && (
                     <div className="space-y-2 pt-0.5">
@@ -305,13 +312,18 @@ export function ActionCredentialModal({
                           <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
                             <input
                               type="checkbox"
-                              checked={saveToVault}
+                              checked={Boolean(request.requireSaveToVault || saveToVault)}
+                              disabled={Boolean(request.requireSaveToVault)}
                               onChange={(e) => setSaveToVault(e.target.checked)}
                               className="rounded border-slate-300"
                             />
-                            <span>Save to Credential Vault &amp; bind to target</span>
+                            <span>
+                              {request.requireSaveToVault
+                                ? 'Save to encrypted Credential Vault (required to proceed)'
+                                : 'Save to Credential Vault & bind to target'}
+                            </span>
                           </label>
-                          {saveToVault && (
+                          {(request.requireSaveToVault || saveToVault) && (
                             <input
                               type="text"
                               value={vaultLabel}
@@ -322,6 +334,11 @@ export function ActionCredentialModal({
                             />
                           )}
                         </div>
+                      )}
+                      {!isAdmin && request.requireSaveToVault && (
+                        <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                          Saving the first credential to the vault requires an Administrator account. Ask an Admin to add credentials in Settings → Credentials.
+                        </p>
                       )}
                     </div>
                   )}

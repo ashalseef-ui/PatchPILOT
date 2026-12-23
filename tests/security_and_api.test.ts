@@ -140,6 +140,24 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
   });
 
   it('confines patch repository directories per tenant and serves verified artifacts safely', async () => {
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      if (db.credentialRefs.length === 0) {
+        vaultMod.storeVaultSecret('vk-suite-seed-1', JSON.stringify({ password: 'SuiteVaultPassword!1' }), tenantAId);
+        db.credentialRefs.push({
+          id: 'cred-suite-seed-1',
+          name: 'Suite Seed Credential',
+          protocol: 'Domain User / Password',
+          username: 'svc-suite',
+          domain: 'CORP',
+          scope: 'All Assets',
+          vaultKeyId: 'vk-suite-seed-1',
+          secretPresent: true,
+          rotatedAt: new Date().toISOString(),
+        });
+        contextMod.persistDatabase();
+      }
+    });
     const tenantARepo = path.join(tmpRoot, 'tenant-a-repo');
     assert.equal((await reqApi('/api/patch-repo/config', { method: 'PUT', token: tenantAToken, body: { localPatchRepoPath: tenantARepo, requireStagedPackageChecksum: true } })).status, 200);
 
@@ -627,7 +645,23 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
   it('installs MSI with SentinelOne site token and additional args while masking secrets', async () => {
     let testAssetId = '';
     storageMod.runInTenantContext(tenantAId, () => {
-      testAssetId = contextMod.getDatabase().assets.find((a) => a.hostname === 'CSV-NO-MFG-01')?.id || '';
+      const db = contextMod.getDatabase();
+      testAssetId = db.assets.find((a) => a.hostname === 'CSV-NO-MFG-01')?.id || '';
+      if (!db.credentialRefs.some((c) => vaultMod.hasVaultSecret(c.vaultKeyId, tenantAId))) {
+        vaultMod.storeVaultSecret('vk-msi-seed-1', JSON.stringify({ password: 'MsiVaultPassword!1' }), tenantAId);
+        db.credentialRefs.push({
+          id: 'cred-msi-seed-1',
+          name: 'MSI Seed Credential',
+          protocol: 'Domain User / Password',
+          username: 'svc-msi',
+          domain: 'CORP',
+          scope: 'All Assets',
+          vaultKeyId: 'vk-msi-seed-1',
+          secretPresent: true,
+          rotatedAt: new Date().toISOString(),
+        });
+        contextMod.persistDatabase();
+      }
     });
     assert.ok(testAssetId, 'Expected CSV-NO-MFG-01 to exist');
 
@@ -976,6 +1010,58 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     const wsText = await (await reqApi('/api/workspace', { token: tenantAToken })).text();
     assert.equal(wsText.includes(execSecret), false, 'Workspace payload must never contain ephemeral password');
     assert.equal(wsText.includes('ephemeral-domain'), false, 'Workspace must never persist synthetic ephemeral credential ids');
+  });
+
+  it('blocks all scanning and task endpoints with HTTP 400 CREDENTIALS_REQUIRED when credentials are empty', async () => {
+    let emptyAssetId = '';
+    storageMod.runInTenantContext(tenantBId, () => {
+      const db = contextMod.getDatabase();
+      db.credentialRefs = [];
+      const existing = db.assets[0];
+      if (existing) {
+        emptyAssetId = existing.id;
+      } else {
+        emptyAssetId = 'ast-empty-cred-1';
+        db.assets.push(makeAsset({ id: emptyAssetId, hostname: 'EMPTY-CRED-HOST', ipAddresses: ['10.90.0.10'] }));
+      }
+      contextMod.persistDatabase();
+    });
+
+    const checks: Array<[string, string, unknown]> = [
+      ['POST', '/api/assets/discover-local', {}],
+      ['POST', '/api/assets/discover', { assetIds: [emptyAssetId] }],
+      ['POST', '/api/assets/domain-scan', { mode: 'subnet', cidr: '127.0.0.1/32' }],
+      ['POST', '/api/assets/domain-scan/jobs', { mode: 'subnet', cidr: '127.0.0.1/32' }],
+      ['POST', '/api/assets/auto-discovery/run', { cidrOverride: '127.0.0.1/32' }],
+      ['POST', '/api/updates/sync-feeds', {}],
+      ['POST', '/api/patch-repo/scan', {}],
+      ['POST', '/api/patch-repo/collect', {}],
+      ['POST', '/api/patch-repo/stage-file', { filename: 'x.msu', contentBase64: Buffer.from('abc').toString('base64') }],
+      ['POST', '/api/patch-repo/collect-url', { url: 'https://example.com/p.msu' }],
+      ['POST', '/api/backups/capture', { assetIds: [emptyAssetId] }],
+      ['POST', '/api/uninstalls', { packageName: '7-Zip', targetAssetIds: [emptyAssetId], reason: 'test' }],
+      ['POST', '/api/deployments/dep-any/execute', {}],
+      ['POST', '/api/deployments/dep-any/reboot-verify', {}],
+      ['POST', '/api/deployments/dep-any/rollback', {}],
+      ['POST', `/api/assets/${emptyAssetId}/install-msi`, { filename: 'test.msi', contentBase64: Buffer.from('abc').toString('base64') }],
+      ['POST', `/api/assets/${emptyAssetId}/verify-software`, { search: 'Sentinel' }],
+    ];
+
+    for (const [method, url, body] of checks) {
+      const res = await reqApi(url, { method, token: tenantBToken, body });
+      assert.equal(res.status, 400, `${method} ${url} should return 400 when credentials are empty`);
+      const json = (await res.json()) as { code?: string; error?: string };
+      assert.equal(json.code, 'CREDENTIALS_REQUIRED', `${method} ${url} should return CREDENTIALS_REQUIRED`);
+      assert.match(json.error || '', /No credentials are configured/i);
+    }
+
+    // Adding a credential remains allowed while vault is empty
+    const addCred = await reqApi('/api/credentials', {
+      method: 'POST',
+      token: tenantBToken,
+      body: { name: 'Unlock Cred', protocol: 'Domain User / Password', username: 'svc', domain: 'CORP', secrets: { password: 'UnlockPassword!1' } },
+    });
+    assert.equal(addCred.status, 201);
   });
 });
 

@@ -9,7 +9,12 @@ import {
   startActivity,
   updateActivityStep,
 } from '../services/activityTracker.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import {
+  appendAudit,
+  getDatabase,
+  persistDatabase,
+  requireVaultCredentials,
+} from '../engine/context.ts';
 import { syncPendingUpdatesToCatalog } from '../feeds.ts';
 import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
@@ -324,6 +329,7 @@ export function createPatchRepoRouter(): Router {
     const db = getDatabase();
     const actor = req.user!;
     const tenantId = req.tenantId!;
+    if (!requireVaultCredentials(db, tenantId, res)) return;
     try {
       const result = scanLocalPatchRepository(db, tenantId);
       appendAudit(
@@ -354,9 +360,10 @@ export function createPatchRepoRouter(): Router {
 
   router.post('/collect', asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
-    syncPendingUpdatesToCatalog(db);
     const actor = req.user!;
     const tenantId = req.tenantId!;
+    if (!requireVaultCredentials(db, tenantId, res)) return;
+    syncPendingUpdatesToCatalog(db);
     const { updateIds, categoryLabel } = (req.body || {}) as {
       updateIds?: string[];
       categoryLabel?: string;
@@ -435,6 +442,7 @@ export function createPatchRepoRouter(): Router {
     const db = getDatabase();
     const actor = req.user!;
     const tenantId = req.tenantId!;
+    if (!requireVaultCredentials(db, tenantId, res)) return;
     const { filename, contentBase64, updateId, expectedSha256 } = (req.body || {}) as {
       filename?: string;
       contentBase64?: string;
@@ -489,6 +497,7 @@ export function createPatchRepoRouter(): Router {
     const db = getDatabase();
     const actor = req.user!;
     const tenantId = req.tenantId!;
+    if (!requireVaultCredentials(db, tenantId, res)) return;
     const { url, updateId, filename, expectedSha256 } = (req.body || {}) as {
       url?: string;
       updateId?: string | null;

@@ -341,28 +341,30 @@ export function CredentialsView({
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={
                   subTab === 'vault'
-                    ? 'Search name, protocol, username, scope, key ID…'
-                    : 'Search protocol, port, auth method, asset type…'
+                    ? 'Search name, username, protocol…'
+                    : 'Search protocol, port, asset type…'
                 }
                 className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-full"
               />
             </div>
 
-            <select
-              aria-label="Filter by protocol category"
-              value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | CredentialCategory)}
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-            >
-              <option value="ALL">All Protocol Categories</option>
-              {CREDENTIAL_CATEGORIES.map((cat) => (
-                <option key={cat} value={cat}>
-                  {cat}
-                </option>
-              ))}
-            </select>
+            {subTab === 'matrix' && (
+              <select
+                aria-label="Filter by protocol category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | CredentialCategory)}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <option value="ALL">All Categories</option>
+                {CREDENTIAL_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+              </select>
+            )}
 
-            {subTab === 'vault' && (
+            {subTab === 'vault' && workspace.credentialRefs.length > 3 && (
               <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-0.5 text-xs max-w-full">
                 {(
                   [
@@ -397,7 +399,7 @@ export function CredentialsView({
               className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0 self-start xl:self-auto"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>New Credential Profile</span>
+              <span>New Credential</span>
             </button>
           )}
         </div>

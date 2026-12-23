@@ -80,38 +80,12 @@ export function PatchStorageTab({
 
   const canMutateRepo = canOperate;
   const healthError = Boolean(repoConfigError || workspace.patchRepoHealth?.error);
-  const missingOsRows = workspace.requiredPatchManifest.filter(
-    (r) => r.updateType === 'OS Patch' && !r.stagedFile
-  );
-  const missingDriverRows = workspace.requiredPatchManifest.filter(
-    (r) => r.updateType === 'Driver' && !r.stagedFile
-  );
-  const osRowsCount = workspace.requiredPatchManifest.filter(
-    (r) => r.updateType === 'OS Patch'
-  ).length;
-  const driverRowsCount = workspace.requiredPatchManifest.filter(
-    (r) => r.updateType === 'Driver'
-  ).length;
-  const missingOtherRows = workspace.requiredPatchManifest.filter(
-    (r) => r.updateType !== 'OS Patch' && r.updateType !== 'Driver' && !r.stagedFile
-  );
   const missingDownloadCount = workspace.requiredPatchManifest.filter((r) => !r.stagedFile).length;
   const readyCount = workspace.requiredPatchManifest.length - missingDownloadCount;
-  const { savedWanBytes, totalDirectBytes, uniqueKnownBytes } =
-    workspace.requiredPatchManifest.reduce(
-      (acc, row) => {
-        const size = row.estimatedSizeBytes || row.stagedFile?.sizeBytes || 0;
-        if (size > 0) {
-          acc.uniqueKnownBytes += size;
-          acc.totalDirectBytes += size * row.affectedAssets;
-          if (row.affectedAssets > 1) {
-            acc.savedWanBytes += size * (row.affectedAssets - 1);
-          }
-        }
-        return acc;
-      },
-      { savedWanBytes: 0, totalDirectBytes: 0, uniqueKnownBytes: 0 }
-    );
+  const uniqueKnownBytes = workspace.requiredPatchManifest.reduce(
+    (acc, row) => acc + (row.estimatedSizeBytes || row.stagedFile?.sizeBytes || 0),
+    0
+  );
 
   const runPrecheckedCollect = async (targetIds: string[], label: string) => {
     setRepoBusy('collect');
@@ -203,21 +177,13 @@ export function PatchStorageTab({
                   {formatByteSize(workspace.patchRepoHealth.totalBytes)})
                 </span>
               )}
-              {savedWanBytes > 0 && (
-                <span
-                  title={`Downloading each unique file once (${formatByteSize(uniqueKnownBytes)}) instead of per endpoint (${formatByteSize(totalDirectBytes)})`}
-                  className="font-medium text-emerald-700 tabular-nums"
-                >
-                  · {formatByteSize(savedWanBytes)} internet download avoided
-                </span>
-              )}
               {onOpenUpdateSources && (
                 <button
                   type="button"
                   onClick={onOpenUpdateSources}
                   className="font-medium text-blue-700 hover:underline"
                 >
-                  · Sources &amp; Allowlist
+                  · Sources
                 </button>
               )}
             </div>
@@ -226,123 +192,40 @@ export function PatchStorageTab({
           {canOperate && (
             <div className="flex flex-wrap items-center gap-2 shrink-0">
               {canMutateRepo && (
-                <>
-                  {osRowsCount > 0 && (
-                    <button
-                      type="button"
-                      disabled={repoBusy !== null || missingOsRows.length === 0}
-                      title={
-                        missingOsRows.length === 0
-                          ? 'All required OS patches are already in storage.'
-                          : 'Check existing files first, then download missing OS patches.'
-                      }
-                      onClick={() =>
-                        void runPrecheckedCollect(
-                          missingOsRows.map((r) => r.updateId),
-                          'OS Patches'
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
-                        missingOsRows.length === 0
-                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                          : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
-                      }`}
-                    >
-                      {missingOsRows.length === 0 ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <HardDriveDownload className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {repoBusy === 'collect'
-                          ? 'Downloading…'
-                          : missingOsRows.length === 0
-                            ? `OS Downloaded (${osRowsCount})`
-                            : `Download OS Patches (${missingOsRows.length})`}
-                      </span>
-                    </button>
+                <button
+                  type="button"
+                  disabled={
+                    repoBusy !== null ||
+                    workspace.requiredPatchManifest.length === 0 ||
+                    missingDownloadCount === 0
+                  }
+                  onClick={() =>
+                    void runPrecheckedCollect(
+                      workspace.requiredPatchManifest
+                        .filter((r) => !r.stagedFile)
+                        .map((r) => r.updateId),
+                      'Missing Patches'
+                    )
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
+                    workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0
+                      ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                      : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
+                  }`}
+                >
+                  {workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0 ? (
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <HardDriveDownload className="w-3.5 h-3.5" />
                   )}
-                  {driverRowsCount > 0 && (
-                    <button
-                      type="button"
-                      disabled={repoBusy !== null || missingDriverRows.length === 0}
-                      title={
-                        missingDriverRows.length === 0
-                          ? 'All required drivers are already in storage.'
-                          : 'Check existing files first, then download missing drivers.'
-                      }
-                      onClick={() =>
-                        void runPrecheckedCollect(
-                          missingDriverRows.map((r) => r.updateId),
-                          'Drivers'
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
-                        missingDriverRows.length === 0
-                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                          : 'border border-blue-300 bg-blue-50 text-blue-900 hover:bg-blue-100 disabled:opacity-45 disabled:cursor-not-allowed'
-                      }`}
-                    >
-                      {missingDriverRows.length === 0 ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <HardDriveDownload className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {repoBusy === 'collect'
-                          ? 'Downloading…'
-                          : missingDriverRows.length === 0
-                            ? `Drivers Downloaded (${driverRowsCount})`
-                            : `Download Drivers (${missingDriverRows.length})`}
-                      </span>
-                    </button>
-                  )}
-                  {(missingOtherRows.length > 0 || (osRowsCount === 0 && driverRowsCount === 0)) && (
-                    <button
-                      type="button"
-                      disabled={
-                        repoBusy !== null ||
-                        workspace.requiredPatchManifest.length === 0 ||
-                        missingDownloadCount === 0
-                      }
-                      title={
-                        workspace.requiredPatchManifest.length === 0
-                          ? 'Scan a device first to populate missing patches.'
-                          : missingDownloadCount === 0
-                            ? 'All required packages are already in storage.'
-                            : 'Check existing files first, then download missing updates.'
-                      }
-                      onClick={() =>
-                        void runPrecheckedCollect(
-                          missingOtherRows.length > 0
-                            ? missingOtherRows.map((r) => r.updateId)
-                            : workspace.requiredPatchManifest.map((r) => r.updateId),
-                          'Required Patches'
-                        )
-                      }
-                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap ${
-                        workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0
-                          ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                          : 'border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed'
-                      }`}
-                    >
-                      {workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0 ? (
-                        <CheckCircle2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <HardDriveDownload className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {repoBusy === 'collect'
-                          ? 'Downloading…'
-                          : missingOtherRows.length > 0
-                            ? `Download Apps/FW (${missingOtherRows.length})`
-                            : missingDownloadCount === 0 && workspace.requiredPatchManifest.length > 0
-                              ? `All Downloaded (${readyCount})`
-                              : 'Collect Required'}
-                      </span>
-                    </button>
-                  )}
-                </>
+                  <span>
+                    {repoBusy === 'collect'
+                      ? 'Downloading…'
+                      : workspace.requiredPatchManifest.length > 0 && missingDownloadCount === 0
+                        ? `All Ready (${readyCount})`
+                        : `Download Missing (${missingDownloadCount})`}
+                  </span>
+                </button>
               )}
               {canMutateRepo && (
                 <button
@@ -496,7 +379,7 @@ export function PatchStorageTab({
                 onClick={() => setShowAdvancedOptions((v) => !v)}
                 className="w-full px-3 py-2 flex items-center justify-between text-xs font-medium text-slate-700 hover:bg-slate-50"
               >
-                <span>Advanced options (folders, offline-only, SHA-256)</span>
+                <span>Advanced options</span>
                 {showAdvancedOptions ? (
                   <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
                 ) : (

@@ -1,7 +1,7 @@
 import { CheckCircle2, Play, Trash2 } from 'lucide-react';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import type { WorkspacePayload } from '../../api.ts';
-import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
+import { formatShortDate } from '../ui/StatusBadge.tsx';
 
 export function RequiredPatchesManifestTable({
   workspace,
@@ -22,125 +22,66 @@ export function RequiredPatchesManifestTable({
 }) {
   return (
     <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-xs font-semibold text-slate-900">
-              Required Patches ({workspace.requiredPatchManifest.length})
-            </h3>
-            {uniqueKnownBytes > 0 && (
-              <span className="font-mono text-[11px] font-medium text-slate-700 bg-white border border-slate-200 rounded px-2 py-0.5 tabular-nums">
-                Total Size: {formatByteSize(uniqueKnownBytes)}
-              </span>
-            )}
-          </div>
-          <p className="text-[11px] text-slate-500 mt-0.5">
-            Merged by UpdateID + RevisionNumber — each unique file is downloaded once and copied to endpoints from storage.
-          </p>
-        </div>
+      <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-2">
+        <h3 className="text-xs font-semibold text-slate-900">
+          Required Patches ({workspace.requiredPatchManifest.length})
+        </h3>
+        {uniqueKnownBytes > 0 && (
+          <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+            {formatByteSize(uniqueKnownBytes)} total
+          </span>
+        )}
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+          <thead className="bg-slate-50/70 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2 font-medium">Update ID &amp; Title</th>
-              <th className="px-3 py-2 font-medium">Severity</th>
-              <th className="px-3 py-2 font-medium">Devices</th>
-              <th className="px-3 py-2 font-medium">Folder</th>
-              <th className="px-3 py-2 font-medium">Status</th>
-              <th className="px-3 py-2 font-medium text-right">Action</th>
+              <th className="px-3 py-2 font-medium">Update</th>
+              <th className="px-3 py-2 font-medium w-24">Devices</th>
+              <th className="px-3 py-2 font-medium w-36">File Status</th>
+              <th className="px-3 py-2 font-medium text-right w-40">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
             {workspace.requiredPatchManifest.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-slate-500">
-                  No missing patches queued yet — scan an endpoint to populate automatically.
+                <td colSpan={4} className="px-4 py-6 text-center text-slate-500">
+                  No missing patches queued yet. Scan a device to populate.
                 </td>
               </tr>
             ) : (
               workspace.requiredPatchManifest.map((row) => (
                 <tr key={row.updateId} className="hover:bg-slate-50">
-                  <td className="px-3 py-2.5 align-top">
-                    <div className="font-mono font-semibold text-slate-900">{row.externalId}</div>
-                    <div className="text-slate-700">{row.title}</div>
-                    <div className="text-[11px] text-slate-500">
-                      {row.updateType ? `${row.updateType} · ` : ''}
-                      {row.vendor}
-                      {row.sourceUpdateId && (
-                        <span
-                          title={`Windows Update ID: ${row.sourceUpdateId} (Revision ${row.revisionNumber ?? 0})`}
-                          className="font-mono text-slate-400"
-                        >
-                          {' '}
-                          · {row.sourceUpdateId.slice(0, 8)}… · Rev {row.revisionNumber ?? 0}
-                        </span>
-                      )}
+                  <td className="px-3 py-2.5 align-middle">
+                    <div className="font-medium text-slate-900">{row.title}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      <span className="font-mono text-slate-700">{row.externalId}</span>
+                      <span aria-hidden="true"> · </span>
+                      <span>{row.severity}</span>
+                      {row.estimatedSizeBytes && row.estimatedSizeBytes > 0 ? (
+                        <>
+                          <span aria-hidden="true"> · </span>
+                          <span className="font-mono tabular-nums">
+                            {formatByteSize(row.estimatedSizeBytes)}
+                          </span>
+                        </>
+                      ) : null}
                     </div>
                   </td>
-                  <td className="px-3 py-2.5 align-top">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <StatusBadge label={row.severity} compact />
-                      {row.knownExploited && (
-                        <StatusBadge label="KEV" toneOverride="danger" compact />
-                      )}
-                    </div>
+                  <td className="px-3 py-2.5 align-middle font-mono tabular-nums text-slate-700 whitespace-nowrap">
+                    {row.affectedAssets}
                   </td>
-                  <td className="px-3 py-2.5 align-top font-mono tabular-nums text-slate-800">
-                    <div>{row.affectedAssets} endpoint(s)</div>
-                    {row.estimatedSizeBytes && row.estimatedSizeBytes > 0 ? (
-                      <div
-                        title={
-                          row.affectedAssets > 1
-                            ? `1× ${formatByteSize(row.estimatedSizeBytes)} from repo instead of ${row.affectedAssets}× (${formatByteSize(row.estimatedSizeBytes * row.affectedAssets)}) from internet`
-                            : `Package size: ${formatByteSize(row.estimatedSizeBytes)}`
-                        }
-                        className="text-[10px] text-slate-500 font-normal"
-                      >
-                        {formatByteSize(row.estimatedSizeBytes)} file
-                      </div>
-                    ) : null}
-                  </td>
-                  <td className="px-3 py-2.5 align-top font-mono text-[11px] text-slate-700">
-                    <div>{row.recommendedFolder || 'Root'}</div>
-                    {workspace.settings.patchRepoMode === 'shared' &&
-                      workspace.settings.sharedPatchFolderPath &&
-                      row.recommendedFolder && (
-                        <div className="text-[10px] text-slate-500 break-all">
-                          {workspace.settings.sharedPatchFolderPath.replace(/[\\/]+$/, '')}\
-                          {row.recommendedFolder.replace(/\//g, '\\')}
-                        </div>
-                      )}
-                  </td>
-                  <td className="px-3 py-2.5 align-top">
+                  <td className="px-3 py-2.5 align-middle text-[11px] whitespace-nowrap">
                     {row.stagedFile ? (
-                      <div className="space-y-0.5">
-                        <div className="inline-flex items-center gap-1 text-emerald-800 font-medium">
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span className="font-mono">
-                            {row.stagedFile.relativePath || row.stagedFile.filename}
-                          </span>
-                        </div>
-                        <div className="font-mono text-[11px] text-slate-500">
-                          {row.stagedFile.sourceType} · SHA-256{' '}
-                          {row.stagedFile.sha256.slice(0, 12)}… ·{' '}
-                          {formatByteSize(row.stagedFile.sizeBytes)}
-                        </div>
-                      </div>
+                      <span className="inline-flex items-center gap-1 text-emerald-700 font-medium">
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                        <span>Ready ({formatByteSize(row.stagedFile.sizeBytes)})</span>
+                      </span>
                     ) : (
-                      <div className="space-y-0.5">
-                        <span className="text-amber-800 font-medium block">
-                          Awaiting local package
-                        </span>
-                        {row.downloadUrl && (
-                          <span className="text-[11px] text-blue-700 block">
-                            Vendor HTTPS URL saved
-                          </span>
-                        )}
-                      </div>
+                      <span className="text-amber-700 font-medium">Not downloaded</span>
                     )}
                   </td>
-                  <td className="px-3 py-2.5 align-top text-right">
+                  <td className="px-3 py-2.5 align-middle text-right whitespace-nowrap">
                     {canMutateRepo ? (
                       <div className="inline-flex items-center justify-end gap-1.5">
                         {row.stagedFile && onScheduleDeployment ? (
@@ -195,59 +136,45 @@ export function StagedFilesTable({
 }) {
   return (
     <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50">
+      <div className="px-3.5 py-2.5 border-b border-slate-200 bg-slate-50">
         <h3 className="text-xs font-semibold text-slate-900">
           Downloaded Files ({stagedPatches.length})
         </h3>
-        <p className="text-[11px] text-slate-500">
-          SHA-256 verified installers ready for rollout.
-        </p>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs text-left">
-          <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+          <thead className="bg-slate-50/70 border-b border-slate-200 text-slate-600">
             <tr>
-              <th className="px-3 py-2 font-medium">Folder / Filename</th>
-              <th className="px-3 py-2 font-medium">Linked Update</th>
-              <th className="px-3 py-2 font-medium">Size</th>
-              <th className="px-3 py-2 font-medium">SHA-256</th>
-              <th className="px-3 py-2 font-medium">Source &amp; Added</th>
-              <th className="px-3 py-2 font-medium text-right">Action</th>
+              <th className="px-3 py-2 font-medium">File</th>
+              <th className="px-3 py-2 font-medium w-28">Update</th>
+              <th className="px-3 py-2 font-medium w-24">Size</th>
+              <th className="px-3 py-2 font-medium w-32">Added</th>
+              <th className="px-3 py-2 font-medium text-right w-24">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-200">
             {stagedPatches.length === 0 ? (
               <tr>
-                <td colSpan={6} className="px-4 py-5 text-center text-slate-500">
-                  No files downloaded yet — click Collect Required or Upload / URL above.
+                <td colSpan={5} className="px-4 py-5 text-center text-slate-500">
+                  No files downloaded yet.
                 </td>
               </tr>
             ) : (
               stagedPatches.map((file) => (
                 <tr key={file.id} className="hover:bg-slate-50">
-                  <td className="px-3 py-2.5 align-top font-mono text-slate-900">
-                    {file.folderName && (
-                      <div className="text-[11px] text-blue-700">{file.folderName}/</div>
-                    )}
-                    <div className="font-semibold">{file.filename}</div>
+                  <td className="px-3 py-2.5 font-mono text-slate-900 truncate max-w-xs">
+                    {file.filename}
                   </td>
-                  <td className="px-3 py-2.5 align-top font-mono text-slate-700">
+                  <td className="px-3 py-2.5 font-mono text-slate-600 whitespace-nowrap">
                     {file.externalId || 'Unlinked'}
                   </td>
-                  <td className="px-3 py-2.5 align-top font-mono tabular-nums text-slate-700">
+                  <td className="px-3 py-2.5 font-mono tabular-nums text-slate-700 whitespace-nowrap">
                     {formatByteSize(file.sizeBytes)}
                   </td>
-                  <td
-                    title={file.sha256}
-                    className="px-3 py-2.5 align-top font-mono text-[11px] text-slate-600"
-                  >
-                    {file.sha256.slice(0, 12)}…
+                  <td className="px-3 py-2.5 text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                    {formatShortDate(file.stagedAt)}
                   </td>
-                  <td className="px-3 py-2.5 align-top text-[11px] text-slate-600">
-                    <div className="font-medium text-slate-800">{file.sourceType}</div>
-                    <div>{formatShortDate(file.stagedAt)}</div>
-                  </td>
-                  <td className="px-3 py-2.5 align-top text-right">
+                  <td className="px-3 py-2.5 text-right whitespace-nowrap">
                     {canMutateRepo ? (
                       <button
                         onClick={() => onDeleteStagedPatch(file.id)}

@@ -40,13 +40,10 @@ export function AlertingTab({
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5 text-xs">
       <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-        <div>
-          <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">Alerting &amp; Notifications</h2>
-          <p className="text-[11px] text-slate-500">Configure HTTPS webhooks for security and rollout events.</p>
-        </div>
+        <h2 className="text-sm font-semibold text-slate-900">Alerts &amp; Notifications</h2>
         {settings.alertLastDispatchStatus && (
-          <span className="text-[10px] font-mono text-slate-500">
-            Last webhook: {settings.alertLastDispatchStatus}
+          <span className="text-[11px] font-mono text-slate-500">
+            Last sent: {settings.alertLastDispatchStatus}
             {settings.alertLastDispatchAt ? ` (${formatShortDate(settings.alertLastDispatchAt)})` : ''}
           </span>
         )}
@@ -54,8 +51,8 @@ export function AlertingTab({
 
       <div className="space-y-2.5">
         <div>
-          <label className="block text-[10px] font-medium text-slate-500 mb-1">
-            SIEM / Slack / Teams Webhook URL (HTTPS)
+          <label className="block text-[11px] font-medium text-slate-600 mb-1">
+            Slack / Teams / Webhook URL
           </label>
           <div className="flex gap-2">
             <input
@@ -91,10 +88,10 @@ export function AlertingTab({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
           {(
             [
-              ['alertWebhookEnabled', 'Dispatch critical alerts to configured HTTPS webhook'],
-              ['alertOnKevMissing', 'Alert on unpatched Known Exploited Vulnerabilities (KEV)'],
-              ['alertOnDeploymentFailure', 'Alert on failed or auto-paused deployments'],
-              ['alertOnStaleConnector', 'Alert on unreachable assets & degraded connectors'],
+              ['alertWebhookEnabled', 'Send alerts to webhook URL'],
+              ['alertOnKevMissing', 'Alert on critical exploited updates'],
+              ['alertOnDeploymentFailure', 'Alert on failed deployments'],
+              ['alertOnStaleConnector', 'Alert on offline devices or connectors'],
             ] as const
           ).map(([key, label]) => (
             <label key={key} className="flex items-center gap-2.5 p-2 rounded border border-slate-200 bg-slate-50/40 hover:bg-white transition-colors cursor-pointer">

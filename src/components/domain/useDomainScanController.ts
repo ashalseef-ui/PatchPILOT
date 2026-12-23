@@ -20,8 +20,18 @@ export function useDomainScanController(params: {
   onImported: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
+  onPromptAddCredentials?: (actionTitle?: string, targetLabel?: string) => Promise<boolean>;
 }) {
-  const { kind, initialProfiles, credentialRefs, defaultAutoEnrollNewHosts = false, onImported, onRefreshWorkspace, onNotify } = params;
+  const {
+    kind,
+    initialProfiles,
+    credentialRefs,
+    defaultAutoEnrollNewHosts = false,
+    onImported,
+    onRefreshWorkspace,
+    onNotify,
+    onPromptAddCredentials,
+  } = params;
   const isDomain = kind === 'ad';
 
   const [context, setContext] = useState<DomainContextInfo | null>(null);
@@ -337,6 +347,15 @@ export function useDomainScanController(params: {
       setScanError(msg);
       onNotify(msg, true);
       return;
+    }
+    const hasVaultCred = credentialRefs.some((c) => c.secretPresent !== false);
+    const hasInlineCred = Boolean(bindUsername.trim() && bindPassword.length > 0);
+    if (!hasVaultCred && !hasInlineCred && onPromptAddCredentials) {
+      const ready = await onPromptAddCredentials(
+        isDomain ? 'Run Domain Scan' : 'Run CIDR Scan',
+        isDomain ? domainInput.trim() || 'Active Directory' : cidrInput.trim() || 'Local Subnet'
+      );
+      if (!ready) return;
     }
     clearTimers();
     setScanning(true);

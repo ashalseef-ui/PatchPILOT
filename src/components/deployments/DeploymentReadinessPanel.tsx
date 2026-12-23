@@ -41,16 +41,22 @@ export function DeploymentReadinessPanel({
 
   return (
     <section className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <ShieldCheck className="w-4 h-4 text-blue-700" />
-            <span>Deployments &amp; Readiness Check</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Deploy verified updates directly to all eligible devices or choose specific devices.
-            Checks prerequisites, backups, and storage availability before rollout.
-          </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <ShieldCheck className="w-4 h-4 text-blue-700 shrink-0" />
+          <h2 className="text-sm font-semibold text-slate-900">Deployments</h2>
+          <button
+            type="button"
+            onClick={() => setCheckOpen((v) => !v)}
+            className="ml-2 inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900"
+          >
+            <span>{checkOpen ? 'Hide readiness' : 'Check readiness'}</span>
+            {checkOpen ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </button>
         </div>
         {canOperate && (
           <button
@@ -61,21 +67,6 @@ export function DeploymentReadinessPanel({
             <span>Deploy Update</span>
           </button>
         )}
-      </div>
-
-      <div className="pt-2 border-t border-slate-100">
-        <button
-          type="button"
-          onClick={() => setCheckOpen((v) => !v)}
-          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 hover:text-slate-900"
-        >
-          <span>{checkOpen ? 'Hide readiness check' : 'Check deployment readiness'}</span>
-          {checkOpen ? (
-            <ChevronUp className="w-3.5 h-3.5 text-slate-500" />
-          ) : (
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500" />
-          )}
-        </button>
       </div>
 
       {checkOpen && (
@@ -187,15 +178,7 @@ export function DeploymentReadinessPanel({
           <div className="flex items-center gap-2">
             <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
             <span>
-              {missingBackupNetworkAssets.length} network/storage asset(s) lack a recent verified
-              configuration backup (e.g.,{' '}
-              <span className="font-mono">
-                {missingBackupNetworkAssets
-                  .slice(0, 3)
-                  .map((a) => a.hostname)
-                  .join(', ')}
-              </span>
-              ).
+              {missingBackupNetworkAssets.length} network/storage device(s) need a backup.
             </span>
           </div>
           <button

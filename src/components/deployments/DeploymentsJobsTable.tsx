@@ -26,14 +26,9 @@ export function DeploymentsJobsTable({
   return (
     <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
       <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-slate-900">
-            Deployment Jobs ({deployments.length})
-          </h3>
-          <span className="text-xs text-slate-500">
-            Inspect target logs, dispatch live execution, verify reboots, or roll back
-          </span>
-        </div>
+        <h3 className="text-sm font-semibold text-slate-900">
+          Jobs ({deployments.length})
+        </h3>
         <select
           aria-label="Filter deployments by status"
           value={statusFilter}
@@ -107,11 +102,6 @@ export function DeploymentsJobsTable({
                       >
                         {dep.name}
                       </button>
-                      <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="font-mono text-[11px] text-slate-500">
-                          {dep.adapterMode}
-                        </span>
-                      </div>
                     </td>
                     <td className="px-3 py-2.5">
                       <div className="font-mono text-slate-900">{upd?.externalId}</div>
@@ -194,7 +184,7 @@ export function DeploymentsJobsTable({
                 <StatusBadge label={dep.status} compact />
               </div>
               <div className="text-[11px] text-slate-600 font-mono tabular-nums">
-                {dep.successCount} ok · {dep.failureCount} fail · {dep.adapterMode}
+                {dep.successCount} ok · {dep.failureCount} fail
               </div>
               {dep.pausedReason && (
                 <p className="text-[11px] text-slate-600">{dep.pausedReason}</p>

@@ -4,6 +4,8 @@ import {
   Ban,
   Cable,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Edit3,
   Plus,
@@ -60,6 +62,8 @@ export function ConnectorsView({
   const [jobConnFilter, setJobConnFilter] = useState('ALL');
   const [jobStateFilter, setJobStateFilter] = useState('ALL');
   const [busyConn, setBusyConn] = useState<string | null>(null);
+  const [showJobQueue, setShowJobQueue] = useState(false);
+  const [showBackups, setShowBackups] = useState(false);
 
   const isLocalPreviewUrl = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])/i.test(
     agentBaseUrl.trim()
@@ -82,16 +86,10 @@ export function ConnectorsView({
   return (
     <div className="space-y-3">
       <section className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-            <Cable className="w-4 h-4 text-blue-700" />
-            <span>On-Premises Connectors (Outbound Encrypted Plane)</span>
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Connectors initiate outbound HTTPS sessions with short-lived signed tokens and execute
-            OS, WinRM, SNMPv3, SSH, and Storage API jobs inside private segments.
-          </p>
-        </div>
+        <h2 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
+          <Cable className="w-4 h-4 text-blue-700" />
+          <span>Site Connectors</span>
+        </h2>
 
         {isAdmin && (
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3">
@@ -322,20 +320,11 @@ export function ConnectorsView({
                       <StatusBadge label={c.status} compact />
                     </div>
 
-                    <div className="text-[11px] text-slate-600 space-y-1">
-                      <div>
-                        Version <span className="font-mono">{c.version}</span> ·{' '}
-                        {c.managedAssetCount} assets
-                      </div>
-                      <div>Auth: {c.authMode}</div>
-                      <div className="tabular-nums">
-                        Heartbeat: {formatShortDate(c.lastHeartbeatAt)}
-                      </div>
-                      <div className="text-slate-500">Adapters: {c.capabilities.join(', ')}</div>
+                    <div className="text-[11px] text-slate-600 tabular-nums">
+                      {c.managedAssetCount} devices · Last seen {formatShortDate(c.lastHeartbeatAt)}
                     </div>
 
-                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-200 flex-wrap">
-                      <span className="font-mono text-[11px] text-slate-500">{c.id}</span>
+                    <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 flex-wrap">
                       {isAdmin && (
                         <div className="flex items-center gap-1">
                           <button
@@ -411,225 +400,228 @@ export function ConnectorsView({
         )}
       </section>
 
-      {/* Connector & Execution Job Queue */}
+      {/* Collapsible Job Queue */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div>
-            <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
-              <Activity className="w-4 h-4 text-blue-700" />
-              <span>Connector &amp; Execution Job Queue ({filteredJobs.length})</span>
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Tracks connector routing, idempotency keys, retry attempts, and execution timeouts.
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="Filter jobs by connector"
-              value={jobConnFilter}
-              onChange={(e) => setJobConnFilter(e.target.value)}
-              className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-            >
-              <option value="ALL">All Connectors</option>
-              {workspace.connectors.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.name} ({c.site})
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Filter jobs by state"
-              value={jobStateFilter}
-              onChange={(e) => setJobStateFilter(e.target.value)}
-              className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
-            >
-              <option value="ALL">All States</option>
-              <option value="Queued">Queued</option>
-              <option value="Running">Running</option>
-              <option value="Paused">Paused</option>
-              <option value="Completed">Completed</option>
-              <option value="Partially Completed">Partially Completed</option>
-              <option value="Failed">Failed</option>
-              <option value="Cancelled">Cancelled</option>
-            </select>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={() => setShowJobQueue((v) => !v)}
+          className="w-full px-4 py-3 flex items-center justify-between gap-2 hover:bg-slate-50 text-left"
+        >
+          <span className="text-xs font-semibold text-slate-800 flex items-center gap-2">
+            <Activity className="w-4 h-4 text-blue-700" />
+            <span>Show job queue ({filteredJobs.length})</span>
+          </span>
+          {showJobQueue ? (
+            <ChevronUp className="w-4 h-4 text-slate-400" />
+          ) : (
+            <ChevronDown className="w-4 h-4 text-slate-400" />
+          )}
+        </button>
 
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-              <tr>
-                <th className="px-3 py-2.5 font-medium">Job &amp; Type</th>
-                <th className="px-3 py-2.5 font-medium">Connector</th>
-                <th className="px-3 py-2.5 font-medium">State</th>
-                <th className="px-3 py-2.5 font-medium">Retries / Timeout</th>
-                <th className="px-3 py-2.5 font-medium">Idempotency Key</th>
-                <th className="px-3 py-2.5 font-medium">Updated</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {filteredJobs.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="px-3 py-4 text-center text-slate-500 space-y-1.5">
-                    <div>No execution jobs match the active filter.</div>
-                    {(jobConnFilter !== 'ALL' || jobStateFilter !== 'ALL') && (
-                      <button
-                        onClick={() => {
-                          setJobConnFilter('ALL');
-                          setJobStateFilter('ALL');
-                        }}
-                        className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                      >
-                        Reset Filters
-                      </button>
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                filteredJobs.slice(0, 20).map((job) => {
-                  const conn = workspace.connectors.find((c) => c.id === job.connectorId);
-                  const dep = job.deploymentId
-                    ? workspace.deployments.find((d) => d.id === job.deploymentId)
-                    : null;
-                  return (
-                    <tr key={job.id} className="hover:bg-slate-50">
-                      <td className="px-3 py-2.5">
-                        <div className="font-medium text-slate-900">{job.jobType}</div>
-                        <div className="text-[11px] text-slate-500 truncate max-w-xs">
-                          {dep?.name ?? job.id}
-                        </div>
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700">
-                        {conn?.name ?? job.connectorId}
-                      </td>
-                      <td className="px-3 py-2.5">
-                        <StatusBadge label={job.state} compact />
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 tabular-nums">
-                        {job.attempts}/{job.maxRetries} · {job.timeoutSeconds}s
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
-                        {job.idempotencyKey}
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
-                        {formatShortDate(job.updatedAt)}
+        {showJobQueue && (
+          <>
+            <div className="px-4 py-2.5 border-t border-slate-200 flex flex-wrap items-center gap-2 bg-slate-50/50">
+              <select
+                aria-label="Filter jobs by connector"
+                value={jobConnFilter}
+                onChange={(e) => setJobConnFilter(e.target.value)}
+                className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+              >
+                <option value="ALL">All Connectors</option>
+                {workspace.connectors.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.site})
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filter jobs by state"
+                value={jobStateFilter}
+                onChange={(e) => setJobStateFilter(e.target.value)}
+                className="text-xs rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+              >
+                <option value="ALL">All States</option>
+                <option value="Queued">Queued</option>
+                <option value="Running">Running</option>
+                <option value="Paused">Paused</option>
+                <option value="Completed">Completed</option>
+                <option value="Partially Completed">Partially Completed</option>
+                <option value="Failed">Failed</option>
+                <option value="Cancelled">Cancelled</option>
+              </select>
+            </div>
+
+            <div className="hidden md:block overflow-x-auto border-t border-slate-200">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5 font-medium">Job</th>
+                    <th className="px-3 py-2.5 font-medium">Connector</th>
+                    <th className="px-3 py-2.5 font-medium">State</th>
+                    <th className="px-3 py-2.5 font-medium">Retries</th>
+                    <th className="px-3 py-2.5 font-medium">Updated</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredJobs.length === 0 ? (
+                    <tr>
+                      <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
+                        No jobs match the active filter.
                       </td>
                     </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <div className="md:hidden divide-y divide-slate-200">
-          {filteredJobs.length === 0 ? (
-            <div className="p-4 text-center text-xs text-slate-500">
-              No execution jobs match the active filter.
+                  ) : (
+                    filteredJobs.slice(0, 20).map((job) => {
+                      const conn = workspace.connectors.find((c) => c.id === job.connectorId);
+                      const dep = job.deploymentId
+                        ? workspace.deployments.find((d) => d.id === job.deploymentId)
+                        : null;
+                      return (
+                        <tr key={job.id} className="hover:bg-slate-50">
+                          <td className="px-3 py-2.5">
+                            <div className="font-medium text-slate-900">{job.jobType}</div>
+                            {dep?.name && (
+                              <div className="text-[11px] text-slate-500 truncate max-w-xs">
+                                {dep.name}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700">
+                            {conn?.name ?? job.connectorId}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <StatusBadge label={job.state} compact />
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-[11px] text-slate-700 tabular-nums">
+                            {job.attempts}/{job.maxRetries}
+                          </td>
+                          <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums whitespace-nowrap">
+                            {formatShortDate(job.updatedAt)}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
             </div>
-          ) : (
-            filteredJobs.slice(0, 15).map((job) => (
-              <div key={job.id} className="p-3.5 text-xs space-y-1">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-slate-900">{job.jobType}</span>
-                  <StatusBadge label={job.state} compact />
+
+            <div className="md:hidden divide-y divide-slate-200 border-t border-slate-200">
+              {filteredJobs.length === 0 ? (
+                <div className="p-4 text-center text-xs text-slate-500">
+                  No jobs match the active filter.
                 </div>
-                <div className="font-mono text-[11px] text-slate-600 tabular-nums">
-                  {job.connectorId} · Attempt {job.attempts}/{job.maxRetries} · {job.idempotencyKey}
-                </div>
-              </div>
-            ))
-          )}
-        </div>
+              ) : (
+                filteredJobs.slice(0, 15).map((job) => (
+                  <div key={job.id} className="p-3.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-900">{job.jobType}</span>
+                      <StatusBadge label={job.state} compact />
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-600 tabular-nums">
+                      {job.connectorId} · {job.attempts}/{job.maxRetries}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </>
+        )}
       </section>
 
-      {/* Configuration Backups Ledger */}
+      {/* Collapsible Configuration Backups */}
       <section className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="px-4 py-3 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+        <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowBackups((v) => !v)}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 hover:text-slate-950"
+          >
             <Archive className="w-4 h-4 text-blue-700" />
-            <h3 className="text-sm font-semibold text-slate-900">
-              Configuration Backups ({workspace.configurationBackups.length})
-            </h3>
-          </div>
+            <span>Show backups ({workspace.configurationBackups.length})</span>
+            {showBackups ? (
+              <ChevronUp className="w-4 h-4 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-slate-400" />
+            )}
+          </button>
           {canOperate && backupEligibleAssets.length > 0 && (
             <button
               onClick={() => onCaptureBackups(backupEligibleAssets.map((a) => a.id))}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap shrink-0"
             >
               <Archive className="w-3.5 h-3.5" />
-              <span>Capture Eligible Backups</span>
+              <span>Backup Devices</span>
             </button>
           )}
         </div>
-        <div className="hidden md:block overflow-x-auto">
-          <table className="w-full text-xs text-left">
-            <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
-              <tr>
-                <th className="px-3 py-2.5 font-medium">Asset</th>
-                <th className="px-3 py-2.5 font-medium">Summary</th>
-                <th className="px-3 py-2.5 font-medium">SHA-256 Checksum</th>
-                <th className="px-3 py-2.5 font-medium">Captured</th>
-                <th className="px-3 py-2.5 font-medium">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
+        {showBackups && (
+          <>
+            <div className="hidden md:block overflow-x-auto border-t border-slate-200">
+              <table className="w-full text-xs text-left">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="px-3 py-2.5 font-medium">Device</th>
+                    <th className="px-3 py-2.5 font-medium">Summary</th>
+                    <th className="px-3 py-2.5 font-medium">Captured</th>
+                    <th className="px-3 py-2.5 font-medium">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {workspace.configurationBackups.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="px-3 py-4 text-center text-slate-500">
+                        No backups captured yet.
+                      </td>
+                    </tr>
+                  ) : (
+                    workspace.configurationBackups.map((bak) => {
+                      const asset = workspace.assets.find((a) => a.id === bak.assetId);
+                      return (
+                        <tr key={bak.id}>
+                          <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
+                            {asset?.hostname ?? bak.assetId}
+                          </td>
+                          <td className="px-3 py-2.5 text-slate-700">{bak.configSummary}</td>
+                          <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
+                            {formatShortDate(bak.createdAt)}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <StatusBadge label={bak.status} compact />
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="md:hidden divide-y divide-slate-200 border-t border-slate-200">
               {workspace.configurationBackups.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="px-3 py-4 text-center text-slate-500">
-                    No configuration backups captured yet.
-                  </td>
-                </tr>
+                <div className="p-4 text-center text-xs text-slate-500">
+                  No backups captured yet.
+                </div>
               ) : (
                 workspace.configurationBackups.map((bak) => {
                   const asset = workspace.assets.find((a) => a.id === bak.assetId);
                   return (
-                    <tr key={bak.id}>
-                      <td className="px-3 py-2.5 font-mono font-semibold text-slate-900">
-                        {asset?.hostname ?? bak.assetId}
-                      </td>
-                      <td className="px-3 py-2.5 text-slate-700">{bak.configSummary}</td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-500">
-                        {bak.checksumSha256.slice(0, 20)}...
-                      </td>
-                      <td className="px-3 py-2.5 font-mono text-[11px] text-slate-600 tabular-nums">
-                        {formatShortDate(bak.createdAt)}
-                      </td>
-                      <td className="px-3 py-2.5">
+                    <div key={bak.id} className="p-3.5 text-xs space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono font-semibold text-slate-900">
+                          {asset?.hostname ?? bak.assetId}
+                        </span>
                         <StatusBadge label={bak.status} compact />
-                      </td>
-                    </tr>
+                      </div>
+                      <div className="text-slate-600">{bak.configSummary}</div>
+                      <div className="text-[11px] text-slate-500 tabular-nums">
+                        {formatShortDate(bak.createdAt)}
+                      </div>
+                    </div>
                   );
                 })
               )}
-            </tbody>
-          </table>
-        </div>
-        <div className="md:hidden divide-y divide-slate-200">
-          {workspace.configurationBackups.length === 0 ? (
-            <div className="p-4 text-center text-xs text-slate-500">
-              No configuration backups captured yet.
             </div>
-          ) : (
-            workspace.configurationBackups.map((bak) => {
-              const asset = workspace.assets.find((a) => a.id === bak.assetId);
-              return (
-                <div key={bak.id} className="p-3.5 text-xs space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono font-semibold text-slate-900">
-                      {asset?.hostname ?? bak.assetId}
-                    </span>
-                    <StatusBadge label={bak.status} compact />
-                  </div>
-                  <div className="text-slate-600">{bak.configSummary}</div>
-                  <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                    {bak.checksumSha256.slice(0, 16)}... · {formatShortDate(bak.createdAt)}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+          </>
+        )}
       </section>
     </div>
   );
