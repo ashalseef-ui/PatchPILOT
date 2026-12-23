@@ -1,4 +1,4 @@
-import type { NextFunction, Request, Response } from 'express';
+import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type {
   AssetType,
   Criticality,
@@ -20,6 +20,14 @@ import {
   verifyConnectorRegistration,
 } from '../storage.ts';
 import { verifyConnectorToken, verifySessionToken } from './vault.ts';
+
+export function asyncHandler(
+  fn: (req: AuthedRequest, res: Response, next: NextFunction) => unknown
+): RequestHandler {
+  return (req, res, next) => {
+    Promise.resolve(fn(req as AuthedRequest, res, next)).catch(next);
+  };
+}
 
 export interface AuthedRequest extends Request {
   user?: UserAccount;

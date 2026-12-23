@@ -16,10 +16,6 @@ import {
   type InstalledPatchKind,
   type UninstallBatchOutcome,
 } from '../../../shared/uninstall.ts';
-import {
-  MissingUpdatesBanner,
-  collectMissingUpdatesForCategory,
-} from '../dashboard/MissingUpdatesBanner.tsx';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function AssetInstalledPatchesTab({
@@ -72,11 +68,6 @@ export function AssetInstalledPatchesTab({
         deploymentTargets,
       }),
     [asset, software, updates, assetUpdates, deployments, deploymentTargets]
-  );
-
-  const missingOsPatches = useMemo(
-    () => collectMissingUpdatesForCategory(asset, 'OS Patch', assetUpdates, updates),
-    [asset, assetUpdates, updates]
   );
 
   const [pendingAutoClearFilter, setPendingAutoClearFilter] = useState(false);
@@ -198,14 +189,7 @@ export function AssetInstalledPatchesTab({
         </div>
       )}
 
-      <MissingUpdatesBanner
-        title="Missing OS Patches"
-        emptyLabel="OS patches"
-        items={missingOsPatches}
-        scannedAt={asset.pendingUpdatesScannedAt}
-        note={asset.pendingUpdatesNote}
-        onSelectUpdate={onSelectUpdate}
-      />
+
 
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[200px]">

@@ -18,6 +18,7 @@ import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.
 import {
   type AuthedRequest,
   activeDomainScanControllers,
+  asyncHandler,
   requireRole,
 } from '../../security/middleware.ts';
 import { runInTenantContext } from '../../storage.ts';
@@ -32,7 +33,7 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
   router.get(
     '/assets/domain-info',
     requireRole(['Administrator', 'Operator', 'Auditor', 'Read-only user']),
-    async (_req, res) => {
+    asyncHandler(async (_req, res) => {
       try {
         const info = await detectLocalDomainContext();
         res.json(info);
@@ -41,13 +42,13 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
           error: err instanceof Error ? err.message : 'Failed to detect domain context.',
         });
       }
-    }
+    })
   );
 
   router.post(
     '/assets/domain-scan',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
@@ -127,7 +128,7 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
         dsActivitySignal?.removeEventListener('abort', onActivityAbort);
         res.off('close', onClose);
       }
-    }
+    })
   );
 
   router.post(
@@ -211,7 +212,7 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
       activeDomainJobActivityIds.set(`${tenantId}:${jobId}`, bgActId);
 
       setImmediate(() => {
-        runInTenantContext(tenantId, async () => {
+        void runInTenantContext(tenantId, async () => {
           const startedMs = Date.now();
           try {
             const tenantDb = getDatabase();
@@ -266,27 +267,36 @@ export function registerAssetDomainDiscoveryRoutes(router: Router): void {
             );
             persistDatabase();
           } catch (err) {
-            const tenantDb = getDatabase();
-            const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
             const msg = err instanceof Error ? err.message : 'Domain scan failed.';
-            if (target) {
-              target.status = controller.signal.aborted ? 'Cancelled' : 'Failed';
-              target.completedAt = new Date().toISOString();
-              target.durationMs = Date.now() - startedMs;
-              target.error = msg;
+            try {
+              const tenantDb = getDatabase();
+              const target = (tenantDb.domainScanJobs ?? []).find((j) => j.id === jobId);
+              if (target) {
+                target.status = controller.signal.aborted ? 'Cancelled' : 'Failed';
+                target.completedAt = new Date().toISOString();
+                target.durationMs = Date.now() - startedMs;
+                target.error = msg;
+              }
+              finishActivity(
+                tenantId,
+                bgActId,
+                controller.signal.aborted ? 'warning' : 'failed',
+                controller.signal.aborted ? 'Stopped by user' : msg
+              );
+              persistDatabase();
+            } catch (persistErr) {
+              console.error('[domain-scan] Failed updating error state for background scan job:', persistErr);
             }
-            finishActivity(
-              tenantId,
-              bgActId,
-              controller.signal.aborted ? 'warning' : 'failed',
-              controller.signal.aborted ? 'Stopped by user' : msg
-            );
-            persistDatabase();
           } finally {
             bgActivitySignal?.removeEventListener('abort', onBgAbort);
             activeDomainScanControllers.delete(`${tenantId}:${jobId}`);
             activeDomainJobActivityIds.delete(`${tenantId}:${jobId}`);
           }
+        }).catch((ctxErr) => {
+          console.error('[domain-scan] Background tenant execution failed:', ctxErr);
+          bgActivitySignal?.removeEventListener('abort', onBgAbort);
+          activeDomainScanControllers.delete(`${tenantId}:${jobId}`);
+          activeDomainJobActivityIds.delete(`${tenantId}:${jobId}`);
         });
       });
 

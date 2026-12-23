@@ -1,13 +1,17 @@
 export { validateSafeHttpsUrl } from './security/sso.ts';
 
 export {
+  assertSufficientDiskSpace,
   computeFileSha256,
   computeFileSha256Async,
   ensurePatchRepoDir,
   ensureSafeRepoSubdir,
+  getAvailableDiskBytes,
   getPatchRepoHealth,
   getUpdateFolderRelativePath,
+  isPathWithinDir,
   isUpdateFolderOrganizationEnabled,
+  replaceFileSafe,
   resolvePatchRepoDir,
   resolveSafeRepoFile,
   resolveSafeRepoRelativeFile,
@@ -27,6 +31,7 @@ export {
 export {
   collectRequiredPatchesToRepo,
   downloadPatchFromVerifiedUrl,
+  preflightPatchDownload,
   stagePatchBuffer,
   type CollectProgressEvent,
   type CollectRequiredPatchesOptions,

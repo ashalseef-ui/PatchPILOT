@@ -325,26 +325,41 @@ function normalizeDate(raw) {
 }
 
 async function runPs(script, timeout = 25000) {
-  const useStdin = script.length >= 20000;
-  for (const shell of ['powershell.exe', 'pwsh.exe']) {
-    const args = useStdin
-      ? ['-NoProfile', '-NonInteractive', '-Command', '-']
-      : ['-NoProfile', '-NonInteractive', '-Command', script];
-    const out = await new Promise((resolve) => {
-      const child = execFile(
-        shell,
-        args,
-        { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true },
-        (err, stdout) => resolve(!err && stdout && stdout.trim() ? stdout : (stdout && stdout.trim() ? stdout : ''))
-      );
-      if (useStdin && child.stdin) {
-        child.stdin.on('error', () => {});
-        child.stdin.end(script + '\\n', 'utf8');
-      }
-    });
-    if (out) return out;
+  let tempFile = null;
+  let psArgs;
+  if (script.length >= 12000) {
+    tempFile = path.join(os.tmpdir(), \`patchpilot-agent-\${crypto.randomUUID()}.ps1\`);
+    fs.writeFileSync(tempFile, \`\\uFEFF\${script}\`, { encoding: 'utf8', mode: 0o600 });
+    psArgs = ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tempFile];
+  } else {
+    psArgs = ['-NoProfile', '-NonInteractive', '-Command', script];
   }
-  return '';
+  try {
+    for (const shell of ['powershell.exe', 'pwsh.exe']) {
+      const out = await new Promise((resolve) => {
+        try {
+          const child = execFile(
+            shell,
+            psArgs,
+            { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true },
+            (err, stdout) => resolve(!err && stdout && stdout.trim() ? stdout : (stdout && stdout.trim() ? stdout : ''))
+          );
+          if (child.stdin) {
+            child.stdin.on('error', () => {});
+            child.stdin.end();
+          }
+        } catch {
+          resolve('');
+        }
+      });
+      if (out) return out;
+    }
+    return '';
+  } finally {
+    if (tempFile) {
+      try { if (fs.existsSync(tempFile)) fs.unlinkSync(tempFile); } catch {}
+    }
+  }
 }
 
 async function collectWindows() {

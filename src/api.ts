@@ -36,6 +36,7 @@ import type {
   JobEvent,
   MaintenanceWindow,
   PaginationMeta,
+  PatchDownloadPreflight,
   PatchRepoHealth,
   PrivilegeEscalationMethod,
   SavedFilter,
@@ -345,6 +346,13 @@ export const api = {
       requiredPatchManifest: RequiredPatchManifestRow[];
     }>('PUT', '/api/patch-repo/config', payload),
   scanPatchRepo: () => sendJson<{ repoPath: string; scannedCount: number; matchedCount: number; stagedPatches: StagedPatchFile[] }>('POST', '/api/patch-repo/scan'),
+  preflightPatchDownload: (payload: {
+    updateIds?: string[];
+    url?: string;
+    updateId?: string | null;
+    filename?: string;
+    expectedSizeBytes?: number;
+  }) => sendJson<PatchDownloadPreflight>('POST', '/api/patch-repo/preflight', payload),
   collectRequiredPatches: (updateIds?: string[], categoryLabel?: string) =>
     sendJson<{
       repoPath: string;

@@ -42,7 +42,7 @@ export function StagePatchModal({
     updateId?: string | null;
     filename?: string;
     expectedSha256?: string;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
 }) {
   const [stageMode, setStageMode] = useState<'file' | 'url'>('file');
   const [stageUpdateId, setStageUpdateId] = useState('');
@@ -108,13 +108,13 @@ export function StagePatchModal({
     }
     setRepoBusy('stage');
     try {
-      await onCollectPatchFromUrl({
+      const result = await onCollectPatchFromUrl({
         url: stageUrl.trim(),
         updateId: linkedId,
         filename: stageFilename.trim() || undefined,
         expectedSha256: expectedSha,
       });
-      onClose();
+      if (result !== false) onClose();
     } catch (err) {
       setStageFormError(err instanceof Error ? err.message : 'Download failed');
     } finally {

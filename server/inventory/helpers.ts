@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -183,29 +184,90 @@ export async function safeExecFile(
   args: string[],
   timeoutMs = 8000,
   maxBuffer = 8 * 1024 * 1024
-): Promise<{ stdout: string; stderr: string; ok: boolean }> {
+): Promise<{
+  stdout: string;
+  stderr: string;
+  ok: boolean;
+  exitCode: number | string | null;
+  errorMessage?: string;
+}> {
   try {
     const { stdout, stderr } = await execFileAsync(bin, args, {
       timeout: timeoutMs,
       maxBuffer,
       windowsHide: true,
     });
-    return { stdout: stdout || '', stderr: stderr || '', ok: true };
+    return { stdout: stdout || '', stderr: stderr || '', ok: true, exitCode: 0 };
   } catch (err) {
-    const e = err as { stdout?: unknown; stderr?: unknown };
+    const e = err as {
+      stdout?: unknown;
+      stderr?: unknown;
+      code?: unknown;
+      status?: unknown;
+      message?: unknown;
+    };
+    const rawCode = e?.code ?? e?.status ?? null;
+    const exitCode =
+      typeof rawCode === 'number' || typeof rawCode === 'string' ? rawCode : null;
     return {
       stdout: typeof e?.stdout === 'string' ? e.stdout : '',
       stderr: typeof e?.stderr === 'string' ? e.stderr : '',
       ok: false,
+      exitCode,
+      errorMessage: typeof e?.message === 'string' ? e.message : undefined,
     };
   }
 }
 
+export const PS_INLINE_COMMAND_MAX_CHARS = 12_000;
+
+export interface PreparedPowerShellExecution {
+  mode: 'command' | 'file';
+  args: string[];
+  tempFilePath: string | null;
+  cleanup: () => void;
+}
+
 /**
- * Runs a plain-text, read-only PowerShell script without
- * -EncodedCommand or -ExecutionPolicy Bypass, and without creating temp files.
- * Passes scripts under 20KB directly via -Command to avoid Windows PowerShell 5.1
- * `-Command -` stdin buffering/EOF bugs on multi-line try/catch blocks.
+ * Prepares PowerShell CLI arguments safely.
+ * Windows CreateProcessW enforces a 32,767-character command-line limit, so scripts at or above
+ * 12,000 characters are written to an ephemeral 0600 UTF-8 BOM .ps1 file and invoked via -File.
+ * This prevents `spawn ENAMETOOLONG` and keeps stdin exclusively free for JSON credential payloads.
+ */
+export function preparePowerShellExecution(script: string): PreparedPowerShellExecution {
+  if (script.length < PS_INLINE_COMMAND_MAX_CHARS) {
+    return {
+      mode: 'command',
+      args: ['-NoProfile', '-NonInteractive', '-Command', script],
+      tempFilePath: null,
+      cleanup: () => {},
+    };
+  }
+
+  const tempFilePath = path.join(os.tmpdir(), `patchpilot-ps-${crypto.randomUUID()}.ps1`);
+  fs.writeFileSync(tempFilePath, `\uFEFF${script}`, { encoding: 'utf8', mode: 0o600 });
+  let cleaned = false;
+  return {
+    mode: 'file',
+    args: ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', tempFilePath],
+    tempFilePath,
+    cleanup: () => {
+      if (cleaned) return;
+      cleaned = true;
+      try {
+        if (fs.existsSync(tempFilePath)) fs.unlinkSync(tempFilePath);
+      } catch {
+        // Ignore already-removed temp file
+      }
+    },
+  };
+}
+
+/**
+ * Runs a plain-text PowerShell script cleanly without -EncodedCommand.
+ * Short scripts (< 12KB) run inline via `-Command`; larger scripts (such as WinRM/CIM remote
+ * uninstall or full inventory collectors) run via a temporary `-File` script so they never exceed
+ * Windows command-line limits (`spawn ENAMETOOLONG`) while keeping `stdin` open for `stdinPayload`.
  */
 export function runPowerShellPlain(
   shell: 'powershell.exe' | 'pwsh.exe',
@@ -236,32 +298,67 @@ export function runPowerShellPlain(
         )
       : null;
 
+  let prepared: PreparedPowerShellExecution;
+  try {
+    prepared = preparePowerShellExecution(script);
+  } catch (err) {
+    const e = err as NodeJS.ErrnoException;
+    return Promise.resolve({
+      stdout: '',
+      stderr: '',
+      ok: false,
+      code: e?.code,
+      errorMessage: e?.message || 'Failed to prepare PowerShell script.',
+    });
+  }
+
   const execAttempt = (
     bin: string
   ): Promise<{ stdout: string; stderr: string; ok: boolean; code?: string; errorMessage?: string }> =>
     new Promise((resolve) => {
-      const useDirectCommand = Boolean(stdinPayload) || script.length < 20_000;
-      const args = useDirectCommand
-        ? ['-NoProfile', '-NonInteractive', '-Command', script]
-        : ['-NoProfile', '-NonInteractive', '-Command', '-'];
-
+      let settled = false;
       let onAbort: (() => void) | null = null;
-      const child = execFile(
-        bin,
-        args,
-        { timeout: timeoutMs, maxBuffer, windowsHide: true, env },
-        (err, stdout, stderr) => {
-          if (onAbort && signal) signal.removeEventListener('abort', onAbort);
-          const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
-          resolve({
-            stdout: typeof stdout === 'string' ? stdout : '',
-            stderr: typeof stderr === 'string' ? stderr : '',
-            ok: !err,
-            code: e?.code,
-            errorMessage: signal?.aborted ? 'Stopped by user.' : e?.message,
-          });
-        }
-      );
+      const done = (res: {
+        stdout: string;
+        stderr: string;
+        ok: boolean;
+        code?: string;
+        errorMessage?: string;
+      }) => {
+        if (settled) return;
+        settled = true;
+        if (onAbort && signal) signal.removeEventListener('abort', onAbort);
+        resolve(res);
+      };
+
+      let child;
+      try {
+        child = execFile(
+          bin,
+          prepared.args,
+          { timeout: timeoutMs, maxBuffer, windowsHide: true, env },
+          (err, stdout, stderr) => {
+            const e = err as (NodeJS.ErrnoException & { killed?: boolean }) | null;
+            done({
+              stdout: typeof stdout === 'string' ? stdout : '',
+              stderr: typeof stderr === 'string' ? stderr : '',
+              ok: !err,
+              code: e?.code,
+              errorMessage: signal?.aborted ? 'Stopped by user.' : e?.message,
+            });
+          }
+        );
+      } catch (spawnErr) {
+        const e = spawnErr as NodeJS.ErrnoException;
+        done({
+          stdout: '',
+          stderr: '',
+          ok: false,
+          code: e?.code,
+          errorMessage: e?.message || String(spawnErr),
+        });
+        return;
+      }
 
       if (signal) {
         onAbort = () => {
@@ -275,14 +372,7 @@ export function runPowerShellPlain(
         else signal.addEventListener('abort', onAbort, { once: true });
       }
 
-      if (!useDirectCommand && child.stdin) {
-        const cleaned = script
-          .split(/\r?\n/)
-          .filter((l) => l.trim().length > 0)
-          .join('\r\n');
-        child.stdin.on('error', () => {});
-        child.stdin.end(`${cleaned}\r\n\r\n`, 'utf8');
-      } else if (child.stdin) {
+      if (child.stdin) {
         child.stdin.on('error', () => {});
         if (stdinPayload !== undefined) {
           child.stdin.end(`${stdinPayload}\n`, 'utf8');
@@ -292,25 +382,29 @@ export function runPowerShellPlain(
       }
     });
 
-  return execAttempt(shell).then(async (first) => {
-    if (!first.ok && first.code === 'ENOENT' && fallbackShell && fs.existsSync(fallbackShell)) {
-      const second = await execAttempt(fallbackShell);
+  return execAttempt(shell)
+    .then(async (first) => {
+      if (!first.ok && first.code === 'ENOENT' && fallbackShell && fs.existsSync(fallbackShell)) {
+        const second = await execAttempt(fallbackShell);
+        return {
+          stdout: second.stdout,
+          stderr: second.stderr,
+          ok: second.ok,
+          code: second.code,
+          errorMessage: second.errorMessage,
+        };
+      }
       return {
-        stdout: second.stdout,
-        stderr: second.stderr,
-        ok: second.ok,
-        code: second.code,
-        errorMessage: second.errorMessage,
+        stdout: first.stdout,
+        stderr: first.stderr,
+        ok: first.ok,
+        code: first.code,
+        errorMessage: first.errorMessage,
       };
-    }
-    return {
-      stdout: first.stdout,
-      stderr: first.stderr,
-      ok: first.ok,
-      code: first.code,
-      errorMessage: first.errorMessage,
-    };
-  });
+    })
+    .finally(() => {
+      prepared.cleanup();
+    });
 }
 
 /** Runs PowerShell using powershell.exe first, falling back to pwsh.exe if powershell.exe is missing (or errored with empty stdout when fallbackOnError is set). */

@@ -46,11 +46,11 @@ export function WizardDiscoverStep({
 }) {
   const [cidrOverride, setCidrOverride] = useState(workspace.settings.autoDiscoveryCidrs || '');
   const [credentialRefId, setCredentialRefId] = useState<string>('');
-  const [autoScanNewHosts, setAutoScanNewHosts] = useState(true);
+  const autoScanNewHosts = false;
 
   const [manualInput, setManualInput] = useState('');
   const [manualAssetType, setManualAssetType] = useState<AssetType>('Windows Desktop');
-  const [manualScanNow, setManualScanNow] = useState(true);
+  const manualScanNow = false;
   const [addingManual, setAddingManual] = useState(false);
 
   const [sweepingCidr, setSweepingCidr] = useState(false);
@@ -426,16 +426,10 @@ export function WizardDiscoverStep({
                 ))}
               </select>
             </div>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                disabled={!canOperate || isScanning}
-                checked={manualScanNow}
-                onChange={(e) => setManualScanNow(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              <span>Scan immediately after adding</span>
-            </label>
+            <input
+              type="hidden"
+              value="false"
+            />
           </div>
           <button
             type="button"
@@ -443,13 +437,7 @@ export function WizardDiscoverStep({
             onClick={handleAddManualDevices}
             className="w-full px-3 py-2 rounded-lg bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
           >
-            {addingManual
-              ? manualScanNow
-                ? 'Adding & Scanning…'
-                : 'Adding…'
-              : manualScanNow
-                ? 'Add & Scan Device'
-                : 'Add Device'}
+            {addingManual ? 'Adding…' : 'Add Device'}
           </button>
         </div>
 
@@ -496,16 +484,10 @@ export function WizardDiscoverStep({
                 ))}
               </select>
             </div>
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
-              <input
-                type="checkbox"
-                disabled={!canOperate || isScanning}
-                checked={autoScanNewHosts}
-                onChange={(e) => setAutoScanNewHosts(e.target.checked)}
-                className="rounded border-slate-300"
-              />
-              <span>Auto-scan new endpoints</span>
-            </label>
+            <input
+              type="hidden"
+              value="false"
+            />
           </div>
           <div className="flex items-center gap-1.5">
             {sweepingCidr && (

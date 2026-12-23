@@ -13,6 +13,7 @@ import { LiveActivityStrip } from './components/dashboard/LiveActivityStrip.tsx'
 import { ConsoleHeader } from './components/layout/ConsoleHeader.tsx';
 import { ConsoleSidebar, PRIMARY_NAV, type PrimaryView } from './components/layout/ConsoleSidebar.tsx';
 import { AlertsDrawer } from './components/modals/AlertsDrawer.tsx';
+import { ConfirmDownloadModal, type DownloadConfirmRequest } from './components/modals/ConfirmDownloadModal.tsx';
 import { ExcludeAssetModal } from './components/modals/ExcludeAssetModal.tsx';
 import { GlobalSearchModal } from './components/modals/GlobalSearchModal.tsx';
 import { SettingsView, type SettingsTab } from './components/settings/SettingsView.tsx';
@@ -59,6 +60,10 @@ export default function App() {
     request: ActionCredentialPromptRequest;
     resolve: (choice: ActionCredentialChoice | null) => void;
   } | null>(null);
+  const [downloadConfirm, setDownloadConfirm] = useState<{
+    request: DownloadConfirmRequest;
+    resolve: (outcome: 'confirm' | 'cancel' | 'change-location') => void;
+  } | null>(null);
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
 
   const promptForActionCredentials = useCallback(
@@ -73,6 +78,22 @@ export default function App() {
       return null;
     });
   }, []);
+
+  const promptForDownloadConfirm = useCallback(
+    (request: DownloadConfirmRequest): Promise<'confirm' | 'cancel' | 'change-location'> =>
+      new Promise((resolve) => setDownloadConfirm({ request, resolve })),
+    []
+  );
+
+  const resolveDownloadConfirm = useCallback(
+    (outcome: 'confirm' | 'cancel' | 'change-location') => {
+      setDownloadConfirm((prev) => {
+        if (prev) prev.resolve(outcome);
+        return null;
+      });
+    },
+    []
+  );
 
   const notify = useCallback((message: string, isError = false) => {
     setToast({ message, isError });
@@ -93,8 +114,9 @@ export default function App() {
     setSelectedUpdateId(null);
     setSelectedDeploymentId(null);
     resolveCredPrompt(null);
+    resolveDownloadConfirm('cancel');
     try { setAuthStatus(await api.getAuthStatus()); } catch { /* keep existing */ }
-  }, [resolveCredPrompt]);
+  }, [resolveCredPrompt, resolveDownloadConfirm]);
 
   const handleAuthenticated = useCallback(
     async (payload: { token: string; user: UserAccount; tenant: TenantRecord }) => {
@@ -165,7 +187,7 @@ export default function App() {
       startupEnabled = true;
     }
     if (startupEnabled) {
-      setSetupWizardStep('credentials');
+      setSetupWizardStep('policy');
       setSetupWizardOpen(true);
     }
   }, [workspace, wizardAutoCheckedTenantId]);
@@ -178,7 +200,8 @@ export default function App() {
         return;
       }
       if (e.key !== 'Escape') return;
-      if (globalSearchOpen) setGlobalSearchOpen(false);
+      if (downloadConfirm) resolveDownloadConfirm('cancel');
+      else if (globalSearchOpen) setGlobalSearchOpen(false);
       else if (setupWizardOpen) setSetupWizardOpen(false);
       else if (tutorialModalOpen) setTutorialModalOpen(false);
       else if (excludeTarget) setExcludeTarget(null);
@@ -190,7 +213,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [globalSearchOpen, setupWizardOpen, tutorialModalOpen, excludeTarget, alertsOpen, selectedDeploymentId, selectedUpdateId, selectedAssetId, mobileNavOpen]);
+  }, [downloadConfirm, resolveDownloadConfirm, globalSearchOpen, setupWizardOpen, tutorialModalOpen, excludeTarget, alertsOpen, selectedDeploymentId, selectedUpdateId, selectedAssetId, mobileNavOpen]);
 
   if (loading) {
     return (
@@ -278,6 +301,52 @@ export default function App() {
     notify,
     promptForActionCredentials,
   });
+
+  const handleCollectRequiredPatchesWithConfirm = async (
+    updateIds?: string[],
+    categoryLabel?: string
+  ) => {
+    const title =
+      categoryLabel?.trim() ||
+      (updateIds?.length
+        ? `${updateIds.length} Selected Patch${updateIds.length === 1 ? '' : 'es'}`
+        : 'Required Windows Patches');
+    const decision = await promptForDownloadConfirm({
+      title,
+      categoryLabel,
+      updateIds,
+    });
+    if (decision !== 'confirm') return;
+    await h.runAndRefresh(async () => {
+      const res = await api.collectRequiredPatches(updateIds, categoryLabel);
+      return {
+        msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
+      };
+    }, 'Patch collection failed');
+  };
+
+  const handleCollectPatchFromUrlWithConfirm = async (payload: {
+    url: string;
+    updateId?: string | null;
+    filename?: string;
+    expectedSha256?: string;
+  }): Promise<boolean> => {
+    const matched = payload.updateId
+      ? workspace.updates.find((u) => u.id === payload.updateId)
+      : undefined;
+    const decision = await promptForDownloadConfirm({
+      title: payload.filename?.trim() || matched?.externalId || payload.url,
+      url: payload.url,
+      updateId: payload.updateId,
+      filename: payload.filename,
+    });
+    if (decision === 'change-location') return true;
+    if (decision !== 'confirm') return false;
+    const res = await api.collectPatchFromUrl(payload);
+    await refreshWorkspace();
+    notify(`Downloaded & verified ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
+    return true;
+  };
 
   const activeNavTitle = PRIMARY_NAV.find((n) => n.id === activeView)?.label || 'Overview';
   const unackedAlertsCount = workspace.alerts.filter((a) => !a.acknowledged).length;
@@ -444,24 +513,13 @@ export default function App() {
                     return { msg: `Scanned ${res.repoPath}: ${res.scannedCount} staged file(s), ${res.matchedCount} matched to updates.` };
                   }, 'Repository scan failed')
                 }
-                onCollectRequiredPatches={(updateIds, categoryLabel) =>
-                  h.runAndRefresh(async () => {
-                    const res = await api.collectRequiredPatches(updateIds, categoryLabel);
-                    return {
-                      msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
-                    };
-                  }, 'Patch collection failed')
-                }
+                onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
                 onStagePatchFile={async (payload) => {
                   const res = await api.stagePatchFile(payload);
                   await refreshWorkspace();
                   notify(`Staged ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
                 }}
-                onCollectPatchFromUrl={async (payload) => {
-                  const res = await api.collectPatchFromUrl(payload);
-                  await refreshWorkspace();
-                  notify(`Downloaded & verified ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
-                }}
+                onCollectPatchFromUrl={handleCollectPatchFromUrlWithConfirm}
                 onDeleteStagedPatch={(id) => h.runAndRefresh(async () => { await api.deleteStagedPatch(id); return { msg: 'Removed staged patch file from local repository.' }; }, 'Delete failed')}
                 onUninstallPatches={(patches, reason) => h.handleUninstallPatches(patches, reason)}
                 onRollbackDeployment={(id) => h.handleRollbackDeployment(id)}
@@ -477,14 +535,7 @@ export default function App() {
                   preselectedUpdateId={schedulePreselectedUpdateId}
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                   onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
-                  onCollectRequiredPatches={(updateIds, categoryLabel) =>
-                    h.runAndRefresh(async () => {
-                      const res = await api.collectRequiredPatches(updateIds, categoryLabel);
-                      return {
-                        msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
-                      };
-                    }, 'Patch collection failed')
-                  }
+                  onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
                   onRefresh={refreshWorkspace}
                   onNotify={notify}
                   onCreateDeployment={(payload) =>
@@ -564,14 +615,7 @@ export default function App() {
           await refreshWorkspace();
           return res.stagedPatches;
         }}
-        onCollectRequiredPatches={(updateIds, categoryLabel) =>
-          h.runAndRefresh(async () => {
-            const res = await api.collectRequiredPatches(updateIds, categoryLabel);
-            return {
-              msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
-            };
-          }, 'Patch collection failed')
-        }
+        onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
         onScheduleDeployment={(updateId) => { setSelectedAssetId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
         onUninstallSoftware={(assetId, items, reason) =>
           h.runUninstallBatch({
@@ -692,6 +736,17 @@ export default function App() {
         credentialRefs={workspace.credentialRefs}
         isAdmin={isAdmin}
         onResolve={resolveCredPrompt}
+      />
+
+      <ConfirmDownloadModal
+        request={downloadConfirm?.request ?? null}
+        onResolve={resolveDownloadConfirm}
+        onChangeLocation={() => {
+          setSelectedAssetId(null);
+          setActiveView('updates');
+          setUpdatesInitialTab('repo');
+          notify('Click "Change Folder" under Patch Storage to choose a different download directory.');
+        }}
       />
 
       <GlobalSearchModal

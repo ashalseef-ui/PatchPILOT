@@ -10,7 +10,12 @@ import {
   isAllowedMicrosoftDownloadHost,
   PATCH_FEED_URLS,
 } from '../../shared/updateSources.ts';
-import { computeFileSha256Async } from './paths.ts';
+import {
+  assertSufficientDiskSpace,
+  computeFileSha256Async,
+  isPathWithinDir,
+  replaceFileSafe,
+} from './paths.ts';
 import { pinnedHttpsFetch, validateSafeHttpsUrl } from '../security/sso.ts';
 
 export { isAllowedMicrosoftDownloadHost };
@@ -205,11 +210,13 @@ export async function streamHttpsDownloadToDisk(
   opts: {
     customFilename?: string;
     expectedSha256?: string;
+    estimatedBytes?: number;
     maxBytes?: number;
     timeoutMs?: number;
     allowedHostCheck?: (hostname: string) => boolean;
     requireAllowedExtension?: boolean;
     label?: string;
+    getFreeBytes?: (dir: string) => number | null;
   } = {}
 ): Promise<StreamedDownloadResult> {
   const maxBytes = opts.maxBytes ?? MAX_AUTO_DOWNLOAD_BYTES;
@@ -218,6 +225,7 @@ export async function streamHttpsDownloadToDisk(
   let currentUrl = rawUrl.trim();
   const resolvedDestDir = path.resolve(destDir);
   fs.mkdirSync(resolvedDestDir, { recursive: true });
+  assertSufficientDiskSpace(resolvedDestDir, opts.estimatedBytes ?? 0, label, opts.getFreeBytes);
 
   for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
     const parsedUrl = await validateSafeHttpsUrl(currentUrl, label);
@@ -292,6 +300,14 @@ export async function streamHttpsDownloadToDisk(
             res.resume();
             return fail(new Error(`${label} file size (${Math.round(declaredLen / (1024 * 1024))} MB) exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`));
           }
+          if (Number.isFinite(declaredLen) && declaredLen > 0) {
+            try {
+              assertSufficientDiskSpace(resolvedDestDir, declaredLen, label, opts.getFreeBytes);
+            } catch (spaceErr) {
+              res.resume();
+              return fail(spaceErr instanceof Error ? spaceErr : new Error(String(spaceErr)));
+            }
+          }
 
           const cdMatch = String(res.headers['content-disposition'] || '').match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
           const safeFilename = resolveValidatedFilename(opts.customFilename?.trim() || cdMatch?.[1] || path.basename(parsedUrl.pathname), 'windows-patch');
@@ -301,7 +317,7 @@ export async function streamHttpsDownloadToDisk(
           }
 
           const finalPath = path.resolve(resolvedDestDir, safeFilename);
-          if (!finalPath.startsWith(resolvedDestDir + path.sep)) {
+          if (!isPathWithinDir(resolvedDestDir, finalPath)) {
             res.resume();
             return fail(new Error('Resolved download filename escapes repository directory.'));
           }
@@ -311,7 +327,14 @@ export async function streamHttpsDownloadToDisk(
           const hash = crypto.createHash('sha256');
           let sizeBytes = 0;
 
-          writeStream.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
+          writeStream.on('error', (err) => {
+            const code = (err as NodeJS.ErrnoException)?.code;
+            if (code === 'ENOSPC') {
+              fail(new Error(`Insufficient disk space at "${resolvedDestDir}" while writing ${safeFilename}. Free up space and retry.`));
+              return;
+            }
+            fail(err instanceof Error ? err : new Error(String(err)));
+          });
           res.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
           res.on('data', (chunk: Buffer) => {
             sizeBytes += chunk.byteLength;
@@ -336,7 +359,7 @@ export async function streamHttpsDownloadToDisk(
               }
             }
             try {
-              fs.renameSync(tempPath!, finalPath);
+              replaceFileSafe(tempPath!, finalPath);
               tempPath = null;
             } catch (err) {
               return fail(err instanceof Error ? err : new Error(String(err)));
@@ -507,7 +530,7 @@ export async function tryWingetDownload(
 
   const filename = created[0];
   const filePath = path.resolve(destDir, filename);
-  if (!filePath.startsWith(path.resolve(destDir) + path.sep)) return { ok: false, reason: 'winget output path escaped repository directory.' };
+  if (!isPathWithinDir(destDir, filePath)) return { ok: false, reason: 'winget output path escaped repository directory.' };
   const stat = await fs.promises.stat(filePath);
   const sha256 = await computeFileSha256Async(filePath);
 

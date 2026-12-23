@@ -5,7 +5,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { createLiveDatabase } from '../server/storage/seed.ts';
-import { collectRequiredPatchesToRepo } from '../server/patchRepo.ts';
+import {
+  assertSufficientDiskSpace,
+  collectRequiredPatchesToRepo,
+  preflightPatchDownload,
+} from '../server/patchRepo.ts';
 import {
   extractKbNumber,
   getDriverCatalogQueries,
@@ -13,6 +17,7 @@ import {
   isLinuxOnlyUpdate,
   parseCatalogDownloadUrls,
   parseCatalogSearchResults,
+  streamHttpsDownloadToDisk,
 } from '../server/patchRepo/windowsDownloader.ts';
 import type { Asset, AssetHardwareDetails, UpdateItem } from '../shared/types.ts';
 
@@ -338,6 +343,93 @@ describe('Windows-focused automatic patch downloader', () => {
       assert.equal(stagedByExt.get('DELL-BIOS-1.20')?.sourceType, 'HTTPS Fetch');
       assert.equal(stagedByExt.get('7ZIP-24.09')?.sourceType, 'Winget Collect');
       assert.equal(stagedByExt.has('USN-7001-1'), false);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('checks available disk space in preflight and blocks downloads when free disk space is insufficient', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-disk-check-'));
+    try {
+      const db = createLiveDatabase();
+      db.settings.localPatchRepoPath = tmpDir;
+      const winAsset = makeAsset();
+      const bigKb = makeUpdate({
+        id: 'u-big-kb',
+        externalId: 'KB5050001',
+        bulletinId: 'KB5050001',
+        downloadSizeMb: 450,
+      });
+      db.assets = [winAsset];
+      db.updates = [bigKb];
+      db.stagedPatches = [];
+      const nowIso = new Date().toISOString();
+      db.assetUpdates = [
+        {
+          id: 'au-big',
+          assetId: winAsset.id,
+          updateId: bigKb.id,
+          status: 'Pending',
+          detectedVersion: '10.0',
+          targetVersion: bigKb.targetVersion,
+          evidence: 'missing',
+          assessedAt: nowIso,
+          updatedAt: nowIso,
+          verifiedAt: null,
+          exclusionId: null,
+        },
+      ];
+
+      // Preflight with insufficient free space (100 MB free vs 450 MB update + reserve)
+      const lowPreflight = preflightPatchDownload(
+        db,
+        { updateIds: [bigKb.id] },
+        undefined,
+        { getFreeBytes: () => 100 * 1024 * 1024 }
+      );
+      assert.equal(lowPreflight.resolvedPath, tmpDir);
+      assert.equal(lowPreflight.writable, true);
+      assert.equal(lowPreflight.pendingCount, 1);
+      assert.equal(lowPreflight.sufficientSpace, false);
+      assert.match(lowPreflight.warning || '', /Not enough free disk space/i);
+
+      // Preflight with plenty of free space (2 GB free)
+      const okPreflight = preflightPatchDownload(
+        db,
+        { updateIds: [bigKb.id] },
+        undefined,
+        { getFreeBytes: () => 2 * 1024 * 1024 * 1024 }
+      );
+      assert.equal(okPreflight.sufficientSpace, true);
+      assert.equal(okPreflight.warning, null);
+
+      // Direct disk guard throws with clear path & space details
+      assert.throws(
+        () => assertSufficientDiskSpace(tmpDir, 200 * 1024 * 1024, 'KB5050001', () => 50 * 1024 * 1024),
+        /Insufficient disk space/
+      );
+
+      // Collector blocks before starting downloads if disk space is insufficient
+      await assert.rejects(
+        () =>
+          collectRequiredPatchesToRepo(db, [bigKb.id], undefined, {
+            getFreeBytes: () => 20 * 1024 * 1024,
+            msCatalogDownloader: async () => {
+              throw new Error('Should not reach network downloader when disk space is insufficient');
+            },
+          }),
+        /Insufficient disk space/
+      );
+
+      // HTTPS downloader rejects before issuing network request if disk space is insufficient
+      await assert.rejects(
+        () =>
+          streamHttpsDownloadToDisk('https://download.windowsupdate.com/kb5050001.msu', tmpDir, {
+            estimatedBytes: 100 * 1024 * 1024,
+            getFreeBytes: () => 10 * 1024 * 1024,
+          }),
+        /Insufficient disk space/
+      );
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

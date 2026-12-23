@@ -46,7 +46,9 @@ function writeAskPassScript(
 ): void {
   const isWin = os.platform() === 'win32';
   const askPassPath = path.join(tempDir, isWin ? 'askpass.cmd' : 'askpass.sh');
-  const script = isWin ? '@echo off\r\necho %PP_SSH_SECRET%\r\n' : '#!/bin/sh\nprintf "%s\\n" "$PP_SSH_SECRET"\n';
+  const script = isWin
+    ? '@echo off\r\npowershell.exe -NoProfile -NonInteractive -Command "[Console]::WriteLine($env:PP_SSH_SECRET)"\r\n'
+    : '#!/bin/sh\nprintf "%s\\n" "$PP_SSH_SECRET"\n';
   fs.writeFileSync(askPassPath, script, { mode: 0o700 });
   Object.assign(envOverrides, {
     DISPLAY: 'patchpilot:0',
@@ -218,10 +220,11 @@ export async function runSshInventoryScan(
       // ignore on win32
     }
 
+    const knownHostsTarget = os.platform() === 'win32' ? 'NUL' : '/dev/null';
     const args: string[] = [
       '-l', username, '-p', String(port),
       '-o', 'StrictHostKeyChecking=accept-new', '-o', 'ConnectTimeout=6',
-      '-o', 'NumberOfPasswordPrompts=1', '-o', 'UserKnownHostsFile=/dev/null',
+      '-o', 'NumberOfPasswordPrompts=1', '-o', `UserKnownHostsFile=${knownHostsTarget}`,
     ];
     const envOverrides: Record<string, string | undefined> = {};
 

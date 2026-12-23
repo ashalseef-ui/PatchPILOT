@@ -8,7 +8,7 @@ import {
 } from '../../../shared/credentials.ts';
 import type { CredentialRef } from '../../../shared/types.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
-import type { AuthedRequest } from '../../security/middleware.ts';
+import { asyncHandler, type AuthedRequest } from '../../security/middleware.ts';
 import { getVaultSecret, storeVaultSecret } from '../../security/vault.ts';
 import {
   computeExpiresAtIso,
@@ -135,7 +135,7 @@ export function registerCredentialActionRoutes(
     res.json({ credentialRef: enrichCredentialForClient(ref, tenantId, db.assets) });
   });
 
-  router.post('/credentials/:id/test', requireOperatorOrAdmin, async (req: AuthedRequest, res) => {
+  router.post('/credentials/:id/test', requireOperatorOrAdmin, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const tenantId = req.tenantId!;
@@ -258,7 +258,7 @@ export function registerCredentialActionRoutes(
       transportProbe,
       credentialRef: enrichCredentialForClient(ref, tenantId, db.assets),
     });
-  });
+  }));
 
   router.post('/credentials/:id/assign', requireOperatorOrAdmin, (req: AuthedRequest, res) => {
     const db = getDatabase();

@@ -13,7 +13,7 @@ import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.
 import { recordDailyTrendSnapshot } from '../../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../../feeds.ts';
 import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
-import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
+import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { buildEphemeralDomainCredentialContext } from '../../remoteScan.ts';
 import { scanLivePendingUpdatesForAsset } from './helpers.ts';
 
@@ -21,7 +21,7 @@ export function registerAssetScanRoutes(router: Router): void {
   router.post(
     '/assets/discover-local',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
@@ -125,21 +125,19 @@ export function registerAssetScanRoutes(router: Router): void {
           stopped,
         });
       } catch (err) {
-        finishActivity(
-          tenantId,
-          actId,
-          'failed',
-          err instanceof Error ? err.message : 'Local host scan failed.'
-        );
-        throw err;
+        const msg = err instanceof Error ? err.message : 'Local host scan failed.';
+        finishActivity(tenantId, actId, 'failed', msg);
+        if (!res.headersSent) {
+          res.status(500).json({ error: msg });
+        }
       }
-    }
+    })
   );
 
   router.post(
     '/assets/discover',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
@@ -186,6 +184,6 @@ export function registerAssetScanRoutes(router: Router): void {
         activityTitle: 'Manual Read-Only Scan',
       });
       res.json(result);
-    }
+    })
   );
 }

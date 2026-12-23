@@ -239,6 +239,34 @@ export interface PatchRepoHealth {
   error: string | null;
 }
 
+export interface PatchDownloadPreflight {
+  configuredPath: string;
+  resolvedPath: string;
+  patchRepoMode: 'local' | 'shared';
+  sharedPatchFolderPath: string;
+  organizeByUpdateFolders: boolean;
+  exists: boolean;
+  writable: boolean;
+  freeBytes: number | null;
+  estimatedBytes: number;
+  recommendedReserveBytes: number;
+  requiredWithReserveBytes: number;
+  requestedCount: number;
+  pendingCount: number;
+  alreadyStagedCount: number;
+  skippedLinuxCount: number;
+  unknownSizeCount: number;
+  sufficientSpace: boolean;
+  warning: string | null;
+  items: Array<{
+    updateId: string;
+    externalId: string;
+    title: string;
+    estimatedBytes: number;
+    targetFolder: string;
+  }>;
+}
+
 export interface AlertNotification {
   id: string;
   severity: 'Critical' | 'Warning' | 'Info';

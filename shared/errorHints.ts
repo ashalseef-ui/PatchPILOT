@@ -159,6 +159,15 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
+  // Command-line length overflow
+  if (lower.includes('enametoolong') || lower.includes('command line is too long') || lower.includes('argument list too long')) {
+    return {
+      summary: 'The command passed to the operating system exceeded the system length limit.',
+      suggestion: 'Update or restart the PatchPilot server/connector so large scripts run from a temporary script file instead of inline command arguments.',
+      matched: true,
+    };
+  }
+
   return {
     summary: text,
     suggestion: 'Review the device status, network path, and bound credential, then try again.',

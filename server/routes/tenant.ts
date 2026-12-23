@@ -6,6 +6,7 @@ import {
   EMAIL_PATTERN,
   VALID_SSO_PROVIDERS,
   VALID_USER_ROLES,
+  asyncHandler,
   requireAuth,
   requireRole,
 } from '../security/middleware.ts';
@@ -100,7 +101,7 @@ export function createTenantRouter(): Router {
     });
   });
 
-  router.put('/tenant/sso', requireRole(['Administrator']), async (req: AuthedRequest, res) => {
+  router.put('/tenant/sso', requireRole(['Administrator']), asyncHandler(async (req: AuthedRequest, res) => {
     const actor = req.user!;
     const tenant = getCurrentTenant();
     const body = (req.body || {}) as {
@@ -174,9 +175,9 @@ export function createTenantRouter(): Router {
         hasClientSecret: hasVaultSecret(`sso:${tenant.id}`, tenant.id),
       },
     });
-  });
+  }));
 
-  router.post('/tenant/sso/test', requireRole(['Administrator']), async (req: AuthedRequest, res) => {
+  router.post('/tenant/sso/test', requireRole(['Administrator']), asyncHandler(async (req: AuthedRequest, res) => {
     const tenant = getCurrentTenant();
     const issuerUrl = String(
       (req.body as { issuerUrl?: string })?.issuerUrl || tenant.ssoConfig.issuerUrl || ''
@@ -199,7 +200,7 @@ export function createTenantRouter(): Router {
         error: err instanceof Error ? err.message : 'OIDC discovery test failed.',
       });
     }
-  });
+  }));
 
   return router;
 }

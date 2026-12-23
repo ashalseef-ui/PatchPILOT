@@ -71,6 +71,21 @@ export function createApiApp(): express.Express {
     res.status(404).json({ error: 'API endpoint not found.' });
   });
 
+  // Structured JSON error handler for API routes (active in both standalone tests and full server)
+  app.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    console.error('[server] API route error:', err);
+    if (res.headersSent) return;
+    const status =
+      typeof (err as { status?: number })?.status === 'number'
+        ? (err as { status?: number }).status!
+        : typeof (err as { statusCode?: number })?.statusCode === 'number'
+          ? (err as { statusCode?: number }).statusCode!
+          : 500;
+    const message =
+      err instanceof Error && err.message ? err.message : 'Internal server error.';
+    res.status(status).json({ error: message });
+  });
+
   return app;
 }
 
@@ -80,62 +95,69 @@ function startFeedSyncScheduler(): void {
     const tenants = getPlatformState().tenants;
     for (const tenant of tenants) {
       if (syncingTenants.has(tenant.id)) continue;
-      await runInTenantContext(tenant.id, async () => {
-        const db = getDatabase();
-        const intervalHours = db.settings.autoSyncFeedsHours || 0;
-        if (db.settings.manualScanOnly || intervalHours <= 0) return;
+      try {
+        await runInTenantContext(tenant.id, async () => {
+          const db = getDatabase();
+          const intervalHours = db.settings.autoSyncFeedsHours || 0;
+          if (db.settings.manualScanOnly || intervalHours <= 0) return;
 
-        const lastMs = db.settings.lastFeedSyncAt ? Date.parse(db.settings.lastFeedSyncAt) : NaN;
-        const due =
-          !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
-        if (!due) return;
+          const lastMs = db.settings.lastFeedSyncAt ? Date.parse(db.settings.lastFeedSyncAt) : NaN;
+          const due =
+            !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
+          if (!due) return;
 
-        syncingTenants.add(tenant.id);
-        try {
-          const result = await syncLiveVulnerabilityFeeds(db);
-          db.settings.lastFeedSyncAt = new Date().toISOString();
-          const sysActor: UserAccount = db.users.find((u) => u.role === 'Administrator') || {
-            id: 'usr-scheduler',
-            name: 'Scheduled Feed Sync',
-            email: 'scheduler@patchpilot.local',
-            role: 'Administrator',
-            department: 'System',
-            active: true,
-          };
-          appendAudit(
-            db,
-            sysActor,
-            'SCHEDULED_FEEDS_SYNCED',
-            'UpdateCatalog',
-            'cisa-msrc-epss',
-            'Scheduled Threat Intel Feed Sync',
-            'Prior catalog',
-            `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
-            result.errors.length > 0
-              ? `Scheduled sync warnings: ${result.errors.join('; ')}`
-              : `Automatic ${intervalHours}h schedule completed cleanly`
-          );
-          recordDailyTrendSnapshot(db);
-          persistDatabase();
-          if (result.importedCount > 0 || result.matchedPairs > 0) {
-            triggerAlertWebhookAsync(
-              tenant.id,
-              'KEV / Vulnerability Feed Match',
-              'Vulnerability',
-              sysActor
+          syncingTenants.add(tenant.id);
+          try {
+            const result = await syncLiveVulnerabilityFeeds(db);
+            db.settings.lastFeedSyncAt = new Date().toISOString();
+            const sysActor: UserAccount = db.users.find((u) => u.role === 'Administrator') || {
+              id: 'usr-scheduler',
+              name: 'Scheduled Feed Sync',
+              email: 'scheduler@patchpilot.local',
+              role: 'Administrator',
+              department: 'System',
+              active: true,
+            };
+            appendAudit(
+              db,
+              sysActor,
+              'SCHEDULED_FEEDS_SYNCED',
+              'UpdateCatalog',
+              'cisa-msrc-epss',
+              'Scheduled Threat Intel Feed Sync',
+              'Prior catalog',
+              `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
+              result.errors.length > 0
+                ? `Scheduled sync warnings: ${result.errors.join('; ')}`
+                : `Automatic ${intervalHours}h schedule completed cleanly`
             );
+            recordDailyTrendSnapshot(db);
+            persistDatabase();
+            if (result.importedCount > 0 || result.matchedPairs > 0) {
+              triggerAlertWebhookAsync(
+                tenant.id,
+                'KEV / Vulnerability Feed Match',
+                'Vulnerability',
+                sysActor
+              );
+            }
+          } catch (err) {
+            console.error(`[feeds] Scheduled sync failed for tenant ${tenant.id}:`, err);
+          } finally {
+            syncingTenants.delete(tenant.id);
           }
-        } catch (err) {
-          console.error(`[feeds] Scheduled sync failed for tenant ${tenant.id}:`, err);
-        } finally {
-          syncingTenants.delete(tenant.id);
-        }
-      });
+        });
+      } catch (err) {
+        syncingTenants.delete(tenant.id);
+        console.error(`[feeds] Tenant feed sync context error for ${tenant.id}:`, err);
+      }
     }
   };
 
   setInterval(() => {
-    void runScheduledFeedSyncCheck();
+    void runScheduledFeedSyncCheck().catch((err) => {
+      console.error('[feeds] Scheduled feed check error:', err);
+    });
   }, 15 * 60_000).unref();
 }
 
@@ -190,6 +212,9 @@ const isMainEntry =
   path.basename(process.argv[1]).replace(/\.(ts|js|mjs)$/, '') === 'server';
 
 if (isMainEntry) {
+  process.on('unhandledRejection', (reason) => {
+    console.error('[server] Unhandled promise rejection:', reason);
+  });
   createServer().catch((err) => {
     console.error('Failed to start PatchPilot server:', err);
     process.exit(1);

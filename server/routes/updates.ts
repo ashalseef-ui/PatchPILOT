@@ -6,6 +6,7 @@ import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, syncLiveVulnerabilityFeeds } from '../feeds.ts';
 import {
   type AuthedRequest,
+  asyncHandler,
   requireAuth,
   requireRole,
   triggerAlertWebhookAsync,
@@ -19,7 +20,7 @@ export function createUpdatesRouter(): Router {
   router.post(
     '/updates/sync-feeds',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const result = await syncLiveVulnerabilityFeeds(db);
@@ -44,13 +45,13 @@ export function createUpdatesRouter(): Router {
         triggerAlertWebhookAsync(req.tenantId!, 'KEV / Vulnerability Feed Match', 'Vulnerability', actor);
       }
       res.json(result);
-    }
+    })
   );
 
   router.post(
     '/updates/import',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const body = req.body as Partial<UpdateItem>;
@@ -162,13 +163,13 @@ export function createUpdatesRouter(): Router {
       );
       persistDatabase();
       res.status(201).json({ update: item });
-    }
+    })
   );
 
   router.put(
     '/updates/:id/download-url',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const upd = db.updates.find((u) => u.id === req.params.id);
@@ -218,7 +219,7 @@ export function createUpdatesRouter(): Router {
       );
       persistDatabase();
       res.json({ update: upd });
-    }
+    })
   );
 
   router.post(

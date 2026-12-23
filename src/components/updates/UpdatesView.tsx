@@ -97,7 +97,7 @@ export function UpdatesView({
     updateId?: string | null;
     filename?: string;
     expectedSha256?: string;
-  }) => Promise<void>;
+  }) => Promise<boolean | void>;
   onDeleteStagedPatch: (id: string) => Promise<void>;
   onUninstallPatches?: (
     patches: FleetInstalledPatchGroup[],

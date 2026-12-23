@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
 import { describe, it } from 'node:test';
 import { clearActivityForTests, getActivitySnapshot } from '../server/services/activityTracker.ts';
 import {
@@ -6,6 +8,11 @@ import {
   createUninstallJob, determineApprovalRequirement, doesSoftwareMatchPackage, evaluateDeploymentReadiness,
   executeUninstallJob, markUninstalledUpdatesPending, runDeploymentExecution, validateMaintenanceWindowEligibility,
 } from '../server/engine.ts';
+import {
+  PS_INLINE_COMMAND_MAX_CHARS,
+  preparePowerShellExecution,
+  runPowerShellPlain,
+} from '../server/inventory/helpers.ts';
 import { buildRemoteUninstallPowerShellScript } from '../server/remoteScan/windowsUninstall.ts';
 import { executeLocalOsUninstall } from '../server/engine/localUninstallExecutor.ts';
 import { formatFriendlyError } from '../shared/errorHints.ts';
@@ -466,5 +473,53 @@ describe('Software Uninstalling Module (shared/uninstall.ts & server/engine.ts)'
     assert.equal(snap.recent.length, 1);
     assert.equal(snap.recent[0].status, 'failed');
     clearActivityForTests(tenantId);
+  });
+
+  it('executes oversized remote uninstall scripts via ephemeral -File scripts to prevent spawn ENAMETOOLONG', async () => {
+    const shortPrep = preparePowerShellExecution('Write-Output "ok"');
+    assert.equal(shortPrep.mode, 'command');
+    assert.equal(shortPrep.tempFilePath, null);
+    assert.deepEqual(shortPrep.args, ['-NoProfile', '-NonInteractive', '-Command', 'Write-Output "ok"']);
+
+    const psScript = buildRemoteUninstallPowerShellScript();
+    assert.ok(psScript.length >= PS_INLINE_COMMAND_MAX_CHARS);
+    assert.ok(psScript.length > 32_767, 'Remote uninstall script exceeds Windows CreateProcessW limit when passed inline');
+
+    const prep = preparePowerShellExecution(psScript);
+    assert.equal(prep.mode, 'file');
+    assert.ok(prep.tempFilePath && prep.tempFilePath.startsWith(os.tmpdir()));
+    assert.ok(prep.args.includes('-File'));
+    assert.ok(prep.args.includes('-ExecutionPolicy'));
+    const totalCliLen = prep.args.join(' ').length;
+    assert.ok(totalCliLen < 512, `Expected compact CLI args (<512 chars), got ${totalCliLen}`);
+
+    const rawFile = fs.readFileSync(prep.tempFilePath!, 'utf8');
+    assert.ok(rawFile.startsWith('\uFEFF'), 'Expected UTF-8 BOM for Windows PowerShell 5.1 compatibility');
+    assert.equal(rawFile.slice(1), psScript);
+    prep.cleanup();
+    assert.equal(fs.existsSync(prep.tempFilePath!), false);
+
+    // Executing with stdinPayload on a 36KB+ script never produces ENAMETOOLONG and never leaks temp files
+    const beforeTmp = new Set(
+      fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('patchpilot-ps-') && f.endsWith('.ps1'))
+    );
+    const res = await runPowerShellPlain(
+      'powershell.exe',
+      psScript,
+      3000,
+      1024 * 1024,
+      undefined,
+      JSON.stringify({ host: '127.0.0.1', packageName: '7-Zip', kbId: '' })
+    );
+    assert.notEqual(res.code, 'ENAMETOOLONG');
+    assert.doesNotMatch(res.errorMessage || '', /ENAMETOOLONG/i);
+    const afterTmp = fs
+      .readdirSync(os.tmpdir())
+      .filter((f) => f.startsWith('patchpilot-ps-') && f.endsWith('.ps1') && !beforeTmp.has(f));
+    assert.equal(afterTmp.length, 0, `Expected no leftover temp .ps1 files in ${os.tmpdir()}`);
+
+    const friendlyTooLong = formatFriendlyError('spawn ENAMETOOLONG');
+    assert.notEqual(friendlyTooLong, 'spawn ENAMETOOLONG');
+    assert.match(friendlyTooLong, /length limit/i);
   });
 });

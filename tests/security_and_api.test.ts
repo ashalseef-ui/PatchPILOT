@@ -861,5 +861,66 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(critJson.approval.status, 'Pending');
     assert.equal(critJson.approval.decisions.length, 0);
   });
+
+  it('rejects invalid install-msi inputs cleanly and forwards async errors to JSON error handler', async () => {
+    let targetAssetId = '';
+    storageMod.runInTenantContext(tenantAId, () => {
+      targetAssetId = contextMod.getDatabase().assets[0]?.id || '';
+    });
+    assert.ok(targetAssetId);
+
+    const badCredRes = await reqApi(`/api/assets/${targetAssetId}/install-msi`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: {
+        filename: 'AgentSetup.msi',
+        contentBase64: Buffer.from('mock-msi').toString('base64'),
+        credentialRefId: 'cred-does-not-exist',
+      },
+    });
+    assert.equal(badCredRes.status, 400);
+    const badCredJson = (await badCredRes.json()) as { error?: string };
+    assert.match(badCredJson.error || '', /Credential/i);
+
+    const emptyPayloadRes = await reqApi(`/api/assets/${targetAssetId}/install-msi`, {
+      method: 'POST',
+      token: tenantAToken,
+      body: {
+        filename: 'AgentSetup.msi',
+        contentBase64: '====',
+      },
+    });
+    assert.equal(emptyPayloadRes.status, 400);
+    const emptyPayloadJson = (await emptyPayloadRes.json()) as { error?: string };
+    assert.match(emptyPayloadJson.error || '', /0 bytes|empty/i);
+
+    // Malformed JSON hits Express error handler inside createApiApp and returns JSON rather than HTML
+    const badJsonRes = await reqApi('/api/settings', {
+      method: 'PUT',
+      token: tenantAToken,
+      rawBody: '{"brokenJson": ',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.match(badJsonRes.headers.get('content-type') || '', /application\/json/i);
+    const badJsonBody = (await badJsonRes.json()) as { error?: string };
+    assert.ok(badJsonBody.error);
+
+    // asyncHandler forwards rejected promises from async handlers directly to Express next(err)
+    let forwardedErr: unknown = null;
+    const wrapped = middlewareMod.asyncHandler(async () => {
+      throw new Error('async-boom');
+    });
+    wrapped(
+      {} as Parameters<typeof wrapped>[0],
+      {} as Parameters<typeof wrapped>[1],
+      (err?: unknown) => {
+        forwardedErr = err;
+      }
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(forwardedErr instanceof Error);
+    assert.equal((forwardedErr as Error).message, 'async-boom');
+  });
 });
+
 

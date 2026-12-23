@@ -256,6 +256,7 @@ export function buildWinRmConnectionConfig(params: {
 export const WINRM_PS_CONFIG_PRELUDE = String.raw`
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
+[Console]::InputEncoding=[System.Text.Encoding]::UTF8
 [Console]::OutputEncoding=[System.Text.Encoding]::UTF8
 $cfg=([Console]::In.ReadLine()|ConvertFrom-Json)
 $targets=@([string]$cfg.host)

@@ -9,6 +9,7 @@ import {
 } from '../engine/uninstalls.ts';
 import {
   type AuthedRequest,
+  asyncHandler,
   requireAuth,
   requireRole,
 } from '../security/middleware.ts';
@@ -97,7 +98,7 @@ export function createUninstallsRouter(): Router {
     res.json({ uninstallJob: job });
   });
 
-  router.post('/', requireRole(['Administrator', 'Operator']), async (req: AuthedRequest, res) => {
+  router.post('/', requireRole(['Administrator', 'Operator']), asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const body = (req.body || {}) as {
@@ -173,9 +174,9 @@ export function createUninstallsRouter(): Router {
         error: err instanceof Error ? err.message : 'Failed to create uninstall job.',
       });
     }
-  });
+  }));
 
-  router.post('/:id/approve', requireRole(['Administrator']), async (req: AuthedRequest, res) => {
+  router.post('/:id/approve', requireRole(['Administrator']), asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const {
@@ -212,12 +213,12 @@ export function createUninstallsRouter(): Router {
         error: err instanceof Error ? err.message : 'Failed to approve uninstall job.',
       });
     }
-  });
+  }));
 
   router.post(
     '/:id/execute',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const { credentialRefId, domainUsername, domainPassword, asyncExecution = false } = (req.body || {}) as {
@@ -260,7 +261,7 @@ export function createUninstallsRouter(): Router {
           error: err instanceof Error ? err.message : 'Failed to execute uninstall job.',
         });
       }
-    }
+    })
   );
 
   router.post('/:id/cancel', requireRole(['Administrator', 'Operator']), (req: AuthedRequest, res) => {

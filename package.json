@@ -8,7 +8,7 @@
     "start": "node dist-server/server.js",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=esm --packages=external --outfile=dist-server/server.js",
     "preview": "vite preview",
-    "clean": "rm -rf dist dist-server server.js",
+    "clean": "node -e \"import('node:fs').then(fs=>['dist','dist-server','server.js'].forEach(p=>fs.rmSync(p,{recursive:true,force:true})))\"",
     "lint": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts"
   },

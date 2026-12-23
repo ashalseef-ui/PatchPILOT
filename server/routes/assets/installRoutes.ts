@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,7 @@ import {
   safeExecFile,
 } from '../../inventory/helpers.ts';
 import { isLocalHostAsset } from '../../adapters.ts';
+import { isPathWithinDir } from '../../patchRepo.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -15,14 +17,14 @@ import {
   updateActivityStep,
 } from '../../services/activityTracker.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
-import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
+import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { resolveVaultedCredentialContext } from '../../remoteScan.ts';
 
 export function registerAssetInstallRoutes(router: Router): void {
   router.post(
     '/assets/:id/install-msi',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
@@ -67,6 +69,23 @@ export function registerAssetInstallRoutes(router: Router): void {
         res.status(400).json({ error: 'Valid .msi filename is required.' });
         return;
       }
+
+      const buffer = Buffer.from(contentBase64, 'base64');
+      if (buffer.byteLength === 0) {
+        res.status(400).json({ error: 'Installer file content decoded to 0 bytes.' });
+        return;
+      }
+
+      const overrideCredId =
+        typeof (req.body as { credentialRefId?: unknown })?.credentialRefId === 'string' &&
+        String((req.body as { credentialRefId?: string }).credentialRefId).trim()
+          ? String((req.body as { credentialRefId?: string }).credentialRefId).trim()
+          : null;
+      if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
+        res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
+        return;
+      }
+
       const rawToken = typeof siteToken === 'string' && siteToken.trim()
         ? siteToken.trim()
         : typeof token === 'string' && token.trim()
@@ -111,16 +130,17 @@ export function registerAssetInstallRoutes(router: Router): void {
         command: displayCommand,
       });
 
+      let targetPath: string | null = null;
       try {
-        const buffer = Buffer.from(contentBase64, 'base64');
         const resolvedTmpDir = path.resolve(os.tmpdir());
-        const targetPath = path.resolve(
+        const stagedPath = path.resolve(
           resolvedTmpDir,
           `patchpilot-${crypto.randomUUID().slice(0, 8)}-${cleanName}`
         );
-        if (!targetPath.startsWith(resolvedTmpDir + path.sep)) {
+        if (!isPathWithinDir(resolvedTmpDir, stagedPath)) {
           throw new Error('Invalid MSI staging path.');
         }
+        targetPath = stagedPath;
         fs.writeFileSync(targetPath, buffer);
 
         // Build CLI argument list for msiexec
@@ -177,11 +197,16 @@ export function registerAssetInstallRoutes(router: Router): void {
           if (os.platform() === 'win32') {
             try {
               const execRes = await safeExecFile('msiexec.exe', execArgs, 180000);
-              success = execRes.ok || execRes.stderr.includes('3010') || execRes.stderr.includes('0');
-              if (!success && execRes.stderr) {
-                errorMsg = execRes.stderr.trim();
-              } else {
-                success = true;
+              const exitNum =
+                typeof execRes.exitCode === 'number'
+                  ? execRes.exitCode
+                  : Number(execRes.exitCode);
+              success = execRes.ok || exitNum === 3010 || exitNum === 1641;
+              if (!success) {
+                errorMsg =
+                  execRes.stderr.trim() ||
+                  execRes.errorMessage ||
+                  `msiexec.exe failed${Number.isFinite(exitNum) ? ` (exit code ${exitNum})` : ''}.`;
               }
             } catch (err) {
               success = false;
@@ -255,14 +280,6 @@ if ($hit) {
           } else if (os.platform() === 'win32') {
             const manualUser = typeof req.body.domainUsername === 'string' ? req.body.domainUsername.trim() : '';
             const manualPass = typeof req.body.domainPassword === 'string' ? req.body.domainPassword : '';
-            const overrideCredId =
-              typeof req.body.credentialRefId === 'string' && req.body.credentialRefId.trim()
-                ? req.body.credentialRefId.trim()
-                : null;
-            if (overrideCredId && !db.credentialRefs.some((c) => c.id === overrideCredId)) {
-              res.status(400).json({ error: 'Selected vaulted credential profile was not found.' });
-              return;
-            }
             const effCredId = overrideCredId || asset.credentialRefId;
             const credCtx = effCredId
               ? resolveVaultedCredentialContext(db, tenantId, effCredId)
@@ -289,10 +306,6 @@ if ($hit) {
             }
           }
         }
-
-        try {
-          if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
-        } catch {}
 
         if (!success) {
           throw new Error(errorMsg || 'Silent MSI installation failed.');
@@ -373,8 +386,16 @@ if ($hit) {
         });
         finishActivity(tenantId, actId, 'failed', msg);
         res.status(400).json({ error: msg });
+      } finally {
+        if (targetPath) {
+          try {
+            if (fs.existsSync(targetPath)) fs.unlinkSync(targetPath);
+          } catch {
+            // Best-effort cleanup of temp MSI
+          }
+        }
       }
-    }
+    })
   );
 
   router.post(

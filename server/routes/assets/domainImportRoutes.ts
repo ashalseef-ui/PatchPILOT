@@ -9,7 +9,7 @@ import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
 import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
 import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
-import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
+import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { runInTenantContext } from '../../storage.ts';
 
 const INFRA_ASSET_TYPES = new Set([
@@ -289,7 +289,7 @@ export function registerAssetDomainImportRoutes(router: Router): void {
   router.post(
     '/assets/auto-discovery/run',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const actor = req.user!;
       const body = (req.body || {}) as {
         cidrOverride?: string;
@@ -316,6 +316,6 @@ export function registerAssetDomainImportRoutes(router: Router): void {
           error: err instanceof Error ? err.message : 'Auto-discovery sweep failed.',
         });
       }
-    }
+    })
   );
 }

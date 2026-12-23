@@ -38,12 +38,30 @@ function atomicWriteJsonRestricted(filePath: string, payload: unknown): void {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   }
   const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmpFile, filePath);
   try {
-    fs.chmodSync(filePath, 0o600);
-  } catch {
-    // Windows filesystems ignore POSIX chmod
+    fs.writeFileSync(tmpFile, JSON.stringify(payload), { encoding: 'utf8', mode: 0o600 });
+    try {
+      fs.renameSync(tmpFile, filePath);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'EEXIST' || code === 'EPERM' || code === 'EBUSY') {
+        if (fs.existsSync(filePath)) fs.rmSync(filePath, { force: true });
+        fs.renameSync(tmpFile, filePath);
+      } else {
+        throw err;
+      }
+    }
+    try {
+      fs.chmodSync(filePath, 0o600);
+    } catch {
+      // Windows filesystems ignore POSIX chmod
+    }
+  } finally {
+    try {
+      if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+    } catch {
+      // Ignore already moved temp file
+    }
   }
 }
 

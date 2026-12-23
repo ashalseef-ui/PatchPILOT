@@ -13,7 +13,7 @@ import {
   type UpdateSourceProtocol,
 } from '../../shared/updateSources.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
-import { type AuthedRequest, requireAuth, requireRole } from '../security/middleware.ts';
+import { type AuthedRequest, asyncHandler, requireAuth, requireRole } from '../security/middleware.ts';
 import { validateAndResolveSafeHttpsUrl, validateSafeHttpsUrl } from '../security/sso.ts';
 
 async function probeHttpsReachability(
@@ -112,7 +112,7 @@ export function createUpdateSourcesRouter(): Router {
   router.post(
     '/update-sources/check',
     requireRole(['Administrator', 'Operator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const requestedIds = Array.isArray(req.body?.sourceIds)
         ? (req.body.sourceIds as unknown[]).map((id) => String(id || '').trim()).filter(Boolean)
@@ -189,13 +189,13 @@ export function createUpdateSourcesRouter(): Router {
       );
 
       res.json({ checkedAt, results });
-    }
+    })
   );
 
   router.post(
     '/update-sources/custom',
     requireRole(['Administrator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const body = (req.body ?? {}) as Partial<CustomUpdateSource>;
@@ -276,13 +276,13 @@ export function createUpdateSourcesRouter(): Router {
       );
       persistDatabase();
       res.status(201).json(entry);
-    }
+    })
   );
 
   router.patch(
     '/update-sources/custom/:id',
     requireRole(['Administrator']),
-    async (req: AuthedRequest, res) => {
+    asyncHandler(async (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
       const list = db.customUpdateSources ?? [];
@@ -365,7 +365,7 @@ export function createUpdateSourcesRouter(): Router {
       );
       persistDatabase();
       res.json(existing);
-    }
+    })
   );
 
   router.delete(

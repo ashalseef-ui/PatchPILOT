@@ -14,6 +14,7 @@ import { syncPendingUpdatesToCatalog } from '../feeds.ts';
 import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
   type AuthedRequest,
+  asyncHandler,
   authenticateConsoleToken,
   isAuthBypassed,
   requireAuth,
@@ -27,6 +28,7 @@ import {
   ensurePatchRepoDir,
   getPatchRepoHealth,
   getRequiredPatchManifest,
+  preflightPatchDownload,
   resolveSafeRepoRelativeFile,
   scanLocalPatchRepository,
   stagePatchBuffer,
@@ -162,7 +164,24 @@ export function createPatchRepoRouter(): Router {
     });
   });
 
-  router.get('/checksums', async (req: AuthedRequest, res) => {
+  router.post('/preflight', (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    if (syncPendingUpdatesToCatalog(db) > 0) {
+      persistDatabase();
+    }
+    const tenantId = req.tenantId!;
+    const body = (req.body || {}) as {
+      updateIds?: string[];
+      url?: string;
+      updateId?: string | null;
+      filename?: string;
+      expectedSizeBytes?: number;
+    };
+    const result = preflightPatchDownload(db, body, tenantId);
+    res.json(result);
+  });
+
+  router.get('/checksums', asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const tenantId = req.tenantId!;
     const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
@@ -216,7 +235,7 @@ export function createPatchRepoRouter(): Router {
       count: entries.length,
       checksums: entries,
     });
-  });
+  }));
 
   router.put('/config', requireRole(['Administrator']), (req: AuthedRequest, res) => {
     const db = getDatabase();
@@ -333,7 +352,7 @@ export function createPatchRepoRouter(): Router {
   // Mutating artifact staging/downloading/deletion enforces Operator/Admin role
   router.use(requireRole(['Administrator', 'Operator']));
 
-  router.post('/collect', async (req: AuthedRequest, res) => {
+  router.post('/collect', asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     syncPendingUpdatesToCatalog(db);
     const actor = req.user!;
@@ -410,7 +429,7 @@ export function createPatchRepoRouter(): Router {
     } finally {
       finishActivity(tenantId, activityId, finishedStatus, finishSummary);
     }
-  });
+  }));
 
   router.post('/stage-file', (req: AuthedRequest, res) => {
     const db = getDatabase();
@@ -466,7 +485,7 @@ export function createPatchRepoRouter(): Router {
     }
   });
 
-  router.post('/collect-url', async (req: AuthedRequest, res) => {
+  router.post('/collect-url', asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const tenantId = req.tenantId!;
@@ -516,7 +535,7 @@ export function createPatchRepoRouter(): Router {
         error: err instanceof Error ? err.message : 'Failed to download remote patch artifact.',
       });
     }
-  });
+  }));
 
   router.delete('/:id', (req: AuthedRequest, res) => {
     const db = getDatabase();

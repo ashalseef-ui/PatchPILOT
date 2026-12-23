@@ -16,6 +16,7 @@ import {
   doesRuleMatchAsset,
 } from '../server/domainScan/groupRules.ts';
 import { buildWinRmConnectionConfig } from '../server/remoteScan/context.ts';
+import { safeExecFile } from '../server/inventory/helpers.ts';
 import {
   extractHostnameSeries,
   extractOsFamily,
@@ -157,7 +158,8 @@ describe('Discovery robustness (server/domainScan.ts & server/services/agentScri
 
   it('generates standalone connector script with direct PowerShell args, RPM fallback, usedPercent, and retry', () => {
     const script = buildStandaloneAgentScript();
-    assert.match(script, /script\.length >= 20000/);
+    assert.match(script, /script\.length >= 12000/);
+    assert.match(script, /'-ExecutionPolicy', 'Bypass', '-File'/);
     assert.match(script, /HardwareInformation\.qwMemorySize/);
     assert.match(script, /Sort-Object -Property InstalledOn -Descending/);
     assert.match(script, /execFileAsync\('rpm'/);
@@ -237,4 +239,23 @@ describe('Discovery robustness (server/domainScan.ts & server/services/agentScri
     assert.equal(res.aborted, true);
     assert.equal(res.totalFound, 0);
   });
+
+  it('returns structured ok, exitCode, and errorMessage metadata from safeExecFile', async () => {
+    const okRes = await safeExecFile(process.execPath, ['-e', 'process.stdout.write("ready")']);
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.exitCode, 0);
+    assert.equal(okRes.stdout, 'ready');
+
+    const failRes = await safeExecFile(process.execPath, ['-e', 'process.stderr.write("bad"); process.exit(42);']);
+    assert.equal(failRes.ok, false);
+    assert.equal(failRes.exitCode, 42);
+    assert.equal(failRes.stderr, 'bad');
+    assert.ok(failRes.errorMessage);
+
+    const missingRes = await safeExecFile('nonexistent-patchpilot-binary-xyz', []);
+    assert.equal(missingRes.ok, false);
+    assert.equal(missingRes.exitCode, 'ENOENT');
+    assert.ok(missingRes.errorMessage);
+  });
 });
+

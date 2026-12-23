@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import type { PatchPilotDatabase, PatchRepoHealth, UpdateItem } from '../../shared/types.ts';
+import { formatByteSize } from '../../shared/patchRepoUtils.ts';
 
 const FORBIDDEN_EXACT_ROOTS = new Set(['/', '/var']);
 const FORBIDDEN_PREFIX_ROOTS = ['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/sbin', '/sys', '/usr'];
@@ -19,6 +20,36 @@ const UPDATE_TYPE_FOLDER_MAP: Record<UpdateItem['updateType'], string> = {
 };
 
 export const sha256Cache = new Map<string, { size: number; mtimeMs: number; sha256: string }>();
+
+export function isPathWithinDir(
+  parentDir: string,
+  candidatePath: string,
+  allowEqual = false
+): boolean {
+  const norm = (p: string) =>
+    process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p);
+  const parent = norm(parentDir);
+  const candidate = norm(candidatePath);
+  if (allowEqual && candidate === parent) return true;
+  const prefix = parent.endsWith(path.sep) ? parent : `${parent}${path.sep}`;
+  return candidate.startsWith(prefix);
+}
+
+export function replaceFileSafe(sourcePath: string, destPath: string): void {
+  try {
+    fs.renameSync(sourcePath, destPath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException)?.code;
+    if (code === 'EEXIST' || code === 'EPERM' || code === 'EBUSY') {
+      if (fs.existsSync(destPath)) {
+        fs.rmSync(destPath, { force: true });
+      }
+      fs.renameSync(sourcePath, destPath);
+      return;
+    }
+    throw err;
+  }
+}
 
 function getBlockedWorkspaceDirs(): string[] {
   const cwd = process.cwd();
@@ -74,13 +105,13 @@ export function resolvePatchRepoDir(configuredPath?: string, tenantId?: string):
         resolved = tenantRoot;
       } else {
         resolved = path.resolve(tenantRoot, raw);
-        if (resolved !== tenantRoot && !resolved.startsWith(`${tenantRoot}${path.sep}`)) {
+        if (!isPathWithinDir(tenantRoot, resolved, true)) {
           throw new Error('Cross-tenant or external patch repository paths are blocked for workspace isolation.');
         }
       }
     } else {
       resolved = path.resolve(cwd, raw);
-      if (resolved.startsWith(`${baseRepoRoot}${path.sep}`)) {
+      if (isPathWithinDir(baseRepoRoot, resolved, false)) {
         const firstSeg = path.relative(baseRepoRoot, resolved).split(path.sep)[0];
         if (firstSeg && firstSeg !== DEFAULT_TENANT_ID && firstSeg.startsWith('t-')) {
           throw new Error('Access to another tenant patch repository directory is blocked.');
@@ -95,12 +126,12 @@ export function resolvePatchRepoDir(configuredPath?: string, tenantId?: string):
     throw new Error(`Unsafe patch repository path "${resolved}" is not permitted.`);
   }
   for (const prefix of FORBIDDEN_PREFIX_ROOTS) {
-    if (resolved === prefix || resolved.startsWith(`${prefix}${path.sep}`)) {
+    if (isPathWithinDir(prefix, resolved, true)) {
       throw new Error(`Unsafe patch repository path "${resolved}" inside system directory "${prefix}" is not permitted.`);
     }
   }
   for (const internalDir of getBlockedWorkspaceDirs()) {
-    if (resolved === internalDir || resolved.startsWith(`${internalDir}${path.sep}`)) {
+    if (isPathWithinDir(internalDir, resolved, true)) {
       throw new Error(`Unsafe patch repository path "${resolved}" inside protected internal directory is not permitted.`);
     }
   }
@@ -127,7 +158,7 @@ export function sanitizePatchFilename(rawName: string): string {
 }
 
 function assertSafeChildEntry(repoDir: string, curPath: string, expectedKind: 'dir' | 'file'): string {
-  if (!curPath.startsWith(repoDir + path.sep)) {
+  if (!isPathWithinDir(repoDir, curPath, false)) {
     throw new Error('Path traversal outside configured patch repository is blocked.');
   }
   if (fs.existsSync(curPath)) {
@@ -252,6 +283,47 @@ export async function computeFileSha256Async(filePath: string): Promise<string> 
   return digest;
 }
 
+export function getAvailableDiskBytes(targetPath: string): number | null {
+  if (typeof fs.statfsSync !== 'function') return null;
+  try {
+    let probe = path.resolve(targetPath);
+    while (!fs.existsSync(probe) && probe !== path.dirname(probe)) {
+      probe = path.dirname(probe);
+    }
+    const fsStat = fs.statfsSync(probe);
+    const bytes = Number(fsStat.bavail) * Number(fsStat.bsize);
+    return Number.isFinite(bytes) && bytes >= 0 ? bytes : null;
+  } catch {
+    return null;
+  }
+}
+
+export function computeRecommendedDiskReserve(estimatedBytes = 0): number {
+  if (estimatedBytes > 0) {
+    return Math.min(50 * 1024 * 1024, Math.max(1024 * 1024, Math.round(estimatedBytes * 0.1)));
+  }
+  return 50 * 1024 * 1024;
+}
+
+export function assertSufficientDiskSpace(
+  targetDir: string,
+  requiredBytes = 0,
+  label = 'Download',
+  getFreeBytesFn: (dir: string) => number | null = getAvailableDiskBytes
+): { freeBytes: number | null; requiredWithReserveBytes: number } {
+  const freeBytes = getFreeBytesFn(targetDir);
+  const reserveBytes = computeRecommendedDiskReserve(requiredBytes);
+  const requiredWithReserveBytes = requiredBytes > 0 ? requiredBytes + reserveBytes : reserveBytes;
+  if (freeBytes !== null && freeBytes < requiredWithReserveBytes) {
+    const needStr = formatByteSize(requiredWithReserveBytes);
+    const freeStr = freeBytes <= 0 ? '0 B' : formatByteSize(freeBytes);
+    throw new Error(
+      `Insufficient disk space at "${targetDir}" for ${label}: needs at least ${needStr} (including safety buffer), but only ${freeStr} is available.`
+    );
+  }
+  return { freeBytes, requiredWithReserveBytes };
+}
+
 export function getPatchRepoHealth(configuredPath?: string, tenantId?: string): PatchRepoHealth {
   const raw = (configuredPath || './patch-repository').trim() || './patch-repository';
   let resolvedPath = raw;
@@ -285,12 +357,7 @@ export function getPatchRepoHealth(configuredPath?: string, tenantId?: string): 
         fileCount++;
         totalBytes += item.size;
       }
-      if (typeof fs.statfsSync === 'function') {
-        try {
-          const fsStat = fs.statfsSync(resolvedPath);
-          freeBytes = Number(fsStat.bavail) * Number(fsStat.bsize);
-        } catch { freeBytes = null; }
-      }
+      freeBytes = getAvailableDiskBytes(resolvedPath);
     } else {
       let probe = path.dirname(resolvedPath);
       while (!fs.existsSync(probe) && probe !== path.dirname(probe)) probe = path.dirname(probe);
@@ -300,6 +367,7 @@ export function getPatchRepoHealth(configuredPath?: string, tenantId?: string): 
       } catch {
         error = `Parent directory "${probe}" is not writable.`;
       }
+      freeBytes = getAvailableDiskBytes(probe);
     }
   } catch (err) {
     error = err instanceof Error ? err.message : 'Unable to inspect repository directory.';

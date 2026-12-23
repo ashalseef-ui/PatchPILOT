@@ -18,6 +18,7 @@ import {
 } from '../engine/gates.ts';
 import {
   type AuthedRequest,
+  asyncHandler,
   requireAuth,
   requireRole,
   triggerAlertWebhookAsync,
@@ -134,7 +135,7 @@ export function createDeploymentsRouter(): Router {
   // Deployment, backup, and maintenance-window mutations
   const requireWritableOp = [requireRole(['Administrator', 'Operator'])];
 
-  router.post('/backups/capture', ...requireWritableOp, async (req: AuthedRequest, res) => {
+  router.post('/backups/capture', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const { assetIds } = req.body as { assetIds: string[] };
@@ -175,7 +176,7 @@ export function createDeploymentsRouter(): Router {
     }
     persistDatabase();
     res.status(201).json({ created, errors });
-  });
+  }));
 
   router.post('/maintenance-windows', ...requireWritableOp, (req: AuthedRequest, res) => {
     const db = getDatabase();
@@ -528,7 +529,7 @@ export function createDeploymentsRouter(): Router {
     res.status(201).json({ deployment, approval });
   });
 
-  router.post('/deployments/:id/execute', ...requireWritableOp, async (req: AuthedRequest, res) => {
+  router.post('/deployments/:id/execute', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     try {
@@ -549,9 +550,9 @@ export function createDeploymentsRouter(): Router {
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Execution failed' });
     }
-  });
+  }));
 
-  router.post('/deployments/:id/reboot-verify', ...requireWritableOp, async (req: AuthedRequest, res) => {
+  router.post('/deployments/:id/reboot-verify', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     try {
@@ -560,7 +561,7 @@ export function createDeploymentsRouter(): Router {
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Reboot verification failed' });
     }
-  });
+  }));
 
   router.post('/deployments/:id/rollback', ...requireWritableOp, (req: AuthedRequest, res) => {
     const db = getDatabase();

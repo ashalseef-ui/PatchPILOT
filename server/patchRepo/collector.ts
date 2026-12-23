@@ -3,10 +3,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type {
   Asset,
+  PatchDownloadPreflight,
   PatchPilotDatabase,
   StagedPatchFile,
   UpdateItem,
 } from '../../shared/types.ts';
+import { formatByteSize, resolvePatchSizeBytes } from '../../shared/patchRepoUtils.ts';
 import { PATCH_FEED_URLS } from '../../shared/updateSources.ts';
 import {
   extractKbNumber,
@@ -25,11 +27,16 @@ import {
   scanLocalPatchRepository,
 } from './manifest.ts';
 import {
+  assertSufficientDiskSpace,
   computeFileSha256,
+  computeRecommendedDiskReserve,
   ensurePatchRepoDir,
   ensureSafeRepoSubdir,
+  getPatchRepoHealth,
   getUpdateFolderRelativePath,
   isUpdateFolderOrganizationEnabled,
+  replaceFileSafe,
+  resolvePatchRepoDir,
   resolveSafeRepoFile,
   resolveSafeRepoRelativeFile,
   resolveSafeRepoSubdir,
@@ -79,6 +86,7 @@ export function stagePatchBuffer(
       `SHA-256 verification failed for ${safeName} (expected ${expectedSha256.trim().slice(0, 12)}..., got ${actualSha.slice(0, 12)}...).`
     );
   }
+  assertSufficientDiskSpace(path.dirname(targetPath), buffer.byteLength, safeName);
   fs.writeFileSync(targetPath, buffer);
   return recordStagedArtifact(db, linkedUpdate, folderName, {
     filename: safeName,
@@ -96,18 +104,22 @@ export async function downloadPatchFromVerifiedUrl(
   updateId: string | null,
   customFilename?: string,
   expectedSha256?: string,
-  tenantId?: string
+  tenantId?: string,
+  opts?: { getFreeBytes?: (dir: string) => number | null }
 ): Promise<StagedPatchFile> {
   const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
   const useFolders = isUpdateFolderOrganizationEnabled(db);
   let linkedUpdate = updateId ? db.updates.find((u) => u.id === updateId) ?? null : null;
   const prelimFolder = useFolders && linkedUpdate ? getUpdateFolderRelativePath(linkedUpdate) : '';
   const targetDir = prelimFolder ? ensureSafeRepoSubdir(repoDir, prelimFolder) : repoDir;
+  const estimatedBytes = linkedUpdate ? resolvePatchSizeBytes({ catalogUpdate: linkedUpdate }) : 0;
 
   const dl = await streamHttpsDownloadToDisk(rawUrl, targetDir, {
     customFilename,
     expectedSha256,
+    estimatedBytes,
     label: 'Patch Vendor URL',
+    getFreeBytes: opts?.getFreeBytes,
   });
   const safeName = sanitizePatchFilename(dl.filename);
   if (!linkedUpdate && useFolders) linkedUpdate = matchUpdateForFilename(safeName, db.updates, new Map());
@@ -121,7 +133,7 @@ export async function downloadPatchFromVerifiedUrl(
       : resolveSafeRepoFile(repoDir, safeName);
     if (nextPath !== dl.filePath) {
       fs.mkdirSync(destDir, { recursive: true });
-      fs.renameSync(dl.filePath, nextPath);
+      replaceFileSafe(dl.filePath, nextPath);
       finalPath = nextPath;
     }
   }
@@ -238,6 +250,7 @@ export interface CollectProgressEvent {
 export interface CollectRequiredPatchesOptions {
   skipNetworkLookups?: boolean;
   signal?: AbortSignal;
+  getFreeBytes?: (dir: string) => number | null;
   onProgress?: (info: CollectProgressEvent) => void;
   msCatalogDownloader?: (
     query: string,
@@ -248,7 +261,13 @@ export interface CollectRequiredPatchesOptions {
   urlDownloader?: (
     rawUrl: string,
     destDir: string,
-    opts?: { expectedSha256?: string; requireAllowedExtension?: boolean; label?: string }
+    opts?: {
+      expectedSha256?: string;
+      estimatedBytes?: number;
+      requireAllowedExtension?: boolean;
+      label?: string;
+      getFreeBytes?: (dir: string) => number | null;
+    }
   ) => Promise<StreamedDownloadResult>;
   wingetDownloader?: (
     upd: UpdateItem,
@@ -261,6 +280,184 @@ export interface CollectRequiredPatchesOptions {
     sha256?: string;
     reason?: string;
   }>;
+}
+
+export function preflightPatchDownload(
+  db: PatchPilotDatabase,
+  payload: {
+    updateIds?: string[];
+    url?: string;
+    updateId?: string | null;
+    filename?: string;
+    expectedSizeBytes?: number;
+  },
+  tenantId?: string,
+  opts?: { getFreeBytes?: (dir: string) => number | null }
+): PatchDownloadPreflight {
+  const health = getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId);
+  const freeBytes = opts?.getFreeBytes ? opts.getFreeBytes(health.resolvedPath) : health.freeBytes;
+  const useFolders = isUpdateFolderOrganizationEnabled(db);
+  const patchRepoMode = db.settings.patchRepoMode === 'shared' ? 'shared' : 'local';
+  const sharedPatchFolderPath = db.settings.sharedPatchFolderPath ?? '';
+
+  if (payload.url?.trim()) {
+    const linked = payload.updateId ? db.updates.find((u) => u.id === payload.updateId) ?? null : null;
+    const est =
+      typeof payload.expectedSizeBytes === 'number' && payload.expectedSizeBytes > 0
+        ? Math.round(payload.expectedSizeBytes)
+        : linked
+          ? resolvePatchSizeBytes({ catalogUpdate: linked })
+          : 0;
+    const reserve = computeRecommendedDiskReserve(est);
+    const requiredWithReserveBytes = est > 0 ? est + reserve : reserve;
+    const sufficientSpace =
+      health.writable && (freeBytes === null || freeBytes >= requiredWithReserveBytes);
+
+    let warning: string | null = health.error;
+    if (!warning && !health.writable) {
+      warning = `Download destination "${health.resolvedPath}" is not writable.`;
+    } else if (!warning && !sufficientSpace && freeBytes !== null) {
+      warning = `Not enough free disk space at "${health.resolvedPath}": needs at least ${formatByteSize(requiredWithReserveBytes)} (including safety buffer), but only ${freeBytes <= 0 ? '0 B' : formatByteSize(freeBytes)} is available.`;
+    }
+
+    const folderRel = useFolders ? getUpdateFolderRelativePath(linked) : '';
+    const displayName =
+      payload.filename?.trim() ||
+      linked?.externalId ||
+      payload.url.trim().split('/').pop()?.split('?')[0] ||
+      'Remote package';
+
+    return {
+      configuredPath: health.configuredPath,
+      resolvedPath: health.resolvedPath,
+      patchRepoMode,
+      sharedPatchFolderPath,
+      organizeByUpdateFolders: useFolders,
+      exists: health.exists,
+      writable: health.writable,
+      freeBytes,
+      estimatedBytes: est,
+      recommendedReserveBytes: reserve,
+      requiredWithReserveBytes,
+      requestedCount: 1,
+      pendingCount: 1,
+      alreadyStagedCount: 0,
+      skippedLinuxCount: 0,
+      unknownSizeCount: est > 0 ? 0 : 1,
+      sufficientSpace,
+      warning,
+      items: [
+        {
+          updateId: linked?.id || 'url-fetch',
+          externalId: linked?.externalId || displayName,
+          title: linked?.title || payload.url.trim(),
+          estimatedBytes: est,
+          targetFolder: folderRel,
+        },
+      ],
+    };
+  }
+
+  let repoDir = health.resolvedPath;
+  try {
+    repoDir = resolvePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
+  } catch {
+    // keep resolvedPath from health
+  }
+
+  const manifest = getRequiredPatchManifest(db);
+  const targetIds = payload.updateIds?.length ? payload.updateIds : manifest.map((m) => m.updateId);
+  const items: PatchDownloadPreflight['items'] = [];
+  let alreadyStagedCount = 0;
+  let skippedLinuxCount = 0;
+  let estimatedBytes = 0;
+  let unknownSizeCount = 0;
+
+  for (const uid of targetIds) {
+    const manifestRow = manifest.find((m) => m.updateId === uid);
+    const upd = db.updates.find((u) => u.id === uid);
+    if (!upd && !manifestRow) continue;
+
+    if (upd && isLinuxOnlyUpdate(upd)) {
+      skippedLinuxCount++;
+      continue;
+    }
+
+    const folderRel = useFolders ? getUpdateFolderRelativePath(upd) : '';
+    const stagedAlready = Boolean(manifestRow?.stagedFile);
+    let preexistingOnDisk = false;
+    if (!stagedAlready && upd && health.exists) {
+      try {
+        const sub = folderRel ? resolveSafeRepoSubdir(repoDir, folderRel) : repoDir;
+        preexistingOnDisk = Boolean(findPreexistingFileInDir(sub, folderRel, upd, db.stagedPatches ?? []));
+      } catch {
+        preexistingOnDisk = false;
+      }
+    }
+
+    if (stagedAlready || preexistingOnDisk) {
+      alreadyStagedCount++;
+      continue;
+    }
+
+    const itemBytes = resolvePatchSizeBytes({
+      maxDownloadSizeBytes: manifestRow?.estimatedSizeBytes,
+      catalogUpdate: upd ?? null,
+    });
+    if (itemBytes > 0) estimatedBytes += itemBytes;
+    else unknownSizeCount++;
+
+    items.push({
+      updateId: upd?.id || manifestRow!.updateId,
+      externalId: upd?.externalId || manifestRow?.externalId || uid,
+      title: upd?.title || manifestRow?.title || uid,
+      estimatedBytes: itemBytes,
+      targetFolder: folderRel,
+    });
+  }
+
+  const pendingCount = items.length;
+  const recommendedReserveBytes = pendingCount > 0 ? computeRecommendedDiskReserve(estimatedBytes) : 0;
+  const requiredWithReserveBytes =
+    pendingCount === 0
+      ? 0
+      : estimatedBytes > 0
+        ? estimatedBytes + recommendedReserveBytes
+        : recommendedReserveBytes;
+
+  const sufficientSpace =
+    pendingCount === 0
+      ? health.writable
+      : health.writable && (freeBytes === null || freeBytes >= requiredWithReserveBytes);
+
+  let warning: string | null = health.error;
+  if (!warning && !health.writable) {
+    warning = `Download destination "${health.resolvedPath}" is not writable.`;
+  } else if (!warning && pendingCount > 0 && !sufficientSpace && freeBytes !== null) {
+    warning = `Not enough free disk space at "${health.resolvedPath}": needs at least ${formatByteSize(requiredWithReserveBytes)} (including safety buffer), but only ${freeBytes <= 0 ? '0 B' : formatByteSize(freeBytes)} is available.`;
+  }
+
+  return {
+    configuredPath: health.configuredPath,
+    resolvedPath: health.resolvedPath,
+    patchRepoMode,
+    sharedPatchFolderPath,
+    organizeByUpdateFolders: useFolders,
+    exists: health.exists,
+    writable: health.writable,
+    freeBytes,
+    estimatedBytes,
+    recommendedReserveBytes,
+    requiredWithReserveBytes,
+    requestedCount: targetIds.length,
+    pendingCount,
+    alreadyStagedCount,
+    skippedLinuxCount,
+    unknownSizeCount,
+    sufficientSpace,
+    warning,
+    items,
+  };
 }
 
 export async function collectRequiredPatchesToRepo(
@@ -305,6 +502,8 @@ export async function collectRequiredPatchesToRepo(
     total,
     label: total > 0 ? `Checking ${total} update(s) against local storage…` : 'No pending updates matched.',
   });
+
+  let batchSpaceChecked = false;
 
   for (let idx = 0; idx < manifest.length; idx++) {
     if (options?.signal?.aborted) {
@@ -362,7 +561,7 @@ export async function collectRequiredPatchesToRepo(
           const nextRel = `${folderRel}/${item.stagedFile.filename}`;
           const newPath = resolveSafeRepoRelativeFile(repoDir, nextRel);
           if (fs.existsSync(oldPath) && oldPath !== newPath) {
-            fs.renameSync(oldPath, newPath);
+            replaceFileSafe(oldPath, newPath);
             sha256Cache.delete(oldPath);
             item.stagedFile.relativePath = nextRel;
             item.stagedFile.folderName = folderRel;
@@ -409,6 +608,44 @@ export async function collectRequiredPatchesToRepo(
       continue;
     }
 
+    const itemEstimatedBytes = resolvePatchSizeBytes({
+      maxDownloadSizeBytes: item.estimatedSizeBytes,
+      catalogUpdate: upd,
+    });
+    const willAttemptDownload =
+      Boolean(upd.downloadUrl?.trim()) ||
+      (!options?.skipNetworkLookups &&
+        (Boolean(extractKbNumber(upd)) ||
+          upd.updateType === 'Driver' ||
+          (upd.updateType === 'Application Update' &&
+            (process.platform === 'win32' || Boolean(options?.wingetDownloader)))));
+
+    if (willAttemptDownload) {
+      if (!batchSpaceChecked) {
+        batchSpaceChecked = true;
+        const remainingEstimatedBytes = manifest.slice(idx).reduce((sum, m) => {
+          if (m.stagedFile) return sum;
+          const u = db.updates.find((cand) => cand.id === m.updateId);
+          if (!u || isLinuxOnlyUpdate(u)) return sum;
+          const est = resolvePatchSizeBytes({ maxDownloadSizeBytes: m.estimatedSizeBytes, catalogUpdate: u });
+          return sum + est;
+        }, 0);
+        assertSufficientDiskSpace(
+          repoDir,
+          remainingEstimatedBytes > 0 ? remainingEstimatedBytes : itemEstimatedBytes,
+          `${total} required update(s)`,
+          options?.getFreeBytes
+        );
+      } else {
+        assertSufficientDiskSpace(
+          targetDir,
+          itemEstimatedBytes,
+          upd.externalId,
+          options?.getFreeBytes
+        );
+      }
+    }
+
     options?.onProgress?.({
       phase: 'downloading',
       current: idx,
@@ -426,8 +663,10 @@ export async function collectRequiredPatchesToRepo(
       try {
         const dl = await urlFn(upd.downloadUrl.trim(), targetDir, {
           expectedSha256: upd.expectedSha256?.trim() || undefined,
+          estimatedBytes: itemEstimatedBytes,
           requireAllowedExtension: true,
           label: `${upd.externalId} vendor URL`,
+          getFreeBytes: options?.getFreeBytes,
         });
         recordStagedArtifact(db, upd, folderRel, {
           filename: sanitizePatchFilename(dl.filename),

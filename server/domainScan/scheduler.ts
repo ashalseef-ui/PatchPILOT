@@ -436,37 +436,44 @@ export function startDiscoveryScheduler(): void {
     const tenants = getPlatformState().tenants;
     for (const tenant of tenants) {
       if (activeTenants.has(tenant.id)) continue;
-      await runInTenantContext(tenant.id, async () => {
-        const db = getDatabase();
-        const intervalHours = db.settings.autoDiscoveryIntervalHours || 0;
-        if (db.settings.manualScanOnly || intervalHours <= 0) return;
+      try {
+        await runInTenantContext(tenant.id, async () => {
+          const db = getDatabase();
+          const intervalHours = db.settings.autoDiscoveryIntervalHours || 0;
+          if (db.settings.manualScanOnly || intervalHours <= 0) return;
 
-        const lastMs = db.settings.lastAutoDiscoveryAt
-          ? Date.parse(db.settings.lastAutoDiscoveryAt)
-          : NaN;
-        const due =
-          !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
-        if (!due) return;
+          const lastMs = db.settings.lastAutoDiscoveryAt
+            ? Date.parse(db.settings.lastAutoDiscoveryAt)
+            : NaN;
+          const due =
+            !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
+          if (!due) return;
 
-        activeTenants.add(tenant.id);
-        try {
-          const sysActor: Pick<UserAccount, 'id' | 'name' | 'role'> =
-            db.users.find((u) => u.role === 'Administrator') || {
-              id: 'usr-discovery-scheduler',
-              name: 'Scheduled Endpoint Discovery',
-              role: 'Administrator',
-            };
-          await runAutoDiscoveryForCurrentTenant(tenant.id, sysActor);
-        } catch (err) {
-          console.error(`[discovery] Auto-discovery failed for tenant ${tenant.id}:`, err);
-        } finally {
-          activeTenants.delete(tenant.id);
-        }
-      });
+          activeTenants.add(tenant.id);
+          try {
+            const sysActor: Pick<UserAccount, 'id' | 'name' | 'role'> =
+              db.users.find((u) => u.role === 'Administrator') || {
+                id: 'usr-discovery-scheduler',
+                name: 'Scheduled Endpoint Discovery',
+                role: 'Administrator',
+              };
+            await runAutoDiscoveryForCurrentTenant(tenant.id, sysActor);
+          } catch (err) {
+            console.error(`[discovery] Auto-discovery failed for tenant ${tenant.id}:`, err);
+          } finally {
+            activeTenants.delete(tenant.id);
+          }
+        });
+      } catch (err) {
+        activeTenants.delete(tenant.id);
+        console.error(`[discovery] Tenant discovery context error for ${tenant.id}:`, err);
+      }
     }
   };
 
   setInterval(() => {
-    void runTick();
+    void runTick().catch((err) => {
+      console.error('[discovery] Scheduler tick error:', err);
+    });
   }, 15 * 60_000).unref();
 }

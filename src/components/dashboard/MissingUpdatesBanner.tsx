@@ -1,4 +1,5 @@
 import { AlertCircle, CheckCircle2, HardDriveDownload, Info, Play } from 'lucide-react';
+import { useState } from 'react';
 import { formatByteSize, findMatchingStagedPatch, resolvePatchSizeBytes } from '../../../shared/patchRepoUtils.ts';
 import type {
   Asset,
@@ -275,6 +276,7 @@ export function MissingUpdatesBanner({
   onSelectUpdate?: (update: UpdateItem) => void;
   onScheduleDeployment?: (updateId: string) => void;
 }) {
+  const [selectedUpdateIds, setSelectedUpdateIds] = useState<string[]>([]);
   const isWarningNote = Boolean(
     note &&
       /reboot pending|reboot required|access denied|credentials|windows update:|returned no response|timed out|failed|stopped by user/i.test(
@@ -379,6 +381,16 @@ export function MissingUpdatesBanner({
   const allDownloaded = catalogMatchedCount > 0 && pendingCatalogIds.length === 0;
   const noDownloadableMatch = catalogMatchedCount === 0 && !allDownloaded;
 
+  const downloadableStates = itemStates.filter((s) => s.matchedUpdate && !s.stagedFile);
+  const allSelectableChecked =
+    downloadableStates.length > 0 &&
+    downloadableStates.every((s) => selectedUpdateIds.includes(s.matchedUpdate!.id));
+
+  const handleDownloadSelected = () => {
+    if (!category || !onDownloadCategory || selectedUpdateIds.length === 0) return;
+    void onDownloadCategory(category, selectedUpdateIds);
+  };
+
   return (
     <div className="rounded-lg border border-amber-200 bg-amber-50/60 overflow-hidden text-xs">
       <div className="px-3 py-2 border-b border-amber-200 bg-amber-50 flex flex-wrap items-center justify-between gap-2">
@@ -395,6 +407,11 @@ export function MissingUpdatesBanner({
               {stagedCount}/{items.length} in storage
             </span>
           )}
+          {selectedUpdateIds.length > 0 && (
+            <span className="text-[11px] font-medium text-blue-800 bg-blue-50 border border-blue-200 rounded px-1.5 py-0.5 tabular-nums">
+              {selectedUpdateIds.length} selected
+            </span>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -404,45 +421,58 @@ export function MissingUpdatesBanner({
             </span>
           )}
           {category && onDownloadCategory && (
-            <button
-              type="button"
-              disabled={
-                !canDownload ||
-                anyDownloadActive ||
-                allDownloaded ||
-                noDownloadableMatch
-              }
-              title={
-                allDownloaded
-                  ? `All ${title.toLowerCase()} are already downloaded in local storage.`
-                  : noDownloadableMatch
-                    ? 'No matching catalog entry to auto-download — rescan or sync feeds first.'
-                    : !canDownload
-                      ? 'Operator or Administrator permissions required to download patches.'
-                      : 'Checks existing files in storage first, then downloads missing files for this category.'
-              }
-              onClick={() => void onDownloadCategory(category, pendingCatalogIds)}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
-                allDownloaded
-                  ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
-                  : 'bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-45 disabled:cursor-not-allowed'
-              }`}
-            >
-              {allDownloaded ? (
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              ) : (
-                <HardDriveDownload className="w-3.5 h-3.5 shrink-0" />
+            <div className="flex items-center gap-1.5">
+              {selectedUpdateIds.length > 0 && (
+                <button
+                  type="button"
+                  disabled={!canDownload || anyDownloadActive}
+                  onClick={handleDownloadSelected}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-blue-700 text-white text-[11px] font-medium hover:bg-blue-800 disabled:opacity-45"
+                >
+                  <HardDriveDownload className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download Selected ({selectedUpdateIds.length})</span>
+                </button>
               )}
-              <span>
-                {isCategoryDownloading
-                  ? precheckingExisting
-                    ? 'Checking existing files…'
-                    : 'Downloading…'
-                  : allDownloaded
-                    ? `Downloaded (${stagedCount}/${items.length})`
-                    : `${downloadLabel || `Download ${category}`} (${pendingCatalogIds.length})`}
-              </span>
-            </button>
+              <button
+                type="button"
+                disabled={
+                  !canDownload ||
+                  anyDownloadActive ||
+                  allDownloaded ||
+                  noDownloadableMatch
+                }
+                title={
+                  allDownloaded
+                    ? `All ${title.toLowerCase()} are already downloaded in local storage.`
+                    : noDownloadableMatch
+                      ? 'No matching catalog entry to auto-download — rescan or sync feeds first.'
+                      : !canDownload
+                        ? 'Operator or Administrator permissions required to download patches.'
+                        : 'Checks existing files in storage first, then downloads missing files for this category.'
+                }
+                onClick={() => void onDownloadCategory(category, pendingCatalogIds)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
+                  allDownloaded
+                    ? 'border border-emerald-300 bg-emerald-50 text-emerald-800 cursor-default'
+                    : 'bg-slate-800 text-white hover:bg-slate-900 disabled:opacity-45 disabled:cursor-not-allowed'
+                }`}
+              >
+                {allDownloaded ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                ) : (
+                  <HardDriveDownload className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>
+                  {isCategoryDownloading
+                    ? precheckingExisting
+                      ? 'Checking existing files…'
+                      : 'Downloading…'
+                    : allDownloaded
+                      ? `Downloaded (${stagedCount}/${items.length})`
+                      : `${downloadLabel || `Download ${category}`} (${pendingCatalogIds.length})`}
+                </span>
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -459,6 +489,24 @@ export function MissingUpdatesBanner({
         <table className="w-full text-left">
           <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
             <tr>
+              <th className="px-3 py-1.5 w-8">
+                <input
+                  type="checkbox"
+                  aria-label="Select all downloadable missing patches"
+                  disabled={downloadableStates.length === 0}
+                  checked={allSelectableChecked}
+                  onChange={() => {
+                    if (allSelectableChecked) {
+                      const visIds = new Set(downloadableStates.map((s) => s.matchedUpdate!.id));
+                      setSelectedUpdateIds((prev) => prev.filter((id) => !visIds.has(id)));
+                    } else {
+                      setSelectedUpdateIds((prev) =>
+                        Array.from(new Set([...prev, ...downloadableStates.map((s) => s.matchedUpdate!.id)]))
+                      );
+                    }
+                  }}
+                />
+              </th>
               <th className="px-3 py-1.5 font-medium">Update &amp; Repo Details</th>
               <th className="px-3 py-1.5 font-medium whitespace-nowrap">Version</th>
               <th className="px-3 py-1.5 font-medium whitespace-nowrap">KB</th>
@@ -481,9 +529,30 @@ export function MissingUpdatesBanner({
               const uidLabel = item.sourceUpdateId ? item.sourceUpdateId.slice(0, 8) : null;
               const revLabel =
                 typeof item.revisionNumber === 'number' ? `Rev ${item.revisionNumber}` : null;
+              const canSelect = Boolean(matchedUpdate && !stagedFile);
+              const isChecked = Boolean(matchedUpdate && selectedUpdateIds.includes(matchedUpdate.id));
 
               return (
-                <tr key={item.id} className="hover:bg-slate-50">
+                <tr key={item.id} className={`hover:bg-slate-50 ${isChecked ? 'bg-blue-50/40' : ''}`}>
+                  <td className="px-3 py-2 align-top">
+                    {canSelect ? (
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${item.title} for download`}
+                        checked={isChecked}
+                        onChange={() => {
+                          if (!matchedUpdate) return;
+                          setSelectedUpdateIds((prev) =>
+                            prev.includes(matchedUpdate.id)
+                              ? prev.filter((id) => id !== matchedUpdate.id)
+                              : [...prev, matchedUpdate.id]
+                          );
+                        }}
+                      />
+                    ) : (
+                      <span className="text-slate-300">—</span>
+                    )}
+                  </td>
                   <td className="px-3 py-2 text-slate-900 max-w-[340px]">
                     <div className="font-medium">
                       {matchedUpdate && onSelectUpdate ? (

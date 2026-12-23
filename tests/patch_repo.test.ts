@@ -9,6 +9,8 @@ import {
   getPatchRepoHealth,
   getRequiredPatchManifest,
   getUpdateFolderRelativePath,
+  isPathWithinDir,
+  replaceFileSafe,
   resolvePatchRepoDir,
   resolveSafeRepoRelativeFile,
   scanLocalPatchRepository,
@@ -524,4 +526,30 @@ describe('Central patch repository configuration (server/patchRepo.ts)', () => {
       fs.rmSync(tmpBase, { recursive: true, force: true });
     }
   });
+
+  it('enforces directory containment (isPathWithinDir) and safely replaces existing files (replaceFileSafe)', () => {
+    const tmpBase = fs.mkdtempSync(path.join(os.tmpdir(), 'patchpilot-path-safe-'));
+    try {
+      const parentDir = path.join(tmpBase, 'repo');
+      fs.mkdirSync(parentDir, { recursive: true });
+
+      assert.equal(isPathWithinDir(parentDir, path.join(parentDir, 'sub', 'patch.msu')), true);
+      assert.equal(isPathWithinDir(parentDir, path.join(tmpBase, 'repo-evil', 'patch.msu')), false);
+      assert.equal(isPathWithinDir(parentDir, path.join(parentDir, '..', 'outside.msu')), false);
+      assert.equal(isPathWithinDir(parentDir, parentDir), false);
+      assert.equal(isPathWithinDir(parentDir, parentDir, true), true);
+
+      const src = path.join(parentDir, 'incoming.tmp');
+      const dest = path.join(parentDir, 'target.msu');
+      fs.writeFileSync(dest, Buffer.from('old-version'));
+      fs.writeFileSync(src, Buffer.from('new-version'));
+
+      replaceFileSafe(src, dest);
+      assert.equal(fs.existsSync(src), false);
+      assert.equal(fs.readFileSync(dest, 'utf8'), 'new-version');
+    } finally {
+      fs.rmSync(tmpBase, { recursive: true, force: true });
+    }
+  });
 });
+

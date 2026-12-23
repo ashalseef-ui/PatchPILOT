@@ -9,6 +9,7 @@ import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
   type AuthedRequest,
   abortTenantDomainScans,
+  asyncHandler,
   exportReceipts,
   pruneExportReceipts,
   requireAuth,
@@ -95,7 +96,7 @@ export function createAdminRouter(): Router {
     }
   );
 
-  router.put('/settings', requireAdmin, async (req: AuthedRequest, res) => {
+  router.put('/settings', requireAdmin, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const patch = (req.body || {}) as Partial<typeof db.settings>;
@@ -163,9 +164,9 @@ export function createAdminRouter(): Router {
     );
     persistDatabase();
     res.json({ settings: db.settings });
-  });
+  }));
 
-  router.post('/alerts/test-webhook', requireAdmin, async (req: AuthedRequest, res) => {
+  router.post('/alerts/test-webhook', requireAdmin, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const { webhookUrl } = (req.body || {}) as { webhookUrl?: string };
@@ -195,7 +196,7 @@ export function createAdminRouter(): Router {
       return;
     }
     res.json({ ok: true, result, settings: db.settings });
-  });
+  }));
 
   router.get('/admin/export-all-excel', requireAdmin, (req: AuthedRequest, res) => {
     pruneExportReceipts();
