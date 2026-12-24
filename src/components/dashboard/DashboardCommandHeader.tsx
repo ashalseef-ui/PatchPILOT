@@ -145,7 +145,7 @@ export function DashboardCommandHeader({
                 title={
                   anyScanActive
                     ? activeScanHint
-                    : 'Scans devices, syncs latest security updates, and refreshes missing patch counts'
+                    : 'Syncs latest threat feeds and refreshes missing patches across existing inventory (select devices in Endpoints to run device scans)'
                 }
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-blue-700 text-white text-xs font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0 transition-colors"
               >
@@ -159,7 +159,7 @@ export function DashboardCommandHeader({
                     ? 'Checking…'
                     : activeScan
                       ? 'Scan Running…'
-                      : 'Run Full Check'}
+                      : 'Run Threat Check'}
                 </span>
               </button>
               {anyScanActive && (

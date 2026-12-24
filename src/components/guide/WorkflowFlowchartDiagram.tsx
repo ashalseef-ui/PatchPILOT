@@ -174,7 +174,7 @@ export function WorkflowFlowchartDiagram() {
         </text>
 
         {[
-          { x: 48, title: 'Overview', line1: 'Run Full Check · 4 KPIs', line2: 'By Update/Device · Ctrl+K' },
+          { x: 48, title: 'Overview', line1: 'Run Threat Check · 4 KPIs', line2: 'By Update/Device · Ctrl+K' },
           { x: 256, title: 'Endpoints', line1: 'Scan · Add · More menu', line2: '5-tab drawer · AD & CIDR' },
           { x: 464, title: 'Patches', line1: '4 tabs: Priority · Compliance', line2: 'Installed · Storage & Sources' },
           { x: 672, title: 'Deployments', line1: 'All or selected devices', line2: 'Retry failed · Rollback' },

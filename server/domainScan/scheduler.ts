@@ -21,7 +21,6 @@ import {
 } from '../engine/context.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds.ts';
 import { applySavedAutoGroupRules } from './groupRules.ts';
-import { runInventoryScanForTargets } from '../inventory/batchScan.ts';
 import { getPlatformState, runInTenantContext } from '../storage.ts';
 
 interface AutoDiscoveryRunResult {
@@ -188,10 +187,10 @@ function enrollDiscoveredHost(
     lastSuccessfulUpdateAt: null,
     connectionMethod: connMethod,
     connectorId: db.connectors[0]?.id || 'direct-probe',
-    connectorHealth: host.reachable ? 'Healthy' : 'Stale',
+    connectorHealth: host.reachable ? 'Healthy' : 'Unreachable',
     discoveryError: host.reachable
-      ? 'Auto-discovered on network — pending full hardware/software inventory scan'
-      : null,
+      ? null
+      : 'Failed login / host unreachable with assigned credential',
     supportStatus: 'Supported',
     eolDate: null,
     credentialRefId,
@@ -264,7 +263,6 @@ export async function runAutoDiscoveryForCurrentTenant(
   const newAssets: Asset[] = [];
   const warnings: string[] = [];
   const shouldEnroll = opts?.autoEnroll ?? Boolean(db.settings.autoImportDiscoveredHosts);
-  const shouldAutoScanNew = opts?.autoScanNewHosts !== false;
 
   try {
     // Always refresh live local host telemetry first (OS, hardware, software catalog)
@@ -377,33 +375,7 @@ export async function runAutoDiscoveryForCurrentTenant(
       warnings.push('No routable local subnets detected and no automatic discovery CIDRs configured.');
     }
 
-    // Automatically scan all newly added endpoints for full hardware/software/3rd-party/KB/driver inventory
-    if (shouldEnroll && shouldAutoScanNew && !stopped && newAssets.length > 0) {
-      setActivityProgress(tenantId, actId, {
-        currentStep: `Scanning full inventory on ${newAssets.length} newly added endpoint(s)`,
-        completedCount: 0,
-        totalCount: newAssets.length,
-      });
-      const invOutcome = await runInventoryScanForTargets({
-        db,
-        tenantId,
-        actor,
-        targets: newAssets,
-        overrideCredId: null, // Uses each asset's newly bound credentialRefId
-        activityId: actId,
-        ownActivity: false,
-        auditAction: 'CIDR_AUTO_INVENTORY_EXECUTED',
-        auditReason: 'Automatic hardware, software, 3rd-party & update scan after CIDR discovery',
-        signal,
-      });
-      inventoryScannedCount = invOutcome.discoveredCount;
-      softwareItemsCollected = invOutcome.softwareItemsCollected;
-      inventoryWarningCount = invOutcome.inventoryWarningCount;
-      if (invOutcome.stopped) stopped = true;
-      if (invOutcome.lastInventoryWarning) warnings.push(invOutcome.lastInventoryWarning);
-    } else {
-      assessAllAssetsAgainstUpdates(db);
-    }
+    assessAllAssetsAgainstUpdates(db);
 
     const now = new Date().toISOString();
     const parts: string[] = [];

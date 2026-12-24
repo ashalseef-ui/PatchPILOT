@@ -509,8 +509,6 @@ export default function App() {
                   canOperate={canOperate}
                   onNavigate={navigateTo}
                   onRefreshWorkspace={refreshWorkspace}
-                  onDiscoverLocal={() => h.handleDiscoverLocal('Discovered')}
-                  onDiscoverAll={() => h.handleDiscover()}
                   onRunAutoDiscovery={async () => {
                     if (!(await h.ensureCredentialsConfigured('Find Devices (Auto-Discovery)', 'Network Subnets'))) return;
                     await h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed');

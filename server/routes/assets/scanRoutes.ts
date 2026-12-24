@@ -194,19 +194,35 @@ export function registerAssetScanRoutes(router: Router): void {
         return;
       }
 
+      const cleanAssetIds = Array.isArray(assetIds)
+        ? Array.from(
+            new Set(
+              assetIds
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+                .map((id) => id.trim())
+            )
+          )
+        : [];
+
+      if (cleanAssetIds.length === 0) {
+        res.status(400).json({
+          code: 'NO_ASSETS_SELECTED',
+          error: 'No devices selected to scan. Select one or more endpoints first.',
+        });
+        return;
+      }
+
       if (effectiveScope !== 'reachability' && effectiveScope !== 'compliance') {
         if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
           return;
         }
       }
 
-      const requestedSelection = Array.isArray(assetIds) && assetIds.length > 0;
-      const targets = requestedSelection
-        ? db.assets.filter((a) => assetIds.includes(a.id))
-        : db.assets;
+      const selectedSet = new Set(cleanAssetIds);
+      const targets = db.assets.filter((a) => selectedSet.has(a.id));
 
-      if (requestedSelection && targets.length === 0) {
-        res.status(404).json({ error: 'No matching assets found to scan.' });
+      if (targets.length === 0) {
+        res.status(404).json({ error: 'No matching selected endpoints found to scan.' });
         return;
       }
 

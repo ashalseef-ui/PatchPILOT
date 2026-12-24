@@ -314,20 +314,38 @@ export function AssetsView({
                   type="button"
                   disabled={scanActive || workspace.assets.length === 0}
                   onClick={() => {
-                    setScanTargetSelection(undefined);
+                    if (selectedIds.length === 0) {
+                      onNotify?.('No devices selected to scan. Select one or more endpoints in the list first.', true);
+                      return;
+                    }
+                    setScanTargetSelection(selectedIds);
                     setShowScanModal(true);
                   }}
-                  title={activeScan ? `${activeScan.title} is already running` : 'Select scan options'}
+                  title={
+                    activeScan
+                      ? `${activeScan.title} is already running`
+                      : selectedIds.length === 0
+                        ? 'Select one or more endpoints in the table first to scan'
+                        : `Scan ${selectedIds.length} selected endpoint(s)`
+                  }
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-l-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${scanActive ? 'animate-spin' : ''}`} />
-                  <span>{busy ? 'Scanning...' : activeScan ? 'Scan Running…' : 'Scan'}</span>
+                  <span>
+                    {busy
+                      ? 'Scanning...'
+                      : activeScan
+                        ? 'Scan Running…'
+                        : selectedIds.length > 0
+                          ? `Scan (${selectedIds.length})`
+                          : 'Scan'}
+                  </span>
                 </button>
                 <button
                   type="button"
                   disabled={scanActive || workspace.assets.length === 0}
                   onClick={() => setScanMenuOpen((v) => !v)}
-                  title="Choose specific scan type"
+                  title="Choose specific scan type for selected devices"
                   aria-expanded={scanMenuOpen}
                   aria-haspopup="true"
                   className="inline-flex items-center px-2 py-1.5 text-xs font-medium rounded-r-lg border-l border-blue-600 bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
@@ -341,7 +359,9 @@ export function AssetsView({
                     className="absolute right-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl z-30 p-1.5 space-y-1 divide-y divide-slate-100"
                   >
                     <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-                      Scan All Endpoints ({workspace.assets.length})
+                      {selectedIds.length > 0
+                        ? `Scan Selected (${selectedIds.length})`
+                        : 'Select endpoints below to scan'}
                     </div>
                     <div className="pt-1 space-y-0.5">
                       {SCAN_SCOPES.map((scope) => (
@@ -351,8 +371,15 @@ export function AssetsView({
                           role="menuitem"
                           onClick={() => {
                             setScanMenuOpen(false);
+                            if (selectedIds.length === 0) {
+                              onNotify?.('No devices selected to scan. Select one or more endpoints in the list first.', true);
+                              return;
+                            }
+                            const targets = [...selectedIds];
                             void runBusy(async () => {
-                              await onDiscover(undefined, scope.id);
+                              if (await onDiscover(targets, scope.id)) {
+                                setSelectedIds([]);
+                              }
                             });
                           }}
                           className="w-full text-left flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-xs hover:bg-slate-50 transition-colors group"
@@ -394,7 +421,11 @@ export function AssetsView({
                         role="menuitem"
                         onClick={() => {
                           setScanMenuOpen(false);
-                          setScanTargetSelection(undefined);
+                          if (selectedIds.length === 0) {
+                            onNotify?.('No devices selected to scan. Select one or more endpoints in the list first.', true);
+                            return;
+                          }
+                          setScanTargetSelection(selectedIds);
                           setShowScanModal(true);
                         }}
                         className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 hover:bg-blue-50 flex items-center justify-between"
@@ -742,15 +773,23 @@ export function AssetsView({
         <ScanOptionsModal
           isOpen={showScanModal}
           onClose={() => setShowScanModal(false)}
-          targetLabel={scanTargetSelection?.length ? `${scanTargetSelection.length} Selected Device(s)` : 'All Endpoints'}
-          targetCount={scanTargetSelection?.length ?? workspace.assets.length}
+          targetLabel={
+            scanTargetSelection?.length
+              ? `${scanTargetSelection.length} Selected Device(s)`
+              : 'No Devices Selected'
+          }
+          targetCount={scanTargetSelection?.length ?? 0}
           credentialRefs={workspace.credentialRefs}
           busy={busy || scanActive}
           onRunScan={async (scope, credId) => {
             const targets = scanTargetSelection;
+            if (!targets || targets.length === 0) {
+              onNotify?.('No devices selected to scan. Select one or more endpoints first.', true);
+              return;
+            }
             await runBusy(async () => {
               const ok = await onDiscover(targets, scope, credId);
-              if (ok && targets?.length) {
+              if (ok) {
                 setSelectedIds([]);
               }
             });

@@ -586,6 +586,16 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     const targetAsset = ((await assetsRes.json()) as { items: Array<{ id: string }> }).items[0];
     assert.ok(targetAsset);
 
+    const noSelectionOmitted = await reqApi('/api/assets/discover', { method: 'POST', token: tenantAToken, body: {} });
+    assert.equal(noSelectionOmitted.status, 400);
+    assert.equal(((await noSelectionOmitted.json()) as { code?: string }).code, 'NO_ASSETS_SELECTED');
+
+    const noSelectionEmpty = await reqApi('/api/assets/discover', { method: 'POST', token: tenantAToken, body: { assetIds: [] } });
+    assert.equal(noSelectionEmpty.status, 400);
+    const noSelJson = (await noSelectionEmpty.json()) as { code?: string; error?: string };
+    assert.equal(noSelJson.code, 'NO_ASSETS_SELECTED');
+    assert.match(noSelJson.error || '', /No devices selected/i);
+
     assert.equal((await reqApi('/api/assets/discover', { method: 'POST', token: tenantAToken, body: { assetIds: [targetAsset.id], domainUsername: 'CORP\\svc-scan' } })).status, 400);
     assert.equal((await reqApi('/api/assets/discover', { method: 'POST', token: tenantAToken, body: { assetIds: [targetAsset.id], domainUsername: 'CORP\\admin;whoami', domainPassword: 'SuperSecretValue!99' } })).status, 400);
 

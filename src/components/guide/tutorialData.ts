@@ -153,12 +153,12 @@ export function buildTutorialSteps(
       whyItMatters: 'You cannot track missing patches or compliance until devices exist in Assets. Discovery automates onboarding entire subnets or AD organizational units instead of adding hosts one by one.',
       steps: [
         { action: 'Open Startup Wizard or Assets → CIDR / Domain Scan', detail: 'In the Startup Wizard, add manual devices by IP or endpoint name (comma-separated supported), run a full-range CIDR sweep, or jump to AD Domain Scan. Live progress %, counts, and a Stop button display right inside the wizard—and Continue unlocks once scanning completes.' },
-        { action: 'Run the scan (optionally auto-add new devices)', detail: 'Click "Run CIDR Scan" to preview discovered computers and choose which to import — or check "Auto-add & scan new devices" to enroll and scan every newly found device in one step. Scheduled background sweeps live under Settings → Policy & Safety → Advanced.' },
-        { action: 'Import selected hosts (auto-scans new devices)', detail: 'In Domain/CIDR Scan, select endpoints and click "Import Selected" (with "Auto-scan new" checked by default) to assign the credential and launch a full hardware, software, 3rd-party, KB, driver, and missing-update scan.' },
+        { action: 'Run the scan (optionally auto-add new devices)', detail: 'Click "Run CIDR Scan" to preview discovered computers and choose which to import — or check "Auto-add new devices" to enroll newly found Windows hosts directly into Endpoints. Scheduled background sweeps live under Settings → Policy & Safety → Advanced.' },
+        { action: 'Import selected hosts to Endpoints (without background scan)', detail: 'In Domain/CIDR Scan, select endpoints and click "Import Selected" to enroll them with the selected credential and mark reachability/login status — without starting heavy automatic scans.' },
       ],
       keyOutputs: [
         'Devices appear in Endpoints with the selected or default vaulted credential bound',
-        'Newly added devices are scanned automatically so Software Catalog updates right away',
+        'Unreachable devices or failed logins are flagged immediately for review',
       ],
       completed: workspace.assets.length > 0,
       statusSummary: workspace.assets.length > 0 ? `${workspace.assets.length} asset(s) in inventory` : 'No assets added yet',
@@ -174,7 +174,7 @@ export function buildTutorialSteps(
       whyItMatters: 'Adding a device via CIDR/AD only gives its name and IP. PatchPilot collects real installed packages, drivers, KBs, and OS build details—showing honest status and fix steps if WinRM/CIM/connector access is unavailable.',
       steps: [
         { action: 'Verify credentials or connector assignment', detail: 'Remote Windows devices automatically use WinRM (5985/5986) or CIM/DCOM even when a Domain User / Password profile uses port 445. On Linux servers, pair a Windows On-Premises Connector for full Windows inventory.' },
-        { action: 'Run a Targeted or Full Scan', detail: 'Newly added CIDR/AD endpoints scan automatically when auto-scan is enabled. Anytime later, click "Scan" in Endpoints (or open its dropdown) to pick Full Deep Scan, Quick Reachability, Hardware & Drivers, Installed Software & KBs, Pending Windows Updates, or Compliance Only — also available on selected rows and inside each device drawer.' },
+        { action: 'Select devices & run a Targeted or Full Scan', detail: 'In Endpoints, check one or more devices and click "Scan" (or open its dropdown) to pick Full Deep Scan, Quick Reachability, Hardware & Drivers, Installed Software & KBs, Pending Windows Updates, or Compliance Only — or scan from inside a single device drawer. Clicking Scan with no devices selected prompts you to select devices first.' },
         { action: 'Inspect collected software & patches', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches". All 3 Software Catalog views (OS & Endpoints, App Matrix, Per-Machine) update automatically across all devices.' },
       ],
       keyOutputs: [
@@ -194,7 +194,7 @@ export function buildTutorialSteps(
       definition: 'Feed Synchronization fetches live vulnerability advisories from CISA KEV, Microsoft MSRC, FIRST EPSS, and NVD CVSS, then automatically correlates them against every asset’s collected software and OS versions.',
       whyItMatters: 'This is the step that turns raw software lists into actionable patch intelligence—telling you which CVEs, KBs, or package upgrades apply to which specific devices.',
       steps: [
-        { action: 'Run Full Check from Overview (or sync in Patches)', detail: 'Click "Run Full Check" on Overview to scan devices and sync CISA KEV, MSRC, EPSS, and CVSS feeds in one click, or click "Sync Threat Feeds" inside Patches.' },
+        { action: 'Run Threat Check from Overview (or sync in Patches)', detail: 'Click "Run Threat Check" on Overview to sync CISA KEV, MSRC, EPSS, and CVSS feeds and refresh matches against collected inventory without sweeping devices, or click "Sync Threat Feeds" inside Patches.' },
         { action: 'Optionally import custom vendor advisories', detail: 'Use "Import Advisory" for internal applications, network appliance firmware, or vendor-specific bulletins not covered by public feeds.' },
       ],
       keyOutputs: [

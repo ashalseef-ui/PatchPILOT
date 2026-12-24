@@ -262,8 +262,6 @@ export function DomainScanView({
         onDefaultSiteChange={c.setDefaultSite}
         defaultDepartment={c.defaultDepartment}
         onDefaultDepartmentChange={c.setDefaultDepartment}
-        autoScanNewHosts={c.autoScanNewHosts}
-        onAutoScanNewHostsChange={c.setAutoScanNewHosts}
         importing={c.importing}
         onImport={c.handleImport}
       />

@@ -56,7 +56,7 @@ export function GlobalSearchModal({
 
   const pageItems = useMemo<SearchResultItem[]>(
     () => [
-      { id: 'nav-overview', group: 'Pages & Actions', title: 'Overview', subtitle: 'Health summary, overdue fixes & Run Full Check', Icon: LayoutDashboard, onSelect: () => onNavigate('dashboard') },
+      { id: 'nav-overview', group: 'Pages & Actions', title: 'Overview', subtitle: 'Health summary, overdue fixes & Run Threat Check', Icon: LayoutDashboard, onSelect: () => onNavigate('dashboard') },
       { id: 'nav-assets', group: 'Pages & Actions', title: 'Endpoints', subtitle: 'All computers, servers, groups & scanning', Icon: HardDrive, onSelect: () => onNavigate('assets') },
       { id: 'nav-domain', group: 'Pages & Actions', title: 'Active Directory Scan', subtitle: 'Find computers in your Windows domain', Icon: HardDrive, onSelect: () => onNavigate('domain-scan') },
       { id: 'nav-cidr', group: 'Pages & Actions', title: 'Network Range Scan', subtitle: 'Sweep an IP address range to find devices', Icon: HardDrive, onSelect: () => onNavigate('domain-scan', { tab: 'cidr' }) },

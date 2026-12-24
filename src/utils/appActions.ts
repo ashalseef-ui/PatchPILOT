@@ -438,13 +438,20 @@ export function buildAppHandlers(ctx: {
     scope: ScanScope = 'all',
     credentialRefId?: string | null
   ): Promise<boolean> => {
+    const cleanIds = Array.isArray(ids)
+      ? Array.from(new Set(ids.filter((id) => typeof id === 'string' && id.trim().length > 0)))
+      : [];
+    if (cleanIds.length === 0) {
+      notify('No devices selected to scan. Select one or more endpoints first.', true);
+      return false;
+    }
     const isCredFree = scope === 'reachability' || scope === 'compliance';
     if (!isCredFree) {
-      if (!(await ensureCredentialsConfigured('Scan Endpoints', ids?.length ? `${ids.length} selected device(s)` : 'All Endpoints'))) return false;
+      if (!(await ensureCredentialsConfigured('Scan Endpoints', `${cleanIds.length} selected device(s)`))) return false;
     }
     try {
       triggerImmediateActivityPoll();
-      const res = await api.discoverAssets(ids, credentialRefId, null, scope);
+      const res = await api.discoverAssets(cleanIds, credentialRefId, null, scope);
       void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       await refreshWorkspace();
       const parts = [

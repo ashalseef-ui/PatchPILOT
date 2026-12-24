@@ -70,6 +70,7 @@ export function ScanOptionsModal({
   const requiresCreds = currentDef.requiresCredentials;
 
   const handleStart = async () => {
+    if (targetCount === 0) return;
     setExecuting(true);
     try {
       await onRunScan(selectedScope, selectedCredId || null);
@@ -116,6 +117,11 @@ export function ScanOptionsModal({
 
         {/* Scan Options List */}
         <div className="p-6 overflow-y-auto space-y-3 flex-1">
+          {targetCount === 0 && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900 font-medium">
+              No devices selected to scan. Select one or more endpoints first before starting a scan.
+            </div>
+          )}
           <p className="text-xs font-medium text-slate-600 mb-2">
             Select the specific inspection to perform on the target endpoints:
           </p>
@@ -210,7 +216,7 @@ export function ScanOptionsModal({
             </button>
             <button
               type="button"
-              disabled={busy || executing}
+              disabled={busy || executing || targetCount === 0}
               onClick={handleStart}
               className="inline-flex items-center gap-1.5 px-4 py-1.5 text-xs font-semibold rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 shadow-xs"
             >

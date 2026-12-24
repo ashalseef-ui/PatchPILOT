@@ -76,17 +76,14 @@ export function useDomainScanController(params: {
   const [importing, setImporting] = useState(false);
   const [defaultSite, setDefaultSite] = useState('');
   const [defaultDepartment, setDefaultDepartment] = useState('IT Operations');
-  const [autoScanNewHosts, setAutoScanNewHosts] = useState(true);
   const [autoEnrollNewHosts, setAutoEnrollNewHosts] = useState(defaultAutoEnrollNewHosts);
   const autoEnrollRef = useRef(autoEnrollNewHosts);
-  const autoScanRef = useRef(autoScanNewHosts);
   const adCredRef = useRef(adCredentialRefId);
   const defaultSiteRef = useRef(defaultSite);
   const defaultDeptRef = useRef(defaultDepartment);
   const autoEnrolledJobIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => { autoEnrollRef.current = autoEnrollNewHosts; }, [autoEnrollNewHosts]);
-  useEffect(() => { autoScanRef.current = autoScanNewHosts; }, [autoScanNewHosts]);
   useEffect(() => { adCredRef.current = adCredentialRefId; }, [adCredentialRefId]);
   useEffect(() => { defaultSiteRef.current = defaultSite; }, [defaultSite]);
   useEffect(() => { defaultDeptRef.current = defaultDepartment; }, [defaultDepartment]);
@@ -205,7 +202,6 @@ export function useDomainScanController(params: {
               defaultSite: defaultSiteRef.current.trim() || undefined,
               defaultDepartment: defaultDeptRef.current.trim() || undefined,
               credentialRefId: adCredRef.current ? adCredRef.current : null,
-              autoScanNewHosts: autoScanRef.current,
             });
             await onImported();
             const newIdSet = new Set(newHosts.map((h) => h.id));
@@ -221,9 +217,7 @@ export function useDomainScanController(params: {
             );
             setSelectedIds(new Set());
             onNotify(
-              `${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: found ${job.result.totalFound} host(s), auto-added ${importRes.createdCount} new device(s)${
-                importRes.autoScanStarted ? ' and started full inventory scanning.' : '.'
-              }`
+              `${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: found ${job.result.totalFound} host(s), auto-added ${importRes.createdCount} new device(s).`
             );
           } catch (err) {
             setSelectedIds(new Set(newHosts.map((h) => h.id)));
@@ -436,7 +430,6 @@ export function useDomainScanController(params: {
         defaultSite: defaultSite.trim() || undefined,
         defaultDepartment: defaultDepartment.trim() || undefined,
         credentialRefId: adCredentialRefId ? adCredentialRefId : null,
-        autoScanNewHosts,
       });
       await onImported();
       setResult((prev) =>
@@ -452,11 +445,7 @@ export function useDomainScanController(params: {
       );
       setSelectedIds(new Set());
       onNotify(
-        `Imported ${res.createdCount} new asset(s) and updated ${res.updatedCount} existing asset(s)${
-          res.autoScanStarted
-            ? ' — full hardware/software inventory scan started in background.'
-            : '.'
-        }`
+        `Imported ${res.createdCount} new asset(s) and updated ${res.updatedCount} existing asset(s).`
       );
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'Failed to import discovered hosts', true);
@@ -498,7 +487,7 @@ export function useDomainScanController(params: {
     adCredentials, selectedAdCred, scopedHistory, detectContext, loadJobDetails, startPollingJob, applyProfile,
     handleSaveProfile, handleDeleteProfile, handleStopScan, handleRunScan, searchTerm, setSearchTerm, filterScope,
     setFilterScope, selectedIds, setSelectedIds, filteredHosts, toggleHost, importing, defaultSite, setDefaultSite,
-    defaultDepartment, setDefaultDepartment, autoScanNewHosts, setAutoScanNewHosts, autoEnrollNewHosts, setAutoEnrollNewHosts, handleImport, isNonWindows,
+    defaultDepartment, setDefaultDepartment, autoEnrollNewHosts, setAutoEnrollNewHosts, handleImport, isNonWindows,
     adUnavailableHere, canQueryWithVaultFromNonWindows, adScanBlocked, cidrEstimate, activeSpeedPresetId,
   };
 }

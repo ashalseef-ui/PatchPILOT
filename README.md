@@ -6,7 +6,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Core Capabilities
 
-- **Asset Inventory & Discovery (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`).
+- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`). Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
 - **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
 - **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
@@ -33,11 +33,11 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │   └── storage/           Tenant JSON/SQLite store, SQLite schema & migrations, live database factory
 ```
 ├── src/                   React + Tailwind CSS frontend
-│   ├── hooks/             Shared React hooks (download progress polling)
+│   ├── hooks/             Shared React hooks (`useDialogA11y`, `usePatchDownloadProgress`)
 │   ├── theme/             Theme presets, layout shells, density/radius tokens & persistence (`themeConfig.ts`, `ThemeContext.tsx`)
-│   ├── utils/             API actions, dashboard analytics, PDF export, asset grouping
+│   ├── utils/             API actions, live activity polling/progress, dashboard analytics, Excel/PDF exports, asset grouping
 │   └── components/        Organized cleanly by domain:
-│       ├── assets/        Fleet table, bulk actions, CSV import, MSI/software tabs
+│       ├── assets/        Fleet table, bulk actions, scan-scope picker, CSV import, MSI/software tabs
 │       ├── auth/          Authentication gate
 │       ├── credentials/   8-protocol vault table, drawers, on-demand action modal
 │       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity
@@ -46,13 +46,14 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       ├── drawers/       Device, update, and deployment slide-over drawers + tabs
 │       ├── guide/         Interactive workflow tutorial & setup flowchart diagram
 │       ├── layout/        Console sidebar, top command header, theme quick switcher & floating dock
-│       ├── modals/        Global search (`Ctrl/Cmd+K`), alerts drawer, exclusion modal
+│       ├── modals/        Global search (`Ctrl/Cmd+K`), download confirmation, alerts drawer, exclusion modal
 │       ├── reports/       Compliance/audit exports & filter panels
 │       ├── settings/      Appearance, governance policy, alerting, connectors & SSO settings
 │       ├── ui/            Charts, badges, modal shell, tabs, error boundary
 │       ├── updates/       Missing & priority queues, install sequence, patch storage, sources, compliance
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
+├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
 └── tests/                 16 modular Node.js test files (24 suites, 143 tests) covering unit logic, themes, SQLite, and API security
 ```
 

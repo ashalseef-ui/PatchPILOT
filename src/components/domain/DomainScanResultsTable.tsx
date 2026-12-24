@@ -24,8 +24,6 @@ export function DomainScanResultsTable({
   onDefaultSiteChange,
   defaultDepartment,
   onDefaultDepartmentChange,
-  autoScanNewHosts = true,
-  onAutoScanNewHostsChange,
   importing,
   onImport,
 }: {
@@ -47,8 +45,6 @@ export function DomainScanResultsTable({
   onDefaultSiteChange: (val: string) => void;
   defaultDepartment: string;
   onDefaultDepartmentChange: (val: string) => void;
-  autoScanNewHosts?: boolean;
-  onAutoScanNewHostsChange?: (val: boolean) => void;
   importing: boolean;
   onImport: () => void;
 }) {
@@ -199,17 +195,6 @@ export function DomainScanResultsTable({
             >
               Select Visible
             </button>
-            {onAutoScanNewHostsChange && (
-              <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-700 cursor-pointer select-none whitespace-nowrap">
-                <input
-                  type="checkbox"
-                  checked={autoScanNewHosts}
-                  onChange={(e) => onAutoScanNewHostsChange(e.target.checked)}
-                  className="rounded border-slate-300"
-                />
-                <span>Auto-scan new</span>
-              </label>
-            )}
             <button
               type="button"
               disabled={!canOperate || importing || selectedIds.size === 0}

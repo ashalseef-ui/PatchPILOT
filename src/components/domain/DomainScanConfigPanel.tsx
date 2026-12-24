@@ -495,7 +495,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
                 onChange={(e) => p.onAutoEnrollNewHostsChange(e.target.checked)}
                 className="rounded border-slate-300"
               />
-              <span>Auto-add &amp; scan new devices</span>
+              <span>Auto-add new devices</span>
             </label>
           )}
           {(p.scanning || otherScanActive) && (
