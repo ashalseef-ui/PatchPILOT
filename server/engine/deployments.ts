@@ -46,10 +46,14 @@ import {
   resolveWindowsDeployCredentialContext,
 } from './deploymentHelpers.ts';
 import { hasRecentVerifiedBackup, validateMaintenanceWindowEligibility } from './gates.ts';
+import { findActiveApprovedExclusion, sweepExpiredExclusions } from './exclusions.ts';
+import { sendWakeOnLanPacket } from '../services/wol.ts';
+import { WORKFLOW_LIMITS } from '../../shared/workflowLimits.ts';
 import {
   abortableSleep,
   DEFERRED_RETRY_DELAY_MS,
   DEVICE_INSTALL_TIMEOUT_MS,
+  isRemoteLoginAuthError,
   isTransientInstallError,
   runPreInstallSafetyCheck,
   withTimeoutAbort,
@@ -104,6 +108,143 @@ export interface RunDeploymentExecutionOptions {
   autoRollbackOnFailure?: boolean;
   safetyChecker?: SafetyCheckerFn;
   deployExecutor?: DeployExecutorFn;
+  wolSender?: (macAddress: string) => Promise<{ mac: string; success: boolean; error?: string }>;
+  wolTimeoutMs?: number;
+  wolPollIntervalMs?: number;
+  reachabilityProbe?: (asset: Asset) => Promise<boolean>;
+  persistFn?: () => void;
+  enforceTransportSupport?: boolean;
+}
+
+// Tracks deployments that used one-time inline credentials in THIS server process only.
+// Cleared automatically on server restart so retries safely ask for credentials again (Fix #6).
+const ephemeralCredDeploymentIds = new Set<string>();
+
+export interface UnsavedDeploymentRecord {
+  tenantId: string;
+  deploymentId: string;
+  deploymentName: string;
+  error: string;
+  at: string;
+}
+
+const unsavedDeployments = new Map<string, UnsavedDeploymentRecord>();
+
+export function markDeploymentEphemeralCredentials(deploymentId: string): void {
+  ephemeralCredDeploymentIds.add(deploymentId);
+}
+
+export function isDeploymentCredentialReentryRequired(deployment: Deployment): boolean {
+  return Boolean(deployment.requiresCredentialReentry) && !ephemeralCredDeploymentIds.has(deployment.id);
+}
+
+export function getUnsavedDeployments(tenantId: string): UnsavedDeploymentRecord[] {
+  return Array.from(unsavedDeployments.values()).filter((r) => r.tenantId === tenantId);
+}
+
+export function retrySaveDeployment(
+  tenantId: string,
+  deploymentId: string,
+  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
+  persistOverride?: () => void
+): { ok: true; deployment: Deployment } | { ok: false; status: number; error: string } {
+  const db = getTenantDatabase(tenantId);
+  const deployment = db.deployments.find((d) => d.id === deploymentId);
+  if (!deployment) return { ok: false, status: 404, error: 'Deployment not found.' };
+  const prevStatus = deployment.status;
+  const prevSummaryStatus = deployment.executionSummary?.overallStatus;
+  const prevError = deployment.unsavedError;
+  const prevAt = deployment.unsavedAt;
+
+  // Restore true outcome before attempting save-only persistence (never re-runs device changes).
+  const allTargets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
+  const totalSuccess = allTargets.filter((t) => t.status === 'Succeeded').length;
+  const totalFailure = allTargets.filter((t) => t.status === 'Failed').length;
+  const totalReboot = allTargets.filter((t) => t.status === 'Reboot Required').length;
+  const totalUnverified = allTargets.filter((t) => t.status === 'Unverified').length;
+  const totalNotExecuted = allTargets.filter((t) => t.status === 'Not executed').length;
+
+  deployment.status =
+    totalReboot > 0
+      ? 'Paused'
+      : totalFailure > 0 && totalSuccess > 0
+        ? 'Partially Completed'
+        : totalFailure > 0
+          ? 'Failed'
+          : totalUnverified > 0 || totalNotExecuted > 0
+            ? 'Partially Completed'
+            : 'Completed';
+  deployment.unsavedError = null;
+  deployment.unsavedAt = null;
+  if (deployment.executionSummary) {
+    deployment.executionSummary.overallStatus =
+      totalReboot > 0
+        ? 'Paused'
+        : totalFailure > 0 && totalSuccess > 0
+          ? 'Partially Completed'
+          : totalFailure > 0
+            ? 'Failed'
+            : totalUnverified > 0 || totalNotExecuted > 0
+              ? 'Partially Completed'
+              : 'Completed';
+  }
+
+  try {
+    appendAudit(
+      db,
+      actor,
+      'DEPLOYMENT_SAVE_RETRIED',
+      'Deployment',
+      deployment.id,
+      deployment.name,
+      prevStatus,
+      deployment.status,
+      'Retried saving deployment results only (device changes were not re-run)'
+    );
+    (persistOverride ?? persistDatabase)();
+    unsavedDeployments.delete(deployment.id);
+    return { ok: true, deployment };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Save failed again.';
+    deployment.status = 'Unsaved';
+    deployment.unsavedError = msg;
+    deployment.unsavedAt = prevAt || new Date().toISOString();
+    if (deployment.executionSummary && prevSummaryStatus) {
+      deployment.executionSummary.overallStatus = prevSummaryStatus;
+    }
+    unsavedDeployments.set(deployment.id, {
+      tenantId,
+      deploymentId: deployment.id,
+      deploymentName: deployment.name,
+      error: msg,
+      at: deployment.unsavedAt,
+    });
+    return { ok: false, status: 500, error: prevError ? msg : `Failed to save deployment result: ${msg}` };
+  }
+}
+
+export function isTransportSupportedForAsset(
+  db: PatchPilotDatabase,
+  asset: Asset
+): { supported: boolean; reason: string | null } {
+  if (isLocalHostAsset(asset)) return { supported: true, reason: null };
+  const hasOnlineConn = db.connectors.some(
+    (c) => c.id === asset.connectorId && c.status === 'Online'
+  );
+  if (hasOnlineConn) return { supported: true, reason: null };
+  if (os.platform() === 'win32' && isWindowsAssetForAgentlessScan(asset)) {
+    return { supported: true, reason: null };
+  }
+  if (asset.connectionMethod === 'Manual / CSV' && !asset.connectorId) {
+    return {
+      supported: false,
+      reason: 'No supported execution transport (Manual / CSV asset has no online connector or WinRM path).',
+    };
+  }
+  return {
+    supported: false,
+    reason: 'No supported remote execution transport available for this host OS/platform.',
+  };
 }
 
 function scheduleDeferredInstallRetry(params: {
@@ -178,8 +319,15 @@ function finalizeExecutionSummary(
   summary.rebootRequiredCount = summary.targets.filter((t) => t.status === 'Reboot Required').length;
   summary.deferredCount = summary.targets.filter((t) => t.status === 'Deferred').length;
   summary.skippedCount = summary.targets.filter((t) => t.status === 'Skipped').length;
+  summary.skippedExcludedCount = summary.targets.filter((t) => t.skippedExcluded).length;
   summary.failedCount = summary.targets.filter((t) => t.status === 'Failed').length;
-  summary.queuedCount = summary.targets.filter((t) => t.status === 'Queued').length;
+  summary.authFailedCount = summary.targets.filter((t) => t.failureType === 'Auth Failed').length;
+  summary.safetyFailedCount = summary.targets.filter((t) => t.failureType === 'Safety Failed').length;
+  summary.execFailedCount = summary.targets.filter((t) => t.failureType === 'Exec Failed').length;
+  summary.wakeTimeoutCount = summary.targets.filter((t) => t.failureType === 'Wake Timeout').length;
+  summary.queuedCount = summary.targets.filter((t) => t.status === 'Queued' || t.status === 'Waiting WoL').length;
+  summary.unverifiedCount = summary.targets.filter((t) => t.status === 'Unverified').length;
+  summary.notExecutedCount = summary.targets.filter((t) => t.status === 'Not executed').length;
   summary.retriedCount = summary.targets.filter((t) => t.retriedTransientError).length;
   summary.completedAt = summary.deferredCount > 0 || summary.queuedCount > 0 ? null : nowEnd;
 
@@ -197,6 +345,8 @@ function finalizeExecutionSummary(
     summary.overallStatus = 'Partially Completed';
   } else if (summary.failedCount > 0) {
     summary.overallStatus = 'Failed';
+  } else if (summary.unverifiedCount > 0 || summary.notExecutedCount > 0) {
+    summary.overallStatus = 'Partially Completed';
   } else if (summary.skippedCount > 0 || summary.queuedCount > 0) {
     summary.overallStatus = 'Partially Completed';
   } else {
@@ -251,6 +401,30 @@ export async function runDeploymentExecution(
     : allTargets;
   if (targets.length === 0) {
     throw new Error('No matching deployment targets found.');
+  }
+
+  const assetByIdPre = new Map(db.assets.map((a) => [a.id, a]));
+  const hasRemoteTargetPre = targets.some((t) => {
+    const a = assetByIdPre.get(t.assetId);
+    return a ? !isLocalHostAsset(a) : false;
+  });
+  if (
+    hasRemoteTargetPre &&
+    isDeploymentCredentialReentryRequired(deployment) &&
+    !options?.ephemeralDomainCtx &&
+    !options?.overrideCredentialRefId
+  ) {
+    const err = new Error(
+      'One-time credentials were cleared on restart. Please enter credentials again before retrying.'
+    ) as Error & { code?: string };
+    err.code = 'CREDENTIAL_REENTRY_REQUIRED';
+    throw err;
+  }
+  if (options?.ephemeralDomainCtx) {
+    ephemeralCredDeploymentIds.add(deployment.id);
+    deployment.requiresCredentialReentry = true;
+  } else if (options?.overrideCredentialRefId) {
+    deployment.requiresCredentialReentry = false;
   }
 
   // Cancel any pending deferred retry timers for targets about to execute immediately.
@@ -625,34 +799,146 @@ export async function runDeploymentExecution(
           continue;
         }
         const targetStartMs = Date.now();
-        if (asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale') {
-          const offlineReason = isDeferredRetryPass
-            ? `Skipped after ${delayLabel} background retry — device remained ${asset.connectorHealth}.`
-            : asset.discoveryError || `Asset ${asset.connectorHealth}; left unresolved`;
-          target.status = 'Skipped';
-          target.progressPercent = 0;
-          target.lastError = offlineReason;
-          setReport({
-            assetId: asset.id,
-            hostname: asset.hostname,
-            status: 'Skipped',
-            adapterUsed: 'Reachability Check',
-            attemptsMade: target.attempts,
-            retriedTransientError: false,
-            deferredRetryScheduledAt: null,
-            deferredRetryAttempted: isDeferredRetryPass,
-            safetyCheck: null,
-            verifiedInstalled: false,
-            durationMs: Date.now() - targetStartMs,
-            error: offlineReason,
-            completedAt: new Date().toISOString(),
-          });
-          pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname}: ${offlineReason}`);
-          processed++;
-          if (effectiveTenantId && actId) {
-            setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+
+        // Check transport support before reachability / credentials (Fix #18).
+        if (options?.enforceTransportSupport) {
+          const transportCheck = isTransportSupportedForAsset(db, asset);
+          if (!transportCheck.supported) {
+            const unsupportedReason = transportCheck.reason || 'Transport unsupported for this endpoint.';
+            target.status = 'Not executed';
+            target.progressPercent = 0;
+            target.lastError = unsupportedReason;
+            const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
+            if (au) {
+              au.status = 'Not executed';
+              au.evidence = unsupportedReason;
+              au.updatedAt = new Date().toISOString();
+            }
+            setReport({
+              assetId: asset.id,
+              hostname: asset.hostname,
+              status: 'Not executed',
+              adapterUsed: 'Transport Check',
+              attemptsMade: target.attempts,
+              retriedTransientError: false,
+              deferredRetryScheduledAt: null,
+              deferredRetryAttempted: isDeferredRetryPass,
+              safetyCheck: null,
+              verifiedInstalled: false,
+              durationMs: Date.now() - targetStartMs,
+              error: unsupportedReason,
+              completedAt: new Date().toISOString(),
+            });
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname}: ${unsupportedReason} Saved as Not executed.`);
+            processed++;
+            if (effectiveTenantId && actId) {
+              setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+            }
+            continue;
           }
-          continue;
+        }
+
+        const probeReportedOffline =
+          options?.reachabilityProbe ? !(await options.reachabilityProbe(asset)) : false;
+        if (asset.connectorHealth === 'Unreachable' || asset.connectorHealth === 'Stale' || probeReportedOffline) {
+          let wokeBackOnline = false;
+          if (asset.macAddress && options?.wolSender) {
+            const wolTimeoutMs = options.wolTimeoutMs ?? WORKFLOW_LIMITS.WOL_WAIT_TIMEOUT_MS;
+            const wolPollMs = options.wolPollIntervalMs ?? WORKFLOW_LIMITS.WOL_POLL_INTERVAL_MS;
+            const deadline = Date.now() + wolTimeoutMs;
+            target.status = 'Waiting WoL';
+            target.wolAttemptedAt = new Date().toISOString();
+            target.wolDeadlineAt = new Date(deadline).toISOString();
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'INFO', `${asset.hostname}: sending Wake-on-LAN to ${asset.macAddress} (waiting up to ${formatDelayLabel(wolTimeoutMs)})`);
+            await (options.wolSender || sendWakeOnLanPacket)(asset.macAddress);
+            while (Date.now() < deadline && !abortSignal?.aborted) {
+              if (options.reachabilityProbe && (await options.reachabilityProbe(asset))) {
+                wokeBackOnline = true;
+                asset.connectorHealth = 'Healthy';
+                pushJobEvent(db, jobId, deployment.id, asset.id, 'INFO', `${asset.hostname}: came back online after Wake-on-LAN.`);
+                break;
+              }
+              const slept = await abortableSleep(Math.min(wolPollMs, Math.max(10, deadline - Date.now())), abortSignal);
+              if (!slept) break;
+            }
+            if (!wokeBackOnline) {
+              const timeoutMsg = `Wake timeout after ${formatDelayLabel(wolTimeoutMs)}; host remained offline.`;
+              target.status = 'Failed';
+              target.failureType = 'Wake Timeout';
+              target.progressPercent = 0;
+              target.lastError = timeoutMsg;
+              failureCountThisRun++;
+              const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
+              if (au) {
+                au.status = 'Failed';
+                au.evidence = timeoutMsg;
+                au.updatedAt = new Date().toISOString();
+              }
+              appendAudit(
+                db,
+                actor,
+                'WOL_TIMEOUT_FAILED',
+                'DeploymentTarget',
+                target.id,
+                `${asset.hostname} / ${update.externalId}`,
+                'Waiting WoL',
+                'Failed (Wake Timeout)',
+                timeoutMsg
+              );
+              setReport({
+                assetId: asset.id,
+                hostname: asset.hostname,
+                status: 'Failed',
+                failureType: 'Wake Timeout',
+                adapterUsed: 'Wake-on-LAN',
+                attemptsMade: target.attempts,
+                retriedTransientError: false,
+                deferredRetryScheduledAt: null,
+                deferredRetryAttempted: isDeferredRetryPass,
+                safetyCheck: null,
+                verifiedInstalled: false,
+                durationMs: Date.now() - targetStartMs,
+                error: timeoutMsg,
+                completedAt: new Date().toISOString(),
+              });
+              pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', `${asset.hostname}: ${timeoutMsg}`);
+              processed++;
+              if (effectiveTenantId && actId) {
+                setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+              }
+              continue;
+            }
+          }
+
+          if (!wokeBackOnline) {
+            const offlineReason = isDeferredRetryPass
+              ? `Skipped after ${delayLabel} background retry — device remained ${asset.connectorHealth}.`
+              : asset.discoveryError || `Asset ${asset.connectorHealth}; left unresolved`;
+            target.status = 'Skipped';
+            target.progressPercent = 0;
+            target.lastError = offlineReason;
+            setReport({
+              assetId: asset.id,
+              hostname: asset.hostname,
+              status: 'Skipped',
+              adapterUsed: 'Reachability Check',
+              attemptsMade: target.attempts,
+              retriedTransientError: false,
+              deferredRetryScheduledAt: null,
+              deferredRetryAttempted: isDeferredRetryPass,
+              safetyCheck: null,
+              verifiedInstalled: false,
+              durationMs: Date.now() - targetStartMs,
+              error: offlineReason,
+              completedAt: new Date().toISOString(),
+            });
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname}: ${offlineReason}`);
+            processed++;
+            if (effectiveTenantId && actId) {
+              setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+            }
+            continue;
+          }
         }
 
         const isLocal = isLocalHostAsset(asset);
@@ -728,12 +1014,25 @@ export async function runDeploymentExecution(
             } else {
               const skipMsg = `Skipped after ${delayLabel} background retry — device is still busy/blocked: ${blockerMsg}`;
               target.status = 'Skipped';
+              target.failureType = 'Safety Failed';
               target.progressPercent = 0;
               target.lastError = skipMsg;
+              appendAudit(
+                db,
+                actor,
+                'SAFETY_CHECK_FAILED',
+                'DeploymentTarget',
+                target.id,
+                `${asset.hostname} / ${update.externalId}`,
+                'Deferred',
+                'Safety Failed (no auto-retry)',
+                skipMsg
+              );
               setReport({
                 assetId: asset.id,
                 hostname: asset.hostname,
                 status: 'Skipped',
+                failureType: 'Safety Failed',
                 adapterUsed: 'Pre-Install Safety Check',
                 attemptsMade: target.attempts,
                 retriedTransientError: false,
@@ -757,6 +1056,7 @@ export async function runDeploymentExecution(
           if (!safetyCheck.diskOk) {
             const diskErr = safetyCheck.diskReason || safetyCheck.reason || `Insufficient disk space on ${asset.hostname}.`;
             target.status = 'Failed';
+            target.failureType = 'Safety Failed';
             target.progressPercent = 5;
             target.lastError = diskErr;
             failureCountThisRun++;
@@ -766,10 +1066,22 @@ export async function runDeploymentExecution(
               au.evidence = diskErr;
               au.updatedAt = new Date().toISOString();
             }
+            appendAudit(
+              db,
+              actor,
+              'SAFETY_CHECK_FAILED',
+              'DeploymentTarget',
+              target.id,
+              `${asset.hostname} / ${update.externalId}`,
+              'Queued',
+              'Safety Failed (no auto-retry)',
+              diskErr
+            );
             setReport({
               assetId: asset.id,
               hostname: asset.hostname,
               status: 'Failed',
+              failureType: 'Safety Failed',
               adapterUsed: 'Pre-Install Safety Check',
               attemptsMade: target.attempts,
               retriedTransientError: false,
@@ -799,6 +1111,58 @@ export async function runDeploymentExecution(
             }
             continue;
           }
+        }
+
+        // Re-check approved, unexpired exclusions right before execution (after approval & pre-check).
+        sweepExpiredExclusions(db);
+        const activeExclusion = findActiveApprovedExclusion(db, asset.id, update.id);
+        if (activeExclusion) {
+          const skipReason = `Skipped (Excluded): ${activeExclusion.reason} (expires ${activeExclusion.expiresAt.slice(0, 10)})`;
+          target.status = 'Skipped';
+          target.skippedExcluded = true;
+          target.failureType = null;
+          target.progressPercent = 0;
+          target.lastError = skipReason;
+          const au = assetUpdateByKey.get(`${asset.id}|${update.id}`);
+          if (au && au.status !== 'Excluded') {
+            au.status = 'Excluded';
+            au.exclusionId = activeExclusion.id;
+            au.evidence = skipReason;
+            au.updatedAt = new Date().toISOString();
+          }
+          appendAudit(
+            db,
+            actor,
+            'DEPLOYMENT_TARGET_SKIPPED_EXCLUDED',
+            'DeploymentTarget',
+            target.id,
+            `${asset.hostname} / ${update.externalId}`,
+            'Queued',
+            'Skipped (Excluded)',
+            skipReason
+          );
+          setReport({
+            assetId: asset.id,
+            hostname: asset.hostname,
+            status: 'Skipped',
+            skippedExcluded: true,
+            adapterUsed: 'Exclusion Policy Check',
+            attemptsMade: target.attempts,
+            retriedTransientError: false,
+            deferredRetryScheduledAt: null,
+            deferredRetryAttempted: isDeferredRetryPass,
+            safetyCheck,
+            verifiedInstalled: false,
+            durationMs: Date.now() - targetStartMs,
+            error: skipReason,
+            completedAt: new Date().toISOString(),
+          });
+          pushJobEvent(db, jobId, deployment.id, asset.id, 'INFO', `${asset.hostname}: ${skipReason}`);
+          processed++;
+          if (effectiveTenantId && actId) {
+            setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
+          }
+          continue;
         }
 
         target.status = 'Installing';
@@ -874,6 +1238,10 @@ export async function runDeploymentExecution(
               thrownError = 'Stopped by user.';
               break;
             }
+            if ((target.loginAttempts ?? 0) >= WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET) {
+              thrownError = `Login attempt limit (${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET}/${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET}) reached to avoid account lockout.`;
+              break;
+            }
             attemptsMade++;
             target.attempts += 1;
             if (attempt === 2) {
@@ -908,6 +1276,26 @@ export async function runDeploymentExecution(
 
               if (deployRes.success) break;
               const errMsg = deployRes.error || 'Deployment execution failed';
+              if (isRemoteLoginAuthError(errMsg)) {
+                target.loginAttempts = (target.loginAttempts ?? 0) + 1;
+                appendAudit(
+                  db,
+                  actor,
+                  'REMOTE_LOGIN_FAILED',
+                  'Asset',
+                  asset.id,
+                  asset.hostname,
+                  `Attempt ${target.loginAttempts}/${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET}`,
+                  target.loginAttempts >= WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET
+                    ? 'Lockout protection triggered'
+                    : 'Auth failed',
+                  errMsg
+                );
+                if (target.loginAttempts >= WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET) {
+                  thrownError = `${errMsg} (stopped at ${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET}/${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET} attempts to avoid account lockout)`;
+                }
+                break;
+              }
               if (attempt === 1 && !abortSignal?.aborted && isTransientInstallError(errMsg)) {
                 const slept = await abortableSleep(retryBackoffMs, abortSignal);
                 if (!slept) {
@@ -928,6 +1316,26 @@ export async function runDeploymentExecution(
               thrownError = msg;
               deployRes = null;
               verifyRes = null;
+              if (isRemoteLoginAuthError(msg)) {
+                target.loginAttempts = (target.loginAttempts ?? 0) + 1;
+                appendAudit(
+                  db,
+                  actor,
+                  'REMOTE_LOGIN_FAILED',
+                  'Asset',
+                  asset.id,
+                  asset.hostname,
+                  `Attempt ${target.loginAttempts}/${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET}`,
+                  target.loginAttempts >= WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET
+                    ? 'Lockout protection triggered'
+                    : 'Auth failed',
+                  msg
+                );
+                if (target.loginAttempts >= WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET) {
+                  thrownError = `${msg} (stopped at ${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET}/${WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET} attempts to avoid account lockout)`;
+                }
+                break;
+              }
               if (attempt === 1 && isTransientInstallError(msg)) {
                 const slept = await abortableSleep(retryBackoffMs, abortSignal);
                 if (!slept) {
@@ -1015,7 +1423,12 @@ export async function runDeploymentExecution(
           pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `Stopped installation on ${asset.hostname} at user request.`);
         } else if (!deployRes || !deployRes.success) {
           const err = thrownError || deployRes?.error || 'Deployment execution failed';
+          const isAuthLockout =
+            (target.loginAttempts ?? 0) >= WORKFLOW_LIMITS.MAX_LOGIN_ATTEMPTS_PER_TARGET &&
+            /account lockout|logon failure|access (?:is )?denied|permission denied|authentication failed|invalid credentials|0x80070005|0x8007052e/i.test(err);
+          const failureType = isAuthLockout ? 'Auth Failed' : 'Exec Failed';
           target.status = 'Failed';
+          target.failureType = failureType;
           target.progressPercent = 45;
           target.lastError = err;
           failureCountThisRun++;
@@ -1028,6 +1441,8 @@ export async function runDeploymentExecution(
             assetId: asset.id,
             hostname: asset.hostname,
             status: 'Failed',
+            failureType,
+            loginAttempts: target.loginAttempts ?? 0,
             adapterUsed: adapterName,
             attemptsMade,
             retriedTransientError,
@@ -1039,7 +1454,7 @@ export async function runDeploymentExecution(
             error: err,
             completedAt: doneAt,
           });
-          pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', err);
+          pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', `${failureType}: ${err}`);
           pausedDueToThreshold = maybePauseForFailureThreshold(
             db,
             deployment,
@@ -1100,19 +1515,19 @@ export async function runDeploymentExecution(
             });
             pushJobEvent(db, jobId, deployment.id, asset.id, 'INFO', verifyRes.evidence);
           } else {
-            const verifyErr = verifyRes?.error || 'Post-install verification failed';
-            target.status = 'Failed';
+            const verifyErr = verifyRes?.error || 'Verification inconclusive; rescan later to confirm installed state.';
+            target.status = 'Unverified';
+            target.progressPercent = 85;
             target.lastError = verifyErr;
-            failureCountThisRun++;
             if (au) {
-              au.status = 'Verification pending';
+              au.status = 'Unverified';
               au.evidence = verifyRes?.evidence || verifyErr;
               au.updatedAt = doneAt;
             }
             setReport({
               assetId: asset.id,
               hostname: asset.hostname,
-              status: 'Failed',
+              status: 'Unverified',
               adapterUsed: adapterName,
               attemptsMade,
               retriedTransientError,
@@ -1123,19 +1538,9 @@ export async function runDeploymentExecution(
               durationMs,
               error: verifyErr,
               completedAt: doneAt,
+              loginAttempts: target.loginAttempts ?? 0,
             });
-            pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', verifyRes?.evidence || verifyErr);
-            pausedDueToThreshold = maybePauseForFailureThreshold(
-              db,
-              deployment,
-              jobId,
-              asset,
-              failureCountThisRun,
-              allTargets.length,
-              failureThresholdPct,
-              pausedDueToThreshold,
-              'post-install verification'
-            );
+            pushJobEvent(db, jobId, deployment.id, asset.id, 'WARN', `${asset.hostname}: ${verifyRes?.evidence || verifyErr}`);
           }
         }
 
@@ -1310,7 +1715,36 @@ export async function runDeploymentExecution(
       deployment.pausedReason || 'Live adapter execution completed.'
     );
 
-    if (!options?.skipPersist) persistDatabase();
+    const totalUnverified = allTargets.filter((t) => t.status === 'Unverified').length;
+    const totalNotExecuted = allTargets.filter((t) => t.status === 'Not executed').length;
+    if (deployment.status === 'Completed' && (totalUnverified > 0 || totalNotExecuted > 0)) {
+      deployment.status = 'Partially Completed';
+      deployment.pausedReason = `${totalSuccess} verified${totalUnverified > 0 ? `, ${totalUnverified} unverified (rescan later)` : ''}${totalNotExecuted > 0 ? `, ${totalNotExecuted} not executed (unsupported transport)` : ''}.`;
+    }
+
+    if (!options?.skipPersist || options?.persistFn) {
+      try {
+        (options?.persistFn ?? persistDatabase)();
+        deployment.unsavedError = null;
+        deployment.unsavedAt = null;
+        unsavedDeployments.delete(deployment.id);
+      } catch (saveErr) {
+        const msg = saveErr instanceof Error ? saveErr.message : 'Unable to save deployment results to SQLite.';
+        deployment.status = 'Unsaved';
+        deployment.unsavedError = msg;
+        deployment.unsavedAt = nowEnd;
+        summary.overallStatus = 'Unsaved';
+        deployment.pausedReason = `Device changes finished, but saving results failed (${msg}). Click Retry Save — do NOT re-run the change.`;
+        unsavedDeployments.set(deployment.id, {
+          tenantId: effectiveTenantId,
+          deploymentId: deployment.id,
+          deploymentName: deployment.name,
+          error: msg,
+          at: nowEnd,
+        });
+        pushJobEvent(db, jobId, deployment.id, null, 'ERROR', `UNSAVED RESULT: ${deployment.pausedReason}`);
+      }
+    }
   }
 
   return { deployment, pausedDueToThreshold };

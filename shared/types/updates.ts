@@ -2,6 +2,7 @@ import type { SoftwareSourceCategory } from './assets.ts';
 import type {
   ApprovalStatus,
   AssetUpdateStatus,
+  DeploymentFailureType,
   DeploymentStatus,
   Severity,
   SupportStatus,
@@ -74,6 +75,21 @@ export interface StagedPatchFile {
   revisionNumber?: number | null;
   stagedAt: string;
   verified: boolean;
+}
+
+export interface QuarantinedPatchFile {
+  id: string;
+  updateId: string | null;
+  externalId: string;
+  filename: string;
+  quarantinePath: string;
+  expectedSha256?: string | null;
+  actualSha256?: string | null;
+  reason: string;
+  attempts: number;
+  maxAttempts: number;
+  quarantinedAt: string;
+  terminalFailure: boolean;
 }
 
 export interface AssetUpdate {
@@ -158,6 +174,8 @@ export interface PreInstallSafetyCheck {
   lockDetails: string | null;
   diskOk: boolean;
   diskReason: string | null;
+  bitlockerSuspended?: boolean;
+  bitlockerStatus?: string | null;
   checkedAt: string;
   reason: string | null;
 }
@@ -168,6 +186,9 @@ export interface DeploymentTargetExecutionReport {
   status:
     | 'Succeeded'
     | 'Reboot Required'
+    | 'Unverified'
+    | 'Not executed'
+    | 'Waiting WoL'
     | 'Deferred'
     | 'Queued'
     | 'Failed'
@@ -175,6 +196,9 @@ export interface DeploymentTargetExecutionReport {
     | 'Stopped';
   adapterUsed: string;
   attemptsMade: number;
+  loginAttempts?: number;
+  failureType?: DeploymentFailureType | null;
+  skippedExcluded?: boolean;
   retriedTransientError: boolean;
   deferredRetryScheduledAt: string | null;
   deferredRetryAttempted: boolean;
@@ -200,16 +224,27 @@ export interface DeploymentExecutionSummary {
     | 'Deferred'
     | 'Paused'
     | 'Failed'
-    | 'Stopped';
+    | 'Stopped'
+    | 'Unsaved';
   succeededCount: number;
   rebootRequiredCount: number;
+  unverifiedCount?: number;
+  notExecutedCount?: number;
   deferredCount: number;
   skippedCount: number;
+  skippedExcludedCount?: number;
   failedCount: number;
+  authFailedCount?: number;
+  safetyFailedCount?: number;
+  execFailedCount?: number;
+  wakeTimeoutCount?: number;
   queuedCount: number;
   retriedCount: number;
   autoRollbackTriggered?: boolean;
   rootCauseSummary?: string | null;
+  requiresCredentialReentry?: boolean;
+  unsavedError?: string | null;
+  unsavedAt?: string | null;
   targets: DeploymentTargetExecutionReport[];
 }
 
@@ -233,6 +268,9 @@ export interface Deployment {
   pausedReason: string | null;
   rollbackPlan: string;
   validationSummary: string;
+  unsavedError?: string | null;
+  unsavedAt?: string | null;
+  requiresCredentialReentry?: boolean;
   rollbackSummary?: RollbackSummary | null;
   executionSummary?: DeploymentExecutionSummary | null;
 }
@@ -245,6 +283,11 @@ export interface DeploymentTarget {
   progressPercent: number;
   preBackupId: string | null;
   attempts: number;
+  loginAttempts?: number;
+  failureType?: DeploymentFailureType | null;
+  skippedExcluded?: boolean;
+  wolAttemptedAt?: string | null;
+  wolDeadlineAt?: string | null;
   lastError: string | null;
   verifiedByScanAt: string | null;
 }
@@ -276,6 +319,8 @@ export interface ApprovalRequest {
   decisions: ApprovalDecision[];
 }
 
+export type ExclusionStatus = 'Pending Approval' | 'Active' | 'Expired' | 'Rejected';
+
 export interface Exclusion {
   id: string;
   assetId: string;
@@ -286,6 +331,14 @@ export interface Exclusion {
   createdAt: string;
   expiresAt: string;
   active: boolean;
+  status?: ExclusionStatus;
+  requestedByUserId?: string;
+  requestedByName?: string;
+  approverUserId?: string | null;
+  approvedAt?: string | null;
+  soleAdminAutoApproved?: boolean;
+  rejectedReason?: string | null;
+  expiredAt?: string | null;
 }
 
 export type UninstallStatus =

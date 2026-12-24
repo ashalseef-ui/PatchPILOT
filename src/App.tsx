@@ -136,11 +136,27 @@ export default function App() {
   } | null>(null);
   const [toast, setToast] = useState<{ message: string; isError: boolean } | null>(null);
   const credentialsReadyRef = useRef(false);
+  const credReturnTargetRef = useRef<{
+    view: PrimaryView;
+    assetsTab: 'inventory' | 'software' | 'domain' | 'cidr';
+    updatesTab: 'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources';
+  } | null>(null);
 
   useEffect(() => {
-    credentialsReadyRef.current = Boolean(
-      workspace?.credentialRefs.some((c) => c.secretPresent !== false)
-    );
+    const ready = Boolean(workspace?.credentialRefs.some((c) => c.secretPresent !== false));
+    const wasReady = credentialsReadyRef.current;
+    credentialsReadyRef.current = ready;
+    if (ready && !wasReady && credReturnTargetRef.current) {
+      const target = credReturnTargetRef.current;
+      credReturnTargetRef.current = null;
+      setActiveView(target.view);
+      setAssetsTab(target.assetsTab);
+      setUpdatesInitialTab(target.updatesTab);
+      setToast({
+        message: 'Credential saved — Credentials Pending cleared. Returned to your previous screen so you can run your scan.',
+        isError: false,
+      });
+    }
   }, [workspace?.credentialRefs]);
 
   const promptForActionCredentials = useCallback(
@@ -181,8 +197,11 @@ export default function App() {
     setWorkspace(await api.getWorkspace());
   }, []);
 
+  const SESSION_DRAFT_KEY = 'patchpilot_session_draft';
+
   const handleSignOut = useCallback(async () => {
     try { await api.logout(); } catch { /* clear local session regardless */ }
+    try { sessionStorage.removeItem(SESSION_DRAFT_KEY); } catch { /* ignore */ }
     setMemorySessionToken(null);
     setWorkspace(null);
     setSetupWizardOpen(false);
@@ -195,15 +214,65 @@ export default function App() {
     try { setAuthStatus(await api.getAuthStatus()); } catch { /* keep existing */ }
   }, [resolveCredPrompt, resolveDownloadConfirm]);
 
+  const draftStateRef = useRef({
+    activeView,
+    assetsTab,
+    updatesInitialTab,
+    settingsTab,
+    selectedAssetId,
+    selectedUpdateId,
+    selectedDeploymentId,
+    setupWizardOpen,
+    setupWizardStep,
+  });
+  useEffect(() => {
+    draftStateRef.current = {
+      activeView,
+      assetsTab,
+      updatesInitialTab,
+      settingsTab,
+      selectedAssetId,
+      selectedUpdateId,
+      selectedDeploymentId,
+      setupWizardOpen,
+      setupWizardStep,
+    };
+  }, [activeView, assetsTab, updatesInitialTab, settingsTab, selectedAssetId, selectedUpdateId, selectedDeploymentId, setupWizardOpen, setupWizardStep]);
+
   const handleAuthenticated = useCallback(
     async (payload: { token: string; user: UserAccount; tenant: TenantRecord }) => {
       setMemorySessionToken(payload.token);
       setLoading(true);
       setError(null);
       try {
-        setWorkspace(await api.getWorkspace());
-        setActiveView('dashboard');
-        notify(`Signed in to ${payload.tenant.name} as ${payload.user.name} (${payload.user.role}).`);
+        const ws = await api.getWorkspace();
+        setWorkspace(ws);
+        let restored = false;
+        try {
+          const raw = sessionStorage.getItem(SESSION_DRAFT_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw) as Partial<typeof draftStateRef.current>;
+            if (parsed.activeView) setActiveView(parsed.activeView);
+            if (parsed.assetsTab) setAssetsTab(parsed.assetsTab);
+            if (parsed.updatesInitialTab) setUpdatesInitialTab(parsed.updatesInitialTab);
+            if (parsed.settingsTab) setSettingsTab(parsed.settingsTab);
+            if (parsed.selectedAssetId) setSelectedAssetId(parsed.selectedAssetId);
+            if (parsed.selectedUpdateId) setSelectedUpdateId(parsed.selectedUpdateId);
+            if (parsed.selectedDeploymentId) setSelectedDeploymentId(parsed.selectedDeploymentId);
+            if (parsed.setupWizardStep) setSetupWizardStep(parsed.setupWizardStep);
+            if (typeof parsed.setupWizardOpen === 'boolean') setSetupWizardOpen(parsed.setupWizardOpen);
+            sessionStorage.removeItem(SESSION_DRAFT_KEY);
+            restored = true;
+          }
+        } catch {
+          // ignore malformed draft
+        }
+        if (!restored) setActiveView('dashboard');
+        notify(
+          restored
+            ? `Signed back in — restored your previous screen and selections.`
+            : `Signed in to ${payload.tenant.name} as ${payload.user.name} (${payload.user.role}).`
+        );
       } catch (err) {
         setMemorySessionToken(null);
         setError(err instanceof Error ? err.message : 'Unable to load workspace.');
@@ -216,12 +285,17 @@ export default function App() {
 
   useEffect(() => {
     setOnUnauthorized(() => {
+      try {
+        sessionStorage.setItem(SESSION_DRAFT_KEY, JSON.stringify(draftStateRef.current));
+      } catch {
+        // ignore storage quota / privacy mode
+      }
       setWorkspace(null);
       setSelectedAssetId(null);
       setSelectedUpdateId(null);
       setSelectedDeploymentId(null);
       api.getAuthStatus().then(setAuthStatus).catch(() => {});
-      notify('Session expired or revoked. Please sign in again.', true);
+      notify('Session expired. Sign in again to return to this screen with your selections kept.', true);
     });
     return () => setOnUnauthorized(null);
   }, [notify]);
@@ -263,8 +337,10 @@ export default function App() {
     } catch {
       startupEnabled = true;
     }
-    if (startupEnabled) {
-      setSetupWizardStep('policy');
+    if (startupEnabled && !workspace.wizardProgress?.completedAt) {
+      const savedStep = workspace.wizardProgress?.lastStepId as WizardStepId | undefined;
+      const validSteps: WizardStepId[] = ['policy', 'credentials', 'discover', 'launch'];
+      setSetupWizardStep(savedStep && validSteps.includes(savedStep) ? savedStep : 'policy');
       setSetupWizardOpen(true);
     }
   }, [workspace, wizardAutoCheckedTenantId]);
@@ -400,8 +476,11 @@ export default function App() {
     if (decision !== 'confirm') return;
     await h.runAndRefresh(async () => {
       const res = await api.collectRequiredPatches(updateIds, categoryLabel);
+      const qCount = res.quarantinedIds?.length ?? 0;
+      const failCount = res.downloadFailedIds?.length ?? 0;
       return {
-        msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
+        msg: `Windows patches: ${res.alreadyStagedCount} already in storage, ${res.downloadedCount} downloaded${res.createdFoldersCount > 0 ? `, ${res.createdFoldersCount} update folder(s) ready` : ''}${res.skippedLinuxCount ? `, ${res.skippedLinuxCount} Linux skipped` : ''}${qCount ? `, ${qCount} quarantined (hash mismatch)` : ''}${failCount ? `, ${failCount} failed after retry limit` : ''}, ${res.awaitingManualIds.length} awaiting file.`,
+        err: failCount > 0 || qCount > 0,
       };
     }, 'Patch collection failed');
   };
@@ -481,20 +560,29 @@ export default function App() {
 
         <LiveActivityStrip enabled={Boolean(workspace)} />
 
-        {!hasUsableCredentials && !(activeView === 'settings' && settingsTab === 'credentials') && (
-          <div className="mx-2.5 sm:mx-3 lg:mx-4 mt-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2 no-print">
-            <span>
-              <strong className="font-semibold">No credentials saved yet:</strong> Starting any scan or task will prompt you to add credentials first.
-            </span>
-            <button
-              type="button"
-              onClick={() => navigateTo('credentials')}
-              className="px-3 py-1 rounded-md bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 whitespace-nowrap shrink-0"
-            >
-              Add Credentials
-            </button>
-          </div>
-        )}
+        {(Boolean(workspace.wizardProgress?.credentialsPending) || !hasUsableCredentials) &&
+          !(activeView === 'settings' && settingsTab === 'credentials') && (
+            <div className="mx-2.5 sm:mx-3 lg:mx-4 mt-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2 no-print">
+              <span>
+                <strong className="font-semibold">Credentials Pending:</strong> Scans stay blocked (
+                <span className="font-mono text-[11px]">CREDENTIALS_REQUIRED</span>) until a credential is saved.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  credReturnTargetRef.current = {
+                    view: activeView,
+                    assetsTab,
+                    updatesTab: updatesInitialTab,
+                  };
+                  navigateTo('credentials');
+                }}
+                className="px-3 py-1 rounded-md bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 whitespace-nowrap shrink-0"
+              >
+                Add Credential
+              </button>
+            </div>
+          )}
 
         {toast && (
           <div className="fixed top-14 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
@@ -631,6 +719,8 @@ export default function App() {
                   onSelectAsset={(a) => setSelectedAssetId(a.id)}
                   onOpenExclude={(assetId, updateId) => setExcludeTarget({ assetId, updateId })}
                   onRevokeExclusion={(excId) => h.runAndRefresh(async () => { await api.revokeExclusion(excId); return { msg: 'Exclusion revoked and returned to Pending.' }; }, 'Revoke failed')}
+                  onApproveExclusion={(excId) => h.runAndRefresh(async () => { await api.approveExclusion(excId); return { msg: 'Exclusion approved and now active.' }; }, 'Approve failed')}
+                  onRejectExclusion={(excId) => h.runAndRefresh(async () => { await api.rejectExclusion(excId); return { msg: 'Exclusion rejected.' }; }, 'Reject failed')}
                   onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
                   onScheduleDeployment={(updateId) => { setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
                   onSyncFeeds={h.handleSyncFeeds}
@@ -825,6 +915,8 @@ export default function App() {
             }}
             onRollback={(depId, reason, options) => h.handleRollbackDeployment(depId, reason, options)}
             onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
+            onRefresh={refreshWorkspace}
+            onNotify={notify}
           />
         </Suspense>
       )}
@@ -849,7 +941,7 @@ export default function App() {
           <ExcludeAssetModal
             target={excludeTarget}
             onClose={() => setExcludeTarget(null)}
-            onSubmit={(payload) => h.runAndRefresh(async () => { await api.createExclusion(payload); setExcludeTarget(null); return { msg: 'Exclusion recorded and audit logged.' }; }, 'Exclusion failed')}
+            onSubmit={(payload) => h.runAndRefresh(async () => { const res = await api.createExclusion(payload); setExcludeTarget(null); return { msg: res.autoApproved ? 'Exclusion auto-approved (sole active admin) and audit logged.' : 'Exclusion submitted for peer approval and audit logged.' }; }, 'Exclusion failed')}
           />
         </Suspense>
       )}

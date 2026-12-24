@@ -28,12 +28,14 @@ import {
 import {
   collectRequiredPatchesToRepo,
   computeFileSha256Async,
+  deleteQuarantinedPatchFile,
   deleteStagedPatchFile,
   downloadPatchFromVerifiedUrl,
   ensurePatchRepoDir,
   getPatchRepoHealth,
   getRequiredPatchManifest,
   preflightPatchDownload,
+  quarantinePatchFile,
   resolveSafeRepoRelativeFile,
   scanLocalPatchRepository,
   stagePatchBuffer,
@@ -122,8 +124,31 @@ export function createPatchRepoRouter(): Router {
               (s) => (s.relativePath || s.filename) === relFromRepo || s.filename === path.basename(safePath)
             );
             if (indexed && indexed.sha256 !== sha256) {
+              quarantinePatchFile(db, repoDir, safePath, {
+                updateId: indexed.updateId,
+                externalId: indexed.externalId,
+                filename: indexed.filename,
+                expectedSha256: indexed.sha256,
+                actualSha256: sha256,
+                reason: 'Serving aborted: staged file failed SHA-256 verification and was quarantined',
+                attempts: 1,
+                terminalFailure: false,
+              });
+              db.stagedPatches = (db.stagedPatches ?? []).filter((s) => s.id !== indexed.id);
+              appendAudit(
+                db,
+                { id: 'repo-guard', name: 'Patch Integrity Guard', role: 'Administrator' },
+                'PATCH_QUARANTINED',
+                'StagedPatchFile',
+                indexed.id,
+                indexed.filename,
+                `Expected ${indexed.sha256.slice(0, 12)}...`,
+                `Quarantined (got ${sha256.slice(0, 12)}...)`,
+                'Staged artifact hash mismatch detected during download serving'
+              );
+              persistDatabase();
               res.status(409).json({
-                error: `SHA-256 mismatch for staged artifact ${indexed.filename}; re-stage or re-scan the central repository before serving.`,
+                error: `SHA-256 mismatch for staged artifact ${indexed.filename}; file quarantined. Re-download before serving.`,
               });
               return;
             }
@@ -405,26 +430,34 @@ export function createPatchRepoRouter(): Router {
       }
       const skipNote =
         result.skippedLinuxCount > 0 ? `, ${result.skippedLinuxCount} Linux skipped` : '';
+      const failNote =
+        result.downloadFailedIds.length > 0 ? `, ${result.downloadFailedIds.length} failed (retry limit)` : '';
       const stopNote = result.stopped ? ' (stopped by operator)' : '';
-      finishSummary = `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} already in storage${skipNote}, ${result.awaitingManualIds.length} awaiting file${stopNote}`;
-      finishedStatus = result.stopped || result.awaitingManualIds.length > 0 ? 'warning' : 'completed';
+      finishSummary = `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} already in storage${skipNote}${failNote}, ${result.awaitingManualIds.length} awaiting file${stopNote}`;
+      finishedStatus =
+        result.downloadFailedIds.length > 0
+          ? 'failed'
+          : result.stopped || result.awaitingManualIds.length > 0 || result.quarantinedIds.length > 0
+            ? 'warning'
+            : 'completed';
 
       appendAudit(
         db,
         actor,
-        'REQUIRED_PATCHES_COLLECTED',
+        result.downloadFailedIds.length > 0 ? 'REQUIRED_PATCHES_DOWNLOAD_FAILED' : 'REQUIRED_PATCHES_COLLECTED',
         'PatchRepository',
         'local-repo',
         result.repoPath,
         'Pending collection',
-        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.createdFoldersCount} update folders ready${skipNote}, ${result.awaitingManualIds.length} awaiting file${stopNote}`,
-        'Collected required Windows patch artifacts into central local storage'
+        `${result.downloadedCount} downloaded, ${result.alreadyStagedCount} staged, ${result.quarantinedIds.length} quarantined, ${result.downloadFailedIds.length} terminal failure(s)${skipNote}, ${result.awaitingManualIds.length} awaiting file${stopNote}`,
+        'Collected required Windows patch artifacts with SHA-256 verification into central local storage'
       );
       persistDatabase();
       res.json({
         ...result,
         activityId,
         stagedPatches: db.stagedPatches ?? [],
+        quarantinedPatches: db.quarantinedPatches ?? [],
         requiredPatchManifest: getRequiredPatchManifest(db),
       });
     } catch (err) {
@@ -565,6 +598,35 @@ export function createPatchRepoRouter(): Router {
       `SHA-256 ${removed.sha256.slice(0, 12)}...`,
       'Removed from local storage',
       'Operator cleaned up staged patch artifact'
+    );
+    persistDatabase();
+    res.json({ ok: true, removed });
+  });
+
+  router.get('/quarantine', (_req: AuthedRequest, res) => {
+    const db = getDatabase();
+    res.json({ quarantinedPatches: db.quarantinedPatches ?? [] });
+  });
+
+  router.delete('/quarantine/:id', (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const actor = req.user!;
+    const tenantId = req.tenantId!;
+    const removed = deleteQuarantinedPatchFile(db, req.params.id, tenantId);
+    if (!removed) {
+      res.status(404).json({ error: 'Quarantined artifact not found.' });
+      return;
+    }
+    appendAudit(
+      db,
+      actor,
+      'QUARANTINE_FILE_DELETED',
+      'QuarantinedPatchFile',
+      removed.id,
+      removed.filename,
+      removed.reason,
+      'Deleted from quarantine',
+      'Operator removed quarantined patch artifact'
     );
     persistDatabase();
     res.json({ ok: true, removed });

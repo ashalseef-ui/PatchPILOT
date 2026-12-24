@@ -1,12 +1,18 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import type { AssetUpdate, AssetUpdateStatus, UpdateItem } from '../../shared/types.ts';
+import type { UpdateItem } from '../../shared/types.ts';
 import {
   appendAudit,
   getDatabase,
   persistDatabase,
-  requireVaultCredentials,
 } from '../engine/context.ts';
+import {
+  approveExclusionRequest,
+  createExclusionRequest,
+  rejectExclusionRequest,
+  revokeExclusionRecord,
+  sweepExpiredExclusions,
+} from '../engine/exclusions.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, syncLiveVulnerabilityFeeds } from '../feeds.ts';
 import {
@@ -38,7 +44,6 @@ export function createUpdatesRouter(): Router {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
-      if (!requireVaultCredentials(db, tenantId, res)) return;
       const slot = reserveScanSlot(tenantId);
       if (!slot.ok) {
         res.status(409).json({ error: slot.message, activeScan: slot.activeTask });
@@ -61,27 +66,47 @@ export function createUpdatesRouter(): Router {
       try {
         const result = await syncLiveVulnerabilityFeeds(db, signal);
         const stopped = Boolean(result.stopped || isActivityCancelled(tenantId, actId));
-        db.settings.lastFeedSyncAt = new Date().toISOString();
+        const nowIso = new Date().toISOString();
+        db.settings.lastFeedSyncAt = nowIso;
+
+        const hasFeedErrors = result.errors.length > 0;
+        const primaryDataReceived = result.importedCount > 0 || result.epssEnrichedCount > 0 || result.nvdEnrichedCount > 0 || result.matchedPairs > 0;
+        if (!stopped && !hasFeedErrors) {
+          db.settings.lastGoodFeedSyncAt = nowIso;
+          db.settings.lastFeedSyncStatus = 'ok';
+          db.settings.lastFeedSyncError = null;
+          db.settings.feedStale = false;
+        } else if (hasFeedErrors && primaryDataReceived) {
+          db.settings.lastFeedSyncStatus = 'partial';
+          db.settings.lastFeedSyncError = result.errors.join('; ');
+          db.settings.feedStale = true;
+        } else if (hasFeedErrors) {
+          db.settings.lastFeedSyncStatus = 'failed';
+          db.settings.lastFeedSyncError = result.errors.join('; ');
+          db.settings.feedStale = true;
+        }
 
         const summary = stopped
           ? `Stopped by user · +${result.importedCount} updates imported, ${result.matchedPairs} asset assessment(s)`
-          : `+${result.importedCount} updates imported (${result.fixedVersionsResolvedCount ?? 0} fixed versions resolved, ${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`;
+          : hasFeedErrors
+            ? `Stale/partial feed sync (${result.errors.length} error(s)) · kept last-good catalog (${db.settings.lastGoodFeedSyncAt ? db.settings.lastGoodFeedSyncAt.slice(0, 16).replace('T', ' ') : 'none'})`
+            : `+${result.importedCount} updates imported (${result.fixedVersionsResolvedCount ?? 0} fixed versions resolved, ${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`;
 
         updateActivityStep(tenantId, actId, stepId, {
-          status: stopped || result.errors.length > 0 ? 'warning' : 'completed',
+          status: stopped || hasFeedErrors ? 'warning' : 'completed',
           detail: summary,
         });
         finishActivity(
           tenantId,
           actId,
-          stopped || result.errors.length > 0 ? 'warning' : 'completed',
+          stopped || hasFeedErrors ? 'warning' : 'completed',
           summary
         );
 
         appendAudit(
           db,
           actor,
-          'LIVE_FEEDS_SYNCED',
+          hasFeedErrors ? 'LIVE_FEEDS_SYNC_STALE' : 'LIVE_FEEDS_SYNCED',
           'UpdateCatalog',
           'cisa-msrc-epss',
           'CISA KEV, Microsoft MSRC, NVD & FIRST EPSS Live Feeds',
@@ -89,7 +114,7 @@ export function createUpdatesRouter(): Router {
           summary,
           stopped
             ? 'Live threat feed sync cancelled early by user'
-            : result.errors.length > 0
+            : hasFeedErrors
               ? `Synced with warnings: ${result.errors.join('; ')}`
               : 'Live HTTPS sync completed cleanly'
         );
@@ -98,13 +123,45 @@ export function createUpdatesRouter(): Router {
         if (!stopped && (result.importedCount > 0 || result.matchedPairs > 0)) {
           triggerAlertWebhookAsync(tenantId, 'KEV / Vulnerability Feed Match', 'Vulnerability', actor);
         }
-        res.json({ ...result, stopped });
+        res.json({
+          ...result,
+          stopped,
+          stale: Boolean(db.settings.feedStale),
+          lastGoodFeedSyncAt: db.settings.lastGoodFeedSyncAt ?? null,
+          lastFeedSyncStatus: db.settings.lastFeedSyncStatus ?? null,
+          lastFeedSyncError: db.settings.lastFeedSyncError ?? null,
+        });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Threat feed sync failed.';
-        updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
-        finishActivity(tenantId, actId, 'failed', msg);
+        db.settings.lastFeedSyncAt = new Date().toISOString();
+        db.settings.lastFeedSyncStatus = 'failed';
+        db.settings.lastFeedSyncError = msg;
+        db.settings.feedStale = true;
+        appendAudit(
+          db,
+          actor,
+          'LIVE_FEEDS_SYNC_FAILED',
+          'UpdateCatalog',
+          'cisa-msrc-epss',
+          'CISA KEV, Microsoft MSRC, NVD & FIRST EPSS Live Feeds',
+          'Last-good catalog retained',
+          'Feed stale',
+          msg
+        );
+        persistDatabase();
+        updateActivityStep(tenantId, actId, stepId, { status: 'warning', detail: msg });
+        finishActivity(tenantId, actId, 'warning', `Feed unavailable; using last-good copy. ${msg}`);
         if (!res.headersSent) {
-          res.status(500).json({ error: msg });
+          res.status(db.updates.length > 0 ? 200 : 502).json({
+            importedCount: 0,
+            matchedPairs: 0,
+            errors: [msg],
+            stopped: false,
+            stale: true,
+            lastGoodFeedSyncAt: db.settings.lastGoodFeedSyncAt ?? null,
+            lastFeedSyncStatus: 'failed',
+            lastFeedSyncError: msg,
+          });
         }
       } finally {
         slot.release();
@@ -292,6 +349,7 @@ export function createUpdatesRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
+      sweepExpiredExclusions(db);
       const { assetId, updateId, reason, owner, expiresAt } = (req.body || {}) as {
         assetId?: unknown;
         updateId?: unknown;
@@ -321,67 +379,57 @@ export function createUpdatesRouter(): Router {
         return;
       }
 
-      const asset = db.assets.find((a) => a.id === assetId);
-      const upd = db.updates.find((u) => u.id === updateId);
-      if (!asset || !upd) {
-        res.status(404).json({ error: 'Asset or Update not found.' });
+      try {
+        const created = createExclusionRequest(db, actor, {
+          assetId: assetId.trim(),
+          updateId: updateId.trim(),
+          reason: reason.trim(),
+          owner: owner.trim(),
+          expiresAt: expiresAt.trim(),
+        });
+        persistDatabase();
+        res.status(201).json(created);
+      } catch (err) {
+        if (err instanceof Error && err.message === 'ASSET_OR_UPDATE_NOT_FOUND') {
+          res.status(404).json({ error: 'Asset or Update not found.' });
+          return;
+        }
+        res.status(400).json({ error: err instanceof Error ? err.message : 'Unable to create exclusion.' });
+      }
+    }
+  );
+
+  router.post(
+    '/exclusions/:id/approve',
+    requireRole(['Administrator', 'Approver']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      sweepExpiredExclusions(db);
+      const outcome = approveExclusionRequest(db, req.params.id, actor);
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
         return;
       }
-
-      const excId = `exc-${crypto.randomUUID().slice(0, 8)}`;
-      const exclusion = {
-        id: excId,
-        assetId,
-        updateId,
-        reason: reason.trim(),
-        owner: owner.trim(),
-        approvedBy: `${actor.name} (${actor.role})`,
-        createdAt: new Date().toISOString(),
-        expiresAt,
-        active: true,
-      };
-      db.exclusions.unshift(exclusion);
-
-      let au: AssetUpdate | undefined = db.assetUpdates.find(
-        (x) => x.assetId === assetId && x.updateId === updateId
-      );
-      const prevStatus: AssetUpdateStatus = au?.status ?? 'Not assessed';
-      if (au) {
-        au.status = 'Excluded';
-        au.exclusionId = excId;
-        au.evidence = `Excluded: ${reason.trim()} (expires ${expiresAt.slice(0, 10)})`;
-        au.updatedAt = new Date().toISOString();
-      } else {
-        au = {
-          id: `au-${crypto.randomUUID().slice(0, 8)}`,
-          assetId,
-          updateId,
-          status: 'Excluded',
-          evidence: `Excluded: ${reason.trim()}`,
-          detectedVersion: asset.osOrFirmwareVersion,
-          targetVersion: upd.targetVersion,
-          assessedAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-          verifiedAt: null,
-          exclusionId: excId,
-        };
-        db.assetUpdates.push(au);
-      }
-
-      appendAudit(
-        db,
-        actor,
-        'EXCLUSION_CREATED',
-        'Exclusion',
-        excId,
-        `${asset.hostname} / ${upd.externalId}`,
-        prevStatus,
-        `Excluded (until ${expiresAt.slice(0, 10)})`,
-        reason.trim()
-      );
       persistDatabase();
+      res.json({ exclusion: outcome.exclusion, assetUpdate: outcome.assetUpdate });
+    }
+  );
 
-      res.status(201).json({ exclusion, assetUpdate: au });
+  router.post(
+    '/exclusions/:id/reject',
+    requireRole(['Administrator', 'Approver']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { reason } = (req.body || {}) as { reason?: string };
+      const outcome = rejectExclusionRequest(db, req.params.id, actor, String(reason || 'Rejected by approver'));
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
+        return;
+      }
+      persistDatabase();
+      res.json({ exclusion: outcome.exclusion });
     }
   );
 
@@ -391,32 +439,13 @@ export function createUpdatesRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const exc = db.exclusions.find((e) => e.id === req.params.id);
-      if (!exc) {
-        res.status(404).json({ error: 'Exclusion not found.' });
+      const outcome = revokeExclusionRecord(db, req.params.id, actor);
+      if (!outcome.ok) {
+        res.status(outcome.status).json({ error: outcome.error });
         return;
       }
-      exc.active = false;
-      const au = db.assetUpdates.find((x) => x.exclusionId === exc.id);
-      if (au) {
-        au.status = 'Pending';
-        au.exclusionId = null;
-        au.evidence = 'Exclusion revoked; re-queued as Pending';
-        au.updatedAt = new Date().toISOString();
-      }
-      appendAudit(
-        db,
-        actor,
-        'EXCLUSION_REVOKED',
-        'Exclusion',
-        exc.id,
-        `${exc.assetId} / ${exc.updateId}`,
-        'Excluded',
-        'Pending',
-        'Exclusion manually revoked'
-      );
       persistDatabase();
-      res.json({ exclusion: exc });
+      res.json({ exclusion: outcome.exclusion });
     }
   );
 

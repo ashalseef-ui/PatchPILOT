@@ -429,7 +429,26 @@ try{
           return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted='SHA-256 verification';details=$null;error="Staged installer SHA-256 mismatch on $env:COMPUTERNAME (expected $($expectedSha.Substring(0,12))..., got $($liveSha.Substring(0,12))...)."}
         }
       }
-      return (Install-StagedArchiveOrBinary $filePath $fileName $workDir)
+      $blSuspended=$false
+      try{
+        if($updateType -eq 'Firmware' -and (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue)){
+          $blVol=Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue
+          if($blVol -and [string]$blVol.ProtectionStatus -eq 'On'){
+            Suspend-BitLocker -MountPoint $env:SystemDrive -RebootCount 1 -ErrorAction Stop | Out-Null
+            $blSuspended=$true
+          }
+        }
+        $instOut=(Install-StagedArchiveOrBinary $filePath $fileName $workDir)
+        if($blSuspended -and -not $instOut.rebootRequired){
+          try{Resume-BitLocker -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue | Out-Null}catch{}
+          $blSuspended=$false
+        }
+        return $instOut
+      }finally{
+        if($blSuspended){
+          try{Resume-BitLocker -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue | Out-Null}catch{}
+        }
+      }
     }
 
     if($kbId -match '^KB\d{4,8}$'){

@@ -195,6 +195,20 @@ export function ensureSafeRepoSubdir(repoDir: string, folderRelativePath: string
   return subdir === repoDir ? subdir : assertSafeChildEntry(repoDir, subdir, 'dir');
 }
 
+export function getQuarantineDir(repoDir: string): string {
+  const qDir = path.resolve(repoDir, 'quarantine');
+  if (!isPathWithinDir(repoDir, qDir, false)) {
+    throw new Error('Quarantine directory escaped patch repository confinement.');
+  }
+  return qDir;
+}
+
+export function ensureQuarantineDir(repoDir: string): string {
+  const qDir = getQuarantineDir(repoDir);
+  if (!fs.existsSync(qDir)) fs.mkdirSync(qDir, { recursive: true, mode: 0o700 });
+  return assertSafeChildEntry(repoDir, qDir, 'dir');
+}
+
 export function resolveSafeRepoRelativeFile(repoDir: string, relOrFlatPath: string): string {
   const trimmed = relOrFlatPath.trim();
   if (!trimmed || trimmed.includes('\0')) throw new Error('Invalid patch artifact path.');
@@ -229,6 +243,7 @@ export function walkRepoFiles(repoDir: string, currentRel = '', depth = 0): Walk
   const results: WalkedRepoFile[] = [];
   for (const entry of fs.readdirSync(dirPath, { withFileTypes: true })) {
     if (entry.name.startsWith('.') || entry.isSymbolicLink()) continue;
+    if (!currentRel && entry.isDirectory() && entry.name.toLowerCase() === 'quarantine') continue;
     const entryPath = path.join(dirPath, entry.name);
     let stat: fs.Stats;
     try { stat = fs.lstatSync(entryPath); } catch { continue; }

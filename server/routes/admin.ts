@@ -20,7 +20,7 @@ import {
   resolveSafeRepoRelativeFile,
   validateAndConfigurePatchRepoPath,
 } from '../patchRepo.ts';
-import { getCurrentTenant, persistPlatformState } from '../storage.ts';
+import { createSqliteBackup, getCurrentTenant, persistPlatformState } from '../storage.ts';
 import { buildReportCsvData } from './admin/reportExport.ts';
 import { normalizeSettingsPatch } from './admin/settingsHelpers.ts';
 import { registerAdminUserRoutes } from './admin/userRoutes.ts';
@@ -317,6 +317,31 @@ export function createAdminRouter(): Router {
       preservedAdminId: actor.id,
       cleanedPatchFiles,
     });
+  });
+
+  router.post('/admin/sqlite-backup', requireAdmin, (req: AuthedRequest, res) => {
+    const actor = req.user!;
+    const db = getDatabase();
+    try {
+      const backup = createSqliteBackup();
+      appendAudit(
+        db,
+        actor,
+        'SQLITE_BACKUP_CREATED',
+        'Database',
+        backup.filename,
+        backup.filename,
+        'WAL live database',
+        `${backup.sizeBytes} bytes`,
+        'Administrator created a WAL-safe SQLite backup using VACUUM INTO'
+      );
+      persistDatabase();
+      res.status(201).json({ ok: true, backup });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to create WAL-safe SQLite backup.',
+      });
+    }
   });
 
   registerAdminUserRoutes(router, requireAdmin);

@@ -39,8 +39,10 @@ import type {
   PatchDownloadPreflight,
   PatchRepoHealth,
   PrivilegeEscalationMethod,
+  QuarantinedPatchFile,
   SavedFilter,
   ScanScope,
+  SetupWizardProgress,
   SnmpV3Config,
   SoftwareSourceCategory,
   StagedPatchFile,
@@ -82,6 +84,8 @@ export interface WorkspacePayload {
   totalSoftwareCount: number;
   updates: UpdateItem[];
   stagedPatches: StagedPatchFile[];
+  quarantinedPatches?: QuarantinedPatchFile[];
+  wizardProgress?: SetupWizardProgress | null;
   requiredPatchManifest: RequiredPatchManifestRow[];
   resolvedPatchRepoPath: string;
   patchRepoHealth?: PatchRepoHealth;
@@ -132,7 +136,12 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     memoryBearerToken = null;
     onUnauthorizedHandler?.();
   }
-  if (!res.ok) throw new Error((data as { error?: string }).error || `Request failed (${res.status})`);
+  if (!res.ok) {
+    const err = new Error((data as { error?: string }).error || `Request failed (${res.status})`) as Error & { code?: string };
+    const code = (data as { code?: string }).code;
+    if (typeof code === 'string' && code) err.code = code;
+    throw err;
+  }
   return data as T;
 }
 
@@ -290,10 +299,20 @@ export const api = {
     }>('POST', '/api/assets/auto-group', payload),
 
   syncLiveFeeds: () =>
-    sendJson<{ importedCount: number; kevFetched: number; msrcFetched: number; ransomwareLinkedCount: number; epssEnrichedCount: number; matchedPairs: number; stopped?: boolean; errors: string[] }>(
-      'POST',
-      '/api/updates/sync-feeds'
-    ),
+    sendJson<{
+      importedCount: number;
+      kevFetched: number;
+      msrcFetched: number;
+      ransomwareLinkedCount: number;
+      epssEnrichedCount: number;
+      matchedPairs: number;
+      stopped?: boolean;
+      stale?: boolean;
+      lastGoodFeedSyncAt?: string | null;
+      lastFeedSyncStatus?: 'ok' | 'partial' | 'failed' | null;
+      lastFeedSyncError?: string | null;
+      errors: string[];
+    }>('POST', '/api/updates/sync-feeds'),
   getRiskPrioritization: () => apiFetch<{ rows: RankedVulnerabilityRow[]; summary: RiskPrioritizationSummary }>('/api/risk/prioritization'),
   importUpdateMetadata: (payload: Partial<UpdateItem>) => sendJson<{ update: UpdateItem }>('POST', '/api/updates/import', payload),
 
@@ -371,6 +390,9 @@ export const api = {
       createdFoldersCount: number;
       skippedLinuxCount?: number;
       skippedLinuxIds?: string[];
+      quarantinedIds?: string[];
+      downloadFailedIds?: string[];
+      quarantinedPatches?: QuarantinedPatchFile[];
       folderPaths: string[];
       awaitingManualIds: string[];
       stopped?: boolean;
@@ -384,9 +406,17 @@ export const api = {
   collectPatchFromUrl: (payload: { url: string; updateId?: string | null; filename?: string; expectedSha256?: string }) =>
     sendJson<{ staged: StagedPatchFile }>('POST', '/api/patch-repo/collect-url', payload),
   deleteStagedPatch: (id: string) => sendJson<{ ok: boolean }>('DELETE', `/api/patch-repo/${id}`),
+  getQuarantinedPatches: () =>
+    apiFetch<{ quarantinedPatches: QuarantinedPatchFile[] }>('/api/patch-repo/quarantine'),
+  deleteQuarantinedPatch: (id: string) =>
+    sendJson<{ ok: boolean; removed: QuarantinedPatchFile }>('DELETE', `/api/patch-repo/quarantine/${encodeURIComponent(id)}`),
 
   createExclusion: (payload: { assetId: string; updateId: string; reason: string; owner: string; expiresAt: string }) =>
-    sendJson<{ exclusion: Exclusion }>('POST', '/api/exclusions', payload),
+    sendJson<{ exclusion: Exclusion; autoApproved?: boolean }>('POST', '/api/exclusions', payload),
+  approveExclusion: (id: string) =>
+    sendJson<{ exclusion: Exclusion; assetUpdate: AssetUpdate | null }>('POST', `/api/exclusions/${encodeURIComponent(id)}/approve`),
+  rejectExclusion: (id: string, reason?: string) =>
+    sendJson<{ exclusion: Exclusion }>('POST', `/api/exclusions/${encodeURIComponent(id)}/reject`, { reason }),
   revokeExclusion: (id: string) => sendJson<{ exclusion: Exclusion }>('POST', `/api/exclusions/${id}/revoke`),
   checkDeploymentReadiness: (updateId: string, assetIds?: string[]) =>
     apiFetch<DeploymentReadinessReport>(
@@ -424,6 +454,36 @@ export const api = {
         : undefined
     ),
   cancelDeployment: (id: string) => sendJson<{ deployment: Deployment }>('POST', `/api/deployments/${id}/cancel`),
+  preflightDeploymentTargets: (id: string) =>
+    sendJson<{
+      deploymentId: string;
+      requiresCredentialReentry: boolean;
+      targets: Array<{
+        assetId: string;
+        hostname: string;
+        state: 'online' | 'offline' | 'unsupported';
+        reason: string | null;
+        macAddress: string | null;
+        canWol: boolean;
+      }>;
+    }>('POST', `/api/deployments/${encodeURIComponent(id)}/preflight-targets`),
+  wakeDeploymentTargets: (id: string, assetIds?: string[]) =>
+    sendJson<{
+      ok: boolean;
+      timeoutMs: number;
+      results: Array<{
+        assetId: string;
+        hostname: string;
+        mac: string;
+        success: boolean;
+        error?: string;
+        deadlineAt: string;
+      }>;
+    }>('POST', `/api/deployments/${encodeURIComponent(id)}/wol`, { assetIds }),
+  cancelDeploymentConfirm: (id: string, stage = 'credentials') =>
+    sendJson<{ ok: boolean }>('POST', `/api/deployments/${encodeURIComponent(id)}/cancel-confirm`, { stage }),
+  retrySaveDeployment: (id: string) =>
+    sendJson<{ ok: boolean; deployment: Deployment }>('POST', `/api/deployments/${encodeURIComponent(id)}/retry-save`),
   verifyRebootedDeployment: (
     id: string,
     creds?: { credentialRefId?: string; domainUsername?: string; domainPassword?: string }
@@ -612,6 +672,20 @@ export const api = {
   },
   clearAllDatabase: (confirmText: string, exportReceipt: string) =>
     sendJson<{ ok: boolean; clearedAt: string; preservedAdminId: string; cleanedPatchFiles: number }>('POST', '/api/admin/clear-all', { confirmText, exportReceipt }),
+  createSqliteBackup: () =>
+    sendJson<{
+      ok: boolean;
+      backup: { filename: string; path: string; sizeBytes: number; createdAt: string };
+    }>('POST', '/api/admin/sqlite-backup'),
+  getWizardProgress: () =>
+    apiFetch<{ wizardProgress: SetupWizardProgress | null }>('/api/tenant/wizard-progress'),
+  saveWizardProgress: (payload: {
+    lastStepId: string;
+    skippedStepIds?: string[];
+    credentialsPending?: boolean;
+    completedAt?: string | null;
+  }) =>
+    sendJson<{ wizardProgress: SetupWizardProgress }>('PUT', '/api/tenant/wizard-progress', payload),
 
   getActivity: () => apiFetch<ActivitySnapshot>('/api/activity'),
   stopActivity: (taskId: string) =>

@@ -229,13 +229,21 @@ export function computeAlerts(db: PatchPilotDatabase): AlertNotification[] {
   if (db.settings.alertOnDeploymentFailure !== false) {
     for (const dep of db.deployments) {
       if (dep.status === 'Failed' || dep.status === 'Partially Completed' || dep.status === 'Paused') {
+        const es = dep.executionSummary;
+        const breakdown: string[] = [];
+        if (es?.authFailedCount) breakdown.push(`${es.authFailedCount} Auth Failed`);
+        if (es?.safetyFailedCount) breakdown.push(`${es.safetyFailedCount} Safety Failed`);
+        if (es?.execFailedCount) breakdown.push(`${es.execFailedCount} Exec Failed`);
+        if (es?.wakeTimeoutCount) breakdown.push(`${es.wakeTimeoutCount} Failed: Wake timeout`);
+        if (es?.skippedExcludedCount) breakdown.push(`${es.skippedExcludedCount} Skipped (Excluded)`);
+        const baseDetail = dep.pausedReason || dep.validationSummary;
         alerts.push(
           withAck({
             id: `alr-dep-${dep.id}`,
             severity: dep.status === 'Failed' ? 'Critical' : 'Warning',
             category: 'Deployment',
             title: `${dep.name} (${dep.status})`,
-            detail: dep.pausedReason || dep.validationSummary,
+            detail: breakdown.length > 0 ? `${breakdown.join(' · ')} — ${baseDetail}` : baseDetail,
             timestamp: dep.completedAt || dep.createdAt,
             targetView: 'deployments',
             targetId: dep.id,
@@ -349,6 +357,57 @@ export function computeAlerts(db: PatchPilotDatabase): AlertNotification[] {
         );
       }
     }
+  }
+
+  for (const dep of db.deployments) {
+    if (dep.status === 'Unsaved') {
+      alerts.push(
+        withAck({
+          id: `alr-unsaved-${dep.id}`,
+          severity: 'Critical',
+          category: 'Storage',
+          title: `Unsaved Deployment Result: ${dep.name}`,
+          detail: dep.unsavedError || 'Device changes finished, but saving results failed. Use Retry Save (never re-run the change).',
+          timestamp: dep.unsavedAt || dep.completedAt || dep.createdAt,
+          targetView: 'deployments',
+          targetId: dep.id,
+        })
+      );
+    }
+  }
+
+  if (db.settings.feedStale) {
+    const lastGood = db.settings.lastGoodFeedSyncAt
+      ? new Date(db.settings.lastGoodFeedSyncAt).toLocaleString()
+      : 'never';
+    alerts.push(
+      withAck({
+        id: 'alr-feed-stale',
+        severity: 'Warning',
+        category: 'Vulnerability',
+        title: 'Threat Feed Data Is Stale',
+        detail: `Using last-good copy from ${lastGood}. ${db.settings.lastFeedSyncError || 'Retry feed sync when upstream feeds are reachable.'}`,
+        timestamp: db.settings.lastFeedSyncAt || new Date().toISOString(),
+        targetView: 'compliance',
+      })
+    );
+  }
+
+  for (const q of (db.quarantinedPatches ?? []).slice(0, 10)) {
+    alerts.push(
+      withAck({
+        id: `alr-quar-${q.id}`,
+        severity: q.terminalFailure ? 'Critical' : 'Warning',
+        category: 'Storage',
+        title: q.terminalFailure
+          ? `Patch Download Failed: ${q.externalId}`
+          : `Quarantined Patch: ${q.filename}`,
+        detail: q.reason,
+        timestamp: q.quarantinedAt,
+        targetView: 'compliance',
+        targetId: q.id,
+      })
+    );
   }
 
   return alerts;

@@ -8,6 +8,7 @@ export {
   ensureSafeRepoSubdir,
   getAvailableDiskBytes,
   getPatchRepoHealth,
+  getQuarantineDir,
   getUpdateFolderRelativePath,
   isPathWithinDir,
   isUpdateFolderOrganizationEnabled,
@@ -21,9 +22,11 @@ export {
 } from './patchRepo/paths.ts';
 
 export {
+  deleteQuarantinedPatchFile,
   deleteStagedPatchFile,
   findVerifiedStagedPatchForUpdate,
   getRequiredPatchManifest,
+  quarantinePatchFile,
   scanLocalPatchRepository,
   validateAndConfigurePatchRepoPath,
 } from './patchRepo/manifest.ts';

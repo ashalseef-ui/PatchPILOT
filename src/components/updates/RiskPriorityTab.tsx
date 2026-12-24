@@ -341,6 +341,36 @@ export function RiskPriorityTab({
         </div>
       )}
 
+      {workspace.settings.feedStale && (
+        <div role="status" className="rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-950">
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-semibold">
+                Threat feed snapshot is stale — showing last good copy
+              </div>
+              <div className="text-[11px] text-amber-900">
+                Last successful sync:{' '}
+                {workspace.settings.lastGoodFeedSyncAt
+                  ? new Date(workspace.settings.lastGoodFeedSyncAt).toLocaleString()
+                  : 'Never'}
+                {workspace.settings.lastFeedSyncError ? ` · ${workspace.settings.lastFeedSyncError}` : ''}
+              </div>
+            </div>
+          </div>
+          {canOperate && (
+            <button
+              type="button"
+              disabled={scanActive}
+              onClick={onSyncFeeds}
+              className="px-2.5 py-1 rounded border border-amber-400 bg-white text-amber-900 font-medium hover:bg-amber-100 disabled:opacity-50 whitespace-nowrap"
+            >
+              Retry Feed Sync
+            </button>
+          )}
+        </div>
+      )}
+
       {windowsAttentionHosts.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2 flex items-center gap-2 text-xs text-amber-950">
           <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />

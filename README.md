@@ -6,11 +6,11 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Core Capabilities
 
-- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`). Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
+- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`). Skipping credentials in Setup Wizard Step 2 marks the workspace **Credentials Pending** (`CREDENTIALS_REQUIRED` banner with **Add Credential** that clears the flag and returns you to your scan view once saved), an empty Overview shows a **Discover assets** button, and all endpoint scans require explicit device selection.
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
 - **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
-- **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
-- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
+- **Safe Install Sequence, Governance & Explicit Failure Separation**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments and exclusions (sole-admin auto-approve + expiry sweep back to `Pending`), pre-execution exclusion re-checks (`Skipped (Excluded)` audited), explicit **Auth Failed**, **Safety Failed**, **Exec Failed**, and **Failed: Wake timeout** outcomes (no auto-retry after auth/safety failures; **Retry**/**Rollback** restricted to **Exec Failed**), configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
+- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), quarantine handling on hash mismatch, and SHA-256 verification (`server/patchRepo.ts`).
 - **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `data/patchpilot.sqlite`) with SHA-256 per-collection incremental persistence for 500+ endpoints, AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
@@ -22,7 +22,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 ├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners (thin barrels at root)
 │   ├── adapters/          Local host probes, version matching, network reachability
 │   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
-│   ├── engine/            Tenant context, readiness checks, deployments, uninstall lifecycle & execution, reporting
+│   ├── engine/            Tenant context, readiness checks, exclusions, deployments, uninstall lifecycle & execution, reporting
 │   ├── feeds/             External threat feed sync, host telemetry scoring & vulnerability assessor
 │   ├── inventory/         OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
 │   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
@@ -54,7 +54,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 ├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 16 modular Node.js test files (24 suites, 143 tests) covering unit logic, themes, SQLite, and API security
+└── tests/                 19 modular Node.js test files (27 suites, 170 tests) covering unit logic, workflow safeguards, themes, SQLite, and API security
 ```
 
 ## Security Architecture
@@ -92,7 +92,7 @@ See `.env.example` for supported configuration variables. Data persists in `data
 
 ## Verification & Testing
 
-- Run all 16 test files (24 suites, 143 unit, theme, SQLite, and HTTP security integration tests):
+- Run all 19 test files (27 suites, 170 unit, workflow, theme, SQLite, and HTTP security integration tests):
   ```bash
   npm test
   ```
@@ -105,3 +105,4 @@ See `.env.example` for supported configuration variables. Data persists in `data
   npm run build
   ```
 - See [`connector/README.md`](./connector/README.md) for On-Premises Connector registration, derived HMAC result signing, and standalone agent usage.
+- End-to-end 4-page workflow flowchart reference: `public/assets/PatchPilot-v1.0.0-Flowchart-Updated.pdf` (last updated `2026-12-24`).

@@ -219,11 +219,39 @@ export function createAuthRouter(): Router {
     }
   });
 
+  const auditDeniedLogin = (tenantId: string | undefined, emailLabel: string, reason: string) => {
+    const pState = getPlatformState();
+    const targetTenantId = tenantId || pState.tenants[0]?.id;
+    if (!targetTenantId) return;
+    try {
+      runInTenantContext(targetTenantId, () => {
+        const targetDb = getTenantDatabase(targetTenantId);
+        appendAudit(
+          targetDb,
+          { id: 'auth-gate', name: emailLabel || 'Anonymous', role: 'Read-only user' },
+          'LOGIN_DENIED',
+          'Auth',
+          emailLabel || 'unknown',
+          emailLabel || 'Unknown account',
+          'Unauthenticated',
+          'Access denied',
+          reason
+        );
+        persistDatabase();
+      });
+    } catch {
+      // Never break auth response on audit write failure
+    }
+  };
+
   router.post('/login', (req, res) => {
     const { email, password } = (req.body || {}) as { email?: string; password?: string };
     const cleanEmail = (email || '').trim().toLowerCase();
     const rateKey = `login:${req.ip || 'local'}:${cleanEmail}`;
+    const p = getPlatformState();
+    const mapping = cleanEmail ? p.emailIndex[cleanEmail] : undefined;
     if (!checkAuthRateLimit(rateKey, 10, 15 * 60_000)) {
+      auditDeniedLogin(mapping?.tenantId, cleanEmail, 'Too many failed login attempts (rate limited)');
       res.status(429).json({ error: 'Too many failed login attempts. Try again in 15 minutes.' });
       return;
     }
@@ -232,17 +260,17 @@ export function createAuthRouter(): Router {
       return;
     }
 
-    const p = getPlatformState();
-    const mapping = p.emailIndex[cleanEmail];
     const envAdminPasscode = process.env.PATCHPILOT_ADMIN_PASSCODE?.trim() || '';
 
     if (!mapping) {
+      auditDeniedLogin(undefined, cleanEmail, 'Unknown account email');
       res.status(401).json({ error: 'Invalid email or password.' });
       return;
     }
 
     const tenant = getTenantById(mapping.tenantId);
     if (!tenant || tenant.subscriptionStatus === 'Suspended') {
+      auditDeniedLogin(mapping.tenantId, cleanEmail, 'Workspace unavailable or suspended');
       res.status(403).json({ error: 'Workspace unavailable or suspended.' });
       return;
     }
@@ -251,6 +279,7 @@ export function createAuthRouter(): Router {
       const db = getTenantDatabase(mapping.tenantId);
       const user = db.users.find((u) => u.id === mapping.userId && u.active);
       if (!user) {
+        auditDeniedLogin(mapping.tenantId, cleanEmail, 'Account inactive or disabled');
         res.status(401).json({ error: 'Account inactive or invalid credentials.' });
         return;
       }
@@ -273,6 +302,7 @@ export function createAuthRouter(): Router {
       }
 
       if (!authenticated) {
+        auditDeniedLogin(mapping.tenantId, cleanEmail, 'Invalid password');
         res.status(401).json({ error: 'Invalid email or password.' });
         return;
       }

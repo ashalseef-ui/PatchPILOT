@@ -82,7 +82,7 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     term: 'Assessment Statuses (Pending, Compliant, Reboot required, Excluded)',
     category: 'Compliance & Statuses',
     summary: 'The lifecycle state of a specific patch or update on a specific device.',
-    details: 'Pending = update is missing and needed; Approved / Scheduled = queued for rollout; Reboot required = staged/installed awaiting restart; Compliant = verified patched; Failed = rollout error; Excluded = time-bound risk exception with owner and expiry.',
+    details: 'Pending = update is missing and needed; Approved / Scheduled = queued for rollout; Reboot required = staged/installed awaiting restart; Compliant = verified patched; Unverified / Not executed = inconclusive check or unsupported transport; Excluded = time-bound approved exception skipped in Risk & Sequence, re-checked immediately before execution (audited as Skipped (Excluded)), and automatically returned to Pending once expired.',
   },
   {
     term: 'Priority Risk & Install Sequence',
@@ -99,14 +99,14 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
   {
     term: 'On-Demand Credentials (Changes Only)',
     category: 'Deployment & Governance',
-    summary: 'Browsing, scanning, and discovery run directly — credentials are requested only when making device changes.',
-    details: 'PatchPilot v1.0.0 removes global Read-Only Mode locks. You can inspect devices, scan inventory, download verified patches, and plan rollouts without extra switches. Admin credentials are prompted only when executing software installs, uninstalls, patch deployments, or rollbacks.',
+    summary: 'Browsing, Threat Check, scanning, and discovery run directly — credentials are requested only when making device changes.',
+    details: 'PatchPilot v1.0.0 removes global Read-Only Mode locks. Threat Check syncs vulnerability feeds with no login required and keeps the last good copy with a stale warning if feeds are down. Admin credentials are prompted only when executing software installs, uninstalls, patch deployments, or rollbacks, and cancelled prompts keep selections intact and are audited.',
   },
   {
-    term: 'Direct Deployments, Dry-Run & Readiness Checks',
+    term: 'Direct Deployments, Failure Types & Readiness Checks',
     category: 'Deployment & Governance',
-    summary: 'Target all eligible devices or pick specific endpoints with automated safety checks and non-mutating dry runs.',
-    details: 'Before queuing a rollout, PatchPilot verifies prerequisites, local SHA-256 staged installers, firmware backups, maintenance windows, and multi-approver rules for Critical Production targets. API callers can also pass dryRun: true to execute endpoints to preview the exact target plan and any blockers without prompting for credentials or changing devices.',
+    summary: 'Pre-flight reachability, Wake-on-LAN, separated failure reasons, BitLocker BIOS gates, and explicit Unverified / Not executed outcomes.',
+    details: 'Before execution, PatchPilot checks transport support (unsupported targets record Not executed, never Compliant), offers Wake-on-LAN with a 3-minute wait (marking timeouts as Failed: Wake timeout), and re-checks approved unexpired exclusions. Failures are separated into Auth Failed (2-attempt login cap), Safety Failed (pre-check retry limit or disk blocker), Exec Failed (install, rollback, or verification error), and Failed: Wake timeout. PatchPilot never auto-retries after Auth Failed or Safety Failed, and offers Retry / Rollback only for Exec Failed outcomes. If saving a finished result fails, it is held as Unsaved for a save-only retry that never re-runs device changes.',
   },
   {
     term: 'Appearance, Themes & Layout Shells',
@@ -131,7 +131,7 @@ export function buildTutorialSteps(
       definition: 'A Credential Profile stores encrypted access details (such as Domain User / Password, WinRM, SSH keys, or SNMPv3) inside PatchPilot’s server-side AES-256-GCM vault so scans can query devices securely.',
       whyItMatters: 'Without a credential bound to an asset or AD scan, PatchPilot can only check basic TCP port reachability. Credentials let it authenticate to read OS build numbers, installed applications, and patch history.',
       steps: [
-        { action: 'Open Settings → Credentials → New Credential Profile', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. Click "View Supported Protocols" anytime for the full matrix.' },
+        { action: 'Open Settings → Credentials → New Credential Profile (or skip for now)', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. If you skip Step 2 in the Setup Wizard, the workspace is marked Credentials Pending and scans stay blocked (CREDENTIALS_REQUIRED) with an "Add Credential" banner that returns you to your scan view once saved.' },
         { action: 'Enter identity details & secret', detail: 'Provide Username, Domain / Realm (if applicable), and Password or private key, then click "Encrypt & Store Profile".' },
         { action: 'Bind to compatible assets (or select in Domain Scan)', detail: 'Click "Bind" on the credential row (or enable "Auto-bind unassigned compatible fleet assets") to attach the profile to your Windows, Linux, or network assets.' },
       ],
@@ -152,7 +152,7 @@ export function buildTutorialSteps(
       definition: 'Device discovery finds endpoints on your network or Active Directory domain and registers them in the Asset Inventory with hostnames, IP addresses, OS hints, and inferred asset types.',
       whyItMatters: 'You cannot track missing patches or compliance until devices exist in Assets. Discovery automates onboarding entire subnets or AD organizational units instead of adding hosts one by one.',
       steps: [
-        { action: 'Open Startup Wizard or Assets → CIDR / Domain Scan', detail: 'In the Startup Wizard, add manual devices by IP or endpoint name (comma-separated supported), run a full-range CIDR sweep, or jump to AD Domain Scan. Live progress %, counts, and a Stop button display right inside the wizard—and Continue unlocks once scanning completes.' },
+        { action: 'Open Startup Wizard, Overview "Discover assets", or Assets → CIDR / Domain Scan', detail: 'When no endpoints exist yet, Overview shows a "Discover assets" button straight into discovery. In the Startup Wizard, add manual devices by IP or endpoint name (comma-separated supported), run a full-range CIDR sweep, or jump to AD Domain Scan. Live progress %, counts, and a Stop button display right inside the wizard—and Continue unlocks once scanning completes.' },
         { action: 'Run the scan (optionally auto-add new devices)', detail: 'Click "Run CIDR Scan" to preview discovered computers and choose which to import — or check "Auto-add new devices" to enroll newly found Windows hosts directly into Endpoints. Scheduled background sweeps live under Settings → Policy & Safety → Advanced.' },
         { action: 'Import selected hosts to Endpoints (without background scan)', detail: 'In Domain/CIDR Scan, select endpoints and click "Import Selected" to enroll them with the selected credential and mark reachability/login status — without starting heavy automatic scans.' },
       ],

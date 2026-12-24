@@ -104,3 +104,19 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 - `npm test`: **143/143** tests passed across **24 suites** (16 test files)
 - `compile_applet` & `lint_applet`: Passed
 - `bun audit`: 0 vulnerabilities across installed packages
+
+# End-to-End Flowchart Alignment & Workflow Safeguards Update (2026-12-24)
+
+## Enhancements Completed
+| Area | Change |
+| --- | --- |
+| **Credentials Pending Flow** (`shared/types/auth.ts`, `server/routes/tenant.ts`, `server/routes/credentials.ts`, `src/api.ts`, `src/components/wizard/SetupWizardModal.tsx`, `src/App.tsx`) | Skipping Setup Wizard Step 2 persists `credentialsPending: true`, shows the `CREDENTIALS_REQUIRED` banner with an **Add Credential** button, keeps scans blocked, clears the flag on credential save, and returns automatically to the user's previous scan view. |
+| **Empty Workspace Discovery CTA** (`src/components/dashboard/DashboardView.tsx`) | When `assets.length === 0`, Overview renders an empty-state prompt with a **Discover assets** button leading directly to Setup Wizard Step 3 / discovery. |
+| **Separated Failure Types** (`shared/types/auth.ts`, `shared/types/updates.ts`, `server/engine/deployments.ts`, `server/engine/reporting.ts`, `src/components/ui/StatusBadge.tsx`, `DeploymentsJobsTable.tsx`, `DeploymentDetailDrawer.tsx`, `src/utils/appActions.ts`) | Separated **Auth Failed** (login limit reached), **Safety Failed** (pre-check retry limit / non-deferrable disk blocker), **Exec Failed** (install, rollback, or verification failure), and **Failed: Wake timeout** across target records, summaries, alerts, toast messages, and badges. Never auto-retries after **Auth Failed** or **Safety Failed**, and restricts **Retry** and **Rollback** strictly to **Exec Failed** outcomes. |
+| **Exclusion Re-Check & Expiry** (`server/engine/exclusions.ts`, `server/engine/deployments.ts`, `shared/risk.ts`) | Approved, unexpired exclusions are skipped in Risk & Sequence and re-checked immediately before execution; skipped targets are recorded as `Skipped (Excluded)` with `DEPLOYMENT_TARGET_SKIPPED_EXCLUDED` audit entries, while expired exclusions automatically revert to `Pending`. |
+| **Updated 4-Page Flowchart PDF** (`public/assets/PatchPilot-v1.0.0-Flowchart-Updated.pdf`) | Regenerated and visually inspected all 4 pages with orthogonal connectors and zero overlapping elements. |
+| **Documentation & Build Timestamp** (`shared/buildInfo.ts`, `README.md`, `AGENTS.md`, `walkthrough.md`, `src/components/guide/tutorialData.ts`, `src/components/guide/WorkflowFlowchartDiagram.tsx`) | Updated `LAST_CODE_UPDATED_ISO` to `2026-12-24T20:44:53Z` and synchronized all workflow guides, SVG flowchart notes, file maps, and verification counts. |
+
+## Verification Status
+- `compile_applet` & `lint_applet` (`tsc --noEmit`): Passed (0 errors)
+- `npm test`: **170/170** tests passed across **27 suites** (19 test files, including `tests/workflow_fixes.test.ts`)

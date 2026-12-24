@@ -1,0 +1,2352 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 8 0 R] /Count 2 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>
+endobj
+5 0 obj
+<< /Length 19967 >>
+stream
+q
+0 595 m
+842 595 l
+842 595 842 595 842 595 c
+842 0 l
+842 0 842 0 842 0 c
+0 0 l
+0 0 0 0 0 0 c
+0 595 l
+0 595 0 595 0 595 c
+h
+0.97 0.98 0.99 rg
+f
+Q
+q
+0 595 m
+842 595 l
+842 595 842 595 842 595 c
+842 590 l
+842 590 842 590 842 590 c
+0 590 l
+0 590 0 590 0 590 c
+0 595 l
+0 595 0 595 0 595 c
+h
+0.11 0.31 0.85 rg
+f
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 15 Tf 1 0 0 1 28 565 Tm (PatchPilot v1.0.0 - End-to-End Application Flowchart) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 8.2 Tf 1 0 0 1 28 550 Tm (Onboarding wizard, 5-view console, non-modifying discovery & scanning, on-demand credentials for changes only, and portable SQLite persistence) Tj ET
+Q
+q
+0.8 w
+726 577 m
+810 577 l
+812.21 577 814 575.21 814 573 c
+814 561 l
+814 558.79 812.21 557 810 557 c
+726 557 l
+723.79 557 722 558.79 722 561 c
+722 573 l
+722 575.21 723.79 577 726 577 c
+h
+0.94 0.96 1 rg
+0.75 0.86 1 RG
+B
+Q
+q
+0.12 0.25 0.69 rg
+BT /F2 8 Tf 1 0 0 1 746.58 564 Tm (Page 1 of 2) Tj ET
+Q
+q
+0.58 0.64 0.72 rg
+BT /F1 6.7 Tf 1 0 0 1 721.41 549 Tm (Updated 24-Dec-26 / 07:49 pm) Tj ET
+Q
+q
+34 531 m
+130 531 l
+133.31 531 136 528.31 136 525 c
+136 495 l
+136 491.69 133.31 489 130 489 c
+34 489 l
+30.69 489 28 491.69 28 495 c
+28 525 l
+28 528.31 30.69 531 34 531 c
+h
+0.06 0.09 0.16 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 8.6 Tf 1 0 0 1 49.13 513 Tm (Open PatchPilot) Tj ET
+Q
+q
+0.8 0.84 0.88 rg
+BT /F1 6.5 Tf 1 0 0 1 45.27 500 Tm (Web Console \(Port 3000\)) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+1.2 w
+1 J 1 j
+136 510 m
+146.04 510 l S
+[] 0 d
+0.39 0.45 0.55 rg
+150 510 m
+144.5 506.92 l
+144.5 513.08 l
+h f
+Q
+q
+1.1 w
+0.95 0.96 0.98 rg
+0.28 0.33 0.41 RG
+194 531 m
+238 510 l
+194 489 l
+150 510 l
+h B Q
+q
+0.06 0.09 0.16 rg
+BT /F2 7.2 Tf 1 0 0 1 175.84 512.5 Tm (Auth Mode) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F2 6.8 Tf 1 0 0 1 177.91 503 Tm (Required?) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.2 w
+1 J 1 j
+238 510 m
+255.04 510 l S
+[] 0 d
+0.11 0.31 0.85 rg
+259 510 m
+253.5 506.92 l
+253.5 513.08 l
+h f
+Q
+q
+0.11 0.31 0.85 rg
+BT /F2 6.2 Tf 1 0 0 1 242.86 515 Tm (Yes) Tj ET
+Q
+q
+1 w
+266 531 m
+356 531 l
+359.31 531 362 528.31 362 525 c
+362 495 l
+362 491.69 359.31 489 356 489 c
+266 489 l
+262.69 489 260 491.69 260 495 c
+260 525 l
+260 528.31 262.69 531 266 531 c
+h
+1 1 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 8 Tf 1 0 0 1 281.26 513 Tm (AuthGate / SSO) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.3 Tf 1 0 0 1 278.62 500.5 Tm (Session + RBAC Roles) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+0.9 w
+1 J 1 j
+[3 2] 0 d
+194 489 m
+194 481 l
+418 481 l
+418 484.04 l S
+[] 0 d
+0.39 0.45 0.55 rg
+418 488 m
+421.08 482.5 l
+414.92 482.5 l
+h f
+Q
+q
+282 487 m
+340 487 l
+341.1 487 342 486.1 342 485 c
+342 479 l
+342 477.9 341.1 477 340 477 c
+282 477 l
+280.9 477 280 477.9 280 479 c
+280 485 l
+280 486.1 280.9 487 282 487 c
+h
+0.97 0.98 0.99 rg
+f
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 5.8 Tf 1 0 0 1 289.54 479.5 Tm (Dev \(Auto-login\)) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+1.2 w
+1 J 1 j
+362 510 m
+371.04 510 l S
+[] 0 d
+0.39 0.45 0.55 rg
+375 510 m
+369.5 506.92 l
+369.5 513.08 l
+h f
+Q
+q
+1.2 w
+0.94 0.96 1 rg
+0.11 0.31 0.85 RG
+418 531 m
+460 510 l
+418 489 l
+376 510 l
+h B Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.4 Tf 1 0 0 1 406.65 512.5 Tm (Empty) Tj ET
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 6.8 Tf 1 0 0 1 398.48 503 Tm (Workspace?) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.2 w
+1 J 1 j
+460 510 m
+479.04 510 l S
+[] 0 d
+0.11 0.31 0.85 rg
+483 510 m
+477.5 506.92 l
+477.5 513.08 l
+h f
+Q
+q
+0.11 0.31 0.85 rg
+BT /F2 6.2 Tf 1 0 0 1 465.86 515 Tm (Yes) Tj ET
+Q
+q
+1.1 w
+490 531 m
+624 531 l
+627.31 531 630 528.31 630 525 c
+630 495 l
+630 491.69 627.31 489 624 489 c
+490 489 l
+486.69 489 484 491.69 484 495 c
+484 525 l
+484 528.31 486.69 531 490 531 c
+h
+0.94 0.96 1 rg
+0.38 0.65 0.98 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.9 Tf 1 0 0 1 509.31 513.5 Tm (Auto-Opens Setup Wizard) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.2 Tf 1 0 0 1 507.09 500.5 Tm (Saved per tenant \267 Reopen anytime) Tj ET
+Q
+q
+0.9 w
+[3 2] 0 d
+652 531 m
+808 531 l
+811.31 531 814 528.31 814 525 c
+814 495 l
+814 491.69 811.31 489 808 489 c
+652 489 l
+648.69 489 646 491.69 646 495 c
+646 525 l
+646 528.31 648.69 531 652 531 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.2 0.25 0.33 rg
+BT /F2 7.4 Tf 1 0 0 1 682.67 514.5 Tm (Existing Workspace \("No"\)) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.2 Tf 1 0 0 1 683.87 503 Tm (Skips straight to 5-view Console) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6 Tf 1 0 0 1 683.44 494 Tm (Reopen Setup via Header -> Setup) Tj ET
+Q
+q
+0.58 0.64 0.72 RG
+0.8 w
+1 J 1 j
+[2 2] 0 d
+418 489 m
+418 481 l
+730 481 l
+730 488 l S
+Q
+q
+1.1 w
+[4 2.5] 0 d
+35 469 m
+807 469 l
+810.87 469 814 465.87 814 462 c
+814 388 l
+814 384.13 810.87 381 807 381 c
+35 381 l
+31.13 381 28 384.13 28 388 c
+28 462 l
+28 465.87 31.13 469 35 469 c
+h
+1 1 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.11 0.31 0.85 rg
+BT /F2 7.6 Tf 1 0 0 1 40 454 Tm (BAND 1  \267  STARTUP SETUP WIZARD  \(4 GUIDED STEPS\)) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.4 Tf 1 0 0 1 669.78 454 Tm (Shows APP_VERSION + last build timestamp) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.25 w
+1 J 1 j
+557 489 m
+557 473.96 l S
+[] 0 d
+0.11 0.31 0.85 rg
+557 470 m
+553.92 475.5 l
+560.08 475.5 l
+h f
+Q
+q
+0.95 w
+45 445 m
+213 445 l
+215.76 445 218 442.76 218 440 c
+218 396 l
+218 393.24 215.76 391 213 391 c
+45 391 l
+42.24 391 40 393.24 40 396 c
+40 440 l
+40 442.76 42.24 445 45 445 c
+h
+0.94 0.96 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.8 Tf 1 0 0 1 49 430 Tm (1. Organization & Policy) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 49 418 Tm (Confirm organization name & site) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 49 408 Tm (Manual scan defaults enabled) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.4 Tf 1 0 0 1 49 398 Tm (No Read-Only Mode lock required) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.2 w
+1 J 1 j
+218 418 m
+228.04 418 l S
+[] 0 d
+0.11 0.31 0.85 rg
+232 418 m
+226.5 414.92 l
+226.5 421.08 l
+h f
+Q
+q
+0.95 w
+237 445 m
+405 445 l
+407.76 445 410 442.76 410 440 c
+410 396 l
+410 393.24 407.76 391 405 391 c
+237 391 l
+234.24 391 232 393.24 232 396 c
+232 440 l
+232 442.76 234.24 445 237 445 c
+h
+0.94 0.96 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.8 Tf 1 0 0 1 241 430 Tm (2. Vault Credentials) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 241 418 Tm (Default: Domain User / Password) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 241 408 Tm (AES-256-GCM server-side sealing) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.4 Tf 1 0 0 1 241 398 Tm (Test IP/PC + port \267 Auto-bind) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.2 w
+1 J 1 j
+410 418 m
+420.04 418 l S
+[] 0 d
+0.11 0.31 0.85 rg
+424 418 m
+418.5 414.92 l
+418.5 421.08 l
+h f
+Q
+q
+0.95 w
+429 445 m
+597 445 l
+599.76 445 602 442.76 602 440 c
+602 396 l
+602 393.24 599.76 391 597 391 c
+429 391 l
+426.24 391 424 393.24 424 396 c
+424 440 l
+424 442.76 426.24 445 429 445 c
+h
+0.94 0.96 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.8 Tf 1 0 0 1 433 430 Tm (3. Discover & Group) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 433 418 Tm (Manual IP/name, CIDR or AD LDAP) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 433 408 Tm (Live progress %, counts & Stop) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.4 Tf 1 0 0 1 433 398 Tm (Continue unlocks after scan ends) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.2 w
+1 J 1 j
+602 418 m
+612.04 418 l S
+[] 0 d
+0.11 0.31 0.85 rg
+616 418 m
+610.5 414.92 l
+610.5 421.08 l
+h f
+Q
+q
+0.95 w
+621 445 m
+789 445 l
+791.76 445 794 442.76 794 440 c
+794 396 l
+794 393.24 791.76 391 789 391 c
+621 391 l
+618.24 391 616 393.24 616 396 c
+616 440 l
+616 442.76 618.24 445 621 445 c
+h
+0.86 0.92 1 rg
+0.23 0.51 0.96 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.8 Tf 1 0 0 1 625 430 Tm (4. Launch Summary) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 625 418 Tm (Review readiness KPIs & alerts) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.4 Tf 1 0 0 1 625 408 Tm (Jump straight to Overview / Patches) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.4 Tf 1 0 0 1 625 398 Tm (Checklist bar hides once complete) Tj ET
+Q
+q
+0.28 0.33 0.41 RG
+1.3 w
+1 J 1 j
+705 391 m
+705 376 l
+421 376 l
+421 369.96 l S
+[] 0 d
+0.28 0.33 0.41 rg
+421 366 m
+417.92 371.5 l
+424.08 371.5 l
+h f
+Q
+q
+1.1 w
+35 365 m
+807 365 l
+810.87 365 814 361.87 814 358 c
+814 274 l
+814 270.13 810.87 267 807 267 c
+35 267 l
+31.13 267 28 270.13 28 274 c
+28 358 l
+28 361.87 31.13 365 35 365 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.2 0.25 0.33 rg
+BT /F2 7.6 Tf 1 0 0 1 40 350 Tm (BAND 2  \267  MAIN 5-VIEW CONSOLE) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.3 Tf 1 0 0 1 514.66 350 Tm (Ctrl+K / Cmd+K Global Search  \267  Live Activity Strip  \267  4 Layouts \(incl. Floating Dock\)  \267  5 Themes) Tj ET
+Q
+q
+0.9 w
+45 340 m
+179 340 l
+181.76 340 184 337.76 184 335 c
+184 283 l
+184 280.24 181.76 278 179 278 c
+45 278 l
+42.24 278 40 280.24 40 283 c
+40 335 l
+40 337.76 42.24 340 45 340 c
+h
+0.97 0.98 0.99 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.3 Tf 1 0 0 1 48 325 Tm (Overview) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.2 Tf 1 0 0 1 48 312 Tm (4 KPIs \267 Run Threat Check) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.2 Tf 1 0 0 1 48 301 Tm (By Update / By Device queue) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.2 Tf 1 0 0 1 48 290 Tm (Setup checklist \267 CSV export) Tj ET
+Q
+q
+0.9 w
+199.5 340 m
+333.5 340 l
+336.26 340 338.5 337.76 338.5 335 c
+338.5 283 l
+338.5 280.24 336.26 278 333.5 278 c
+199.5 278 l
+196.74 278 194.5 280.24 194.5 283 c
+194.5 335 l
+194.5 337.76 196.74 340 199.5 340 c
+h
+0.97 0.98 0.99 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.3 Tf 1 0 0 1 202.5 325 Tm (Endpoints) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.2 Tf 1 0 0 1 202.5 312 Tm (Inventory \267 Software Catalog) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.2 Tf 1 0 0 1 202.5 301 Tm (Domain \(AD\) & CIDR Scan) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.2 Tf 1 0 0 1 202.5 290 Tm (Selective Scan \267 5-tab Drawer) Tj ET
+Q
+q
+0.9 w
+354 340 m
+488 340 l
+490.76 340 493 337.76 493 335 c
+493 283 l
+493 280.24 490.76 278 488 278 c
+354 278 l
+351.24 278 349 280.24 349 283 c
+349 335 l
+349 337.76 351.24 340 354 340 c
+h
+0.97 0.98 0.99 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.3 Tf 1 0 0 1 357 325 Tm (Patches) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.2 Tf 1 0 0 1 357 312 Tm (Priority Risk \267 Install Sequence) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.2 Tf 1 0 0 1 357 301 Tm (Compliance Matrix \267 Catalog) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.2 Tf 1 0 0 1 357 290 Tm (Installed \267 Storage & Sources) Tj ET
+Q
+q
+0.9 w
+508.5 340 m
+642.5 340 l
+645.26 340 647.5 337.76 647.5 335 c
+647.5 283 l
+647.5 280.24 645.26 278 642.5 278 c
+508.5 278 l
+505.74 278 503.5 280.24 503.5 283 c
+503.5 335 l
+503.5 337.76 505.74 340 508.5 340 c
+h
+0.97 0.98 0.99 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.3 Tf 1 0 0 1 511.5 325 Tm (Deployments) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.2 Tf 1 0 0 1 511.5 312 Tm (All or selected endpoints) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.2 Tf 1 0 0 1 511.5 301 Tm (Readiness check \267 Dry-run) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.2 Tf 1 0 0 1 511.5 290 Tm (Retry failed \267 Live Rollback) Tj ET
+Q
+q
+0.9 w
+663 340 m
+797 340 l
+799.76 340 802 337.76 802 335 c
+802 283 l
+802 280.24 799.76 278 797 278 c
+663 278 l
+660.24 278 658 280.24 658 283 c
+658 335 l
+658 337.76 660.24 340 663 340 c
+h
+0.97 0.98 0.99 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.3 Tf 1 0 0 1 666 325 Tm (Settings) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.2 Tf 1 0 0 1 666 312 Tm (Policy & Safety \267 Appearance) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.2 Tf 1 0 0 1 666 301 Tm (Webhooks & Alerts \267 Connectors) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.2 Tf 1 0 0 1 666 290 Tm (Vault \267 Audit & CSV/XLSX) Tj ET
+Q
+q
+0.02 0.47 0.34 RG
+1.4 w
+1 J 1 j
+194 267 m
+194 253.96 l S
+[] 0 d
+0.02 0.47 0.34 rg
+194 250 m
+190.92 255.5 l
+197.08 255.5 l
+h f
+Q
+q
+0.71 0.33 0.04 RG
+1.4 w
+1 J 1 j
+421 267 m
+421 257 l
+570 257 l
+570 253.96 l S
+[] 0 d
+0.71 0.33 0.04 rg
+570 250 m
+566.92 255.5 l
+573.08 255.5 l
+h f
+Q
+q
+0.71 0.33 0.04 RG
+1.3 w
+1 J 1 j
+575 267 m
+575 257 l S
+Q
+q
+1.1 w
+35 249 m
+303 249 l
+306.87 249 310 245.87 310 242 c
+310 164 l
+310 160.13 306.87 157 303 157 c
+35 157 l
+31.13 157 28 160.13 28 164 c
+28 242 l
+28 245.87 31.13 249 35 249 c
+h
+0.93 0.99 0.96 rg
+0.43 0.91 0.72 RG
+B
+Q
+q
+0.02 0.37 0.27 rg
+BT /F2 7.4 Tf 1 0 0 1 40 233 Tm (VIEW, SCAN & DISCOVER  \(No Login Popup\)) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.6 Tf 1 0 0 1 40 218 Tm (\225 Browse endpoints, software catalog & missing updates) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.6 Tf 1 0 0 1 40 205 Tm (\225 Selective scan \(6 scopes: full, reachability, HW, SW, pending\)) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.6 Tf 1 0 0 1 40 192 Tm (\225 AD LDAP & CIDR sweep \(with reviewable Skipped tab\)) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.6 Tf 1 0 0 1 40 179 Tm (\225 Threat feed sync & Update Sources allowlist checks) Tj ET
+Q
+q
+0.02 0.47 0.34 rg
+BT /F2 6.2 Tf 1 0 0 1 40 165.5 Tm (Auto-uses bound vault credential or local host session) Tj ET
+Q
+q
+1.1 w
+333 249 m
+807 249 l
+810.87 249 814 245.87 814 242 c
+814 164 l
+814 160.13 810.87 157 807 157 c
+333 157 l
+329.13 157 326 160.13 326 164 c
+326 242 l
+326 245.87 329.13 249 333 249 c
+h
+1 0.98 0.92 rg
+0.99 0.83 0.3 RG
+B
+Q
+q
+0.57 0.25 0.05 rg
+BT /F2 7.4 Tf 1 0 0 1 338 233 Tm (DOWNLOAD & CHANGE-EXECUTING ACTIONS  \(Gated Confirmations\)) Tj ET
+Q
+q
+0.9 w
+343 223 m
+443 223 l
+445.76 223 448 220.76 448 218 c
+448 172 l
+448 169.24 445.76 167 443 167 c
+343 167 l
+340.24 167 338 169.24 338 172 c
+338 218 l
+338 220.76 340.24 223 343 223 c
+h
+1 1 1 rg
+0.98 0.75 0.14 RG
+B
+Q
+q
+0.47 0.21 0.06 rg
+BT /F2 7.1 Tf 1 0 0 1 345 209 Tm (Download Patches) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 345 197 Tm (ConfirmDownloadModal) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 345 186.5 Tm (Shows folder & size) Tj ET
+Q
+q
+0.71 0.33 0.04 rg
+BT /F1 6 Tf 1 0 0 1 345 176 Tm (SHA-256 local repo) Tj ET
+Q
+q
+0.9 w
+461 223 m
+561 223 l
+563.76 223 566 220.76 566 218 c
+566 172 l
+566 169.24 563.76 167 561 167 c
+461 167 l
+458.24 167 456 169.24 456 172 c
+456 218 l
+456 220.76 458.24 223 461 223 c
+h
+1 1 1 rg
+0.98 0.75 0.14 RG
+B
+Q
+q
+0.47 0.21 0.06 rg
+BT /F2 7.1 Tf 1 0 0 1 463 209 Tm (Install / Uninstall) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 463 197 Tm (Silent MSI + Site Token) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 463 186.5 Tm (Single or bulk software) Tj ET
+Q
+q
+0.71 0.33 0.04 rg
+BT /F1 6 Tf 1 0 0 1 463 176 Tm (KB / MSP removal) Tj ET
+Q
+q
+0.9 w
+579 223 m
+679 223 l
+681.76 223 684 220.76 684 218 c
+684 172 l
+684 169.24 681.76 167 679 167 c
+579 167 l
+576.24 167 574 169.24 574 172 c
+574 218 l
+574 220.76 576.24 223 579 223 c
+h
+1 1 1 rg
+0.98 0.75 0.14 RG
+B
+Q
+q
+0.47 0.21 0.06 rg
+BT /F2 7.1 Tf 1 0 0 1 581 209 Tm (Deploy Updates) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 581 197 Tm (All or selected hosts) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 581 186.5 Tm (Readiness & dry-run) Tj ET
+Q
+q
+0.71 0.33 0.04 rg
+BT /F1 6 Tf 1 0 0 1 581 176 Tm (Strict local repo only) Tj ET
+Q
+q
+0.9 w
+697 223 m
+797 223 l
+799.76 223 802 220.76 802 218 c
+802 172 l
+802 169.24 799.76 167 797 167 c
+697 167 l
+694.24 167 692 169.24 692 172 c
+692 218 l
+692 220.76 694.24 223 697 223 c
+h
+1 1 1 rg
+0.98 0.75 0.14 RG
+B
+Q
+q
+0.47 0.21 0.06 rg
+BT /F2 7.1 Tf 1 0 0 1 699 209 Tm (Rollback & Retry) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 699 197 Tm (Retry failed targets only) Tj ET
+Q
+q
+0.57 0.25 0.05 rg
+BT /F1 6 Tf 1 0 0 1 699 186.5 Tm (Live Win/Local/Conn) Tj ET
+Q
+q
+0.71 0.33 0.04 rg
+BT /F1 6 Tf 1 0 0 1 699 176 Tm (Clear record-only fallback) Tj ET
+Q
+q
+0.71 0.33 0.04 RG
+1.4 w
+1 J 1 j
+570 157 m
+570 146 l
+245 146 l
+245 140.96 l S
+[] 0 d
+0.71 0.33 0.04 rg
+245 137 m
+241.92 142.5 l
+248.08 142.5 l
+h f
+Q
+q
+356 151 m
+460 151 l
+461.1 151 462 150.1 462 149 c
+462 143 l
+462 141.9 461.1 141 460 141 c
+356 141 l
+354.9 141 354 141.9 354 143 c
+354 149 l
+354 150.1 354.9 151 356 151 c
+h
+0.97 0.98 0.99 rg
+f
+Q
+q
+0.71 0.33 0.04 rg
+BT /F2 5.9 Tf 1 0 0 1 371.58 143.5 Tm (Triggers Credential Popup) Tj ET
+Q
+q
+0.06 0.73 0.51 RG
+0.9 w
+1 J 1 j
+[3 2] 0 d
+169 157 m
+169 150 l
+22 150 l
+22 44 l
+736 44 l
+736 48.04 l S
+[] 0 d
+0.06 0.73 0.51 rg
+736 52 m
+739.08 46.5 l
+732.92 46.5 l
+h f
+Q
+q
+1.15 w
+35 136 m
+455 136 l
+458.87 136 462 132.87 462 129 c
+462 61 l
+462 57.13 458.87 54 455 54 c
+35 54 l
+31.13 54 28 57.13 28 61 c
+28 129 l
+28 132.87 31.13 136 35 136 c
+h
+0.94 0.96 1 rg
+0.38 0.65 0.98 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.3 Tf 1 0 0 1 40 121 Tm (BAND 3  \267  ON-DEMAND CREDENTIAL POPUP  \(ActionCredentialModal\)) Tj ET
+Q
+q
+0.85 w
+45 112 m
+165 112 l
+167.76 112 170 109.76 170 107 c
+170 71 l
+170 68.24 167.76 66 165 66 c
+45 66 l
+42.24 66 40 68.24 40 71 c
+40 107 l
+40 109.76 42.24 112 45 112 c
+h
+1 1 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.1 Tf 1 0 0 1 48 97 Tm (1. Vaulted Profile) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.1 Tf 1 0 0 1 48 85 Tm (Pre-selects bound login;) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.1 Tf 1 0 0 1 48 75 Tm (allows per-run override) Tj ET
+Q
+q
+0.85 w
+185 112 m
+305 112 l
+307.76 112 310 109.76 310 107 c
+310 71 l
+310 68.24 307.76 66 305 66 c
+185 66 l
+182.24 66 180 68.24 180 71 c
+180 107 l
+180 109.76 182.24 112 185 112 c
+h
+1 1 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.1 Tf 1 0 0 1 188 97 Tm (2. One-Time Login) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.1 Tf 1 0 0 1 188 85 Tm (Memory-only; optional) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.1 Tf 1 0 0 1 188 75 Tm ("Save to Vault & bind") Tj ET
+Q
+q
+0.85 w
+325 112 m
+445 112 l
+447.76 112 450 109.76 450 107 c
+450 71 l
+450 68.24 447.76 66 445 66 c
+325 66 l
+322.24 66 320 68.24 320 71 c
+320 107 l
+320 109.76 322.24 112 325 112 c
+h
+1 1 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.1 Tf 1 0 0 1 328 97 Tm (3. Session / Agent) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.1 Tf 1 0 0 1 328 85 Tm (Local host login or paired) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.1 Tf 1 0 0 1 328 75 Tm (On-Premises Connector) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.4 w
+1 J 1 j
+462 95 m
+477.04 95 l S
+[] 0 d
+0.11 0.31 0.85 rg
+481 95 m
+475.5 91.92 l
+475.5 98.08 l
+h f
+Q
+q
+489 136 m
+631 136 l
+634.87 136 638 132.87 638 129 c
+638 61 l
+638 57.13 634.87 54 631 54 c
+489 54 l
+485.13 54 482 57.13 482 61 c
+482 129 l
+482 132.87 485.13 136 489 136 c
+h
+0.06 0.09 0.16 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 8.2 Tf 1 0 0 1 521.41 117 Tm (Pre-Check, Execute) Tj ET
+Q
+q
+1 1 1 rg
+BT /F2 8.2 Tf 1 0 0 1 523.2 106 Tm (& Verify Live State) Tj ET
+Q
+q
+0.8 0.84 0.88 rg
+BT /F1 6 Tf 1 0 0 1 515.33 90 Tm (Safety checks: disk, lock, reboot) Tj ET
+Q
+q
+0.8 0.84 0.88 rg
+BT /F1 6 Tf 1 0 0 1 512.96 79 Tm (Local \267 WinRM \267 SSH \267 Connector) Tj ET
+Q
+q
+0.58 0.77 0.99 rg
+BT /F1 6 Tf 1 0 0 1 516.83 68 Tm (Auto-defer/retry transient locks) Tj ET
+Q
+q
+0.02 0.47 0.34 RG
+1.4 w
+1 J 1 j
+638 95 m
+653.04 95 l S
+[] 0 d
+0.02 0.47 0.34 rg
+657 95 m
+651.5 91.92 l
+651.5 98.08 l
+h f
+Q
+q
+1.2 w
+665 136 m
+807 136 l
+810.87 136 814 132.87 814 129 c
+814 61 l
+814 57.13 810.87 54 807 54 c
+665 54 l
+661.13 54 658 57.13 658 61 c
+658 129 l
+658 132.87 661.13 136 665 136 c
+h
+0.93 0.99 0.96 rg
+0.06 0.73 0.51 RG
+B
+Q
+q
+0.02 0.37 0.27 rg
+BT /F2 8.2 Tf 1 0 0 1 697.54 118 Tm (Persisted to SQLite) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.2 Tf 1 0 0 1 669 102 Tm (\225 Update inventory & compliance) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.2 Tf 1 0 0 1 669 91 Tm (\225 Append immutable Audit Log) Tj ET
+Q
+q
+0.02 0.31 0.23 rg
+BT /F1 6.2 Tf 1 0 0 1 669 80 Tm (\225 Emit alerts / webhooks) Tj ET
+Q
+q
+0.02 0.47 0.34 rg
+BT /F2 6.2 Tf 1 0 0 1 669 68 Tm (\225 persistDatabase\(\) -> WAL file) Tj ET
+Q
+q
+0.11 0.31 0.85 rg
+34 27.8 m
+36.1 27.8 37.8 26.1 37.8 24 c
+37.8 21.9 36.1 20.2 34 20.2 c
+31.9 20.2 30.2 21.9 30.2 24 c
+30.2 26.1 31.9 27.8 34 27.8 c
+h f Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.9 Tf 1 0 0 1 43 21.5 Tm (Setup, Auth & Credentials) Tj ET
+Q
+q
+0.02 0.47 0.34 rg
+154 27.8 m
+156.1 27.8 157.8 26.1 157.8 24 c
+157.8 21.9 156.1 20.2 154 20.2 c
+151.9 20.2 150.2 21.9 150.2 24 c
+150.2 26.1 151.9 27.8 154 27.8 c
+h f Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.9 Tf 1 0 0 1 163 21.5 Tm (Non-Modifying Scans & Verified SQLite Persistence) Tj ET
+Q
+q
+0.71 0.33 0.04 rg
+362 27.8 m
+364.1 27.8 365.8 26.1 365.8 24 c
+365.8 21.9 364.1 20.2 362 20.2 c
+359.9 20.2 358.2 21.9 358.2 24 c
+358.2 26.1 359.9 27.8 362 27.8 c
+h f Q
+q
+0.28 0.33 0.41 rg
+BT /F1 6.9 Tf 1 0 0 1 371 21.5 Tm (Downloads & Device Changes \(Gated\)) Tj ET
+Q
+q
+0.58 0.64 0.72 rg
+BT /F1 6.7 Tf 1 0 0 1 578.43 21.5 Tm (PatchPilot v1.0.0 End-to-End Reference  \267  Cancel keeps all selections intact) Tj ET
+Q
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 5 0 R >>
+endobj
+7 0 obj
+<< /Length 18453 >>
+stream
+q
+0 595 m
+842 595 l
+842 595 842 595 842 595 c
+842 0 l
+842 0 842 0 842 0 c
+0 0 l
+0 0 0 0 0 0 c
+0 595 l
+0 595 0 595 0 595 c
+h
+0.97 0.98 0.99 rg
+f
+Q
+q
+0 595 m
+842 595 l
+842 595 842 595 842 595 c
+842 590 l
+842 590 842 590 842 590 c
+0 590 l
+0 590 0 590 0 590 c
+0 595 l
+0 595 0 595 0 595 c
+h
+0.11 0.31 0.85 rg
+f
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 15 Tf 1 0 0 1 28 565 Tm (PatchPilot v1.0.0 - Technical Lifecycle & Architecture) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 8.2 Tf 1 0 0 1 28 550 Tm (Six-stage patch remediation pipeline, pre-install safety checks, local SHA-256 repository, multi-transport execution, and security architecture) Tj ET
+Q
+q
+0.8 w
+726 577 m
+810 577 l
+812.21 577 814 575.21 814 573 c
+814 561 l
+814 558.79 812.21 557 810 557 c
+726 557 l
+723.79 557 722 558.79 722 561 c
+722 573 l
+722 575.21 723.79 577 726 577 c
+h
+0.94 0.96 1 rg
+0.75 0.86 1 RG
+B
+Q
+q
+0.12 0.25 0.69 rg
+BT /F2 8 Tf 1 0 0 1 746.58 564 Tm (Page 2 of 2) Tj ET
+Q
+q
+0.58 0.64 0.72 rg
+BT /F1 6.7 Tf 1 0 0 1 721.41 549 Tm (Updated 24-Dec-26 / 07:49 pm) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F2 7.8 Tf 1 0 0 1 28 524 Tm (SIX-STAGE PATCH & REMEDIATION LIFECYCLE) Tj ET
+Q
+q
+1 w
+34 517 m
+268 517 l
+271.31 517 274 514.31 274 511 c
+274 395 l
+274 391.69 271.31 389 268 389 c
+34 389 l
+30.69 389 28 391.69 28 395 c
+28 511 l
+28 514.31 30.69 517 34 517 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.8 w
+34 517 m
+268 517 l
+271.31 517 274 514.31 274 511 c
+274 498 l
+274 494.69 271.31 492 268 492 c
+34 492 l
+30.69 492 28 494.69 28 498 c
+28 511 l
+28 514.31 30.69 517 34 517 c
+h
+0.94 0.96 1 rg
+0.11 0.31 0.85 RG
+B
+Q
+q
+28.5 499 m
+273.5 499 l
+273.5 499 273.5 499 273.5 499 c
+273.5 492 l
+273.5 492 273.5 492 273.5 492 c
+28.5 492 l
+28.5 492 28.5 492 28.5 492 c
+28.5 499 l
+28.5 499 28.5 499 28.5 499 c
+h
+0.94 0.96 1 rg
+f
+Q
+q
+0.11 0.31 0.85 RG
+0.8 w
+1 J 1 j
+28 492 m
+274 492 l S
+Q
+q
+40 511.5 m
+76 511.5 l
+77.66 511.5 79 510.16 79 508.5 c
+79 501 l
+79 499.34 77.66 498 76 498 c
+40 498 l
+38.34 498 37 499.34 37 501 c
+37 508.5 l
+37 510.16 38.34 511.5 40 511.5 c
+h
+0.11 0.31 0.85 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 6.1 Tf 1 0 0 1 44.71 502.5 Tm (STAGE 1) Tj ET
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.4 Tf 1 0 0 1 85 501.5 Tm (Discovery & Onboarding) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 477 Tm (\225 Manual IP/hostname or CSV bulk import) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 463.5 Tm (\225 Active Directory scan \(LDAP / LDAPS\)) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 450 Tm (\225 CIDR subnet sweep \(64-worker pool ceiling\)) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 436.5 Tm (\225 SMB & WinRM HTTPAPI banner checks) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 423 Tm (\225 Unconfirmed hosts held in Skipped tab) Tj ET
+Q
+q
+0.89 0.91 0.94 RG
+0.7 w
+1 J 1 j
+36 411 m
+266 411 l S
+Q
+q
+0.11 0.31 0.85 rg
+BT /F2 6.1 Tf 1 0 0 1 38 398 Tm (Output: Registered Assets with bound credentials) Tj ET
+Q
+q
+0.11 0.31 0.85 RG
+1.5 w
+1 J 1 j
+274 453 m
+293.04 453 l S
+[] 0 d
+0.11 0.31 0.85 rg
+297 453 m
+291.5 449.92 l
+291.5 456.08 l
+h f
+Q
+q
+1 w
+304 517 m
+538 517 l
+541.31 517 544 514.31 544 511 c
+544 395 l
+544 391.69 541.31 389 538 389 c
+304 389 l
+300.69 389 298 391.69 298 395 c
+298 511 l
+298 514.31 300.69 517 304 517 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.8 w
+304 517 m
+538 517 l
+541.31 517 544 514.31 544 511 c
+544 498 l
+544 494.69 541.31 492 538 492 c
+304 492 l
+300.69 492 298 494.69 298 498 c
+298 511 l
+298 514.31 300.69 517 304 517 c
+h
+0.94 0.98 1 rg
+0.01 0.52 0.78 RG
+B
+Q
+q
+298.5 499 m
+543.5 499 l
+543.5 499 543.5 499 543.5 499 c
+543.5 492 l
+543.5 492 543.5 492 543.5 492 c
+298.5 492 l
+298.5 492 298.5 492 298.5 492 c
+298.5 499 l
+298.5 499 298.5 499 298.5 499 c
+h
+0.94 0.98 1 rg
+f
+Q
+q
+0.01 0.52 0.78 RG
+0.8 w
+1 J 1 j
+298 492 m
+544 492 l S
+Q
+q
+310 511.5 m
+346 511.5 l
+347.66 511.5 349 510.16 349 508.5 c
+349 501 l
+349 499.34 347.66 498 346 498 c
+310 498 l
+308.34 498 307 499.34 307 501 c
+307 508.5 l
+307 510.16 308.34 511.5 310 511.5 c
+h
+0.01 0.52 0.78 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 6.1 Tf 1 0 0 1 314.71 502.5 Tm (STAGE 2) Tj ET
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.4 Tf 1 0 0 1 355 501.5 Tm (Non-Modifying Inventory) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 477 Tm (\225 6 scan scopes: full, reach, HW, SW, pending) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 463.5 Tm (\225 Windows: Registry, Appx, winget, hotfixes) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 450 Tm (\225 Linux/macOS: dpkg, rpm, brew, Info.plist) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 436.5 Tm (\225 Collects CPU, RAM, disks, BIOS & drivers) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 423 Tm (\225 Real telemetry only \(no fake placeholder data\)) Tj ET
+Q
+q
+0.89 0.91 0.94 RG
+0.7 w
+1 J 1 j
+306 411 m
+536 411 l S
+Q
+q
+0.01 0.52 0.78 rg
+BT /F2 6.1 Tf 1 0 0 1 308 398 Tm (Output: Software Catalog & hardware posture) Tj ET
+Q
+q
+0.01 0.52 0.78 RG
+1.5 w
+1 J 1 j
+544 453 m
+563.04 453 l S
+[] 0 d
+0.01 0.52 0.78 rg
+567 453 m
+561.5 449.92 l
+561.5 456.08 l
+h f
+Q
+q
+1 w
+574 517 m
+808 517 l
+811.31 517 814 514.31 814 511 c
+814 395 l
+814 391.69 811.31 389 808 389 c
+574 389 l
+570.69 389 568 391.69 568 395 c
+568 511 l
+568 514.31 570.69 517 574 517 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.8 w
+574 517 m
+808 517 l
+811.31 517 814 514.31 814 511 c
+814 498 l
+814 494.69 811.31 492 808 492 c
+574 492 l
+570.69 492 568 494.69 568 498 c
+568 511 l
+568 514.31 570.69 517 574 517 c
+h
+0.93 0.95 1 rg
+0.31 0.27 0.9 RG
+B
+Q
+q
+568.5 499 m
+813.5 499 l
+813.5 499 813.5 499 813.5 499 c
+813.5 492 l
+813.5 492 813.5 492 813.5 492 c
+568.5 492 l
+568.5 492 568.5 492 568.5 492 c
+568.5 499 l
+568.5 499 568.5 499 568.5 499 c
+h
+0.93 0.95 1 rg
+f
+Q
+q
+0.31 0.27 0.9 RG
+0.8 w
+1 J 1 j
+568 492 m
+814 492 l S
+Q
+q
+580 511.5 m
+616 511.5 l
+617.66 511.5 619 510.16 619 508.5 c
+619 501 l
+619 499.34 617.66 498 616 498 c
+580 498 l
+578.34 498 577 499.34 577 501 c
+577 508.5 l
+577 510.16 578.34 511.5 580 511.5 c
+h
+0.31 0.27 0.9 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 6.1 Tf 1 0 0 1 584.71 502.5 Tm (STAGE 3) Tj ET
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.4 Tf 1 0 0 1 625 501.5 Tm (Threat Feeds & Matching) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 477 Tm (\225 Pulls CISA KEV, MSRC, NVD CVSS & EPSS) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 463.5 Tm (\225 Supports custom vendor advisories & sources) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 450 Tm (\225 Update Sources registry + allowlist exports) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 436.5 Tm (\225 Retry-After backoff & rate-limit resilience) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 423 Tm (\225 Matches versions -> Asset-Update pairs) Tj ET
+Q
+q
+0.89 0.91 0.94 RG
+0.7 w
+1 J 1 j
+576 411 m
+806 411 l S
+Q
+q
+0.31 0.27 0.9 rg
+BT /F2 6.1 Tf 1 0 0 1 578 398 Tm (Output: Pending / Compliant / Excluded matrix) Tj ET
+Q
+q
+0.31 0.27 0.9 RG
+1.4 w
+1 J 1 j
+691 389 m
+691 373 l
+151 373 l
+151 361.96 l S
+[] 0 d
+0.31 0.27 0.9 rg
+151 358 m
+147.92 363.5 l
+154.08 363.5 l
+h f
+Q
+q
+1 w
+34 357 m
+268 357 l
+271.31 357 274 354.31 274 351 c
+274 235 l
+274 231.69 271.31 229 268 229 c
+34 229 l
+30.69 229 28 231.69 28 235 c
+28 351 l
+28 354.31 30.69 357 34 357 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.8 w
+34 357 m
+268 357 l
+271.31 357 274 354.31 274 351 c
+274 338 l
+274 334.69 271.31 332 268 332 c
+34 332 l
+30.69 332 28 334.69 28 338 c
+28 351 l
+28 354.31 30.69 357 34 357 c
+h
+1 0.98 0.92 rg
+0.71 0.33 0.04 RG
+B
+Q
+q
+28.5 339 m
+273.5 339 l
+273.5 339 273.5 339 273.5 339 c
+273.5 332 l
+273.5 332 273.5 332 273.5 332 c
+28.5 332 l
+28.5 332 28.5 332 28.5 332 c
+28.5 339 l
+28.5 339 28.5 339 28.5 339 c
+h
+1 0.98 0.92 rg
+f
+Q
+q
+0.71 0.33 0.04 RG
+0.8 w
+1 J 1 j
+28 332 m
+274 332 l S
+Q
+q
+40 351.5 m
+76 351.5 l
+77.66 351.5 79 350.16 79 348.5 c
+79 341 l
+79 339.34 77.66 338 76 338 c
+40 338 l
+38.34 338 37 339.34 37 341 c
+37 348.5 l
+37 350.16 38.34 351.5 40 351.5 c
+h
+0.71 0.33 0.04 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 6.1 Tf 1 0 0 1 44.71 342.5 Tm (STAGE 4) Tj ET
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.4 Tf 1 0 0 1 85 341.5 Tm (Risk & Install Sequence) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 317 Tm (\225 Ranks by KEV, ransomware, EPSS & CVSS) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 303.5 Tm (\225 Weights asset criticality & SLA overdue days) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 290 Tm (\225 5-phase safe Windows install sequence:) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 276.5 Tm (\225   1\) Prereqs -> 2\) BIOS -> 3\) Drivers) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 38 263 Tm (\225   4\) Windows OS/CU -> 5\) 3rd-Party Apps) Tj ET
+Q
+q
+0.89 0.91 0.94 RG
+0.7 w
+1 J 1 j
+36 251 m
+266 251 l S
+Q
+q
+0.71 0.33 0.04 rg
+BT /F2 6.1 Tf 1 0 0 1 38 238 Tm (Output: Urgent / Important / Risky Fix queue) Tj ET
+Q
+q
+0.71 0.33 0.04 RG
+1.5 w
+1 J 1 j
+274 293 m
+293.04 293 l S
+[] 0 d
+0.71 0.33 0.04 rg
+297 293 m
+291.5 289.92 l
+291.5 296.08 l
+h f
+Q
+q
+1 w
+304 357 m
+538 357 l
+541.31 357 544 354.31 544 351 c
+544 235 l
+544 231.69 541.31 229 538 229 c
+304 229 l
+300.69 229 298 231.69 298 235 c
+298 351 l
+298 354.31 300.69 357 304 357 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.8 w
+304 357 m
+538 357 l
+541.31 357 544 354.31 544 351 c
+544 338 l
+544 334.69 541.31 332 538 332 c
+304 332 l
+300.69 332 298 334.69 298 338 c
+298 351 l
+298 354.31 300.69 357 304 357 c
+h
+0.94 0.99 0.98 rg
+0.05 0.58 0.53 RG
+B
+Q
+q
+298.5 339 m
+543.5 339 l
+543.5 339 543.5 339 543.5 339 c
+543.5 332 l
+543.5 332 543.5 332 543.5 332 c
+298.5 332 l
+298.5 332 298.5 332 298.5 332 c
+298.5 339 l
+298.5 339 298.5 339 298.5 339 c
+h
+0.94 0.99 0.98 rg
+f
+Q
+q
+0.05 0.58 0.53 RG
+0.8 w
+1 J 1 j
+298 332 m
+544 332 l S
+Q
+q
+310 351.5 m
+346 351.5 l
+347.66 351.5 349 350.16 349 348.5 c
+349 341 l
+349 339.34 347.66 338 346 338 c
+310 338 l
+308.34 338 307 339.34 307 341 c
+307 348.5 l
+307 350.16 308.34 351.5 310 351.5 c
+h
+0.05 0.58 0.53 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 6.1 Tf 1 0 0 1 314.71 342.5 Tm (STAGE 5) Tj ET
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.4 Tf 1 0 0 1 355 341.5 Tm (Local Patch Storage) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 317 Tm (\225 Pre-checks local storage to skip duplicates) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 303.5 Tm (\225 ConfirmDownloadModal shows path & size) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 290 Tm (\225 MS Update Catalog HTTPS allowlist \(KBs\)) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 276.5 Tm (\225 winget download & verified vendor URLs) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 308 263 Tm (\225 SHA-256 check on stage & before deploy) Tj ET
+Q
+q
+0.89 0.91 0.94 RG
+0.7 w
+1 J 1 j
+306 251 m
+536 251 l S
+Q
+q
+0.05 0.58 0.53 rg
+BT /F2 6.1 Tf 1 0 0 1 308 238 Tm (Output: Verified local or shared patch folder) Tj ET
+Q
+q
+0.05 0.58 0.53 RG
+1.5 w
+1 J 1 j
+544 293 m
+563.04 293 l S
+[] 0 d
+0.05 0.58 0.53 rg
+567 293 m
+561.5 289.92 l
+561.5 296.08 l
+h f
+Q
+q
+1 w
+574 357 m
+808 357 l
+811.31 357 814 354.31 814 351 c
+814 235 l
+814 231.69 811.31 229 808 229 c
+574 229 l
+570.69 229 568 231.69 568 235 c
+568 351 l
+568 354.31 570.69 357 574 357 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.8 w
+574 357 m
+808 357 l
+811.31 357 814 354.31 814 351 c
+814 338 l
+814 334.69 811.31 332 808 332 c
+574 332 l
+570.69 332 568 334.69 568 338 c
+568 351 l
+568 354.31 570.69 357 574 357 c
+h
+0.93 0.99 0.96 rg
+0.02 0.47 0.34 RG
+B
+Q
+q
+568.5 339 m
+813.5 339 l
+813.5 339 813.5 339 813.5 339 c
+813.5 332 l
+813.5 332 813.5 332 813.5 332 c
+568.5 332 l
+568.5 332 568.5 332 568.5 332 c
+568.5 339 l
+568.5 339 568.5 339 568.5 339 c
+h
+0.93 0.99 0.96 rg
+f
+Q
+q
+0.02 0.47 0.34 RG
+0.8 w
+1 J 1 j
+568 332 m
+814 332 l S
+Q
+q
+580 351.5 m
+616 351.5 l
+617.66 351.5 619 350.16 619 348.5 c
+619 341 l
+619 339.34 617.66 338 616 338 c
+580 338 l
+578.34 338 577 339.34 577 341 c
+577 348.5 l
+577 350.16 578.34 351.5 580 351.5 c
+h
+0.02 0.47 0.34 rg
+f
+Q
+q
+1 1 1 rg
+BT /F2 6.1 Tf 1 0 0 1 584.71 342.5 Tm (STAGE 6) Tj ET
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 8.4 Tf 1 0 0 1 625 341.5 Tm (Execution, Retry & Rollback) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 317 Tm (\225 Pre-check: disk, reboot, shutdown & lock) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 303.5 Tm (\225 Transient locks \(1618 / timeout\) auto-retry) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 290 Tm (\225 Strict local repo copy -> silent install) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 276.5 Tm (\225 Post-install rescan verifies real state) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.65 Tf 1 0 0 1 578 263 Tm (\225 Multi-transport Rollback & Retry failed only) Tj ET
+Q
+q
+0.89 0.91 0.94 RG
+0.7 w
+1 J 1 j
+576 251 m
+806 251 l S
+Q
+q
+0.02 0.47 0.34 rg
+BT /F2 6.1 Tf 1 0 0 1 578 238 Tm (Output: Verified Compliant / Reboot / Audit log) Tj ET
+Q
+q
+1.1 w
+35 209 m
+807 209 l
+810.87 209 814 205.87 814 202 c
+814 54 l
+814 50.13 810.87 47 807 47 c
+35 47 l
+31.13 47 28 50.13 28 54 c
+28 202 l
+28 205.87 31.13 209 35 209 c
+h
+1 1 1 rg
+0.8 0.84 0.88 RG
+B
+Q
+q
+0.2 0.25 0.33 rg
+BT /F2 7.7 Tf 1 0 0 1 40 192 Tm (SYSTEM ARCHITECTURE, SECURITY BOUNDARIES & DATA FLOW) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.3 Tf 1 0 0 1 594.16 192 Tm (Zero telemetry \267 Pull-only threat feeds \267 Strict server-side authorization) Tj ET
+Q
+q
+1 w
+45 181 m
+179 181 l
+181.76 181 184 178.76 184 176 c
+184 122 l
+184 119.24 181.76 117 179 117 c
+45 117 l
+42.24 117 40 119.24 40 122 c
+40 176 l
+40 178.76 42.24 181 45 181 c
+h
+0.94 0.96 1 rg
+0.58 0.77 0.99 RG
+B
+Q
+q
+0.12 0.23 0.54 rg
+BT /F2 7.4 Tf 1 0 0 1 48 166.5 Tm (1. Browser Console) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F2 6 Tf 1 0 0 1 48 155.5 Tm (React 19 + Vite + Tailwind) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 48 143.5 Tm (5 primary views + Setup Wizard) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 48 133.5 Tm (5 themes \267 4 nav layouts) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 5.9 Tf 1 0 0 1 48 123.5 Tm (No secrets stored in browser) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+1.2 w
+1 J 1 j
+184 149 m
+190.54 149 l S
+[] 0 d
+0.39 0.45 0.55 rg
+194.5 149 m
+189 145.92 l
+189 152.08 l
+h f
+Q
+q
+1 w
+199.5 181 m
+333.5 181 l
+336.26 181 338.5 178.76 338.5 176 c
+338.5 122 l
+338.5 119.24 336.26 117 333.5 117 c
+199.5 117 l
+196.74 117 194.5 119.24 194.5 122 c
+194.5 176 l
+194.5 178.76 196.74 181 199.5 181 c
+h
+0.97 0.98 0.99 rg
+0.58 0.64 0.72 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 7.4 Tf 1 0 0 1 202.5 166.5 Tm (2. Express API) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F2 6 Tf 1 0 0 1 202.5 155.5 Tm (Node 22 + TypeScript) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 202.5 143.5 Tm (RBAC \(Admin / Op / Approver\)) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 202.5 133.5 Tm (Rate limit: 300 req/min) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 5.9 Tf 1 0 0 1 202.5 123.5 Tm (40mb patch \267 100MB MSI cap) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+1.2 w
+1 J 1 j
+338.5 149 m
+345.04 149 l S
+[] 0 d
+0.39 0.45 0.55 rg
+349 149 m
+343.5 145.92 l
+343.5 152.08 l
+h f
+Q
+q
+1 w
+354 181 m
+488 181 l
+490.76 181 493 178.76 493 176 c
+493 122 l
+493 119.24 490.76 117 488 117 c
+354 117 l
+351.24 117 349 119.24 349 122 c
+349 176 l
+349 178.76 351.24 181 354 181 c
+h
+1 0.95 0.95 rg
+0.99 0.65 0.65 RG
+B
+Q
+q
+0.6 0.11 0.11 rg
+BT /F2 7.4 Tf 1 0 0 1 357 166.5 Tm (3. Security & Vault) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F2 6 Tf 1 0 0 1 357 155.5 Tm (AES-256-GCM + HMAC) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 357 143.5 Tm (Tenant-isolated secret vault) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 357 133.5 Tm (Dedicated HMAC job keys) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 5.9 Tf 1 0 0 1 357 123.5 Tm (Short-lived connector tokens) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+1.2 w
+1 J 1 j
+493 149 m
+499.54 149 l S
+[] 0 d
+0.39 0.45 0.55 rg
+503.5 149 m
+498 145.92 l
+498 152.08 l
+h f
+Q
+q
+1 w
+508.5 181 m
+642.5 181 l
+645.26 181 647.5 178.76 647.5 176 c
+647.5 122 l
+647.5 119.24 645.26 117 642.5 117 c
+508.5 117 l
+505.74 117 503.5 119.24 503.5 122 c
+503.5 176 l
+503.5 178.76 505.74 181 508.5 181 c
+h
+1 0.98 0.92 rg
+0.99 0.83 0.3 RG
+B
+Q
+q
+0.57 0.25 0.05 rg
+BT /F2 7.4 Tf 1 0 0 1 511.5 166.5 Tm (4. Execution Layer) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F2 6 Tf 1 0 0 1 511.5 155.5 Tm (Multi-Transport Adapters) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 511.5 143.5 Tm (Local host \267 WinRM \267 CIM) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 511.5 133.5 Tm (SSH \267 SNMPv2c/v3 \267 WoL) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 5.9 Tf 1 0 0 1 511.5 123.5 Tm (Outbound On-Prem Connector) Tj ET
+Q
+q
+0.39 0.45 0.55 RG
+1.2 w
+1 J 1 j
+647.5 149 m
+654.04 149 l S
+[] 0 d
+0.39 0.45 0.55 rg
+658 149 m
+652.5 145.92 l
+652.5 152.08 l
+h f
+Q
+q
+1 w
+663 181 m
+797 181 l
+799.76 181 802 178.76 802 176 c
+802 122 l
+802 119.24 799.76 117 797 117 c
+663 117 l
+660.24 117 658 119.24 658 122 c
+658 176 l
+658 178.76 660.24 181 663 181 c
+h
+0.93 0.99 0.96 rg
+0.43 0.91 0.72 RG
+B
+Q
+q
+0.02 0.37 0.27 rg
+BT /F2 7.4 Tf 1 0 0 1 666 166.5 Tm (5. Portable Storage) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F2 6 Tf 1 0 0 1 666 155.5 Tm (Built-in node:sqlite \(WAL\)) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 666 143.5 Tm (Single file: patchpilot.sqlite) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 5.9 Tf 1 0 0 1 666 133.5 Tm (Multi-tenant shard isolation) Tj ET
+Q
+q
+0.28 0.33 0.41 rg
+BT /F1 5.9 Tf 1 0 0 1 666 123.5 Tm (Local/shared patch repository) Tj ET
+Q
+q
+0.9 w
+45 107 m
+409 107 l
+411.76 107 414 104.76 414 102 c
+414 64 l
+414 61.24 411.76 59 409 59 c
+45 59 l
+42.24 59 40 61.24 40 64 c
+40 102 l
+40 104.76 42.24 107 45 107 c
+h
+0.97 0.98 0.99 rg
+0.89 0.91 0.94 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 6.8 Tf 1 0 0 1 50 92.5 Tm (SAFETY GUARDS & HONEST FALLBACKS) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.1 Tf 1 0 0 1 50 80.5 Tm (\225 Protected OS packages blocked from uninstall; Windows-only auto patch downloads.) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.1 Tf 1 0 0 1 50 69 Tm (\225 Offline connectors / non-WinRM hosts report clear record-only fallback -- never fake success.) Tj ET
+Q
+q
+0.9 w
+433 107 m
+797 107 l
+799.76 107 802 104.76 802 102 c
+802 64 l
+802 61.24 799.76 59 797 59 c
+433 59 l
+430.24 59 428 61.24 428 64 c
+428 102 l
+428 104.76 430.24 107 433 107 c
+h
+0.97 0.98 0.99 rg
+0.89 0.91 0.94 RG
+B
+Q
+q
+0.06 0.09 0.16 rg
+BT /F2 6.8 Tf 1 0 0 1 438 92.5 Tm (GOVERNANCE, AUDITING & EXPORTS) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.1 Tf 1 0 0 1 438 80.5 Tm (\225 Every credential bind, scan, download, rollout, exclusion & rollback writes an audit event.) Tj ET
+Q
+q
+0.2 0.25 0.33 rg
+BT /F1 6.1 Tf 1 0 0 1 438 69 Tm (\225 Native CSV & Excel \(XLSX\) compliance exports, firewall allowlists & admin webhook alerts.) Tj ET
+Q
+q
+0.39 0.45 0.55 rg
+BT /F1 6.7 Tf 1 0 0 1 28 21.5 Tm (PatchPilot v1.0.0  \267  Portable SQLite \(node:sqlite\)  \267  Zero external PDF dependencies) Tj ET
+Q
+q
+0.58 0.64 0.72 rg
+BT /F1 6.7 Tf 1 0 0 1 603.96 21.5 Tm (See Page 1 for interactive UI workflow & on-demand credential gates) Tj ET
+Q
+endstream
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 842 595] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents 7 0 R >>
+endobj
+9 0 obj
+<< /Title (PatchPilot v1.0.0 End-to-End Flowchart) /Subject (Patch Management Workflow & Architecture) /Creator (PatchPilot) >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000015 00000 n 
+0000000064 00000 n 
+0000000127 00000 n 
+0000000224 00000 n 
+0000000326 00000 n 
+0000020346 00000 n 
+0000020482 00000 n 
+0000038988 00000 n 
+0000039124 00000 n 
+trailer
+<< /Size 10 /Root 1 0 R /Info 9 0 R >>
+startxref
+39267
+%%EOF

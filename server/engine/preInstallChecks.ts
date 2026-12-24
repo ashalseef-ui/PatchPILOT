@@ -33,6 +33,14 @@ export function isTransientInstallError(rawError: string | null | undefined): bo
   );
 }
 
+export function isRemoteLoginAuthError(rawError: string | null | undefined): boolean {
+  const msg = (rawError || '').trim();
+  if (!msg) return false;
+  return /access (?:is )?denied|permission denied|logon failure|authentication failed|invalid credentials|unauthorized|\b401\b|0x80070005|0x8007052e|credentials were rejected/i.test(
+    msg
+  );
+}
+
 export async function abortableSleep(ms: number, signal?: AbortSignal): Promise<boolean> {
   if (ms <= 0) return !signal?.aborted;
   if (signal?.aborted) return false;
@@ -124,6 +132,7 @@ interface RawWindowsSafetyProbe {
   pendingReboot?: boolean;
   installerLockActive?: boolean;
   lockDetails?: string | null;
+  bitlockerStatus?: string | null;
   reason?: string | null;
 }
 
@@ -201,12 +210,21 @@ $probeScript = {
     $reasons += ('Active installer lock: ' + ($lockItems -join ', '))
   }
 
+  $bitlockerStatus = $null
+  try {
+    if (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue) {
+      $bl = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue
+      if ($bl) { $bitlockerStatus = [string]$bl.ProtectionStatus }
+    }
+  } catch {}
+
   return @{
     ok = $true
     pendingShutdown = $pendingShutdown
     pendingReboot = $pendingReboot
     installerLockActive = $installerLockActive
     lockDetails = if ($lockItems.Count -gt 0) { ($lockItems -join ', ') } else { $null }
+    bitlockerStatus = $bitlockerStatus
     reason = if ($reasons.Count -gt 0) { ($reasons -join '; ') } else { $null }
   }
 }
@@ -267,6 +285,7 @@ export async function runPreInstallSafetyCheck(
   let pendingShutdown = false;
   let pendingReboot = false;
   let installerLockActive = false;
+  let bitlockerStatus: string | null = null;
   const lockItems: string[] = [];
   const reasons: string[] = [];
 
@@ -303,6 +322,7 @@ export async function runPreInstallSafetyCheck(
         pendingShutdown = Boolean(parsed.pendingShutdown);
         pendingReboot = Boolean(parsed.pendingReboot);
         installerLockActive = Boolean(parsed.installerLockActive);
+        bitlockerStatus = parsed.bitlockerStatus ?? null;
         if (parsed.lockDetails) lockItems.push(parsed.lockDetails);
         if (parsed.reason) reasons.push(parsed.reason);
       }
@@ -360,6 +380,8 @@ export async function runPreInstallSafetyCheck(
     lockDetails: lockItems.length > 0 ? lockItems.join(', ') : null,
     diskOk: diskRes.ok,
     diskReason: diskRes.ok ? null : diskRes.reason,
+    bitlockerStatus: update.updateType === 'Firmware' ? bitlockerStatus : null,
+    bitlockerSuspended: false,
     checkedAt,
     reason: reasons.length > 0 ? reasons.join('; ') : null,
   };

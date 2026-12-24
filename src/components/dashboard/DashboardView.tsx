@@ -491,6 +491,36 @@ export function DashboardView({
         </div>
       )}
 
+      {assets.length === 0 && (
+        <section
+          aria-label="No assets discovered"
+          className="rounded-lg border border-blue-200 bg-blue-50/70 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-0.5 min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900">No assets in this workspace yet</h2>
+            <p className="text-xs text-slate-600">
+              Start a scan or run network discovery to enroll your first endpoints before reviewing patch gaps.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={discoveringNet}
+            onClick={() => {
+              if (onOpenSetupWizard) {
+                onOpenSetupWizard('discover');
+              } else if (canOperate && onRunAutoDiscovery) {
+                void handleNetDiscovery();
+              } else {
+                onNavigate('domain-scan');
+              }
+            }}
+            className="inline-flex items-center justify-center px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            {discoveringNet ? 'Discovering…' : 'Discover assets'}
+          </button>
+        </section>
+      )}
+
       <div className="flex items-center justify-end no-print">
         <WorkspaceModeBar mode={effectiveViewMode} onChange={handleViewModeChange} />
       </div>

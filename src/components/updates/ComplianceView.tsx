@@ -22,6 +22,8 @@ export function ComplianceView({
   onSelectUpdate,
   onOpenExclude,
   onRevokeExclusion,
+  onApproveExclusion,
+  onRejectExclusion,
 }: {
   workspace: WorkspacePayload;
   canManageExclusions: boolean;
@@ -31,6 +33,8 @@ export function ComplianceView({
   onSelectUpdate: (update: UpdateItem) => void;
   onOpenExclude: (assetId: string, updateId: string) => void;
   onRevokeExclusion: (exclusionId: string) => Promise<void>;
+  onApproveExclusion?: (exclusionId: string) => Promise<void>;
+  onRejectExclusion?: (exclusionId: string) => Promise<void>;
 }) {
   const [tab, setTab] = useState<'matrix' | 'exclusions'>('matrix');
   const [search, setSearch] = useState('');
@@ -125,7 +129,7 @@ export function ComplianceView({
           className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
         >
           {tab === 'matrix'
-            ? `Exclusions (${activeExclusionsCount})`
+            ? `Exclusions (${activeExclusionsCount}${workspace.exclusions.some((e) => e.status === 'Pending Approval') ? ` · ${workspace.exclusions.filter((e) => e.status === 'Pending Approval').length} pending` : ''})`
             : 'Back to Compliance List'}
         </button>
       </div>
@@ -230,14 +234,15 @@ export function ComplianceView({
                 <tr>
                   <th scope="col" className="px-3 py-2 font-medium">Device / Update</th>
                   <th scope="col" className="px-3 py-2 font-medium">Reason</th>
+                  <th scope="col" className="px-3 py-2 font-medium w-36">Status</th>
                   <th scope="col" className="px-3 py-2 font-medium w-28">Expires</th>
-                  <th scope="col" className="px-3 py-2 font-medium text-right w-24">Action</th>
+                  <th scope="col" className="px-3 py-2 font-medium text-right w-40">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {workspace.exclusions.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="px-3 py-6 text-center text-slate-500">
+                    <td colSpan={5} className="px-3 py-6 text-center text-slate-500">
                       No exclusions recorded.
                     </td>
                   </tr>
@@ -245,6 +250,8 @@ export function ComplianceView({
                   workspace.exclusions.map((ex) => {
                     const a = assetMap.get(ex.assetId);
                     const u = updateMap.get(ex.updateId);
+                    const statusLabel = ex.status || (ex.active ? 'Active' : 'Expired');
+                    const isSelf = ex.requestedByUserId === workspace.currentUser.id;
                     return (
                       <tr key={ex.id}>
                         <td className="px-3 py-2.5">
@@ -255,20 +262,63 @@ export function ComplianceView({
                             {u?.externalId ?? ex.updateId}
                           </div>
                         </td>
-                        <td className="px-3 py-2.5 text-slate-700">{ex.reason}</td>
+                        <td className="px-3 py-2.5 text-slate-700">
+                          <div>{ex.reason}</div>
+                          {ex.soleAdminAutoApproved && (
+                            <div className="text-[10px] text-slate-500 mt-0.5">
+                              Auto-approved (sole active admin)
+                            </div>
+                          )}
+                          {ex.rejectedReason && (
+                            <div className="text-[10px] text-red-700 mt-0.5">
+                              Rejected: {ex.rejectedReason}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-3 py-2.5 whitespace-nowrap">
+                          <StatusBadge label={statusLabel} compact />
+                        </td>
                         <td className="px-3 py-2.5 font-mono tabular-nums text-slate-600 whitespace-nowrap">
                           {ex.expiresAt.slice(0, 10)}
                         </td>
                         <td className="px-3 py-2.5 text-right whitespace-nowrap">
-                          {ex.active && canRevokeExclusions && (
-                            <button
-                              onClick={() => onRevokeExclusion(ex.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
-                            >
-                              <Undo2 className="w-3 h-3" />
-                              <span>Revoke</span>
-                            </button>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            {statusLabel === 'Pending Approval' && canRevokeExclusions && !isSelf && (
+                              <>
+                                {onApproveExclusion && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onApproveExclusion(ex.id)}
+                                    className="px-2 py-1 rounded bg-emerald-700 text-white text-[11px] font-medium hover:bg-emerald-800"
+                                  >
+                                    Approve
+                                  </button>
+                                )}
+                                {onRejectExclusion && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void onRejectExclusion(ex.id)}
+                                    className="px-2 py-1 rounded border border-red-200 bg-red-50 text-red-700 text-[11px] font-medium hover:bg-red-100"
+                                  >
+                                    Reject
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {statusLabel === 'Pending Approval' && isSelf && (
+                              <span className="text-[10px] text-slate-500">Awaiting peer</span>
+                            )}
+                            {ex.active && canRevokeExclusions && (
+                              <button
+                                type="button"
+                                onClick={() => onRevokeExclusion(ex.id)}
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300 text-slate-700 hover:bg-slate-50"
+                              >
+                                <Undo2 className="w-3 h-3" />
+                                <span>Revoke</span>
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

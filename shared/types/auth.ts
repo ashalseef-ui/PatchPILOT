@@ -64,6 +64,8 @@ export type AssetUpdateStatus =
   | 'Compliant'
   | 'Failed'
   | 'Reboot required'
+  | 'Unverified'
+  | 'Not executed'
   | 'Rolled back'
   | 'Excluded';
 
@@ -75,21 +77,31 @@ export type DeploymentStatus =
   | 'Partially Completed'
   | 'Rolled Back'
   | 'Failed'
-  | 'Cancelled';
+  | 'Cancelled'
+  | 'Unsaved';
 
 export type TargetStatus =
   | 'Queued'
+  | 'Waiting WoL'
   | 'Backing Up'
   | 'Downloading'
   | 'Installing'
   | 'Verifying'
   | 'Reboot Required'
+  | 'Unverified'
+  | 'Not executed'
   | 'Succeeded'
   | 'Failed'
   | 'Rolled Back'
   | 'Paused'
   | 'Cancelled'
   | 'Skipped';
+
+export type DeploymentFailureType =
+  | 'Auth Failed'
+  | 'Safety Failed'
+  | 'Exec Failed'
+  | 'Wake Timeout';
 
 export type ApprovalStatus = 'Pending' | 'Approved' | 'Rejected';
 
@@ -163,6 +175,14 @@ export interface AuthStatusResponse {
   tenantCount: number;
   authDisabled?: boolean;
   ssoHint?: { enabled: boolean; provider: string; domainHint: string } | null;
+}
+
+export interface SetupWizardProgress {
+  lastStepId: 'policy' | 'credentials' | 'discover' | 'launch';
+  skippedStepIds: Array<'policy' | 'credentials' | 'discover' | 'launch'>;
+  credentialsPending?: boolean;
+  completedAt: string | null;
+  savedAt: string | null;
 }
 
 export interface PaginationMeta {

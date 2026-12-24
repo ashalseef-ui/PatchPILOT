@@ -251,6 +251,23 @@ export function requireRole(allowedRoles: UserRole[]) {
       next();
       return;
     }
+    try {
+      const db = getDatabase();
+      appendAudit(
+        db,
+        req.user,
+        'ACCESS_DENIED',
+        'Endpoint',
+        req.originalUrl,
+        req.method,
+        req.user.role,
+        `Required: ${allowedRoles.join(' or ')}`,
+        'Role check denied request'
+      );
+      persistDatabase();
+    } catch {
+      // Never block 403 response on audit persistence error
+    }
     res.status(403).json({
       error: `Access denied for role "${req.user.role}". Required role: ${allowedRoles.join(' or ')}.`,
     });

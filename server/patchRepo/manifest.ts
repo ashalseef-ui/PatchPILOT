@@ -3,17 +3,24 @@ import fs from 'node:fs';
 import type {
   PatchPilotDatabase,
   PatchRepoHealth,
+  QuarantinedPatchFile,
   StagedPatchFile,
   UpdateItem,
 } from '../../shared/types.ts';
 import { findMatchingStagedPatch } from '../../shared/patchRepoUtils.ts';
+import { WORKFLOW_LIMITS } from '../../shared/workflowLimits.ts';
 import {
   computeFileSha256,
   ensurePatchRepoDir,
+  ensureQuarantineDir,
   getPatchRepoHealth,
+  getQuarantineDir,
   getUpdateFolderRelativePath,
+  isPathWithinDir,
   recordSha256Cache,
+  replaceFileSafe,
   resolveSafeRepoRelativeFile,
+  sanitizePatchFilename,
   sha256Cache,
   walkRepoFiles,
 } from './paths.ts';
@@ -231,4 +238,79 @@ export function findVerifiedStagedPatchForUpdate(
   } catch {
     return null;
   }
+}
+
+export function quarantinePatchFile(
+  db: PatchPilotDatabase,
+  repoDir: string,
+  filePath: string | null,
+  meta: {
+    updateId: string | null;
+    externalId: string;
+    filename: string;
+    expectedSha256: string | null;
+    actualSha256: string | null;
+    reason: string;
+    attempts: number;
+    terminalFailure: boolean;
+  }
+): QuarantinedPatchFile {
+  const safeName = sanitizePatchFilename(meta.filename || 'unknown.bin');
+  const qName = `${Date.now()}-${crypto.randomUUID().slice(0, 6)}-${safeName}`;
+  let quarantinePath = `quarantine/${qName}`;
+  if (filePath && fs.existsSync(filePath) && isPathWithinDir(repoDir, filePath, false)) {
+    const qDir = ensureQuarantineDir(repoDir);
+    const dest = `${qDir}/${qName}`;
+    if (isPathWithinDir(qDir, dest, false)) {
+      replaceFileSafe(filePath, dest);
+      sha256Cache.delete(filePath);
+    }
+  } else {
+    quarantinePath = '';
+  }
+
+  db.quarantinedPatches = db.quarantinedPatches ?? [];
+  const entry: QuarantinedPatchFile = {
+    id: `quar-${crypto.randomUUID().slice(0, 8)}`,
+    updateId: meta.updateId,
+    externalId: meta.externalId,
+    filename: safeName,
+    quarantinePath,
+    expectedSha256: meta.expectedSha256,
+    actualSha256: meta.actualSha256,
+    reason: meta.reason,
+    attempts: meta.attempts,
+    maxAttempts: WORKFLOW_LIMITS.MAX_DOWNLOAD_RETRIES,
+    terminalFailure: meta.terminalFailure,
+    quarantinedAt: new Date().toISOString(),
+  };
+  db.quarantinedPatches.unshift(entry);
+  if (db.quarantinedPatches.length > 200) {
+    db.quarantinedPatches = db.quarantinedPatches.slice(0, 200);
+  }
+  return entry;
+}
+
+export function deleteQuarantinedPatchFile(
+  db: PatchPilotDatabase,
+  quarantineId: string,
+  tenantId?: string
+): QuarantinedPatchFile | null {
+  const list = db.quarantinedPatches ?? [];
+  const target = list.find((q) => q.id === quarantineId);
+  if (!target) return null;
+  if (target.quarantinePath) {
+    try {
+      const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
+      const qDir = getQuarantineDir(repoDir);
+      const resolved = resolveSafeRepoRelativeFile(repoDir, target.quarantinePath);
+      if (isPathWithinDir(qDir, resolved, false) && fs.existsSync(resolved)) {
+        fs.unlinkSync(resolved);
+      }
+    } catch {
+      // Ignore already deleted or out-of-bounds paths
+    }
+  }
+  db.quarantinedPatches = list.filter((q) => q.id !== quarantineId);
+  return target;
 }

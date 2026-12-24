@@ -1043,7 +1043,6 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       ['POST', '/api/assets/domain-scan', { mode: 'subnet', cidr: '127.0.0.1/32' }],
       ['POST', '/api/assets/domain-scan/jobs', { mode: 'subnet', cidr: '127.0.0.1/32' }],
       ['POST', '/api/assets/auto-discovery/run', { cidrOverride: '127.0.0.1/32' }],
-      ['POST', '/api/updates/sync-feeds', {}],
       ['POST', '/api/patch-repo/scan', {}],
       ['POST', '/api/patch-repo/collect', {}],
       ['POST', '/api/patch-repo/stage-file', { filename: 'x.msu', contentBase64: Buffer.from('abc').toString('base64') }],
@@ -1064,6 +1063,10 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       assert.equal(json.code, 'CREDENTIALS_REQUIRED', `${method} ${url} should return CREDENTIALS_REQUIRED`);
       assert.match(json.error || '', /No credentials are configured/i);
     }
+
+    // Threat Check feed sync must work without endpoint credentials (Fix #14).
+    const syncRes = await reqApi('/api/updates/sync-feeds', { method: 'POST', token: tenantBToken, body: {} });
+    assert.equal(syncRes.status, 200, 'POST /api/updates/sync-feeds should succeed without vault credentials');
 
     // Credentialed scan scopes still require credentials when vault is empty
     for (const scope of ['all', 'hardware', 'software', 'pending_updates']) {

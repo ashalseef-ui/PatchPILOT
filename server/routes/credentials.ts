@@ -161,6 +161,22 @@ export function createCredentialsRouter(): Router {
 
     db.credentialRefs.unshift(ref);
 
+    if (db.wizardProgress?.credentialsPending) {
+      db.wizardProgress.credentialsPending = false;
+      db.wizardProgress.savedAt = now;
+      appendAudit(
+        db,
+        actor,
+        'CREDENTIALS_PENDING_CLEARED',
+        'SetupWizard',
+        'wizard',
+        'Workspace credential status',
+        'Credentials Pending',
+        'Credentials configured',
+        `Cleared Credentials Pending flag after saving "${ref.name}"`
+      );
+    }
+
     let boundCount = 0;
     if (Array.isArray(body.bindAssetIds)) {
       const explicitIds = new Set(body.bindAssetIds.map((x) => String(x).trim()).filter(Boolean));
@@ -191,7 +207,10 @@ export function createCredentialsRouter(): Router {
       'Encrypted credential profile persisted in server-side AES-256-GCM vault'
     );
     persistDatabase();
-    res.status(201).json({ credentialRef: enrichCredentialForClient(ref, tenantId, db.assets) });
+    res.status(201).json({
+      credentialRef: enrichCredentialForClient(ref, tenantId, db.assets),
+      credentialsPending: false,
+    });
   });
 
   router.patch('/credentials/:id', requireAdmin, (req: AuthedRequest, res) => {

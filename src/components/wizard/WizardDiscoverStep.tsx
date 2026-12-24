@@ -429,6 +429,12 @@ export function WizardDiscoverStep({
         </div>
       )}
 
+      {!isScanning && workspace.assets.length === 0 && completedScanInSession && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
+          <strong>Zero endpoints found:</strong> You can adjust the range and click <strong>Run Subnet Sweep</strong> to rescan, add devices manually on the left, or click <strong>Skip</strong> to continue with none.
+        </div>
+      )}
+
       {/* Balanced 2-column Discovery Methods */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-stretch">
         {/* Manual Device */}

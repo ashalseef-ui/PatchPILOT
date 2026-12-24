@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { rankVulnerabilitiesByRisk } from '../../shared/risk.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import { sweepExpiredExclusions } from '../engine/exclusions.ts';
 import {
   computeAlerts,
   computeDashboardSummary,
@@ -113,7 +114,9 @@ export function createWorkspaceRouter(): Router {
     const tenantId = req.tenantId!;
     const tenant = getCurrentTenant();
     const db = getDatabase();
-    if (syncPendingUpdatesToCatalog(db) > 0) {
+    const syncedUpdates = syncPendingUpdatesToCatalog(db);
+    const expiredExclusions = sweepExpiredExclusions(db);
+    if (syncedUpdates > 0 || expiredExclusions > 0) {
       persistDatabase();
     }
     const summary = computeDashboardSummary(db);
@@ -177,6 +180,8 @@ export function createWorkspaceRouter(): Router {
         .slice(0, 20)
         .map(({ result: _r, ...meta }) => meta),
       uninstallJobs: db.uninstallJobs ?? [],
+      quarantinedPatches: db.quarantinedPatches ?? [],
+      wizardProgress: db.wizardProgress ?? null,
       currentUser: sanitizeUserForClient(req.user!, tenantId),
     });
   });

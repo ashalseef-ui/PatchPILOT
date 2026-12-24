@@ -10,14 +10,17 @@ export function GovernancePolicyTab({
   onSettingsChange,
   onSave,
   onOpenClearModal,
+  onCreateSqliteBackup,
 }: {
   settings: GovernanceSettings;
   isAdmin: boolean;
   onSettingsChange: (next: GovernanceSettings) => void;
   onSave: () => Promise<void>;
   onOpenClearModal: () => void;
+  onCreateSqliteBackup?: () => Promise<void>;
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
+  const [backingUp, setBackingUp] = useState(false);
 
   return (
     <div className="space-y-3 max-w-4xl">
@@ -303,6 +306,37 @@ export function GovernancePolicyTab({
           </div>
         </div>
       </section>
+
+      {isAdmin && (
+        <section className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-xs font-semibold text-slate-900">
+              WAL-Safe Database Backup
+            </h3>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              Creates a consistent snapshot of the live SQLite (WAL) database inside the server backup folder.
+            </p>
+          </div>
+          {onCreateSqliteBackup && (
+            <button
+              type="button"
+              disabled={backingUp}
+              onClick={async () => {
+                setBackingUp(true);
+                try {
+                  await onCreateSqliteBackup();
+                } finally {
+                  setBackingUp(false);
+                }
+              }}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{backingUp ? 'Backing up…' : 'Create WAL Backup'}</span>
+            </button>
+          )}
+        </section>
+      )}
 
       {isAdmin && (
         <section className="rounded-lg border border-red-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

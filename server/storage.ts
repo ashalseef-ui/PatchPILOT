@@ -6,6 +6,7 @@ export {
   cleanupTenantPlatformEntries,
   closeStorage,
   computeTenantUsage,
+  createSqliteBackup,
   DEFAULT_TENANT_ID,
   getCurrentTenant,
   getCurrentTenantId,

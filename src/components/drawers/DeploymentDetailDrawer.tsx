@@ -2,7 +2,7 @@ import { CheckCircle2, Clock, Play, RefreshCw, RotateCcw, ShieldCheck, X, XCircl
 import { useEffect, useState } from 'react';
 import { analyzeRolloutFailures, translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { Deployment } from '../../../shared/types.ts';
-import type { WorkspacePayload } from '../../api.ts';
+import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
@@ -15,6 +15,8 @@ export function DeploymentDetailDrawer({
   onRebootVerify,
   onRollback,
   onCancel,
+  onRefresh,
+  onNotify,
 }: {
   deployment: Deployment | null;
   workspace: WorkspacePayload;
@@ -28,12 +30,25 @@ export function DeploymentDetailDrawer({
     options?: { targetAssetIds?: string[]; recordOnly?: boolean }
   ) => Promise<void>;
   onCancel: (deploymentId: string) => Promise<void>;
+  onRefresh?: () => Promise<void>;
+  onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [rollbackReason, setRollbackReason] = useState<string>('');
   const [recordOnly, setRecordOnly] = useState<boolean>(false);
   const [showMoreRollback, setShowMoreRollback] = useState<boolean>(false);
   const [showJobLog, setShowJobLog] = useState<boolean>(false);
   const [busy, setBusy] = useState(false);
+  const [preflight, setPreflight] = useState<{
+    requiresCredentialReentry: boolean;
+    targets: Array<{
+      assetId: string;
+      hostname: string;
+      state: 'online' | 'offline' | 'unsupported';
+      reason: string | null;
+      macAddress: string | null;
+      canWol: boolean;
+    }>;
+  } | null>(null);
 
   useEffect(() => {
     setRollbackReason('');
@@ -41,6 +56,20 @@ export function DeploymentDetailDrawer({
     setShowMoreRollback(false);
     setShowJobLog(false);
     setBusy(false);
+    setPreflight(null);
+    if (!deployment?.id) return;
+    let active = true;
+    api
+      .preflightDeploymentTargets(deployment.id)
+      .then((res) => {
+        if (active) setPreflight(res);
+      })
+      .catch(() => {
+        if (active) setPreflight(null);
+      });
+    return () => {
+      active = false;
+    };
   }, [deployment?.id]);
 
   useDialogA11y(Boolean(deployment), onClose);
@@ -54,17 +83,24 @@ export function DeploymentDetailDrawer({
   const rootCauseText = execSummary?.rootCauseSummary ?? failureAnalysis?.summary ?? null;
 
   const rebootPendingTargets = targets.filter((t) => t.status === 'Reboot Required');
-  const failedRetryableTargets = targets.filter((t) => t.status === 'Failed' && t.attempts < 3);
+  const isExecFailedTarget = (t: (typeof targets)[number]) =>
+    t.status === 'Failed' && (!t.failureType || t.failureType === 'Exec Failed');
+  const execFailedRetryableTargets = targets.filter(
+    (t) => isExecFailedTarget(t) && t.attempts < 3
+  );
+  const authOrSafetyFailedCount = targets.filter(
+    (t) => t.failureType === 'Auth Failed' || t.failureType === 'Safety Failed'
+  ).length;
   const canRetryFailed =
     canOperate &&
-    failedRetryableTargets.length > 0 &&
+    execFailedRetryableTargets.length > 0 &&
     (deployment.status === 'Failed' || deployment.status === 'Partially Completed' || deployment.status === 'Paused');
   const canRollback =
     canOperate &&
     targets.some(
       (t) =>
         t.status === 'Succeeded' ||
-        t.status === 'Failed' ||
+        isExecFailedTarget(t) ||
         t.status === 'Reboot Required' ||
         t.status === 'Paused' ||
         t.status === 'Rolled Back'
@@ -109,6 +145,92 @@ export function DeploymentDetailDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
+          {deployment.status === 'Unsaved' && (
+            <div role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3.5 text-xs text-red-950 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="space-y-0.5 min-w-0">
+                <div className="font-semibold">Result held as Unsaved</div>
+                <p className="text-[11px] text-red-900">
+                  {deployment.unsavedError || 'Device changes finished, but saving the job record failed.'} Retrying the save will never re-run device changes.
+                </p>
+              </div>
+              {canOperate && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.retrySaveDeployment(deployment.id);
+                      await onRefresh?.();
+                      onNotify?.(`Saved deployment result for "${deployment.name}".`);
+                    } catch (err) {
+                      onNotify?.(err instanceof Error ? err.message : 'Retry save failed.', true);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded bg-red-700 text-white font-medium hover:bg-red-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  Retry Save
+                </button>
+              )}
+            </div>
+          )}
+
+          {(deployment.requiresCredentialReentry || preflight?.requiresCredentialReentry) && (
+            <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs text-amber-950">
+              <div className="font-semibold">One-time login required after restart</div>
+              <p className="mt-1 text-[11px]">
+                This deployment previously used a one-time login that is not stored across server restarts. Enter credentials again before retrying.
+              </p>
+            </div>
+          )}
+
+          {preflight && preflight.targets.some((pt) => pt.state !== 'online') && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900">Pre-check: transport &amp; reachability</span>
+                {canOperate && preflight.targets.some((pt) => pt.state === 'offline' && pt.canWol) && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const wolIds = preflight.targets
+                          .filter((pt) => pt.state === 'offline' && pt.canWol)
+                          .map((pt) => pt.assetId);
+                        const res = await api.wakeDeploymentTargets(deployment.id, wolIds);
+                        await onRefresh?.();
+                        const okCount = res.results.filter((r) => r.success).length;
+                        onNotify?.(`Sent Wake-on-LAN to ${okCount}/${res.results.length} offline device(s) (waiting up to 3 min).`);
+                      } catch (err) {
+                        onNotify?.(err instanceof Error ? err.message : 'Wake-on-LAN failed.', true);
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                    className="px-2.5 py-1 rounded bg-blue-700 text-white text-[11px] font-medium hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    Wake-on-LAN (3 min wait)
+                  </button>
+                )}
+              </div>
+              <div className="space-y-1 text-[11px] text-slate-700">
+                {preflight.targets
+                  .filter((pt) => pt.state !== 'online')
+                  .map((pt) => (
+                    <div key={pt.assetId} className="flex items-center justify-between gap-2">
+                      <span className="font-mono font-medium">{pt.hostname}</span>
+                      <span className={pt.state === 'unsupported' ? 'text-red-700' : 'text-amber-800'}>
+                        {pt.state === 'unsupported' ? 'Not supported' : 'Offline'} — {pt.reason}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+
           {deployment.pausedReason && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
               <div className="font-semibold">Rollout Status Note</div>
@@ -137,14 +259,23 @@ export function DeploymentDetailDrawer({
             </div>
           )}
 
+          {authOrSafetyFailedCount > 0 && (
+            <div className="rounded-lg border border-red-200 bg-red-50/80 p-3 text-xs text-red-950">
+              <div className="font-semibold">No auto-retry after Auth Failed or Safety Failed</div>
+              <p className="mt-0.5 text-[11px] text-red-900">
+                {authOrSafetyFailedCount} device{authOrSafetyFailedCount === 1 ? '' : 's'} hit a login lockout limit or safety pre-check blocker. Fix credentials or device blockers before scheduling a new run.
+              </p>
+            </div>
+          )}
+
           {canRetryFailed && (
             <div className="rounded-lg border border-amber-300 bg-amber-50 p-3.5 text-xs flex flex-wrap items-center justify-between gap-2.5">
               <div className="space-y-0.5 min-w-0">
                 <div className="font-semibold text-amber-950">
-                  {failedRetryableTargets.length} failed device{failedRetryableTargets.length === 1 ? '' : 's'} can be retried
+                  {execFailedRetryableTargets.length} Exec Failed device{execFailedRetryableTargets.length === 1 ? '' : 's'} can be retried
                 </div>
                 <p className="text-[11px] text-amber-900">
-                  Already succeeded devices are skipped automatically — only failed targets will re-run.
+                  Already succeeded, Auth Failed, Safety Failed, and excluded devices are skipped automatically.
                 </p>
               </div>
               <button
@@ -281,9 +412,44 @@ export function DeploymentDetailDrawer({
                     {deployment.executionSummary.skippedCount} skipped
                   </span>
                 )}
+                {(deployment.executionSummary.skippedExcludedCount ?? 0) > 0 && (
+                  <span className="text-slate-600">
+                    {deployment.executionSummary.skippedExcludedCount} skipped (excluded)
+                  </span>
+                )}
+                {(deployment.executionSummary.unverifiedCount ?? 0) > 0 && (
+                  <span className="text-amber-700">
+                    {deployment.executionSummary.unverifiedCount} unverified
+                  </span>
+                )}
+                {(deployment.executionSummary.notExecutedCount ?? 0) > 0 && (
+                  <span className="text-slate-600">
+                    {deployment.executionSummary.notExecutedCount} not executed
+                  </span>
+                )}
+                {(deployment.executionSummary.authFailedCount ?? 0) > 0 && (
+                  <span className="text-red-700 font-semibold">
+                    {deployment.executionSummary.authFailedCount} Auth Failed
+                  </span>
+                )}
+                {(deployment.executionSummary.safetyFailedCount ?? 0) > 0 && (
+                  <span className="text-red-700 font-semibold">
+                    {deployment.executionSummary.safetyFailedCount} Safety Failed
+                  </span>
+                )}
+                {(deployment.executionSummary.execFailedCount ?? 0) > 0 && (
+                  <span className="text-red-700 font-semibold">
+                    {deployment.executionSummary.execFailedCount} Exec Failed
+                  </span>
+                )}
+                {(deployment.executionSummary.wakeTimeoutCount ?? 0) > 0 && (
+                  <span className="text-red-700 font-semibold">
+                    {deployment.executionSummary.wakeTimeoutCount} Failed: Wake timeout
+                  </span>
+                )}
                 {deployment.executionSummary.failedCount > 0 && (
                   <span className="text-red-700 font-semibold">
-                    {deployment.executionSummary.failedCount} failed
+                    {deployment.executionSummary.failedCount} failed total
                   </span>
                 )}
               </div>
@@ -301,7 +467,16 @@ export function DeploymentDetailDrawer({
                             : `${et.durationMs}ms`}
                           {et.attemptsMade > 1 ? ` · ${et.attemptsMade} tries` : ''}
                         </span>
-                        <StatusBadge label={et.status} compact />
+                        <StatusBadge
+                          label={
+                            et.skippedExcluded
+                              ? 'Skipped (Excluded)'
+                              : et.failureType === 'Wake Timeout'
+                                ? 'Failed: Wake timeout'
+                                : et.failureType || et.status
+                          }
+                          compact
+                        />
                       </div>
                     </div>
                     <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-slate-600">
@@ -481,15 +656,24 @@ export function DeploymentDetailDrawer({
                         <span className="font-mono text-[11px] text-slate-600 tabular-nums">
                           {t.progressPercent}%
                         </span>
-                        <StatusBadge label={t.status} compact />
+                        <StatusBadge
+                          label={
+                            t.skippedExcluded
+                              ? 'Skipped (Excluded)'
+                              : t.failureType === 'Wake Timeout'
+                                ? 'Failed: Wake timeout'
+                                : t.failureType || t.status
+                          }
+                          compact
+                        />
                         {canOperate &&
                           targets.length > 1 &&
                           deployment.status !== 'Cancelled' &&
                           deployment.status !== 'Running' &&
                           (t.status === 'Queued' ||
                             t.status === 'Paused' ||
-                            t.status === 'Failed' ||
-                            t.status === 'Skipped') && (
+                            isExecFailedTarget(t) ||
+                            (t.status === 'Skipped' && !t.skippedExcluded && t.failureType !== 'Safety Failed')) && (
                             <button
                               type="button"
                               disabled={busy}
@@ -503,18 +687,18 @@ export function DeploymentDetailDrawer({
                               }}
                               className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[10px] font-medium text-blue-800 hover:bg-blue-100 disabled:opacity-50"
                             >
-                              {t.status === 'Failed' || t.status === 'Skipped' ? (
+                              {isExecFailedTarget(t) || t.status === 'Skipped' ? (
                                 <RefreshCw className="w-2.5 h-2.5" />
                               ) : (
                                 <Play className="w-2.5 h-2.5" />
                               )}
-                              <span>{t.status === 'Failed' || t.status === 'Skipped' ? 'Retry' : 'Install'}</span>
+                              <span>{isExecFailedTarget(t) || t.status === 'Skipped' ? 'Retry' : 'Install'}</span>
                             </button>
                           )}
                         {canRollback &&
                           targets.length > 1 &&
                           (t.status === 'Succeeded' ||
-                            t.status === 'Failed' ||
+                            isExecFailedTarget(t) ||
                             t.status === 'Reboot Required' ||
                             t.status === 'Paused') && (
                             <button

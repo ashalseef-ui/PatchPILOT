@@ -11,6 +11,7 @@ export function DeploymentsJobsTable({
   onStatusFilterChange,
   onSelectDeployment,
   onRetryFailed,
+  onRetrySave,
   onOpenSchedule,
 }: {
   deployments: Deployment[];
@@ -21,6 +22,7 @@ export function DeploymentsJobsTable({
   onStatusFilterChange: (value: string) => void;
   onSelectDeployment: (dep: Deployment) => void;
   onRetryFailed?: (dep: Deployment) => void;
+  onRetrySave?: (dep: Deployment) => void;
   onOpenSchedule?: () => void;
 }) {
   return (
@@ -42,6 +44,7 @@ export function DeploymentsJobsTable({
           <option value="Completed">Completed</option>
           <option value="Partially Completed">Partially Completed</option>
           <option value="Rolled Back">Rolled Back</option>
+          <option value="Unsaved">Unsaved</option>
           <option value="Failed">Failed</option>
           <option value="Cancelled">Cancelled</option>
         </select>
@@ -129,9 +132,32 @@ export function DeploymentsJobsTable({
                     <td className="px-3 py-2.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
                         {canOperate &&
-                          onRetryFailed &&
-                          dep.failureCount > 0 &&
-                          (dep.status === 'Failed' || dep.status === 'Partially Completed' || dep.status === 'Paused') && (
+                          onRetrySave &&
+                          dep.status === 'Unsaved' && (
+                            <button
+                              type="button"
+                              onClick={() => onRetrySave(dep)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-red-700 text-white font-medium hover:bg-red-800 whitespace-nowrap"
+                            >
+                              <RotateCw className="w-3 h-3" />
+                              <span>Retry Save</span>
+                            </button>
+                          )}
+                        {(() => {
+                          const es = dep.executionSummary;
+                          const nonExecOnly =
+                            es != null &&
+                            (es.execFailedCount ?? 0) === 0 &&
+                            ((es.authFailedCount ?? 0) > 0 ||
+                              (es.safetyFailedCount ?? 0) > 0 ||
+                              (es.wakeTimeoutCount ?? 0) > 0);
+                          const canRetryExec =
+                            canOperate &&
+                            onRetryFailed &&
+                            dep.failureCount > 0 &&
+                            !nonExecOnly &&
+                            (dep.status === 'Failed' || dep.status === 'Partially Completed' || dep.status === 'Paused');
+                          return canRetryExec ? (
                             <button
                               type="button"
                               onClick={() => onRetryFailed(dep)}
@@ -140,7 +166,8 @@ export function DeploymentsJobsTable({
                               <RotateCw className="w-3 h-3" />
                               <span>Retry failed</span>
                             </button>
-                          )}
+                          ) : null;
+                        })()}
                         <button
                           type="button"
                           onClick={() => onSelectDeployment(dep)}

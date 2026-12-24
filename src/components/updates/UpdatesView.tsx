@@ -74,6 +74,8 @@ export function UpdatesView({
   onSelectAsset,
   onOpenExclude,
   onRevokeExclusion,
+  onApproveExclusion,
+  onRejectExclusion,
   onScheduleDeployment,
   onSyncFeeds,
   onImportUpdate,
@@ -97,6 +99,8 @@ export function UpdatesView({
   onSelectAsset?: (asset: Asset) => void;
   onOpenExclude?: (assetId: string, updateId: string) => void;
   onRevokeExclusion?: (exclusionId: string) => Promise<void>;
+  onApproveExclusion?: (exclusionId: string) => Promise<void>;
+  onRejectExclusion?: (exclusionId: string) => Promise<void>;
   onScheduleDeployment?: (updateId: string) => void;
   onSyncFeeds: () => Promise<void>;
   onImportUpdate: (payload: Partial<UpdateItem>) => Promise<void>;
@@ -332,6 +336,8 @@ export function UpdatesView({
                 onSelectUpdate={onSelectUpdate}
                 onOpenExclude={onOpenExclude || (() => {})}
                 onRevokeExclusion={onRevokeExclusion || (async () => {})}
+                onApproveExclusion={onApproveExclusion}
+                onRejectExclusion={onRejectExclusion}
               />
             )}
           </Suspense>

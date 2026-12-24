@@ -96,7 +96,7 @@ export function WorkflowFlowchartDiagram() {
           Auto-Opens Startup Wizard
         </text>
         <text x="547" y="116" textAnchor="middle" fontSize="10" fill="#64748b">
-          Progress tracked per tenant
+          Resumes at saved step (server)
         </text>
 
         {/* Arrow No -> Console directly along top-right bypass */}
@@ -139,8 +139,8 @@ export function WorkflowFlowchartDiagram() {
         {/* Step 2 */}
         <rect x="310" y="182" width="238" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
         <text x="324" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">2. Vault Credentials</text>
-        <text x="324" y="217" fontSize="9.8" fill="#334155">Save AES-256 encrypted login</text>
-        <text x="324" y="230" fontSize="9.8" fill="#334155">Test IP/PC + port · Auto-bind</text>
+        <text x="324" y="217" fontSize="9.8" fill="#334155">Test IP/PC + port · Auto-bind</text>
+        <text x="324" y="230" fontSize="9.8" fill="#334155">Skip marks Credentials Pending</text>
 
         <line x1="548" y1="211" x2="570" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
 
@@ -174,10 +174,10 @@ export function WorkflowFlowchartDiagram() {
         </text>
 
         {[
-          { x: 48, title: 'Overview', line1: 'Run Threat Check · 4 KPIs', line2: 'By Update/Device · Ctrl+K' },
+          { x: 48, title: 'Overview', line1: 'Discover assets (if empty)', line2: 'Threat Check · By Update/Device' },
           { x: 256, title: 'Endpoints', line1: 'Scan · Add · More menu', line2: '5-tab drawer · AD & CIDR' },
-          { x: 464, title: 'Patches', line1: '4 tabs: Priority · Compliance', line2: 'Installed · Storage & Sources' },
-          { x: 672, title: 'Deployments', line1: 'All or selected devices', line2: 'Retry failed · Rollback' },
+          { x: 464, title: 'Patches', line1: '4 tabs: Priority · Compliance', line2: 'Exclusions auto-expire' },
+          { x: 672, title: 'Deployments', line1: 'Auth / Safety / Exec / Wake', line2: 'Retry/Rollback: Exec only' },
           { x: 880, title: 'Settings', line1: 'Domain default + Advanced', line2: 'Vault · Alerts · Connectors' },
         ].map((v) => (
           <g key={v.title}>
@@ -295,14 +295,17 @@ export function WorkflowFlowchartDiagram() {
         <line x1="664" y1="582" x2="700" y2="582" stroke="#1d4ed8" strokeWidth="1.8" markerEnd="url(#pp-arrow-blue)" />
 
         <rect x="702" y="544" width="174" height="76" rx="8" fill="#0f172a" />
-        <text x="789" y="568" textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">
+        <text x="789" y="566" textAnchor="middle" fontSize="11" fontWeight="700" fill="#ffffff">
           Execute &amp; Verify
         </text>
-        <text x="789" y="585" textAnchor="middle" fontSize="9.6" fill="#cbd5e1">
-          Local · WinRM · SSH
+        <text x="789" y="582" textAnchor="middle" fontSize="9.3" fill="#cbd5e1">
+          Re-check exclusions first
         </text>
-        <text x="789" y="600" textAnchor="middle" fontSize="9.6" fill="#cbd5e1">
-          or Online Connector
+        <text x="789" y="596" textAnchor="middle" fontSize="9.3" fill="#cbd5e1">
+          Auth · Safety · Exec · Wake
+        </text>
+        <text x="789" y="610" textAnchor="middle" fontSize="9.1" fill="#94a3b8">
+          No auto-retry: Auth / Safety
         </text>
 
         <line x1="876" y1="582" x2="912" y2="582" stroke="#047857" strokeWidth="1.8" markerEnd="url(#pp-arrow-green)" />

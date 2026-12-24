@@ -11,6 +11,7 @@ import type {
   AssetType,
   AssetUpdateStatus,
   DeploymentStatus,
+  SetupWizardProgress,
   UserAccount,
   UserRole,
 } from './auth.ts';
@@ -21,6 +22,7 @@ import type {
   DeploymentTarget,
   Exclusion,
   MaintenanceWindow,
+  QuarantinedPatchFile,
   StagedPatchFile,
   UninstallJob,
   UpdateItem,
@@ -235,6 +237,10 @@ export interface GovernanceSettings {
   riskSlaDays?: RiskSlaTargets;
   autoSyncFeedsHours?: number;
   lastFeedSyncAt?: string | null;
+  lastGoodFeedSyncAt?: string | null;
+  lastFeedSyncStatus?: 'ok' | 'partial' | 'failed' | null;
+  lastFeedSyncError?: string | null;
+  feedStale?: boolean;
   autoDiscoveryIntervalHours?: number;
   autoDiscoveryCidrs?: string;
   autoImportDiscoveredHosts?: boolean;
@@ -284,7 +290,7 @@ export interface PatchDownloadPreflight {
 export interface AlertNotification {
   id: string;
   severity: 'Critical' | 'Warning' | 'Info';
-  category: 'Deployment' | 'Vulnerability' | 'Connector' | 'Approval' | 'Exclusion';
+  category: 'Deployment' | 'Vulnerability' | 'Connector' | 'Approval' | 'Exclusion' | 'Storage';
   title: string;
   detail: string;
   timestamp: string;
@@ -361,6 +367,7 @@ export interface PatchPilotDatabase {
   installedSoftware: InstalledSoftware[];
   updates: UpdateItem[];
   stagedPatches?: StagedPatchFile[];
+  quarantinedPatches?: QuarantinedPatchFile[];
   assetUpdates: AssetUpdate[];
   maintenanceWindows: MaintenanceWindow[];
   deployments: Deployment[];
@@ -383,6 +390,7 @@ export interface PatchPilotDatabase {
   domainScanJobs?: DomainScanJobRecord[];
   uninstallJobs?: UninstallJob[];
   customUpdateSources?: import('../updateSources.ts').CustomUpdateSource[];
+  wizardProgress?: SetupWizardProgress | null;
 }
 
 export type ActivityStatus = 'running' | 'completed' | 'warning' | 'failed';

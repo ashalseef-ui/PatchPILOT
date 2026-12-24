@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { GovernanceSettings } from '../../../shared/types.ts';
-import type { WorkspacePayload } from '../../api.ts';
+import { api, type WorkspacePayload } from '../../api.ts';
 import { AuditLogView } from '../reports/AuditLogView.tsx';
 import { ConnectorsView } from './ConnectorsView.tsx';
 import { CredentialsView } from '../credentials/CredentialsView.tsx';
@@ -86,6 +86,14 @@ export function SettingsView({
           onSettingsChange={setSettings}
           onSave={() => onUpdateSettings(settings)}
           onOpenClearModal={() => setClearModalOpen(true)}
+          onCreateSqliteBackup={async () => {
+            try {
+              const res = await api.createSqliteBackup();
+              onNotify(`Created WAL-safe SQLite backup: ${res.backup.filename} (${Math.max(1, Math.round(res.backup.sizeBytes / 1024))} KB).`);
+            } catch (err) {
+              onNotify(err instanceof Error ? err.message : 'SQLite backup failed.', true);
+            }
+          }}
         />
       )}
 

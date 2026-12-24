@@ -269,7 +269,12 @@ export function buildAppHandlers(ctx: {
         ? allDepTargets.filter((t) => rollbackMeta.targetAssetIds!.includes(t.assetId))
         : allDepTargets;
     const depAssetIds = depTargets.map((t) => t.assetId);
-    const failedCount = depTargets.filter((t) => t.status === 'Failed' && t.attempts < 3).length;
+    const failedCount = depTargets.filter(
+      (t) =>
+        t.status === 'Failed' &&
+        (!t.failureType || t.failureType === 'Exec Failed') &&
+        t.attempts < 3
+    ).length;
     const singleAsset = depAssetIds.length === 1 ? workspace.assets.find((a) => a.id === depAssetIds[0]) : undefined;
     const isRollback = action === 'rollback';
     const isRecordOnly = isRollback && Boolean(rollbackMeta?.recordOnly);
@@ -326,7 +331,12 @@ export function buildAppHandlers(ctx: {
           : 'Authorize & Run',
       tone: isRollback ? 'danger' : 'primary',
     });
-    if (!choice) return null;
+    if (!choice) {
+      if (!isRollback) {
+        void api.cancelDeploymentConfirm(deploymentId).catch(() => {});
+      }
+      return null;
+    }
     if (isRecordOnly) return {};
     return await resolveActionCredPayload(choice, depAssetIds);
   };
@@ -336,7 +346,10 @@ export function buildAppHandlers(ctx: {
     options?: { targetAssetIds?: string[] }
   ) => {
     const credsPayload = await authorizeDeploymentAction(deploymentId, 'execute');
-    if (!credsPayload) return;
+    if (!credsPayload) {
+      notify('Deployment cancelled — your selected targets were kept.', false);
+      return;
+    }
     await runAndRefresh(async () => {
       const res = await api.executeDeployment(deploymentId, {
         ...credsPayload,
@@ -347,9 +360,22 @@ export function buildAppHandlers(ctx: {
         `${res.deployment.successCount} ok`,
         `${res.deployment.failureCount} failed`,
       ];
+      if (sum?.authFailedCount) details.push(`${sum.authFailedCount} Auth Failed`);
+      if (sum?.safetyFailedCount) details.push(`${sum.safetyFailedCount} Safety Failed`);
+      if (sum?.execFailedCount) details.push(`${sum.execFailedCount} Exec Failed`);
+      if (sum?.wakeTimeoutCount) details.push(`${sum.wakeTimeoutCount} Failed: Wake timeout`);
+      if (sum?.unverifiedCount) details.push(`${sum.unverifiedCount} unverified`);
+      if (sum?.notExecutedCount) details.push(`${sum.notExecutedCount} not executed`);
       if (sum?.deferredCount) details.push(`${sum.deferredCount} deferred (auto-retry in 3 min)`);
       if (sum?.retriedCount) details.push(`${sum.retriedCount} auto-retried`);
+      if (sum?.skippedExcludedCount) details.push(`${sum.skippedExcludedCount} skipped (excluded)`);
       if (sum?.skippedCount) details.push(`${sum.skippedCount} skipped`);
+      if (res.deployment.status === 'Unsaved') {
+        return {
+          msg: `Changes finished, but saving the result failed (${res.deployment.unsavedError || 'storage error'}). Use "Retry Save" in Deployments — this will not re-run device changes.`,
+          err: true,
+        };
+      }
       return {
         msg: res.pausedDueToThreshold
           ? `Rollout paused automatically: ${res.deployment.pausedReason}`
@@ -419,11 +445,16 @@ export function buildAppHandlers(ctx: {
   };
 
   const handleSyncFeeds = async () => {
-    if (!(await ensureCredentialsConfigured('Sync Security Threat Feeds', 'CISA KEV, MSRC & EPSS'))) return;
     await runAndRefresh(async () => {
       triggerImmediateActivityPoll();
       const res = await api.syncLiveFeeds();
       void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
+      if (res.stale) {
+        return {
+          msg: `Threat feeds temporarily unavailable — using last good snapshot${res.lastGoodFeedSyncAt ? ` (${new Date(res.lastGoodFeedSyncAt).toLocaleString()})` : ''}. ${res.lastFeedSyncError || ''}`.trim(),
+          err: true,
+        };
+      }
       return {
         msg: res.stopped
           ? `Threat feed sync stopped early (+${res.importedCount} updates imported, ${res.matchedPairs} pairs matched).`

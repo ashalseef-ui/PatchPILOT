@@ -16,6 +16,7 @@ import { createLiveDatabase } from './seed.ts';
 import {
   checkpointSqlite,
   closeSqlite,
+  createSqliteBackupFile,
   deleteTenantFromSqlite,
   getSqliteDatabasePath,
   getSqliteFileSizeBytes,
@@ -89,6 +90,8 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
     discoveryProfiles: parsed.discoveryProfiles ?? [],
     domainScanJobs: parsed.domainScanJobs ?? [],
     uninstallJobs: parsed.uninstallJobs ?? [],
+    quarantinedPatches: parsed.quarantinedPatches ?? [],
+    wizardProgress: parsed.wizardProgress ?? null,
     settings: {
       ...s,
       alertEmailRecipients: s.alertEmailRecipients ?? '',
@@ -118,6 +121,10 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
       },
       autoSyncFeedsHours: s.autoSyncFeedsHours ?? 0,
       lastFeedSyncAt: s.lastFeedSyncAt ?? null,
+      lastGoodFeedSyncAt: s.lastGoodFeedSyncAt ?? s.lastFeedSyncAt ?? null,
+      lastFeedSyncStatus: s.lastFeedSyncStatus ?? null,
+      lastFeedSyncError: s.lastFeedSyncError ?? null,
+      feedStale: s.feedStale ?? false,
     },
   };
 }
@@ -311,6 +318,14 @@ export function persistPlatformState(): void {
 
 export function checkpointStorage(): void {
   checkpointSqlite(DATA_DIR);
+}
+
+export function createSqliteBackup(): {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+} {
+  return createSqliteBackupFile(DATA_DIR);
 }
 
 export function closeStorage(): void {

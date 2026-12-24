@@ -61,8 +61,34 @@ export function SetupWizardModal({
   const completedCount = steps.filter((s) => s.complete).length;
 
   const [stepId, setStepId] = useState<WizardStepId>(initialStep);
+  const [skippedStepIds, setSkippedStepIds] = useState<string[]>(
+    () => workspace.wizardProgress?.skippedStepIds || []
+  );
   const stepIndex = Math.max(0, steps.findIndex((s) => s.id === stepId));
   const currentStep = steps[stepIndex] || steps[0];
+
+  const hasUsableCredentials = workspace.credentialRefs.some((c) => c.secretPresent !== false);
+
+  const persistProgress = useCallback(
+    async (
+      nextStepId: WizardStepId,
+      nextSkipped: string[],
+      completedAt: string | null = null,
+      credentialsPending?: boolean
+    ) => {
+      try {
+        await api.saveWizardProgress({
+          lastStepId: nextStepId,
+          skippedStepIds: nextSkipped,
+          ...(typeof credentialsPending === 'boolean' ? { credentialsPending } : {}),
+          completedAt,
+        });
+      } catch {
+        // Non-blocking: local UX continues even if audit save hiccups
+      }
+    },
+    []
+  );
 
   const [orgName, setOrgName] = useState(workspace.settings.orgName || workspace.tenant.name);
   const [manualScanOnly, setManualScanOnly] = useState(Boolean(workspace.settings.manualScanOnly));
@@ -104,10 +130,31 @@ export function SetupWizardModal({
     contentScrollRef.current?.scrollTo({ top: 0 });
   }, [stepId]);
 
-  const goToIndex = (nextIdx: number) => {
+  const goToIndex = (nextIdx: number, markSkippedId?: WizardStepId) => {
     setInlineError(null);
     const bounded = Math.max(0, Math.min(steps.length - 1, nextIdx));
-    setStepId(steps[bounded].id);
+    const nextStep = steps[bounded].id;
+    const nextSkipped = markSkippedId
+      ? Array.from(new Set([...skippedStepIds, markSkippedId]))
+      : skippedStepIds;
+    if (markSkippedId) setSkippedStepIds(nextSkipped);
+    const skippingCreds = markSkippedId === 'credentials' && !hasUsableCredentials;
+    if (skippingCreds) {
+      onNotify('Credentials Pending — continuing to Discover & Group. Scans stay blocked until a credential is saved.');
+    }
+    setStepId(nextStep);
+    void persistProgress(
+      nextStep,
+      nextSkipped,
+      null,
+      skippingCreds ? true : hasUsableCredentials ? false : undefined
+    );
+  };
+
+  const handleSaveAndExit = async () => {
+    await persistProgress(currentStep.id, skippedStepIds);
+    onNotify(`Setup progress saved at step ${stepIndex + 1} (${currentStep.shortLabel}).`);
+    onClose();
   };
 
   const handleSavePolicyAndNext = async () => {
@@ -432,11 +479,26 @@ export function SetupWizardModal({
                     Org: <strong className="font-medium text-slate-900">{workspace.settings.orgName || workspace.tenant.name}</strong>
                   </span>
                   <span className="tabular-nums">
-                    Credentials: <strong className="font-medium text-slate-900">{workspace.credentialRefs.length}</strong> saved
+                    Credentials:{' '}
+                    {hasUsableCredentials ? (
+                      <strong className="font-medium text-slate-900">{workspace.credentialRefs.length} saved</strong>
+                    ) : (
+                      <strong className="font-semibold text-amber-800">Credentials Pending</strong>
+                    )}
                   </span>
                   <span className="tabular-nums">
                     Scan mode: <strong className="font-medium text-slate-900">{workspace.settings.manualScanOnly ? 'Manual' : 'Scheduled'}</strong>
                   </span>
+                  {skippedStepIds.length > 0 && (
+                    <span className="text-amber-800">
+                      Skipped:{' '}
+                      <strong className="font-medium">
+                        {skippedStepIds
+                          .map((id) => steps.find((s) => s.id === id)?.shortLabel || id)
+                          .join(', ')}
+                      </strong>
+                    </span>
+                  )}
                 </div>
 
                 <div className="space-y-2">
@@ -485,8 +547,8 @@ export function SetupWizardModal({
           </div>
 
           <div className="px-3.5 py-2.5 sm:px-5 sm:py-3 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-3">
-              {stepIndex > 0 ? (
+            <div className="flex items-center gap-2.5">
+              {stepIndex > 0 && (
                 <button
                   type="button"
                   disabled={navLocked}
@@ -496,15 +558,15 @@ export function SetupWizardModal({
                   <ArrowLeft className="w-3.5 h-3.5" />
                   <span>Back</span>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-2.5 py-1.5 text-xs font-medium text-slate-500 hover:text-slate-800 whitespace-nowrap"
-                >
-                  Skip wizard
-                </button>
               )}
+              <button
+                type="button"
+                disabled={navLocked}
+                onClick={() => void handleSaveAndExit()}
+                className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 whitespace-nowrap"
+              >
+                Save &amp; exit
+              </button>
 
               {onToggleRunOnStartup && (
                 <label className="md:hidden inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer select-none">
@@ -527,36 +589,44 @@ export function SetupWizardModal({
               )}
               {isDiscoverStep && !discoverScanState.isScanning && !discoverScanState.hasCompletedScan && (
                 <span className="hidden sm:inline text-[11px] text-slate-500">
-                  Run a scan or add a device to continue
+                  Zero endpoints found? Rescan, add manually, or skip
                 </span>
               )}
 
               {currentStep.id === 'policy' && (
-                <button
-                  type="button"
-                  disabled={savingPolicy}
-                  onClick={handleSavePolicyAndNext}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-                >
-                  <span>
-                    {savingPolicy ? 'Saving…' : isAdmin ? 'Save & Continue' : 'Continue'}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={savingPolicy}
+                    onClick={() => goToIndex(stepIndex + 1, 'policy')}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 whitespace-nowrap"
+                  >
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingPolicy}
+                    onClick={handleSavePolicyAndNext}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <span>
+                      {savingPolicy ? 'Saving…' : isAdmin ? 'Save & Continue' : 'Continue'}
+                    </span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
               )}
 
               {currentStep.id !== 'policy' && currentStep.id !== 'launch' && (
                 <>
-                  {!currentStep.complete && (
-                    <button
-                      type="button"
-                      disabled={navLocked}
-                      onClick={() => goToIndex(stepIndex + 1)}
-                      className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
-                    >
-                      Skip
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={navLocked}
+                    onClick={() => goToIndex(stepIndex + 1, currentStep.id)}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                  >
+                    Skip
+                  </button>
                   <button
                     type="button"
                     disabled={continueDisabled}
@@ -581,7 +651,10 @@ export function SetupWizardModal({
               {currentStep.id === 'launch' && (
                 <button
                   type="button"
-                  onClick={onFinish}
+                  onClick={() => {
+                    void persistProgress('launch', skippedStepIds, new Date().toISOString());
+                    onFinish();
+                  }}
                   className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
                 >
                   <Check className="w-3.5 h-3.5" />

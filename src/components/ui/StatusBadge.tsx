@@ -41,6 +41,11 @@ function resolveTone(status: string): {
   }
   if (
     s === 'failed' ||
+    s === 'auth failed' ||
+    s === 'safety failed' ||
+    s === 'exec failed' ||
+    s === 'wake timeout' ||
+    s === 'failed: wake timeout' ||
     s === 'unreachable' ||
     s === 'critical' ||
     s === 'critical production' ||
@@ -48,9 +53,20 @@ function resolveTone(status: string): {
     s === 'end of life' ||
     s === 'offline' ||
     s === 'rolled back' ||
-    s === 'missing'
+    s === 'missing' ||
+    s === 'unsaved' ||
+    s === 'quarantined' ||
+    s === 'terminal failure'
   ) {
-    return { tone: 'danger', Icon: XCircle };
+    return {
+      tone: 'danger',
+      Icon:
+        s === 'quarantined' || s === 'auth failed' || s === 'safety failed'
+          ? ShieldAlert
+          : s === 'wake timeout' || s === 'failed: wake timeout'
+            ? Clock
+            : XCircle,
+    };
   }
   if (
     s === 'paused' ||
@@ -67,9 +83,11 @@ function resolveTone(status: string): {
     s === 'pending approval' ||
     s === 'verification pending' ||
     s === 'deferred' ||
-    s === 'stopped'
+    s === 'stopped' ||
+    s === 'unverified' ||
+    s === 'expired'
   ) {
-    return { tone: 'warning', Icon: s === 'deferred' ? Clock : AlertTriangle };
+    return { tone: 'warning', Icon: s === 'deferred' || s === 'expired' ? Clock : AlertTriangle };
   }
   if (
     s === 'running' ||
@@ -78,11 +96,18 @@ function resolveTone(status: string): {
     s === 'scheduled' ||
     s === 'queued' ||
     s === 'verifying' ||
-    s === 'backing up'
+    s === 'backing up' ||
+    s === 'waiting wol'
   ) {
-    return { tone: 'info', Icon: s === 'queued' || s === 'scheduled' ? Clock : RefreshCw };
+    return { tone: 'info', Icon: s === 'queued' || s === 'scheduled' || s === 'waiting wol' ? Clock : RefreshCw };
   }
-  if (s === 'excluded' || s === 'cancelled' || s === 'skipped') {
+  if (
+    s === 'excluded' ||
+    s === 'cancelled' ||
+    s === 'skipped' ||
+    s === 'skipped (excluded)' ||
+    s === 'not executed'
+  ) {
     return { tone: 'neutral', Icon: Ban };
   }
   if (s === 'not assessed') {

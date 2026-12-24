@@ -12,6 +12,7 @@ export type TenantDocCollectionKey = Exclude<
   | 'settings'
   | 'acknowledgedAlerts'
   | 'lastAutoGroupUndo'
+  | 'wizardProgress'
 >;
 
 export const TENANT_DOC_KEYS: ReadonlyArray<TenantDocCollectionKey> = [
@@ -32,6 +33,7 @@ export const TENANT_DOC_KEYS: ReadonlyArray<TenantDocCollectionKey> = [
   'discoveryProfiles',
   'domainScanJobs',
   'uninstallJobs',
+  'quarantinedPatches',
 ];
 
 export function initSqliteSchema(db: DatabaseSync): void {
@@ -90,6 +92,7 @@ export function initSqliteSchema(db: DatabaseSync): void {
       settings_json TEXT NOT NULL,
       acknowledged_alerts_json TEXT NOT NULL DEFAULT '{}',
       last_auto_group_undo_json TEXT,
+      wizard_progress_json TEXT,
       updated_at TEXT NOT NULL
     );
 
@@ -206,6 +209,13 @@ export function initSqliteSchema(db: DatabaseSync): void {
   `);
 
   migrateLegacyAssetsTable(db);
+  migrateTenantStateWizardColumn(db);
+}
+
+function migrateTenantStateWizardColumn(db: DatabaseSync): void {
+  const columns = db.prepare('PRAGMA table_info(tenant_state)').all() as Array<{ name: string }>;
+  if (columns.some((col) => col.name === 'wizard_progress_json')) return;
+  db.exec('ALTER TABLE tenant_state ADD COLUMN wizard_progress_json TEXT');
 }
 
 /**

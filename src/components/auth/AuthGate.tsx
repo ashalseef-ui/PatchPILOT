@@ -104,8 +104,12 @@ export function AuthGate({
           )}
 
           {error && (
-            <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-800">
-              {error}
+            <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-900 space-y-0.5">
+              <div className="font-semibold">Access denied</div>
+              <div>{error}</div>
+              <div className="text-[11px] text-red-800/80">
+                This attempt is recorded in the audit log. Check your details and try again.
+              </div>
             </div>
           )}
           {resetInfo && (

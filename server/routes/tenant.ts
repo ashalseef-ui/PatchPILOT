@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { TenantRecord, UserRole } from '../../shared/types.ts';
+import type { SetupWizardProgress, TenantRecord, UserRole } from '../../shared/types.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import {
   type AuthedRequest,
@@ -201,6 +201,69 @@ export function createTenantRouter(): Router {
       });
     }
   }));
+
+  router.get('/tenant/wizard-progress', (_req: AuthedRequest, res) => {
+    const db = getDatabase();
+    res.json({ wizardProgress: db.wizardProgress ?? null });
+  });
+
+  router.put('/tenant/wizard-progress', (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const actor = req.user!;
+    const body = (req.body || {}) as Partial<SetupWizardProgress>;
+    const allowedSteps: ReadonlyArray<SetupWizardProgress['lastStepId']> = ['policy', 'credentials', 'discover', 'launch'];
+    const isAllowedStep = (s: unknown): s is SetupWizardProgress['lastStepId'] =>
+      typeof s === 'string' && (allowedSteps as readonly string[]).includes(s);
+    const lastStepId: SetupWizardProgress['lastStepId'] = isAllowedStep(body.lastStepId)
+      ? body.lastStepId
+      : db.wizardProgress?.lastStepId || 'policy';
+    const skippedStepIds = Array.isArray(body.skippedStepIds)
+      ? Array.from(new Set(body.skippedStepIds.filter(isAllowedStep)))
+      : db.wizardProgress?.skippedStepIds || [];
+    const completedAt =
+      body.completedAt === null
+        ? null
+        : typeof body.completedAt === 'string' && body.completedAt.trim()
+          ? body.completedAt
+          : db.wizardProgress?.completedAt ?? null;
+    const hasUsableCreds = db.credentialRefs.some((c) => c.secretPresent !== false);
+    const prevPending = Boolean(db.wizardProgress?.credentialsPending);
+    const credentialsPending = hasUsableCreds
+      ? false
+      : typeof body.credentialsPending === 'boolean'
+        ? body.credentialsPending
+        : prevPending || skippedStepIds.includes('credentials');
+    const savedAt = new Date().toISOString();
+    const next: SetupWizardProgress = {
+      lastStepId,
+      skippedStepIds,
+      credentialsPending,
+      completedAt,
+      savedAt,
+    };
+    db.wizardProgress = next;
+    appendAudit(
+      db,
+      actor,
+      credentialsPending && !prevPending
+        ? 'CREDENTIALS_PENDING_FLAGGED'
+        : completedAt
+          ? 'SETUP_WIZARD_COMPLETED'
+          : 'SETUP_WIZARD_PROGRESS_SAVED',
+      'SetupWizard',
+      'wizard',
+      `Step: ${lastStepId}`,
+      'Previous step',
+      completedAt
+        ? 'Completed'
+        : `Saved at ${lastStepId}${credentialsPending ? ' (Credentials Pending)' : ''}${skippedStepIds.length ? ` (skipped: ${skippedStepIds.join(', ')})` : ''}`,
+      credentialsPending
+        ? 'Credentials skipped in Setup Wizard; workspace flagged Credentials Pending until a credential is saved'
+        : 'Setup wizard progress persisted per workspace'
+    );
+    persistDatabase();
+    res.json({ wizardProgress: next });
+  });
 
   return router;
 }
