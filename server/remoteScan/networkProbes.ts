@@ -64,10 +64,13 @@ export function parseSshInventoryOutput(stdout: string, _nowIso?: string): {
 } {
   const lines = stdout.split(/\r?\n/);
   let prettyName = '';
+  let osName = '';
+  let osVersionId = '';
   let macProd = '';
   let macVer = '';
   let macBuild = '';
-  let unameStr = '';
+  let ppUname = '';
+  let kernelUnameLine = '';
   let mode: 'none' | 'apt' | 'rpm' | 'snap' | 'flatpak' | 'macapp' | 'brew' = 'none';
   const rawPkgs: CollectedSoftwareItem[] = [];
 
@@ -99,16 +102,26 @@ export function parseSshInventoryOutput(stdout: string, _nowIso?: string): {
       continue;
     }
     if (mode === 'none') {
-      if (line.startsWith('PRETTY_NAME=')) {
+      if (line.startsWith('PP_UNAME=')) {
+        ppUname = line.slice('PP_UNAME='.length).trim();
+      } else if (line.startsWith('PRETTY_NAME=')) {
         prettyName = line.slice('PRETTY_NAME='.length).replace(/^["']|["']$/g, '').trim();
+      } else if (line.startsWith('NAME=')) {
+        osName = line.slice('NAME='.length).replace(/^["']|["']$/g, '').trim();
+      } else if (line.startsWith('VERSION_ID=')) {
+        osVersionId = line.slice('VERSION_ID='.length).replace(/^["']|["']$/g, '').trim();
       } else if (line.startsWith('MAC_PRODUCT=')) {
         macProd = line.slice('MAC_PRODUCT='.length).trim();
       } else if (line.startsWith('MAC_VERSION=')) {
         macVer = line.slice('MAC_VERSION='.length).trim();
       } else if (line.startsWith('MAC_BUILD=')) {
         macBuild = line.slice('MAC_BUILD='.length).trim();
-      } else if (!line.includes('=') && !unameStr) {
-        unameStr = line;
+      } else if (
+        !line.includes('=') &&
+        !kernelUnameLine &&
+        /^(Linux|Darwin|FreeBSD|OpenBSD|NetBSD|SunOS|AIX)\b/i.test(line)
+      ) {
+        kernelUnameLine = line;
       }
       continue;
     }
@@ -176,7 +189,13 @@ export function parseSshInventoryOutput(stdout: string, _nowIso?: string): {
     }
 
     const arch = parts[2]?.trim() || undefined;
-    const vendor = parts[3]?.trim() || (mode === 'apt' ? 'Debian/Ubuntu' : 'RPM Vendor');
+    const rawVendor = parts[3]?.trim();
+    const vendor =
+      rawVendor && rawVendor !== '(none)'
+        ? rawVendor
+        : mode === 'apt'
+          ? 'Debian/Ubuntu'
+          : 'RPM Vendor';
     if (name && version) {
       rawPkgs.push({
         name: name.slice(0, 120),
@@ -189,11 +208,17 @@ export function parseSshInventoryOutput(stdout: string, _nowIso?: string): {
     }
   }
 
+  const constructedLinuxOs = osName
+    ? osVersionId && !osName.includes(osVersionId)
+      ? `${osName} ${osVersionId}`
+      : osName
+    : '';
   const macOsName =
     macProd && macVer
       ? `${macProd} ${macVer}${macBuild ? ` (${macBuild})` : ''}`
       : macProd || '';
-  const osOrFirmwareVersion = prettyName || macOsName || unameStr || undefined;
+  const osOrFirmwareVersion =
+    prettyName || constructedLinuxOs || macOsName || ppUname || kernelUnameLine || undefined;
   return {
     osOrFirmwareVersion,
     software: dedupeSoftware(rawPkgs).slice(0, 600),
@@ -250,7 +275,7 @@ export async function runSshInventoryScan(
     }
 
     const remoteScript =
-      'uname -srm; ' +
+      'echo "PP_UNAME=$(uname -srm)"; ' +
       'if [ "$(uname -s)" = "Darwin" ]; then ' +
       'echo "MAC_PRODUCT=$(sw_vers -productName 2>/dev/null)"; ' +
       'echo "MAC_VERSION=$(sw_vers -productVersion 2>/dev/null)"; ' +
@@ -264,7 +289,7 @@ export async function runSshInventoryScan(
       'done | head -n 250; ' +
       'if command -v brew >/dev/null 2>&1; then echo "===PKG:BREW==="; brew list --versions 2>/dev/null | head -n 250; fi; ' +
       'else ' +
-      'grep -E "^PRETTY_NAME=" /etc/os-release 2>/dev/null; ' +
+      'grep -E "^(PRETTY_NAME|NAME|VERSION_ID)=" /etc/os-release 2>/dev/null; ' +
       'if command -v dpkg-query >/dev/null 2>&1; then echo "===PKG:APT==="; dpkg-query -W -f="${Package}\\t${Version}\\t${Architecture}\\t${Maintainer}\\n" 2>/dev/null | head -n 400; ' +
       'elif command -v rpm >/dev/null 2>&1; then echo "===PKG:RPM==="; rpm -qa --queryformat "%{NAME}\\t%{VERSION}-%{RELEASE}\\t%{ARCH}\\t%{VENDOR}\\n" 2>/dev/null | head -n 400; fi; ' +
       'if command -v snap >/dev/null 2>&1; then echo "===PKG:SNAP==="; snap list --color=never 2>/dev/null | head -n 150; fi; ' +

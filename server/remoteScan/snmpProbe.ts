@@ -68,7 +68,7 @@ export function parseSnmpV2cSysDescrResponse(buf: Buffer): { ok: boolean; sysDes
       .toString('utf8')
       .replace(/[\0\r\n]+/g, ' ')
       .trim();
-    return { ok: true, sysDescr: text ? text.slice(0, 160) : undefined };
+    return { ok: true, sysDescr: text ? text.slice(0, 320) : undefined };
   }
   return { ok: true };
 }
@@ -133,7 +133,7 @@ export async function runSnmpInventoryScan(
 
     if (!execRes.enoent) {
       if (execRes.code === 0) {
-        const sysDescr = execRes.stdout.replace(/[\0\r\n]+/g, ' ').trim().slice(0, 160) || undefined;
+        const sysDescr = execRes.stdout.replace(/[\0\r\n]+/g, ' ').trim().slice(0, 320) || undefined;
         return {
           result: {
             reachable: true,

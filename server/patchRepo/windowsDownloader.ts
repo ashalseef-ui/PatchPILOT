@@ -179,12 +179,21 @@ export function parseCatalogSearchResults(
 }
 
 export function parseCatalogDownloadUrls(html: string): string[] {
+  const unescapedHtml = html
+    .replace(/\\u002f/gi, '/')
+    .replace(/\\x2f/gi, '/')
+    .replace(/\\\//g, '/')
+    .replace(/\\u0026/gi, '&')
+    .replace(/\\x26/gi, '&')
+    .replace(/\\u003d/gi, '=')
+    .replace(/&amp;/gi, '&');
   const urls = new Set<string>();
   const urlRegex = /https?:\/\/[^\s"'<>\\]+/gi;
   let match: RegExpExecArray | null;
-  while ((match = urlRegex.exec(html)) !== null) {
+  while ((match = urlRegex.exec(unescapedHtml)) !== null) {
     try {
-      const parsed = new URL(match[0].replace(/^http:\/\//i, 'https://'));
+      const cleanedUrl = match[0].replace(/[),.;'"]+$/, '');
+      const parsed = new URL(cleanedUrl.replace(/^http:\/\//i, 'https://'));
       const ext = path.extname(parsed.pathname).toLowerCase();
       if (parsed.protocol === 'https:' && isAllowedMicrosoftDownloadHost(parsed.hostname) && ext && ALLOWED_WINDOWS_INSTALLER_EXTS.has(ext)) {
         urls.add(parsed.toString());
@@ -393,16 +402,24 @@ export async function resolveAndDownloadFromMsCatalog(
   query: string,
   destDir: string,
   affectedAssets: Asset[],
-  options?: { requireKbMatch?: boolean; timeoutMs?: number }
+  options?: {
+    requireKbMatch?: boolean;
+    timeoutMs?: number;
+    fetchFn?: typeof pinnedHttpsFetch;
+    streamDownloadFn?: typeof streamHttpsDownloadToDisk;
+  }
 ): Promise<CatalogDownloadOutcome> {
   const trimmedQuery = query.trim();
   if (!trimmedQuery || trimmedQuery.length < 3) {
     return { ok: false, query: trimmedQuery, reason: 'Query too short for Microsoft Update Catalog.' };
   }
 
+  const fetchImpl = options?.fetchFn ?? pinnedHttpsFetch;
+  const streamDownloadImpl = options?.streamDownloadFn ?? streamHttpsDownloadToDisk;
+
   let searchHtml = '';
   try {
-    const searchRes = await pinnedHttpsFetch(
+    const searchRes = await fetchImpl(
       PATCH_FEED_URLS.msCatalogSearchUrl(trimmedQuery),
       { method: 'GET', headers: { 'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0', Accept: 'text/html' }, timeoutMs: options?.timeoutMs ?? 10000, maxBytes: 2 * 1024 * 1024 },
       'Microsoft Update Catalog'
@@ -420,51 +437,63 @@ export async function resolveAndDownloadFromMsCatalog(
     return { ok: false, query: trimmedQuery, reason: `No matching Windows package found on Microsoft Update Catalog for "${trimmedQuery}".` };
   }
 
-  const topCandidate = candidates[0];
-  const formBody = `updateIDs=${encodeURIComponent(JSON.stringify([{ size: 0, languages: '', uidInfo: topCandidate.uid, updateID: topCandidate.uid }]))}`;
+  let lastMatchedTitle: string | undefined = candidates[0]?.title;
+  let lastReason = `Failed to download "${candidates[0]?.title}" from Microsoft Update Catalog.`;
 
-  let dialogHtml = '';
-  try {
-    const dialogRes = await pinnedHttpsFetch(
-      PATCH_FEED_URLS.msCatalogDownloadDialogUrl,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'Content-Length': String(Buffer.byteLength(formBody, 'utf8')),
-          'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0',
+  for (const candidate of candidates.slice(0, 3)) {
+    lastMatchedTitle = candidate.title;
+    const formBody = `updateIDs=${encodeURIComponent(JSON.stringify([{ size: 0, languages: '', uidInfo: candidate.uid, updateID: candidate.uid }]))}`;
+
+    let dialogHtml = '';
+    try {
+      const dialogRes = await fetchImpl(
+        PATCH_FEED_URLS.msCatalogDownloadDialogUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Content-Length': String(Buffer.byteLength(formBody, 'utf8')),
+            'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0',
+          },
+          body: formBody,
+          timeoutMs: options?.timeoutMs ?? 10000,
+          maxBytes: 512 * 1024,
         },
-        body: formBody,
-        timeoutMs: options?.timeoutMs ?? 10000,
-        maxBytes: 512 * 1024,
-      },
-      'Microsoft Update Catalog Download Dialog'
-    );
-    if (dialogRes.status < 200 || dialogRes.status >= 300) {
-      return { ok: false, query: trimmedQuery, matchedTitle: topCandidate.title, reason: `Microsoft Update Catalog download dialog returned HTTP ${dialogRes.status}.` };
+        'Microsoft Update Catalog Download Dialog'
+      );
+      if (dialogRes.status < 200 || dialogRes.status >= 300) {
+        lastReason = `Microsoft Update Catalog download dialog returned HTTP ${dialogRes.status}.`;
+        continue;
+      }
+      dialogHtml = dialogRes.body.toString('utf8');
+    } catch (err) {
+      lastReason = `Failed to retrieve download link from Microsoft Update Catalog: ${err instanceof Error ? err.message : 'network error'}`;
+      continue;
     }
-    dialogHtml = dialogRes.body.toString('utf8');
-  } catch (err) {
-    return { ok: false, query: trimmedQuery, matchedTitle: topCandidate.title, reason: `Failed to retrieve download link from Microsoft Update Catalog: ${err instanceof Error ? err.message : 'network error'}` };
+
+    const downloadUrls = parseCatalogDownloadUrls(dialogHtml);
+    if (downloadUrls.length === 0) {
+      lastReason = `Matched "${candidate.title}" on Microsoft Update Catalog, but no direct .msu/.cab link was returned.`;
+      continue;
+    }
+
+    for (const candidateUrl of downloadUrls.slice(0, 2)) {
+      try {
+        const downloaded = await streamDownloadImpl(candidateUrl, destDir, {
+          allowedHostCheck: isAllowedMicrosoftDownloadHost,
+          requireAllowedExtension: true,
+          maxBytes: MAX_AUTO_DOWNLOAD_BYTES,
+          timeoutMs: 120000,
+          label: 'Microsoft Update Catalog CDN',
+        });
+        return { ok: true, query: trimmedQuery, matchedTitle: candidate.title, downloaded };
+      } catch (err) {
+        lastReason = err instanceof Error ? err.message : 'Download from Microsoft CDN failed.';
+      }
+    }
   }
 
-  const downloadUrls = parseCatalogDownloadUrls(dialogHtml);
-  if (downloadUrls.length === 0) {
-    return { ok: false, query: trimmedQuery, matchedTitle: topCandidate.title, reason: `Matched "${topCandidate.title}" on Microsoft Update Catalog, but no direct .msu/.cab link was returned.` };
-  }
-
-  try {
-    const downloaded = await streamHttpsDownloadToDisk(downloadUrls[0], destDir, {
-      allowedHostCheck: isAllowedMicrosoftDownloadHost,
-      requireAllowedExtension: true,
-      maxBytes: MAX_AUTO_DOWNLOAD_BYTES,
-      timeoutMs: 120000,
-      label: 'Microsoft Update Catalog CDN',
-    });
-    return { ok: true, query: trimmedQuery, matchedTitle: topCandidate.title, downloaded };
-  } catch (err) {
-    return { ok: false, query: trimmedQuery, matchedTitle: topCandidate.title, reason: err instanceof Error ? err.message : 'Download from Microsoft CDN failed.' };
-  }
+  return { ok: false, query: trimmedQuery, matchedTitle: lastMatchedTitle, reason: lastReason };
 }
 
 export function getDriverCatalogQueries(upd: UpdateItem, affectedAssets: Asset[]): string[] {

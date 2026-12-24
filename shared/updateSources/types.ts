@@ -75,6 +75,12 @@ export const PATCH_FEED_URLS = {
   nvdCveBaseUrl: 'https://services.nvd.nist.gov/rest/json/cves/2.0',
   nvdCveUrl: (cveId: string): string =>
     `https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=${encodeURIComponent(cveId)}`,
+  osvVulnBaseUrl: 'https://api.osv.dev/v1/vulns',
+  osvVulnUrl: (cveId: string): string =>
+    `https://api.osv.dev/v1/vulns/${encodeURIComponent(cveId)}`,
+  endoflifeBaseUrl: 'https://endoflife.date/api',
+  endoflifeProductUrl: (slug: string): string =>
+    `https://endoflife.date/api/${encodeURIComponent(slug)}.json`,
   msCatalogSearchBaseUrl: 'https://www.catalog.update.microsoft.com/Search.aspx',
   msCatalogSearchUrl: (query: string): string =>
     `https://www.catalog.update.microsoft.com/Search.aspx?q=${encodeURIComponent(query)}`,

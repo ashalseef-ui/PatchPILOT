@@ -180,6 +180,74 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
+  // Authenticode / digital signature failure
+  if (
+    lower.includes('authenticode') ||
+    lower.includes('hashmismatch') ||
+    lower.includes('signature check failed') ||
+    lower.includes('nottrusted') ||
+    lower.includes('not digitally signed') ||
+    lower.includes('sha-256 verification failed') ||
+    lower.includes('sha-256 mismatch')
+  ) {
+    return {
+      summary: 'Installer integrity or digital signature verification failed.',
+      suggestion: 'Re-download the package from an official vendor source and verify its SHA-256 checksum and publisher signature.',
+      matched: true,
+    };
+  }
+
+  // Windows Installer / DISM / WUA well-known codes
+  if (/\b0x800f081e\b|\b0x80240017\b|2359302|not applicable/i.test(text)) {
+    return {
+      summary: 'This update is not applicable or is already superseded on this device.',
+      suggestion: 'Run a fresh pending-updates scan to refresh compliance status and skip obsolete packages.',
+      matched: true,
+    };
+  }
+  if (/\b0x800f081f\b|\b0x800f0906\b|\b0x800f0907\b/i.test(text)) {
+    return {
+      summary: 'Windows servicing source files are missing or damaged on the device.',
+      suggestion: 'Run DISM /Online /Cleanup-Image /RestoreHealth on the endpoint or stage the full cumulative package.',
+      matched: true,
+    };
+  }
+  if (/\b0x80070422\b|wuauserv/i.test(text)) {
+    return {
+      summary: 'The Windows Update service (wuauserv) is disabled on this device.',
+      suggestion: 'Enable or start the Windows Update service, or stage the offline .msu package directly in Patches -> Storage & Sources.',
+      matched: true,
+    };
+  }
+  if (/\b0x8024402f\b|\b0x8024401c\b|\b0x8024402c\b/i.test(text)) {
+    return {
+      summary: 'The device could not reach Windows Update or its WSUS server.',
+      suggestion: 'Stage the .msu/.cab package locally in PatchPilot so devices install without needing direct Microsoft Update access.',
+      matched: true,
+    };
+  }
+  if (/\b1618\b|0x80070652|another installation is already in progress/i.test(text)) {
+    return {
+      summary: 'Another Windows installation is currently running on the device.',
+      suggestion: 'Wait a few minutes for the active installer to finish, then retry.',
+      matched: true,
+    };
+  }
+  if (/\b1603\b|fatal error during installation/i.test(text)) {
+    return {
+      summary: 'Windows Installer hit a fatal error (exit code 1603).',
+      suggestion: 'Check for a pending reboot, close apps using the software, or ensure sufficient drive space before retrying.',
+      matched: true,
+    };
+  }
+  if (/\b1619\b|\b1620\b/i.test(text)) {
+    return {
+      summary: 'The MSI installer package could not be opened or is corrupted (exit code 1619/1620).',
+      suggestion: 'Re-upload or re-download a valid Windows Installer (.msi) package.',
+      matched: true,
+    };
+  }
+
   // Command-line length overflow
   if (lower.includes('enametoolong') || lower.includes('command line is too long') || lower.includes('argument list too long')) {
     return {
@@ -206,4 +274,71 @@ export function formatFriendlyError(raw: string | null | undefined, fallback = '
   const hint = translateErrorMessage(text);
   if (!hint.matched) return text;
   return `${hint.summary} ${hint.suggestion}`;
+}
+
+export interface RolloutFailureAnalysis {
+  category: 'Credentials' | 'Connectivity' | 'Installer Lock' | 'Integrity' | 'Disk Space' | 'OS Applicability' | 'Package Error';
+  count: number;
+  summary: string;
+  suggestedAction: string;
+}
+
+/**
+ * Aggregates target errors across a rollout to surface the dominant root cause
+ * and concrete next step for operators.
+ */
+export function analyzeRolloutFailures(
+  targets: Array<{ hostname?: string; status: string; error?: string | null; lastError?: string | null }>
+): RolloutFailureAnalysis | null {
+  const failed = targets.filter((t) => t.status === 'Failed' && (t.error || t.lastError));
+  if (failed.length === 0) return null;
+
+  const buckets = new Map<
+    RolloutFailureAnalysis['category'],
+    { count: number; sampleHint: FriendlyErrorHint; hosts: string[] }
+  >();
+
+  for (const item of failed) {
+    const raw = (item.error || item.lastError || '').trim();
+    const low = raw.toLowerCase();
+    const hint = translateErrorMessage(raw);
+    let category: RolloutFailureAnalysis['category'] = 'Package Error';
+
+    if (/logon|password|credential|access is denied|access denied|unauthorized|\b401\b|\b403\b|0x80070005/.test(low)) {
+      category = 'Credentials';
+    } else if (/authenticode|hashmismatch|sha-256|nottrusted|not digitally signed/.test(low)) {
+      category = 'Integrity';
+    } else if (/enospc|disk space|headroom|no space left/.test(low)) {
+      category = 'Disk Space';
+    } else if (/1618|0x80070652|lock|busy/.test(low)) {
+      category = 'Installer Lock';
+    } else if (/not applicable|superseded|2359302|0x800f081e|0x80240017/.test(low)) {
+      category = 'OS Applicability';
+    } else if (/timeout|timed out|refused|unreachable|winrm|wsman|enotfound|connector|0x802440/.test(low)) {
+      category = 'Connectivity';
+    }
+
+    const entry = buckets.get(category) ?? { count: 0, sampleHint: hint, hosts: [] };
+    entry.count++;
+    if (item.hostname && entry.hosts.length < 3) entry.hosts.push(item.hostname);
+    buckets.set(category, entry);
+  }
+
+  let topCategory: RolloutFailureAnalysis['category'] = 'Package Error';
+  let topEntry: { count: number; sampleHint: FriendlyErrorHint; hosts: string[] } | null = null;
+  for (const [cat, entry] of buckets.entries()) {
+    if (!topEntry || entry.count > topEntry.count) {
+      topCategory = cat;
+      topEntry = entry;
+    }
+  }
+  if (!topEntry) return null;
+
+  const hostPreview = topEntry.hosts.length > 0 ? ` (${topEntry.hosts.join(', ')})` : '';
+  return {
+    category: topCategory,
+    count: topEntry.count,
+    summary: `${topEntry.count}/${failed.length} failed target(s) hit ${topCategory.toLowerCase()} errors${hostPreview}: ${topEntry.sampleHint.summary}`,
+    suggestedAction: topEntry.sampleHint.suggestion,
+  };
 }

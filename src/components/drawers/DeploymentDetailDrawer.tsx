@@ -1,6 +1,6 @@
 import { CheckCircle2, Clock, Play, RefreshCw, RotateCcw, ShieldCheck, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { translateErrorMessage } from '../../../shared/errorHints.ts';
+import { analyzeRolloutFailures, translateErrorMessage } from '../../../shared/errorHints.ts';
 import type { Deployment } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
@@ -49,6 +49,9 @@ export function DeploymentDetailDrawer({
   const update = workspace.updates.find((u) => u.id === deployment.updateId);
   const targets = workspace.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
   const events = workspace.jobEvents.filter((e) => e.deploymentId === deployment.id);
+  const failureAnalysis = analyzeRolloutFailures(targets);
+  const execSummary = deployment.executionSummary;
+  const rootCauseText = execSummary?.rootCauseSummary ?? failureAnalysis?.summary ?? null;
 
   const rebootPendingTargets = targets.filter((t) => t.status === 'Reboot Required');
   const failedRetryableTargets = targets.filter((t) => t.status === 'Failed' && t.attempts < 3);
@@ -110,6 +113,27 @@ export function DeploymentDetailDrawer({
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900">
               <div className="font-semibold">Rollout Status Note</div>
               <p className="mt-1">{deployment.pausedReason}</p>
+            </div>
+          )}
+
+          {(execSummary?.autoRollbackTriggered || rootCauseText) && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 text-xs space-y-1.5">
+              {execSummary?.autoRollbackTriggered && (
+                <div className="font-semibold text-red-800">
+                  Automatic rollback triggered for updated targets
+                </div>
+              )}
+              {rootCauseText && (
+                <div className="space-y-0.5">
+                  <div className="font-semibold text-slate-900">
+                    Root-Cause Pattern: {failureAnalysis?.category ? `${failureAnalysis.category}` : 'Summary'}
+                  </div>
+                  <p className="text-slate-700">{rootCauseText}</p>
+                  {failureAnalysis?.suggestedAction && (
+                    <p className="text-[11px] text-slate-600">{failureAnalysis.suggestedAction}</p>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

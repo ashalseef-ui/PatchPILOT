@@ -4,6 +4,7 @@ import { isAssetReachableAndFresh } from '../../shared/compliance.ts';
 import {
   compareComparableVersions,
   doesAssetMatchAffectedProduct,
+  extractComparableFirmwareOrBiosVersion,
   extractVersionAfterProduct,
   findExactInstalledPackage,
   isComparableVersion,
@@ -42,6 +43,16 @@ function inferLiveVendor(title: string, source: string): string {
   if (lower.includes('hewlett') || /\bhp\b/.test(lower)) return 'HP';
   if (lower.includes('lenovo')) return 'Lenovo';
   if (lower.includes('qualcomm')) return 'Qualcomm';
+  if (lower.includes('broadcom')) return 'Broadcom';
+  if (lower.includes('cisco')) return 'Cisco';
+  if (lower.includes('vmware')) return 'VMware';
+  if (lower.includes('fortinet') || lower.includes('forti')) return 'Fortinet';
+  if (lower.includes('palo alto') || lower.includes('pan-os')) return 'Palo Alto Networks';
+  if (lower.includes('google') || lower.includes('chrome')) return 'Google';
+  if (lower.includes('mozilla') || lower.includes('firefox')) return 'Mozilla';
+  if (lower.includes('adobe')) return 'Adobe';
+  if (lower.includes('7-zip') || lower.includes('7zip')) return '7-Zip';
+  if (lower.includes('microsoft') || lower.includes('edge') || lower.includes('windows') || lower.includes('.net')) return 'Microsoft';
   if (source === 'Windows Update') return 'Microsoft';
   return 'Third-Party Vendor';
 }
@@ -310,16 +321,32 @@ export function syncPendingUpdatesToCatalog(
 
 function findMatchingBiosTarget(asset: Asset, upd: UpdateItem): string | null {
   if (upd.updateType !== 'Firmware' || !asset.hardware?.biosVersion) return null;
+  const cleanModel =
+    asset.model && !/^(unknown|auto-discovered endpoint|managed endpoint)$/i.test(asset.model.trim())
+      ? asset.model.trim()
+      : '';
+  const modelVariants = [cleanModel, asset.hardware.systemModel || '', asset.hardware.boardProduct || '']
+    .map((m) => m.trim())
+    .filter((m) => m.length >= 3);
   const hwTokens = [
-    `${asset.manufacturer || ''} ${asset.model || ''}`.trim(),
-    asset.hardware.systemModel || '',
-    asset.hardware.boardProduct || '',
+    `${asset.manufacturer || ''} ${cleanModel}`.trim(),
+    `${asset.manufacturer || ''} ${asset.hardware.systemModel || ''}`.trim(),
+    ...modelVariants,
+    ...modelVariants.map((m) => `${m} BIOS`),
+    ...modelVariants.map((m) => `${m} System BIOS`),
+    ...modelVariants.map((m) => `${m} Firmware`),
     asset.hardware.biosVendor ? `${asset.hardware.biosVendor} BIOS` : '',
-  ].map((s) => s.trim().toLowerCase()).filter((s) => s.length >= 3);
+  ]
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length >= 3);
 
   return upd.affectedProducts.find((prod) => {
     const norm = prod.trim().toLowerCase();
-    return norm.length >= 3 && (hwTokens.some((tok) => tok.includes(norm) || norm.includes(tok)) || doesAssetMatchAffectedProduct(asset, prod));
+    return (
+      norm.length >= 3 &&
+      (hwTokens.some((tok) => tok.includes(norm) || norm.includes(tok)) ||
+        doesAssetMatchAffectedProduct(asset, prod))
+    );
   }) ?? null;
 }
 
@@ -389,13 +416,18 @@ export function assessAllAssetsAgainstUpdates(db: PatchPilotDatabase): number {
         matchLabel = `Windows Hotfix ${kbCode} installed (${matchedKbSw.source})`;
         forceKbCompliant = true;
       } else if (matchedDriver) {
-        detectedVersion = matchedDriver.driver.driverVersion || 'Unknown';
-        matchLabel = `Driver match: ${matchedDriver.driver.deviceName} (${detectedVersion})`;
+        const rawDrvVer = matchedDriver.driver.driverVersion || '';
+        detectedVersion = extractComparableFirmwareOrBiosVersion(rawDrvVer) ?? (rawDrvVer || 'Unknown');
+        matchLabel = `Driver match: ${matchedDriver.driver.deviceName} (${rawDrvVer || 'Unknown'})`;
       } else if (matchedBiosProduct && asset.hardware?.biosVersion) {
-        detectedVersion = asset.hardware.biosVersion;
-        matchLabel = `BIOS firmware match: ${asset.hardware.biosVendor || asset.manufacturer} BIOS (${detectedVersion})`;
+        const rawBiosVer = asset.hardware.biosVersion;
+        detectedVersion = extractComparableFirmwareOrBiosVersion(rawBiosVer) ?? rawBiosVer;
+        matchLabel = `BIOS firmware match: ${asset.hardware.biosVendor || asset.manufacturer} BIOS (${rawBiosVer})`;
       } else {
-        detectedVersion = extractVersionAfterProduct(asset.osOrFirmwareVersion, matchedProduct!) ?? asset.osOrFirmwareVersion;
+        detectedVersion =
+          extractVersionAfterProduct(asset.osOrFirmwareVersion, matchedProduct!) ??
+          extractComparableFirmwareOrBiosVersion(asset.osOrFirmwareVersion) ??
+          asset.osOrFirmwareVersion;
         matchLabel = `Exact product match: ${matchedProduct} (${detectedVersion})`;
       }
 

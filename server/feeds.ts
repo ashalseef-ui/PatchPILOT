@@ -5,11 +5,21 @@ export {
 } from './feeds/telemetry.ts';
 
 export {
+  enrichAdvisoriesWithFixedVersions,
   enrichUpdatesWithEpss,
   enrichUpdatesWithNvdCvss,
   selectKevsForImport,
   type CisaKevEntry,
 } from './feeds/threatFeeds.ts';
+
+export {
+  extractFixedVersionFromEndoflife,
+  extractFixedVersionFromNvdCve,
+  extractFixedVersionFromOsvVuln,
+  extractMsrcCvrfDetails,
+  inferOsFirmwareEndoflifeSlug,
+  normalizeMsrcProductName,
+} from './feeds/fixedVersions.ts';
 
 export {
   assessAllAssetsAgainstUpdates,

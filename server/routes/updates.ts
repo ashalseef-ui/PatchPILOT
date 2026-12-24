@@ -65,7 +65,7 @@ export function createUpdatesRouter(): Router {
 
         const summary = stopped
           ? `Stopped by user · +${result.importedCount} updates imported, ${result.matchedPairs} asset assessment(s)`
-          : `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`;
+          : `+${result.importedCount} updates imported (${result.fixedVersionsResolvedCount ?? 0} fixed versions resolved, ${result.matchedPairs} asset assessments, ${result.ransomwareLinkedCount} ransomware-linked, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`;
 
         updateActivityStep(tenantId, actId, stepId, {
           status: stopped || result.errors.length > 0 ? 'warning' : 'completed',

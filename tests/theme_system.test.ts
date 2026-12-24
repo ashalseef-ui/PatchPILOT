@@ -26,10 +26,22 @@ function createMemoryStorage(initial: Record<string, string> = {}): StorageLike 
 }
 
 describe('Theme System Configuration & Persistence', () => {
-  it('defines all 5 built-in presets, 4 layout shells, and 8 accent options', () => {
+  it('defines all 5 built-in presets, 6 concept themes, 4 layout shells, and 8 accent options', () => {
     assert.deepEqual(
       THEME_PRESETS.map((p) => p.id),
-      ['studio-obsidian', 'tactical-amber', 'nordic-daylight', 'spatial-atlas', 'prism-pulse']
+      [
+        'studio-obsidian',
+        'tactical-amber',
+        'nordic-daylight',
+        'spatial-atlas',
+        'prism-pulse',
+        'bento-aurora',
+        'obsidian-emerald',
+        'action-daylight',
+        'spatial-glass',
+        'swiss-editorial',
+        'spotlight-console',
+      ]
     );
     assert.deepEqual(
       LAYOUT_OPTIONS.map((l) => l.id),
@@ -104,10 +116,17 @@ describe('Theme System Configuration & Persistence', () => {
   it('resolves theme-native accents and picks accessible foreground ink', () => {
     assert.equal(resolveAccentHex({ presetId: 'spatial-atlas', accent: 'theme-default' }), '#14f1d9');
     assert.equal(resolveAccentHex({ presetId: 'prism-pulse', accent: '#ef4444' }), '#ef4444');
+    assert.equal(resolveAccentHex({ presetId: 'bento-aurora', accent: 'theme-default' }), '#3b82f6');
+    assert.equal(resolveAccentHex({ presetId: 'obsidian-emerald', accent: 'theme-default' }), '#10b981');
+    assert.equal(resolveAccentHex({ presetId: 'action-daylight', accent: 'theme-default' }), '#2563eb');
+    assert.equal(resolveAccentHex({ presetId: 'spatial-glass', accent: 'theme-default' }), '#38bdf8');
+    assert.equal(resolveAccentHex({ presetId: 'swiss-editorial', accent: 'theme-default' }), '#2563eb');
+    assert.equal(resolveAccentHex({ presetId: 'spotlight-console', accent: 'theme-default' }), '#6366f1');
     // Bright accents require dark foreground ink for WCAG contrast
     assert.equal(getAccessibleAccentFg('#14f1d9'), '#061114');
     assert.equal(getAccessibleAccentFg('#f59e0b'), '#061114');
     assert.equal(getAccessibleAccentFg('#10b981'), '#061114');
+    assert.equal(getAccessibleAccentFg('#38bdf8'), '#061114');
     // Deep accents use white foreground ink
     assert.equal(getAccessibleAccentFg('#2563eb'), '#ffffff');
     assert.equal(getAccessibleAccentFg('#7c3aed'), '#ffffff');

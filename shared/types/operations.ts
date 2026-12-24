@@ -228,6 +228,8 @@ export interface GovernanceSettings {
   preferLocalPatchRepo: boolean;
   requireCentralRepoOnly?: boolean;
   requireStagedPackageChecksum: boolean;
+  requireAuthenticodeSignature?: boolean;
+  autoRollbackOnFailure?: boolean;
   manualScanOnly: boolean;
   auditRetentionDays?: number;
   riskSlaDays?: RiskSlaTargets;

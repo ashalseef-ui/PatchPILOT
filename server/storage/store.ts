@@ -106,6 +106,8 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
       preferLocalPatchRepo: s.preferLocalPatchRepo ?? true,
       requireCentralRepoOnly: s.requireCentralRepoOnly ?? false,
       requireStagedPackageChecksum: s.requireStagedPackageChecksum ?? true,
+      requireAuthenticodeSignature: s.requireAuthenticodeSignature ?? false,
+      autoRollbackOnFailure: s.autoRollbackOnFailure ?? false,
       manualScanOnly: s.manualScanOnly ?? true,
       auditRetentionDays: s.auditRetentionDays ?? 365,
       riskSlaDays: {

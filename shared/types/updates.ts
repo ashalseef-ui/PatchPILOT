@@ -208,6 +208,8 @@ export interface DeploymentExecutionSummary {
   failedCount: number;
   queuedCount: number;
   retriedCount: number;
+  autoRollbackTriggered?: boolean;
+  rootCauseSummary?: string | null;
   targets: DeploymentTargetExecutionReport[];
 }
 

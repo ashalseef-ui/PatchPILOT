@@ -46,6 +46,12 @@ export function normalizeSettingsPatch(
   if (safePatch.autoImportDiscoveredHosts !== undefined) {
     safePatch.autoImportDiscoveredHosts = Boolean(safePatch.autoImportDiscoveredHosts);
   }
+  if (safePatch.requireAuthenticodeSignature !== undefined) {
+    safePatch.requireAuthenticodeSignature = Boolean(safePatch.requireAuthenticodeSignature);
+  }
+  if (safePatch.autoRollbackOnFailure !== undefined) {
+    safePatch.autoRollbackOnFailure = Boolean(safePatch.autoRollbackOnFailure);
+  }
   if (safePatch.defaultFailureThresholdPercent !== undefined) {
     const pct = Number(safePatch.defaultFailureThresholdPercent);
     safePatch.defaultFailureThresholdPercent = Number.isFinite(pct)
@@ -102,6 +108,8 @@ const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   preferLocalPatchRepo: 'Prefer Local Patch Repo',
   requireCentralRepoOnly: 'Require Central Repo Only',
   requireStagedPackageChecksum: 'Require SHA-256 Checksum',
+  requireAuthenticodeSignature: 'Require Authenticode Signature',
+  autoRollbackOnFailure: 'Auto-Rollback on Failure Halt',
   auditRetentionDays: 'Audit Retention (days)',
   autoSyncFeedsHours: 'Auto Feed Sync (hrs)',
   autoDiscoveryIntervalHours: 'Auto Network Discovery (hrs)',

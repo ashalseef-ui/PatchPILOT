@@ -63,6 +63,8 @@ describe('shared/updateSources centralized registry', () => {
       'www.cisa.gov',
       'api.first.org',
       'services.nvd.nist.gov',
+      'api.osv.dev',
+      'endoflife.date',
       'www.catalog.update.microsoft.com',
       '*.azureedge.net',
     ];
@@ -95,6 +97,14 @@ describe('shared/updateSources centralized registry', () => {
     assert.equal(
       PATCH_FEED_URLS.nvdCveUrl('CVE-2025-0001'),
       'https://services.nvd.nist.gov/rest/json/cves/2.0?cveId=CVE-2025-0001'
+    );
+    assert.equal(
+      PATCH_FEED_URLS.osvVulnUrl('CVE-2025-0001'),
+      'https://api.osv.dev/v1/vulns/CVE-2025-0001'
+    );
+    assert.equal(
+      PATCH_FEED_URLS.endoflifeProductUrl('fortios'),
+      'https://endoflife.date/api/fortios.json'
     );
     assert.equal(
       PATCH_FEED_URLS.msCatalogSearchUrl('KB5048667 Windows 11'),

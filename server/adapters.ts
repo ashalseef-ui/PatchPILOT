@@ -19,6 +19,7 @@ export {
   compareComparableVersions,
   compareLooseVersions,
   doesAssetMatchAffectedProduct,
+  extractComparableFirmwareOrBiosVersion,
   extractComparableVersionToken,
   extractFixedVersionFromText,
   extractVersionAfterProduct,

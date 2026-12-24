@@ -87,7 +87,7 @@ export function ThemeQuickSwitcher({
             <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--pp-text-muted)]">
               Theme preset
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1 max-h-64 overflow-y-auto pr-0.5">
               {THEME_PRESETS.map((item) => {
                 const active = item.id === theme.presetId;
                 return (

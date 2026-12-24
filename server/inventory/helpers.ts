@@ -146,7 +146,13 @@ export function normalizeDateString(raw: unknown): string | null {
   // Handle CIM YYYYMMDDHHMMSS... format
   const cimMatch = s.match(/^(\d{4})(\d{2})(\d{2})/);
   if (cimMatch && !s.includes('-')) {
-    return `${cimMatch[1]}-${cimMatch[2]}-${cimMatch[3]}`;
+    const yr = Number(cimMatch[1]);
+    const mo = Number(cimMatch[2]);
+    const dy = Number(cimMatch[3]);
+    if (yr >= 1970 && yr <= 2100 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+      return `${cimMatch[1]}-${cimMatch[2]}-${cimMatch[3]}`;
+    }
+    return null;
   }
   const parsed = new Date(s);
   if (!Number.isNaN(parsed.getTime())) {

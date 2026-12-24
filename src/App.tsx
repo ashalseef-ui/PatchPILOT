@@ -14,6 +14,10 @@ import type { SettingsTab } from './components/settings/SettingsView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
 import type { WizardStepId } from './components/wizard/wizardStepsMeta.ts';
 import { useTheme } from './theme/ThemeContext.tsx';
+import {
+  getRecommendedViewForPreset,
+  type WorkspaceViewMode,
+} from './components/layouts/layoutMetrics.ts';
 import { buildAppHandlers } from './utils/appActions.ts';
 import { downloadBlob } from './utils/download.ts';
 
@@ -104,6 +108,17 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [alertsOpen, setAlertsOpen] = useState(false);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
+  const [overviewViewMode, setOverviewViewMode] = useState<WorkspaceViewMode>(() =>
+    getRecommendedViewForPreset(theme.presetId)
+  );
+  const prevPresetIdRef = useRef(theme.presetId);
+
+  useEffect(() => {
+    if (prevPresetIdRef.current !== theme.presetId) {
+      prevPresetIdRef.current = theme.presetId;
+      setOverviewViewMode(getRecommendedViewForPreset(theme.presetId));
+    }
+  }, [theme.presetId]);
 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [selectedUpdateId, setSelectedUpdateId] = useState<string | null>(null);
@@ -525,6 +540,9 @@ export default function App() {
                     setChecklistDismissed(true);
                     try { localStorage.setItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
                   }}
+                  viewMode={overviewViewMode}
+                  onChangeViewMode={setOverviewViewMode}
+                  onScanSelected={(ids) => void h.handleDiscover(ids)}
                 />
               )}
 
@@ -922,6 +940,8 @@ export default function App() {
             onSelectAsset={(a) => setSelectedAssetId(a.id)}
             onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
             onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
+            onSyncFeeds={() => void h.handleSyncFeeds()}
+            onSwitchViewMode={setOverviewViewMode}
           />
         </Suspense>
       )}

@@ -130,7 +130,17 @@ function Collect-Win($s,$targetName){
   $cpus=Q 'Win32_Processor' $null
   $mem=Q 'Win32_PhysicalMemory' $null
   $bat=Q 'Win32_Battery' $null|Select-Object -First 1
-  $cv=if(-not $s){Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue}else{$null}
+  $cv=if(-not $s){
+    Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+  }else{
+    $cvObj=@{}
+    $cvKey='SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    foreach($sv in @('CurrentBuildNumber','DisplayVersion','ReleaseId','ProductName','CurrentVersion')){
+      try{$r=Invoke-CimMethod -CimSession $s -Namespace 'root\default' -ClassName 'StdRegProv' -MethodName 'GetStringValue' -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$cvKey;sValueName=$sv} -ErrorAction SilentlyContinue;if($r -and $r.sValue){$cvObj[$sv]=[string]$r.sValue}}catch{}
+    }
+    try{$ur=Invoke-CimMethod -CimSession $s -Namespace 'root\default' -ClassName 'StdRegProv' -MethodName 'GetDWORDValue' -Arguments @{hDefKey=[uint32]2147483650;sSubKeyName=$cvKey;sValueName='UBR'} -ErrorAction SilentlyContinue;if($ur -and $null -ne $ur.uValue){$cvObj['UBR']=[string]$ur.uValue}}catch{}
+    if($cvObj.Count -gt 0){[PSCustomObject]$cvObj}else{$null}
+  }
   $pd=@(Q 'Win32_DiskDrive' $null|ForEach-Object{[PSCustomObject]@{model=[string]$_.Model;mediaType=[string]$_.MediaType;busType=[string]$_.InterfaceType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.Status;firmwareVersion=[string]$_.FirmwareRevision}})
   $ld=@(Q 'Win32_LogicalDisk' 'DriveType=3'|Where-Object{$_.Size -and [double]$_.Size -gt 0}|ForEach-Object{$t=[math]::Round([double]$_.Size/1GB,2);$fr=[math]::Round([double]$_.FreeSpace/1GB,2);$us=[math]::Round([math]::Max(0,$t-$fr),2);[PSCustomObject]@{device=[string]$_.DeviceID;mount=[string]$_.DeviceID;label=[string]$_.VolumeName;filesystem=[string]$_.FileSystem;totalGb=$t;usedGb=$us;freeGb=$fr;usedPercent=if($t -gt 0){[math]::Round(($us/$t)*100,1)}else{0}}})
   $gpus=@(Q 'Win32_VideoController' $null|ForEach-Object{[PSCustomObject]@{name=[string]$_.Name;vendor=[string]$_.AdapterCompatibility;vramMb=if($_.AdapterRAM -and [double]$_.AdapterRAM -gt 0){[math]::Round([double]$_.AdapterRAM/1MB,0)}else{$null};driverVersion=[string]$_.DriverVersion;driverDate=[string]$_.DriverDate}})
@@ -172,12 +182,12 @@ function Collect-Win($s,$targetName){
     }
     try{
       Get-AppxPackage -AllUsers -ErrorAction Stop|Where-Object{$_.Name -and -not $_.IsFramework}|Select-Object -First 400|ForEach-Object{
-        Add-Sw $_.Name $_.Version $_.Publisher $_.InstallLocation $null 'Microsoft Store / Appx' 'Store'
+        Add-Sw $_.Name $_.Version $_.Publisher $_.InstallLocation $null 'Microsoft Store / Appx' 'On-Device'
       }
     }catch{
       try{
         Get-AppxPackage -ErrorAction Stop|Where-Object{$_.Name -and -not $_.IsFramework}|Select-Object -First 400|ForEach-Object{
-          Add-Sw $_.Name $_.Version $_.Publisher $_.InstallLocation $null 'Microsoft Store / Appx' 'Store'
+          Add-Sw $_.Name $_.Version $_.Publisher $_.InstallLocation $null 'Microsoft Store / Appx' 'On-Device'
         }
       }catch{}
     }
@@ -186,11 +196,15 @@ function Collect-Win($s,$targetName){
       if($wg){
         $wgOut=@(& $wg.Source list --accept-source-agreements --disable-interactivity 2>$null)
         $wgStart=-1
-        for($wi=0;$wi -lt $wgOut.Count;$wi++){if($wgOut[$wi] -match '^-{5,}'){$wgStart=$wi+1;break}}
+        for($wi=0;$wi -lt $wgOut.Count;$wi++){
+          $cl=(($wgOut[$wi] -replace '\x1b\[[0-9;?]*[ -/]*[@-~]','') -replace '^.*\r','').Trim()
+          if($cl -match '^-{5,}'){$wgStart=$wi+1;break}
+        }
         if($wgStart -ge 0){
           for($wi=$wgStart;$wi -lt $wgOut.Count;$wi++){
-            $ln=([string]$wgOut[$wi]).Trim()
+            $ln=(($wgOut[$wi] -replace '\x1b\[[0-9;?]*[ -/]*[@-~]','') -replace '^.*\r','').Trim()
             if(-not $ln -or $ln.Length -lt 10){continue}
+            if($ln -match '^\d+\s+(upgrades?|installed)\b|^\d+\s+package\(s\)|^[-\\|/]+$'){continue}
             $cols=$ln -split '\s{2,}'
             if($cols.Count -ge 3){
               Add-Sw $cols[0] $cols[2] '' '' $null 'WinGet Package List' 'Package Manager'

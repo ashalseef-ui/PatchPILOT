@@ -88,6 +88,15 @@ function enrollDiscoveredHost(
     if (!existing.credentialRefId && credentialRefId) {
       existing.credentialRefId = credentialRefId;
     }
+    const existingOs = (existing.osOrFirmwareVersion || '').trim();
+    const discoveredOs = host.osVersion ? `${host.osHint} (${host.osVersion})` : host.osHint;
+    if (
+      (!existingOs || /^(unknown|unknown os|unscanned|none|n\/a)$/i.test(existingOs)) &&
+      discoveredOs &&
+      !/^(unknown|unknown os|unscanned|none|n\/a)$/i.test(discoveredOs.trim())
+    ) {
+      existing.osOrFirmwareVersion = discoveredOs;
+    }
     if (
       host.distinguishedName ||
       host.domain ||

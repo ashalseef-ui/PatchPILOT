@@ -419,7 +419,14 @@ export function normalizeWindowsSoftwareItems(
       installPath: cleanStr(x.installPath) || undefined,
       sizeMb: typeof x.sizeMb === 'number' && x.sizeMb > 0 ? x.sizeMb : undefined,
       source: String(x.source || defaultSource),
-      sourceCategory: x.sourceCategory === 'On-Device' ? 'On-Device' : 'Registry',
+      sourceCategory:
+        x.sourceCategory === 'On-Device' || x.sourceCategory === 'Store'
+          ? 'On-Device'
+          : x.sourceCategory === 'Package Manager' ||
+              x.sourceCategory === 'Runtime' ||
+              x.sourceCategory === 'Registry'
+            ? x.sourceCategory
+            : 'Registry',
     }));
   return dedupeSoftware(rawItems, 2000);
 }

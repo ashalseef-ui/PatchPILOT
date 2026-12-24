@@ -213,6 +213,60 @@ export function GovernancePolicyTab({
                   </label>
                 </div>
 
+                {/* Rollout Protection & Signature Policy */}
+                <div className="space-y-2 pt-2 border-t border-slate-100">
+                  <div className="text-xs font-medium text-slate-800">
+                    Rollout Protection &amp; Package Integrity
+                  </div>
+                  <div className="space-y-2">
+                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        disabled={!isAdmin}
+                        checked={Boolean(settings.autoRollbackOnFailure)}
+                        onChange={(e) =>
+                          onSettingsChange({
+                            ...settings,
+                            autoRollbackOnFailure: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-slate-900 block">
+                          Automatic rollback on rollout halt
+                        </span>
+                        <span className="text-slate-500 block">
+                          Reverts endpoints updated in the same run if the failure threshold pauses deployment.
+                        </span>
+                      </span>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        disabled={!isAdmin}
+                        checked={Boolean(settings.requireAuthenticodeSignature)}
+                        onChange={(e) =>
+                          onSettingsChange({
+                            ...settings,
+                            requireAuthenticodeSignature: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-slate-900 block">
+                          Require valid Authenticode signatures on Windows installers
+                        </span>
+                        <span className="text-slate-500 block">
+                          Blocks unsigned or untrusted .msi, .msu, .cab, and .exe packages (tampered hashes are always blocked).
+                        </span>
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
                 {/* Risk SLA Targets */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
                   <div className="text-xs font-medium text-slate-800">

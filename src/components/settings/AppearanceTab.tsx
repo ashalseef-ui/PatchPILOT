@@ -1,5 +1,6 @@
 import { Check, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useTheme } from '../../theme/ThemeContext.tsx';
+import { getConceptMiniPreviewBackground } from '../../theme/conceptThemes.ts';
 import {
   ACCENT_PRESETS,
   DENSITY_OPTIONS,
@@ -16,6 +17,8 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
   const isTop = preset.defaultLayout === 'top-ribbon';
   const isDock = preset.defaultLayout === 'floating-dock';
 
+  const conceptBg = getConceptMiniPreviewBackground(preset.id);
+
   return (
     <div
       aria-hidden="true"
@@ -24,14 +27,15 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
         backgroundColor: canvas,
         borderColor: border,
         backgroundImage:
-          preset.id === 'tactical-amber'
+          conceptBg.backgroundImage ??
+          (preset.id === 'tactical-amber'
             ? 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)'
             : preset.id === 'spatial-atlas'
               ? 'radial-gradient(circle at 18% 12%, rgba(20,241,217,0.22), transparent 60%), radial-gradient(circle at 86% 24%, rgba(79,70,229,0.28), transparent 65%)'
               : preset.id === 'prism-pulse'
                 ? 'radial-gradient(circle at 14% 0%, rgba(124,58,237,0.2), transparent 60%), radial-gradient(circle at 88% 10%, rgba(6,182,212,0.18), transparent 58%)'
-                : undefined,
-        backgroundSize: preset.id === 'tactical-amber' ? '12px 12px' : undefined,
+                : undefined),
+        backgroundSize: conceptBg.backgroundSize ?? (preset.id === 'tactical-amber' ? '12px 12px' : undefined),
       }}
     >
       {isTop && (
@@ -180,7 +184,7 @@ export function AppearanceTab({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
           {THEME_PRESETS.map((item) => {
             const active = item.id === theme.presetId;
             return (

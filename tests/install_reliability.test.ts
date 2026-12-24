@@ -455,5 +455,105 @@ describe('Robust Install Engine (pre-checks, deferred 3m retry, 5m timeout, tran
 
     assert.match(verifyPs, /New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 60000/);
     assert.match(verifyPs, /if\(\$am -eq 'Kerberos' -and \$isIp\)\{continue\}/);
+    assert.match(deployPs, /Get-AuthenticodeSignature/);
+    assert.match(deployPs, /HashMismatch/);
+    assert.match(deployPs, /NotTrusted/);
+    assert.match(deployPs, /reqAuthSig/);
+  });
+
+  it('automatically rolls back earlier succeeded targets when threshold triggers and autoRollbackOnFailure is enabled', async () => {
+    const { db, deployment } = makeBaseDeploymentDb(6);
+    db.settings.defaultFailureThresholdPercent = 30;
+    db.maintenanceWindows = [
+      {
+        id: 'mw-rolling-rb',
+        name: 'Rolling Safety Window',
+        assetGroup: 'All Windows',
+        recurrence: 'Weekly',
+        dayOfWeek: 'Sunday',
+        startTime: '00:00',
+        endTime: '23:59',
+        nextRunAt: new Date(Date.now() + 3600_000).toISOString(),
+        timezone: 'UTC',
+        blackoutDates: [],
+        maxConcurrentJobs: 3,
+        preHealthChecks: ['Disk space check'],
+        postHealthChecks: [],
+        failureThresholdPercent: 30,
+        rebootCoordination: 'Staggered',
+        sequencingStrategy: 'Rolling',
+        active: true,
+      },
+    ];
+    deployment.maintenanceWindowId = 'mw-rolling-rb';
+    deployment.outsideWindowOverride = true;
+
+    const executed: string[] = [];
+    const res = await runDeploymentExecution(db, deployment.id, adminActor, {
+      skipPersist: true,
+      skipPreInstallCheck: true,
+      tenantId: 'test-threshold-autorollback',
+      sequencingStrategy: 'Rolling',
+      autoRollbackOnFailure: true,
+      deployExecutor: async ({ asset }) => {
+        executed.push(asset.id);
+        if (asset.id === 'ast-rel-1') {
+          return {
+            adapterName: 'Mock WinRM',
+            deployRes: { success: true, rebootTriggered: false, verifiedInstalled: true, adapterName: 'Mock WinRM', logs: [] },
+            verifyRes: { verified: true, adapterName: 'Mock WinRM', detectedVersion: '10.0.20348.2582', evidence: 'ok' },
+          };
+        }
+        return {
+          adapterName: 'Mock WinRM',
+          deployRes: {
+            success: false,
+            rebootTriggered: false,
+            verifiedInstalled: false,
+            adapterName: 'Mock WinRM',
+            error: 'Windows Installer exit code 1603: fatal error during installation',
+            logs: [],
+          },
+          verifyRes: null,
+        };
+      },
+    });
+
+    assert.equal(executed.length, 3, 'Wave 1 of maxConcurrentJobs=3 runs before Wave 2 pauses');
+    assert.equal(res.pausedDueToThreshold, true);
+    assert.equal(deployment.executionSummary?.autoRollbackTriggered, true);
+    assert.equal(deployment.status, 'Paused');
+    assert.match(deployment.executionSummary?.rootCauseSummary || '', /1603/);
+    assert.equal(db.deploymentTargets.find((t) => t.assetId === 'ast-rel-1')?.status, 'Rolled Back');
+    assert.equal(db.deploymentTargets.find((t) => t.assetId === 'ast-rel-4')?.status, 'Paused');
+    assert.ok(deployment.rollbackSummary);
+  });
+
+  it('translates Windows Installer/DISM/Authenticode errors and aggregates dominant rollout root cause', async () => {
+    const { analyzeRolloutFailures, translateErrorMessage } = await import('../shared/errorHints.ts');
+
+    const sigHint = translateErrorMessage('Install blocked: Authenticode status HashMismatch');
+    assert.equal(sigHint.matched, true);
+    assert.match(sigHint.summary, /signature verification failed/i);
+
+    const dismHint = translateErrorMessage('DISM failed with 0x800f081f source files not found');
+    assert.equal(dismHint.matched, true);
+    assert.match(dismHint.suggestion, /RestoreHealth/i);
+
+    const naHint = translateErrorMessage('WUSA exited 2359302 (0x80240017)');
+    assert.equal(naHint.matched, true);
+    assert.match(naHint.summary, /not applicable/i);
+
+    const analysis = analyzeRolloutFailures([
+      { hostname: 'SRV-01', status: 'Failed', lastError: 'Authenticode check failed: NotTrusted' },
+      { hostname: 'SRV-02', status: 'Failed', lastError: 'SHA-256 verification failed on package' },
+      { hostname: 'SRV-03', status: 'Failed', lastError: 'Timed out connecting to WinRM' },
+      { hostname: 'SRV-04', status: 'Succeeded', lastError: null },
+    ]);
+    assert.ok(analysis);
+    assert.equal(analysis.category, 'Integrity');
+    assert.equal(analysis.count, 2);
+    assert.match(analysis.summary, /2\/3 failed target/);
   });
 });
+

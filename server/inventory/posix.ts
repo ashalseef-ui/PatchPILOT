@@ -117,31 +117,28 @@ function readLinuxBattery(): AssetBatteryInfo | null {
   }
 }
 
-async function collectPosixDiskVolumes(): Promise<AssetDiskVolume[]> {
-  // Prefer df -P -T -k on Linux for real filesystem types; fall back to df -P -k on macOS/BusyBox.
-  let res = await safeExecFile('df', ['-P', '-T', '-k'], 4000, 2 * 1024 * 1024);
-  let hasTypeCol = res.stdout.includes('Type');
-  if (!hasTypeCol) {
-    res = await safeExecFile('df', ['-P', '-k'], 4000, 2 * 1024 * 1024);
-  }
-  const lines = res.stdout.split('\n').slice(1);
+export function parsePosixDfOutput(stdout: string, hasTypeCol: boolean): AssetDiskVolume[] {
+  const lines = stdout.split('\n').slice(1);
   const seenMounts = new Set<string>();
   const volumes: AssetDiskVolume[] = [];
 
   for (const raw of lines) {
-    const parts = raw.trim().split(/\s+/);
-    const minCols = hasTypeCol ? 7 : 6;
-    if (parts.length < minCols) continue;
-    const device = parts[0];
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    const match = hasTypeCol
+      ? trimmed.match(/^(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+%|-)\s+(.+)$/)
+      : trimmed.match(/^(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+%|-)\s+(.+)$/);
+    if (!match) continue;
+    const device = match[1];
     const fsType = hasTypeCol
-      ? parts[1]
+      ? match[2]
       : device === 'none'
         ? 'overlay/virtual'
         : 'POSIX';
-    const totalKbStr = parts[hasTypeCol ? 2 : 1];
-    const usedKbStr = parts[hasTypeCol ? 3 : 2];
-    const freeKbStr = parts[hasTypeCol ? 4 : 3];
-    const mount = parts[hasTypeCol ? 6 : 5];
+    const totalKbStr = hasTypeCol ? match[3] : match[2];
+    const usedKbStr = hasTypeCol ? match[4] : match[3];
+    const freeKbStr = hasTypeCol ? match[5] : match[4];
+    const mount = (hasTypeCol ? match[7] : match[6]).trim();
     if (device === 'tmpfs' || device === 'devtmpfs') continue;
     if (device === 'none' && mount !== '/') continue;
     if (
@@ -170,6 +167,16 @@ async function collectPosixDiskVolumes(): Promise<AssetDiskVolume[]> {
     });
   }
   return volumes.slice(0, 24);
+}
+
+async function collectPosixDiskVolumes(): Promise<AssetDiskVolume[]> {
+  // Prefer df -P -T -k on Linux for real filesystem types; fall back to df -P -k on macOS/BusyBox.
+  let res = await safeExecFile('df', ['-P', '-T', '-k'], 4000, 2 * 1024 * 1024);
+  const hasTypeCol = res.stdout.includes('Type');
+  if (!hasTypeCol) {
+    res = await safeExecFile('df', ['-P', '-k'], 4000, 2 * 1024 * 1024);
+  }
+  return parsePosixDfOutput(res.stdout, hasTypeCol);
 }
 
 async function collectLinuxPhysicalDisks(): Promise<AssetPhysicalDisk[]> {

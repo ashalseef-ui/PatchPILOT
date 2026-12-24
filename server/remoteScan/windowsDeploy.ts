@@ -97,6 +97,7 @@ $hints=@($cfg.productHints|Where-Object{$_})
 $stagedLocal=[string]$cfg.stagedFilePath
 $stagedName=[string]$cfg.stagedFilename
 $stagedSha=[string]$cfg.stagedSha256
+$reqAuthSig=[bool]$cfg.requireAuthenticode
 ` +
     buildWinRmShortErrPs(240) +
     String.raw`
@@ -113,7 +114,8 @@ $execStagedOrWua={
     [string]$targetVersion,
     [string]$hintsJoined,
     [string]$workDir,
-    [bool]$runningLocally
+    [bool]$runningLocally,
+    [bool]$requireAuthenticode
   )
   $ErrorActionPreference='Stop'
   $ProgressPreference='SilentlyContinue'
@@ -287,6 +289,8 @@ try{
     })
     $psi=New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName=$exe
+    $wd=Split-Path -Parent $exe
+    if($wd -and (Test-Path -LiteralPath $wd -ErrorAction SilentlyContinue)){$psi.WorkingDirectory=$wd}
     $psi.Arguments=($quoted -join ' ')
     $psi.UseShellExecute=$false
     $psi.CreateNoWindow=$true
@@ -301,6 +305,22 @@ try{
 
   function Install-StagedArchiveOrBinary([string]$targetFile,[string]$displayName,[string]$stageDir){
     $ext=[System.IO.Path]::GetExtension($targetFile).ToLowerInvariant()
+    if($ext -in @('.msu','.cab','.msi','.msp','.exe','.msix','.msixbundle','.appx')){
+      try{
+        $sig=Get-AuthenticodeSignature -LiteralPath $targetFile -ErrorAction Stop
+        $st=[string]$sig.Status
+        if($st -eq 'HashMismatch' -or $st -eq 'NotTrusted'){
+          return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted='Get-AuthenticodeSignature';details=$null;error="Authenticode signature check failed ($st) for $displayName on $env:COMPUTERNAME."}
+        }
+        if($requireAuthenticode -and $st -ne 'Valid'){
+          return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted='Get-AuthenticodeSignature';details=$null;error="Authenticode policy blocked unsigned or untrusted installer $displayName (status: $st)."}
+        }
+      }catch{
+        if($requireAuthenticode){
+          return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted='Get-AuthenticodeSignature';details=$null;error="Authenticode verification error for $($displayName): $(Short-Err $_.Exception.Message)"}
+        }
+      }
+    }
     if($ext -eq '.msu'){
       if($kbId -match '^KB\d{4,8}$' -and (Get-HotFix -Id $kbId -ErrorAction SilentlyContinue)){
         return [PSCustomObject]@{ok=$true;rebootRequired=$false;alreadyInstalled=$true;commandExecuted="Get-HotFix -Id $kbId";details="$kbId is already installed on $env:COMPUTERNAME.";error=$null}
@@ -422,18 +442,97 @@ try{
     if($wuaOut.ok){return $wuaOut}
 
     if($updateType -eq 'Application Update'){
-      $wg=Get-Command 'winget.exe' -ErrorAction SilentlyContinue
-      if(-not $wg){
-        $cands=@(Get-ChildItem 'C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe\winget.exe' -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending|Select-Object -First 1)
-        if($cands.Count -gt 0){$wg=$cands[0].FullName}
-      }else{$wg=$wg.Source}
-      if($wg){
-        foreach($hint in (Get-ProductMatches $hintsJoined)){
-          $wArgs=@('upgrade','--name',$hint,'--exact','--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
-          $wc=Invoke-ProcBounded $wg $wArgs 240000
-          if($wc -eq 0 -or $wc -eq -1978335189){
-            return [PSCustomObject]@{ok=$true;rebootRequired=$false;alreadyInstalled=($wc -eq -1978335189);commandExecuted="winget.exe upgrade --name '$hint' --exact --silent";details="Upgraded $hint via winget on $env:COMPUTERNAME.";error=$null}
+      $wgCands=@();$apxDenied=$false
+      $wgCmd=Get-Command 'winget.exe' -ErrorAction SilentlyContinue
+      if($wgCmd -and $wgCmd.Source){$wgCands+=[string]$wgCmd.Source}
+      try{
+        foreach($ax in (@(Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -AllUsers -ErrorAction Stop)+@(Get-AppxPackage -Name 'Microsoft.DesktopAppInstaller' -ErrorAction SilentlyContinue))){
+          if($ax -and $ax.InstallLocation){
+            $ep=Join-Path $ax.InstallLocation 'winget.exe'
+            if(($wgCands -notcontains $ep) -and (Test-Path -LiteralPath $ep -ErrorAction SilentlyContinue)){$wgCands+=$ep}
           }
+        }
+      }catch{if(([string]$_.Exception.Message) -match 'access is denied|unauthorized'){$apxDenied=$true}}
+      foreach($c in @(Get-ChildItem 'C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe\winget.exe' -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending)){
+        if($wgCands -notcontains $c.FullName){$wgCands+=$c.FullName}
+      }
+      $sawWgDenied=$false
+      foreach($hint in (Get-ProductMatches $hintsJoined)){
+        $wArgs=@('upgrade','--name',$hint,'--exact','--silent','--accept-package-agreements','--accept-source-agreements','--disable-interactivity')
+        foreach($cand in $wgCands){
+          try{
+            $wc=Invoke-ProcBounded $cand $wArgs 240000
+            if($wc -eq 0 -or $wc -eq -1978335189){
+              return [PSCustomObject]@{ok=$true;rebootRequired=$false;alreadyInstalled=($wc -eq -1978335189);commandExecuted="winget.exe upgrade --name '$hint' --exact --silent";details="Upgraded $hint via winget on $env:COMPUTERNAME.";error=$null}
+            }
+          }catch{
+            if(([string]$_.Exception.Message) -match 'access is denied|unauthorized|cannot be accessed'){$sawWgDenied=$true}
+          }
+        }
+      }
+      $wid=[Security.Principal.WindowsIdentity]::GetCurrent()
+      $isAdm=([Security.Principal.WindowsPrincipal]$wid).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+      $isSys=($wid.User.Value -eq 'S-1-5-18')
+      if(($sawWgDenied -or $apxDenied) -and -not $isSys -and $isAdm){
+        $baseDir=Join-Path $env:ProgramData 'PatchPilot\tmp'
+        if(-not (Test-Path -LiteralPath $baseDir)){New-Item -ItemType Directory -Path $baseDir -Force|Out-Null}
+        $wgDir=Join-Path $baseDir ('wgd-'+[guid]::NewGuid().ToString('N').Substring(0,8))
+        New-Item -ItemType Directory -Path $wgDir -Force|Out-Null
+        $outJ=Join-Path $wgDir 'out.json';$psF=Join-Path $wgDir 'run.ps1';$tn='PatchPilotWGDep_'+[guid]::NewGuid().ToString('N').Substring(0,10)
+        $hintsEsc=($hintsJoined -replace "'","''")
+        $outEsc=($outJ -replace "'","''")
+        $sysScript=@(
+          '$ErrorActionPreference=''Stop''',
+          ('$out='''+$outEsc+''''),
+          ('$hj='''+$hintsEsc+''''),
+          'try{',
+          '  $b=$null;$ax=@(Get-AppxPackage -Name ''Microsoft.DesktopAppInstaller'' -AllUsers -ErrorAction SilentlyContinue|Select-Object -First 1)',
+          '  if($ax.Count -gt 0 -and $ax[0].InstallLocation){$p=Join-Path $ax[0].InstallLocation ''winget.exe'';if(Test-Path -LiteralPath $p){$b=$p}}',
+          '  if(-not $b){$c=@(Get-ChildItem ''C:\Program Files\WindowsApps\Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe\winget.exe'' -ErrorAction SilentlyContinue|Sort-Object LastWriteTime -Descending|Select-Object -First 1);if($c.Count -gt 0){$b=$c[0].FullName}}',
+          '  if(-not $b){[PSCustomObject]@{ok=$false}|ConvertTo-Json -Compress|Set-Content -LiteralPath $out -Encoding UTF8;exit 0}',
+          '  foreach($h in ($hj -split ''\|'')){',
+          '    $t=$h.Trim();if($t.Length -lt 2){continue}',
+          '    $esc=($t -replace ''(\\*)"'',''$1$1\"'') -replace ''(\\+)$'',''$1$1''',
+          '    $q=if($t -match ''[\s"]''){''"''+$esc+''"''}else{$t}',
+          '    $psi=New-Object System.Diagnostics.ProcessStartInfo;$psi.FileName=$b;$psi.WorkingDirectory=(Split-Path -Parent $b)',
+          '    $psi.Arguments=("upgrade --name $q --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity")',
+          '    $psi.UseShellExecute=$false;$psi.CreateNoWindow=$true',
+          '    $pr=[System.Diagnostics.Process]::Start($psi);$null=$pr.WaitForExit(210000)',
+          '    $ec=if(-not $pr.HasExited){try{$pr.Kill()}catch{};1460}else{[int]$pr.ExitCode}',
+          '    if($ec -eq 0 -or $ec -eq -1978335189){[PSCustomObject]@{ok=$true;code=$ec;hint=$t}|ConvertTo-Json -Compress|Set-Content -LiteralPath $out -Encoding UTF8;exit 0}',
+          '  }',
+          '  [PSCustomObject]@{ok=$false}|ConvertTo-Json -Compress|Set-Content -LiteralPath $out -Encoding UTF8',
+          '}catch{[PSCustomObject]@{ok=$false;err=$_.Exception.Message}|ConvertTo-Json -Compress|Set-Content -LiteralPath $out -Encoding UTF8}'
+        )
+        try{
+          Set-Content -LiteralPath $psF -Value ($sysScript -join [Environment]::NewLine) -Encoding UTF8
+          $qPs=if($psF -match '\s'){'"'+$psF+'"'}else{$psF}
+          $null=& schtasks.exe /Create /TN $tn /TR ('powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File '+$qPs) /SC ONCE /ST 00:00 /RU SYSTEM /F 2>&1
+          if($LASTEXITCODE -eq 0){
+            $null=& schtasks.exe /Run /TN $tn 2>&1
+            if($LASTEXITCODE -eq 0){
+              for($i=0;$i -lt 150;$i++){
+                if(Test-Path -LiteralPath $outJ){
+                  Start-Sleep -Milliseconds 300
+                  $raw=Get-Content -LiteralPath $outJ -Raw -ErrorAction SilentlyContinue
+                  if($raw){
+                    try{
+                      $jr=$raw|ConvertFrom-Json
+                      if($jr.ok){
+                        $alr=([int]$jr.code -eq -1978335189)
+                        return [PSCustomObject]@{ok=$true;rebootRequired=$false;alreadyInstalled=$alr;commandExecuted="winget.exe upgrade --name '$($jr.hint)' --exact --silent";details="Upgraded $($jr.hint) via winget on $env:COMPUTERNAME.";error=$null}
+                      }
+                      break
+                    }catch{}
+                  }
+                }
+                Start-Sleep -Milliseconds 1500
+              }
+            }
+          }
+        }finally{
+          try{& schtasks.exe /Delete /TN $tn /F 2>$null|Out-Null}catch{}
+          if(Test-Path -LiteralPath $wgDir){try{Remove-Item -LiteralPath $wgDir -Recurse -Force -ErrorAction SilentlyContinue}catch{}}
         }
       }
     }
@@ -452,7 +551,7 @@ try{
 
 $hintsJoined=($hints -join '|')
 if($isLocal){
-  $r=& $execStagedOrWua $stagedLocal $stagedName $stagedSha $kb $extId $uTitle $uType $srcUid $targetVer $hintsJoined '' $true
+  $r=& $execStagedOrWua $stagedLocal $stagedName $stagedSha $kb $extId $uTitle $uType $srcUid $targetVer $hintsJoined '' $true $reqAuthSig
   [PSCustomObject]@{
     ok=[bool]$r.ok;transport='Local Host (Windows)';rebootRequired=[bool]$r.rebootRequired
     alreadyInstalled=[bool]$r.alreadyInstalled;commandExecuted=[string]$r.commandExecuted
@@ -486,7 +585,7 @@ foreach($t in $targets){
         Copy-Item -LiteralPath $stagedLocal -Destination $rFile -ToSession $sess -Force
       }
       $res=Invoke-Command -Session $sess -ScriptBlock $execStagedOrWua -ArgumentList @(
-        $rFile,$stagedName,$stagedSha,$kb,$extId,$uTitle,$uType,$srcUid,$targetVer,$hintsJoined,$rDir,$false
+        $rFile,$stagedName,$stagedSha,$kb,$extId,$uTitle,$uType,$srcUid,$targetVer,$hintsJoined,$rDir,$false,$reqAuthSig
       )
       if($res){
         [PSCustomObject]@{
@@ -707,7 +806,7 @@ export async function runRemoteWindowsDeploy(
   update: UpdateItem,
   stagedPatch: StagedLocalPatchRef | null,
   ctx: VaultedCredentialContext | null,
-  options?: { isLocal?: boolean; signal?: AbortSignal }
+  options?: { isLocal?: boolean; signal?: AbortSignal; requireAuthenticodeSignature?: boolean }
 ): Promise<DeploymentExecutionResult> {
   const isLocal = Boolean(options?.isLocal);
   const logs: AdapterLog[] = [
@@ -800,6 +899,7 @@ export async function runRemoteWindowsDeploy(
     stagedFilePath: verifiedStaged ? verifiedStaged.absolutePath : '',
     stagedFilename: verifiedStaged ? sanitizePatchFilename(verifiedStaged.filename) : '',
     stagedSha256: verifiedStaged ? verifiedStaged.sha256 : '',
+    requireAuthenticode: Boolean(options?.requireAuthenticodeSignature),
   });
 
   const psScript = buildRemoteWindowsDeployPsScript();

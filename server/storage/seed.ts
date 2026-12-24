@@ -57,6 +57,8 @@ export function createLiveDatabase(): PatchPilotDatabase {
       preferLocalPatchRepo: true,
       requireCentralRepoOnly: false,
       requireStagedPackageChecksum: true,
+      requireAuthenticodeSignature: false,
+      autoRollbackOnFailure: false,
       manualScanOnly: true,
       auditRetentionDays: 365,
       riskSlaDays: { Critical: 7, High: 14, Medium: 30, Low: 90 },

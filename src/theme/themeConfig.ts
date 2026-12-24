@@ -1,9 +1,12 @@
+import { CONCEPT_THEME_PRESETS, type ConceptThemePresetId } from './conceptThemes.ts';
+
 export type ThemePresetId =
   | 'studio-obsidian'
   | 'tactical-amber'
   | 'nordic-daylight'
   | 'spatial-atlas'
-  | 'prism-pulse';
+  | 'prism-pulse'
+  | ConceptThemePresetId;
 
 export type LayoutMode = 'sidebar' | 'rail-dock' | 'top-ribbon' | 'floating-dock';
 
@@ -155,6 +158,7 @@ export const THEME_PRESETS: ThemePreset[] = [
       text: '#1e1b4b',
     },
   },
+  ...CONCEPT_THEME_PRESETS,
 ];
 
 export const LAYOUT_OPTIONS: LayoutOption[] = [

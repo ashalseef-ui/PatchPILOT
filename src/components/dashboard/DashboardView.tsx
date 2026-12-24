@@ -21,6 +21,16 @@ import {
 } from './DashboardPostureMatrix.tsx';
 import { DashboardRemediationBand, type DeviceMissingRow } from './DashboardRemediationBand.tsx';
 import type { AreaPoint, ChartDatum } from '../ui/DashboardCharts.tsx';
+import { ActionDeckLayout } from '../layouts/ActionDeckLayout.tsx';
+import { BentoHubLayout } from '../layouts/BentoHubLayout.tsx';
+import { FleetMapLayout } from '../layouts/FleetMapLayout.tsx';
+import {
+  buildLiveFleetStats,
+  type WorkspaceViewMode,
+} from '../layouts/layoutMetrics.ts';
+import { WorkspaceModeBar } from '../layouts/LayoutVisuals.tsx';
+import { SplitInspectorLayout } from '../layouts/SplitInspectorLayout.tsx';
+import { SwissEditorialLayout } from '../layouts/SwissEditorialLayout.tsx';
 
 export type NavView =
   | 'dashboard'
@@ -61,6 +71,9 @@ export function DashboardView({
   onOpenSetupWizard,
   checklistDismissed = false,
   onDismissChecklist,
+  viewMode = 'classic',
+  onChangeViewMode,
+  onScanSelected,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
@@ -76,6 +89,9 @@ export function DashboardView({
   onOpenSetupWizard?: (step?: WizardStepId) => void;
   checklistDismissed?: boolean;
   onDismissChecklist?: () => void;
+  viewMode?: WorkspaceViewMode;
+  onChangeViewMode?: (mode: WorkspaceViewMode) => void;
+  onScanSelected?: (ids: string[]) => void;
 }) {
   const {
     summary,
@@ -405,6 +421,22 @@ export function DashboardView({
     filterOptions.assetTypes.length > 1 ||
     filterOptions.criticalities.length > 1;
 
+  const liveStats = useMemo(
+    () => buildLiveFleetStats(workspace, analytics, scopedAssets),
+    [workspace, analytics, scopedAssets]
+  );
+
+  const [localViewMode, setLocalViewMode] = useState<WorkspaceViewMode>(viewMode);
+  const effectiveViewMode = onChangeViewMode ? viewMode : localViewMode;
+  const handleViewModeChange = (next: WorkspaceViewMode) => {
+    if (onChangeViewMode) onChangeViewMode(next);
+    else setLocalViewMode(next);
+  };
+  const handleScan = (ids: string[]) => {
+    if (onScanSelected) onScanSelected(ids);
+    else onNavigate('assets');
+  };
+
   const urgentCount =
     analytics.missingCriticalCount +
     analytics.slaMetrics.breachedCount +
@@ -459,6 +491,68 @@ export function DashboardView({
         </div>
       )}
 
+      <div className="flex items-center justify-end no-print">
+        <WorkspaceModeBar mode={effectiveViewMode} onChange={handleViewModeChange} />
+      </div>
+
+      {effectiveViewMode === 'bento-hub' && (
+        <BentoHubLayout
+          stats={liveStats}
+          trendPoints={trendPoints}
+          canOperate={canOperate}
+          onScanSelected={handleScan}
+          onSelectAsset={onSelectAsset}
+          onSelectUpdate={onSelectUpdate}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {effectiveViewMode === 'split-inspector' && (
+        <SplitInspectorLayout
+          stats={liveStats}
+          canOperate={canOperate}
+          onScanSelected={handleScan}
+          onSelectAsset={onSelectAsset}
+          onSelectUpdate={onSelectUpdate}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {effectiveViewMode === 'action-deck' && (
+        <ActionDeckLayout
+          stats={liveStats}
+          trendPoints={trendPoints}
+          canOperate={canOperate}
+          onScanSelected={handleScan}
+          onRetryFailedDeployment={onRetryFailedDeployment}
+          onSelectAsset={onSelectAsset}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {effectiveViewMode === 'fleet-map' && (
+        <FleetMapLayout
+          stats={liveStats}
+          canOperate={canOperate}
+          onScanSelected={handleScan}
+          onSelectAsset={onSelectAsset}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {effectiveViewMode === 'swiss-editorial' && (
+        <SwissEditorialLayout
+          stats={liveStats}
+          trendPoints={trendPoints}
+          canOperate={canOperate}
+          onScanSelected={handleScan}
+          onSelectAsset={onSelectAsset}
+          onNavigate={onNavigate}
+        />
+      )}
+
+      {effectiveViewMode === 'classic' && (
+      <>
       {/* Single focused Action Banner */}
       {urgentCount > 0 ? (
         <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950 no-print">
@@ -593,6 +687,8 @@ export function DashboardView({
             onNavigate={onNavigate}
           />
         </div>
+      )}
+      </>
       )}
     </div>
   );

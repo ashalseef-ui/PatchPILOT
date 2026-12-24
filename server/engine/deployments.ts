@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
+import { analyzeRolloutFailures } from '../../shared/errorHints.ts';
 import type {
   Asset,
   Deployment,
@@ -57,6 +58,7 @@ import {
   cancelDeferredInstallRetries,
   registerDeferredRetryTimer,
 } from './retryTimers.ts';
+import { executeDeploymentRollback, rollbackDeployment } from './rollback.ts';
 
 export { cancelDeferredInstallRetries };
 
@@ -98,6 +100,8 @@ export interface RunDeploymentExecutionOptions {
   deferredRetryDelayMs?: number;
   isDeferredRetryPass?: boolean;
   skipPreInstallCheck?: boolean;
+  sequencingStrategy?: MaintenanceWindow['sequencingStrategy'];
+  autoRollbackOnFailure?: boolean;
   safetyChecker?: SafetyCheckerFn;
   deployExecutor?: DeployExecutorFn;
 }
@@ -227,10 +231,12 @@ export async function runDeploymentExecution(
 
   const failureThresholdPct = mw?.failureThresholdPercent ?? db.settings.defaultFailureThresholdPercent ?? 20;
   const maxConcurrentJobs = mw?.maxConcurrentJobs ?? 5;
-  const sequencingStrategy: MaintenanceWindow['sequencingStrategy'] = mw?.sequencingStrategy ?? 'Rolling';
+  const sequencingStrategy: MaintenanceWindow['sequencingStrategy'] =
+    options?.sequencingStrategy ?? mw?.sequencingStrategy ?? 'Rolling';
   const perDeviceTimeoutMs = options?.perDeviceTimeoutMs ?? DEVICE_INSTALL_TIMEOUT_MS;
   const deferredRetryDelayMs = options?.deferredRetryDelayMs ?? DEFERRED_RETRY_DELAY_MS;
   const isDeferredRetryPass = Boolean(options?.isDeferredRetryPass);
+  const autoRollbackEnabled = options?.autoRollbackOnFailure ?? Boolean(db.settings.autoRollbackOnFailure);
   const delayLabel = formatDelayLabel(deferredRetryDelayMs);
 
   const allTargets = db.deploymentTargets.filter((t) => t.deploymentId === deployment.id);
@@ -503,6 +509,8 @@ export async function runDeploymentExecution(
 
   let failureCountThisRun = 0;
   let pausedDueToThreshold = false;
+  let autoRollbackTriggered = false;
+  const succeededThisRunAssetIds: string[] = [];
   let stoppedByUser = false;
   let processed = 0;
 
@@ -835,6 +843,7 @@ export async function runDeploymentExecution(
               const deployRes = await runRemoteWindowsDeploy(asset, update, stagedPayload, credCtx, {
                 isLocal,
                 signal,
+                requireAuthenticodeSignature: Boolean(db.settings.requireAuthenticodeSignature),
               });
               const verifyRes =
                 deployRes.success && !deployRes.rebootTriggered
@@ -1046,6 +1055,7 @@ export async function runDeploymentExecution(
           target.status = 'Reboot Required';
           target.progressPercent = 70;
           target.lastError = null;
+          succeededThisRunAssetIds.push(asset.id);
           if (au) {
             au.status = 'Reboot required';
             au.evidence = 'Package staged; reboot pending before post-reboot verification scan can confirm compliance.';
@@ -1071,6 +1081,7 @@ export async function runDeploymentExecution(
           target.status = 'Verifying';
           target.progressPercent = 85;
           if (verifyRes?.verified) {
+            succeededThisRunAssetIds.push(asset.id);
             applyTargetVerifiedSuccess(db, target, asset, update, au, verifyRes.detectedVersion, verifyRes.evidence);
             setReport({
               assetId: asset.id,
@@ -1138,6 +1149,50 @@ export async function runDeploymentExecution(
   } finally {
     const nowEnd = new Date().toISOString();
 
+    const targetReports = Array.from(reportByAssetId.values());
+    const rootCause = analyzeRolloutFailures(targetReports);
+    const rootCauseSummary = rootCause
+      ? `${rootCause.summary} Next step: ${rootCause.suggestedAction}`
+      : null;
+
+    if (pausedDueToThreshold && autoRollbackEnabled && succeededThisRunAssetIds.length > 0 && !stoppedByUser) {
+      try {
+        const rbReason = `Automatic rollback after reaching ${failureThresholdPct}% failure threshold`;
+        if (options?.deployExecutor || options?.skipPersist) {
+          rollbackDeployment(db, deployment.id, actor, rbReason, {
+            targetAssetIds: succeededThisRunAssetIds,
+            skipPersist: true,
+          });
+        } else {
+          await executeDeploymentRollback(db, deployment.id, actor, rbReason, {
+            targetAssetIds: succeededThisRunAssetIds,
+            skipPersist: true,
+            tenantId: effectiveTenantId,
+            ephemeralDomainCtx: options?.ephemeralDomainCtx,
+            overrideCredentialRefId: options?.overrideCredentialRefId,
+          });
+        }
+        autoRollbackTriggered = true;
+        pushJobEvent(
+          db,
+          jobId,
+          deployment.id,
+          null,
+          'WARN',
+          `Automatic rollback triggered for ${succeededThisRunAssetIds.length} wave target(s) because failure threshold (${failureThresholdPct}%) was breached.`
+        );
+      } catch (rbErr) {
+        pushJobEvent(
+          db,
+          jobId,
+          deployment.id,
+          null,
+          'ERROR',
+          `Automatic rollback failed: ${rbErr instanceof Error ? rbErr.message : 'Unable to revert target(s)'}`
+        );
+      }
+    }
+
     const summary: DeploymentExecutionSummary = {
       jobId,
       initiatedByUserId: actor.id,
@@ -1154,7 +1209,9 @@ export async function runDeploymentExecution(
       failedCount: 0,
       queuedCount: 0,
       retriedCount: 0,
-      targets: Array.from(reportByAssetId.values()),
+      autoRollbackTriggered,
+      rootCauseSummary,
+      targets: targetReports,
     };
     finalizeExecutionSummary(summary, nowEnd, stoppedByUser, pausedDueToThreshold);
     deployment.executionSummary = summary;
@@ -1177,6 +1234,12 @@ export async function runDeploymentExecution(
     } else if (pausedDueToThreshold) {
       deployment.status = 'Paused';
       deployment.completedAt = null;
+      if (autoRollbackTriggered && deployment.pausedReason) {
+        deployment.pausedReason = `${deployment.pausedReason} Automatic rollback reverted ${succeededThisRunAssetIds.length} earlier target(s).`;
+      }
+      if (rootCauseSummary && deployment.pausedReason && !deployment.pausedReason.includes(rootCauseSummary)) {
+        deployment.pausedReason = `${deployment.pausedReason} ${rootCauseSummary}`;
+      }
     } else if (totalDeferred > 0) {
       deployment.status = 'Paused';
       deployment.pausedReason = `${totalDeferred} target(s) deferred due to pending shutdown, reboot, or active installer lock. Automatic retry scheduled in ${delayLabel}.`;
@@ -1188,11 +1251,11 @@ export async function runDeploymentExecution(
     } else if (totalFailure > 0 && totalSuccess > 0) {
       deployment.status = 'Partially Completed';
       deployment.completedAt = nowEnd;
-      deployment.pausedReason = `${totalSuccess} succeeded, ${totalFailure} failed${totalSkipped > 0 ? `, ${totalSkipped} skipped` : ''}. Use per-device Retry to finish remaining targets.`;
+      deployment.pausedReason = `${totalSuccess} succeeded, ${totalFailure} failed${totalSkipped > 0 ? `, ${totalSkipped} skipped` : ''}.${rootCauseSummary ? ` ${rootCauseSummary}` : ' Use per-device Retry to finish remaining targets.'}`;
     } else if (totalFailure > 0) {
       deployment.status = 'Failed';
       deployment.completedAt = nowEnd;
-      deployment.pausedReason = allTargets.find((t) => t.lastError)?.lastError || 'Deployment failed on target device(s).';
+      deployment.pausedReason = rootCauseSummary || allTargets.find((t) => t.lastError)?.lastError || 'Deployment failed on target device(s).';
     } else if (totalSkipped > 0 || totalStillPending > 0) {
       deployment.status = 'Partially Completed';
       deployment.completedAt = nowEnd;
