@@ -46,7 +46,7 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     term: 'Domain Scan vs. CIDR Scan',
     category: 'Inventory & Discovery',
     summary: 'Two discovery modes under Assets for finding endpoints before adding them.',
-    details: 'Domain Scan queries Active Directory (LDAP/LDAPS) for computer accounts and OU structure. CIDR Scan sweeps the full IPv4 subnet or range (no 512-host cap, with live progress and Stop support), assigns your default vaulted credential (or a chosen override), and automatically triggers full inventory scanning on newly added endpoints.',
+    details: 'Domain Scan queries Active Directory (LDAP/LDAPS) and trusts AD OS metadata first so Windows PCs are never skipped due to naming quirks. CIDR Scan sweeps the full IPv4 subnet on Windows management ports, checks WinRM (Microsoft-HTTPAPI) banners and runs secondary printer/camera/VoIP port checks on ambiguous SMB hosts, holds unconfirmed SMB-only responders from auto-enrollment, and puts every excluded device in a reviewable Skipped tab with the exact reason.',
   },
   {
     term: 'Inventory Scan (Non-Modifying)',
@@ -103,10 +103,16 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     details: 'PatchPilot v1.0.0 removes global Read-Only Mode locks. You can inspect devices, scan inventory, download verified patches, and plan rollouts without extra switches. Admin credentials are prompted only when executing software installs, uninstalls, patch deployments, or rollbacks.',
   },
   {
-    term: 'Direct Deployments & Readiness Checks',
+    term: 'Direct Deployments, Dry-Run & Readiness Checks',
     category: 'Deployment & Governance',
-    summary: 'Target all eligible devices or pick specific endpoints with automated safety checks.',
-    details: 'Before queuing a rollout, PatchPilot verifies prerequisites, local SHA-256 staged installers, firmware backups, maintenance windows, and multi-approver rules for Critical Production targets.',
+    summary: 'Target all eligible devices or pick specific endpoints with automated safety checks and non-mutating dry runs.',
+    details: 'Before queuing a rollout, PatchPilot verifies prerequisites, local SHA-256 staged installers, firmware backups, maintenance windows, and multi-approver rules for Critical Production targets. API callers can also pass dryRun: true to execute endpoints to preview the exact target plan and any blockers without prompting for credentials or changing devices.',
+  },
+  {
+    term: 'Appearance, Themes & Layout Shells',
+    category: 'Deployment & Governance',
+    summary: 'Customize colors, dark mode, layout shell, and density under Settings → Appearance.',
+    details: 'Choose from 5 built-in theme presets, 4 navigation layouts (including a floating dock), 8 accent options, and compact/comfortable spacing. Preferences save locally in your browser without affecting fleet data.',
   },
 ];
 
@@ -168,7 +174,7 @@ export function buildTutorialSteps(
       whyItMatters: 'Adding a device via CIDR/AD only gives its name and IP. PatchPilot collects real installed packages, drivers, KBs, and OS build details—showing honest status and fix steps if WinRM/CIM/connector access is unavailable.',
       steps: [
         { action: 'Verify credentials or connector assignment', detail: 'Remote Windows devices automatically use WinRM (5985/5986) or CIM/DCOM even when a Domain User / Password profile uses port 445. On Linux servers, pair a Windows On-Premises Connector for full Windows inventory.' },
-        { action: 'Run an Inventory Scan', detail: 'Newly added CIDR/AD endpoints scan automatically when auto-scan is enabled. Anytime later, click "Scan All" in Endpoints, select rows to scan, or open a device drawer and click "Scan Device".' },
+        { action: 'Run a Targeted or Full Scan', detail: 'Newly added CIDR/AD endpoints scan automatically when auto-scan is enabled. Anytime later, click "Scan" in Endpoints (or open its dropdown) to pick Full Deep Scan, Quick Reachability, Hardware & Drivers, Installed Software & KBs, Pending Windows Updates, or Compliance Only — also available on selected rows and inside each device drawer.' },
         { action: 'Inspect collected software & patches', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches". All 3 Software Catalog views (OS & Endpoints, App Matrix, Per-Machine) update automatically across all devices.' },
       ],
       keyOutputs: [
@@ -237,9 +243,9 @@ export function buildTutorialSteps(
       definition: 'Stage SHA-256 verified installers under Patches → Storage & Sources and deploy updates directly to all eligible devices or a selected subset — no mode lock to unlock first.',
       whyItMatters: 'You can prepare downloads and inspect devices freely, while every install, uninstall, deployment, or rollback prompts for credentials and records a complete audit trail.',
       steps: [
-        { action: 'Review scan defaults & thresholds (Settings → Policy & Safety)', detail: 'PatchPilot v1.0.0 runs with direct actions enabled and credential prompts on changes only. Expand "Advanced policy, automation & SLA thresholds" if you need custom pause, stale, sync, or SLA settings.' },
+        { action: 'Review scan defaults & thresholds (Settings → Policy & Safety)', detail: 'PatchPilot v1.0.0 runs with direct actions enabled and credential prompts on changes only. Expand "Advanced policy, automation & SLA thresholds" if you need custom pause, stale, sync, or SLA settings, or switch themes under Settings → Appearance.' },
         { action: 'Stage OS patches and drivers separately (with existing-file pre-check)', detail: 'In a device’s Updates tab or under Patches, OS Patches and Drivers show item sizes plus total size on top and download separately with an inline progress bar. Before downloading, PatchPilot checks local storage for existing files and disables the download button once everything in that category is stored.' },
-        { action: 'Patch strictly from local storage & verify by rescan', detail: 'The Patch button only activates after an update’s verified file is stored locally (never online). Choose all eligible devices or pick specific devices, click Deploy Update, confirm credentials in the popup, and endpoints copy the SHA-256 verified file from your repo, install locally, and rescan to report Compliant, Failed, or Reboot required.' },
+        { action: 'Verify readiness (or dry-run) & patch strictly from local storage', detail: 'The Patch button only activates after an update’s verified file is stored locally (never online). Choose all eligible devices or pick specific devices (API also supports dryRun: true for a non-mutating pre-flight check), click Deploy Update, confirm credentials in the popup, and endpoints copy the SHA-256 verified file from your repo, install locally, and rescan to report Compliant, Failed, or Reboot required.' },
       ],
       keyOutputs: [
         'Change-controlled rollouts with pre-update backups and audit trail',

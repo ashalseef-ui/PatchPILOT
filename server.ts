@@ -47,17 +47,92 @@ function jsonErrorHandler(err: unknown, _req: Request, res: Response, _next: Nex
 
 export function createApiApp(): express.Express {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
-  const standardJson = express.json({ limit: '2mb' });
-  const largeUploadJson = express.json({ limit: '300mb' });
-  const heartbeatJson = express.json({ limit: '10mb' });
+
+  // Safe HTTP security headers (intentionally omits X-Frame-Options so embedded previews keep working)
   app.use((req, res, next) => {
-    if (
-      req.path === '/api/patch-repo/stage-file' ||
-      req.path.endsWith('/install-msi') ||
-      req.path.includes('/install-msi')
-    ) {
-      largeUploadJson(req, res, next);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader('Strict-Transport-Security', 'max-age=15552000; includeSubDomains');
+    }
+    next();
+  });
+
+  // Generous per-IP API rate limit (300 req/min) to stop runaway loops without affecting normal UI polling
+  const apiHits = new Map<string, { count: number; resetAt: number }>();
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/connector/heartbeat') {
+      next();
+      return;
+    }
+    const now = Date.now();
+    if (apiHits.size > 1000) {
+      for (const [k, v] of apiHits.entries()) {
+        if (v.resetAt <= now) apiHits.delete(k);
+      }
+    }
+    const ip = req.ip || 'local';
+    const entry = apiHits.get(ip);
+    if (!entry || entry.resetAt <= now) {
+      apiHits.set(ip, { count: 1, resetAt: now + 60_000 });
+      next();
+      return;
+    }
+    if (entry.count >= 300) {
+      res.setHeader('Retry-After', String(Math.max(1, Math.ceil((entry.resetAt - now) / 1000))));
+      res.status(429).json({ error: 'Too many API requests. Please wait a moment and retry.' });
+      return;
+    }
+    entry.count++;
+    next();
+  });
+
+  const standardJson = express.json({ limit: '2mb' });
+  const stageJson = express.json({ limit: '40mb' });
+  const msiUploadJson = express.json({ limit: '150mb' });
+  const heartbeatJson = express.json({ limit: '10mb' });
+
+  const MAX_CONCURRENT_UPLOADS = 2;
+  let activeUploads = 0;
+  const guardUpload = (parser: express.RequestHandler): express.RequestHandler => (req, res, next) => {
+    if (activeUploads >= MAX_CONCURRENT_UPLOADS) {
+      res.setHeader('Retry-After', '10');
+      res.status(429).json({
+        error: 'Too many large uploads in progress. Please wait a moment and try again.',
+      });
+      return;
+    }
+    activeUploads++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      activeUploads = Math.max(0, activeUploads - 1);
+    };
+    res.once('finish', release);
+    res.once('close', release);
+    parser(req, res, (err) => {
+      if (err) {
+        release();
+        next(err);
+        return;
+      }
+      next();
+    });
+  };
+  const guardedStageJson = guardUpload(stageJson);
+  const guardedMsiJson = guardUpload(msiUploadJson);
+
+  app.use((req, res, next) => {
+    if (req.path === '/api/patch-repo/stage-file') {
+      guardedStageJson(req, res, next);
+      return;
+    }
+    if (req.path.endsWith('/install-msi') || req.path.includes('/install-msi')) {
+      guardedMsiJson(req, res, next);
       return;
     }
     if (req.path === '/api/connector/heartbeat') {

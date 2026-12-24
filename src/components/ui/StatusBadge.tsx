@@ -13,11 +13,11 @@ import React from 'react';
 type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral';
 
 const TONE_TEXT: Record<Tone, string> = {
-  success: 'text-emerald-700',
-  warning: 'text-amber-700',
-  danger: 'text-red-700',
-  info: 'text-blue-700',
-  neutral: 'text-slate-500',
+  success: 'text-emerald-700 dark:text-emerald-400',
+  warning: 'text-amber-700 dark:text-amber-400',
+  danger: 'text-red-700 dark:text-red-400',
+  info: 'text-blue-700 dark:text-sky-400',
+  neutral: 'text-slate-500 dark:text-slate-400',
 };
 
 function resolveTone(status: string): {

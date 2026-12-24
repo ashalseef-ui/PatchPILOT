@@ -86,6 +86,52 @@ function buildFetchSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal 
   return ctrl.signal;
 }
 
+function parseRetryAfterMs(headerVal: string | null, fallbackMs = 900): number {
+  if (!headerVal) return fallbackMs;
+  const secs = Number(headerVal.trim());
+  if (Number.isFinite(secs) && secs >= 0) {
+    return Math.min(3000, Math.max(150, Math.round(secs * 1000)));
+  }
+  const dateMs = Date.parse(headerVal);
+  if (Number.isFinite(dateMs)) {
+    return Math.min(3000, Math.max(150, dateMs - Date.now()));
+  }
+  return fallbackMs;
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+}
+
+async function fetchWithBackoff(
+  url: string,
+  init: RequestInit,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<Response> {
+  let res = await fetch(url, { ...init, signal: buildFetchSignal(timeoutMs, signal) });
+  if ((res.status === 429 || res.status === 503) && !signal?.aborted) {
+    const waitMs = parseRetryAfterMs(res.headers.get('retry-after'));
+    await sleepAbortable(waitMs, signal);
+    if (!signal?.aborted) {
+      res = await fetch(url, { ...init, signal: buildFetchSignal(timeoutMs, signal) });
+    }
+  }
+  return res;
+}
+
 export async function enrichUpdatesWithEpss(
   db: PatchPilotDatabase,
   signal?: AbortSignal
@@ -105,9 +151,12 @@ export async function enrichUpdatesWithEpss(
   for (let i = 0; i < cves.length; i += 80) {
     if (signal?.aborted) break;
     try {
-      const res = await fetch(PATCH_FEED_URLS.firstEpssUrl(cves.slice(i, i + 80)), {
-        signal: buildFetchSignal(8000, signal),
-      });
+      const res = await fetchWithBackoff(
+        PATCH_FEED_URLS.firstEpssUrl(cves.slice(i, i + 80)),
+        {},
+        8000,
+        signal
+      );
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { data?: Array<{ cve: string; epss: string; percentile: string }> };
       for (const row of json.data ?? []) {
@@ -152,14 +201,16 @@ export async function enrichUpdatesWithNvdCvss(
 
   const headers: Record<string, string> = nvdApiKey ? { Accept: 'application/json', apiKey: nvdApiKey } : { Accept: 'application/json' };
   const scoresByCve = new Map<string, number>();
-  for (const cve of uniqueCves) {
+  const spacingMs = nvdApiKey ? 40 : 150;
+  for (let idx = 0; idx < uniqueCves.length; idx++) {
+    const cve = uniqueCves[idx];
+    if (signal?.aborted) break;
+    if (idx > 0) await sleepAbortable(spacingMs, signal);
     if (signal?.aborted) break;
     try {
-      const res = await fetch(PATCH_FEED_URLS.nvdCveUrl(cve), {
-        headers,
-        signal: buildFetchSignal(3500, signal),
-      });
-      if (!res.ok) break;
+      const res = await fetchWithBackoff(PATCH_FEED_URLS.nvdCveUrl(cve), { headers }, 3500, signal);
+      if (res.status === 429 || res.status === 503) break;
+      if (!res.ok) continue;
       const json = (await res.json()) as {
         vulnerabilities?: Array<{ cve?: { metrics?: { cvssMetricV31?: Array<{ cvssData?: { baseScore?: number } }>; cvssMetricV30?: Array<{ cvssData?: { baseScore?: number } }> } } }>;
       };

@@ -11,7 +11,7 @@ import {
   startActivity,
   updateActivityStep,
 } from '../services/activityTracker.ts';
-import { scanDomainAndNetwork, suggestLocalCidrs } from '../domainScan.ts';
+import { DEFAULT_READ_ONLY_PORTS, isWindowsManagedHost, scanDomainAndNetwork, suggestLocalCidrs } from '../domainScan.ts';
 import {
   CREDENTIALS_REQUIRED_ERROR,
   appendAudit,
@@ -281,7 +281,8 @@ export async function runAutoDiscoveryForCurrentTenant(
           mode: 'subnet',
           cidr: cidrTarget,
           probePorts: true,
-          ports: [445, 135, 5985, 5986, 3389, 22, 443, 548, 62078, 902, 161],
+          ports: [...DEFAULT_READ_ONLY_PORTS],
+          windowsOnly: true,
           timeoutMs: 250,
           concurrency: 48,
           portProbeMode: 'parallel',
@@ -292,7 +293,7 @@ export async function runAutoDiscoveryForCurrentTenant(
         undefined,
         (prog) => {
           setActivityProgress(tenantId, actId, {
-            currentStep: `Sweeping subnet: ${prog.checked.toLocaleString()} / ${prog.total.toLocaleString()} checked · ${prog.found} found`,
+            currentStep: `Sweeping subnet (Windows focus): ${prog.checked.toLocaleString()} / ${prog.total.toLocaleString()} checked · ${prog.found} found`,
             completedCount: prog.checked,
             totalCount: prog.total,
           });
@@ -328,10 +329,31 @@ export async function runAutoDiscoveryForCurrentTenant(
 
       if (shouldEnroll && scanRes.hosts.length > 0) {
         const enrollStep = addActivityStep(tenantId, actId, {
-          label: `Enrolling endpoints${assignedCredName ? ` & assigning "${assignedCredName}"` : ''}`,
+          label: `Enrolling Windows endpoints${assignedCredName ? ` & assigning "${assignedCredName}"` : ''}`,
           command: `enrollDiscoveredHost (${scanRes.hosts.length} host(s))`,
         });
+        let skippedEnrollCount = 0;
+        let heldUnconfirmedCount = 0;
         for (const host of scanRes.hosts) {
+          if (
+            !isWindowsManagedHost({
+              osHint: host.osHint,
+              suggestedAssetType: host.suggestedAssetType,
+              openPorts: host.openPorts ?? [],
+              hostname: host.hostname,
+              description: host.adDescription,
+              ouPath: host.ouPath,
+              source: host.source,
+              winRmVerified: Boolean(host.verificationNote?.includes('WinRM')),
+            })
+          ) {
+            skippedEnrollCount++;
+            continue;
+          }
+          if (host.windowsConfidence === 'low') {
+            heldUnconfirmedCount++;
+            continue;
+          }
           const outcome = enrollDiscoveredHost(db, tenantId, host, actor, assignedCredentialId);
           if (outcome.status === 'created') {
             enrolledCount++;
@@ -340,9 +362,14 @@ export async function runAutoDiscoveryForCurrentTenant(
             updatedExistingCount++;
           }
         }
+        if (heldUnconfirmedCount > 0) {
+          warnings.push(
+            `Held ${heldUnconfirmedCount} unconfirmed SMB-only host(s) for manual review under Assets → CIDR Scan so printers without port 9100/631/515 aren't auto-added.`
+          );
+        }
         updateActivityStep(tenantId, actId, enrollStep, {
           status: 'completed',
-          detail: `${enrolledCount} added, ${updatedExistingCount} refreshed${assignedCredName ? ` · cred: ${assignedCredName}` : ''}`,
+          detail: `${enrolledCount} added, ${updatedExistingCount} refreshed${skippedEnrollCount ? `, ${skippedEnrollCount} skipped (non-Windows/printer)` : ''}${heldUnconfirmedCount ? `, ${heldUnconfirmedCount} held for review` : ''}${assignedCredName ? ` · cred: ${assignedCredName}` : ''}`,
         });
         persistDatabase();
       }

@@ -52,6 +52,7 @@ export function useDomainScanController(params: {
   const [portProbeMode, setPortProbeMode] = useState<'parallel' | 'sequential'>(isDomain ? 'sequential' : 'parallel');
   const [probePorts, setProbePorts] = useState(!isDomain);
   const [includeDisabled, setIncludeDisabled] = useState(true);
+  const [windowsOnly, setWindowsOnly] = useState(true);
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const [scanning, setScanning] = useState(false);
@@ -233,7 +234,11 @@ export function useDomainScanController(params: {
           }
         } else {
           setSelectedIds(new Set(newHosts.map((h) => h.id)));
-          onNotify(`${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable).`);
+          const skippedSuffix =
+            job.result.skippedNonWindowsCount && job.result.skippedNonWindowsCount > 0
+              ? ` · skipped ${job.result.skippedNonWindowsCount} printer/non-Windows`
+              : '';
+          onNotify(`${label} complete in ${(job.result.durationMs / 1000).toFixed(1)}s: ${job.result.totalFound} host(s) found (${job.result.newCount} new, ${job.result.reachableCount} reachable${skippedSuffix}).`);
         }
       } else if (job.status === 'Cancelled') {
         onNotify(`${label} cancelled.`);
@@ -276,6 +281,7 @@ export function useDomainScanController(params: {
       delayMs,
       portProbeMode,
       includeDisabled: isDomain ? includeDisabled : false,
+      windowsOnly,
       ...(isDomain && adCredentialRefId ? { adCredentialRefId } : {}),
     };
   };
@@ -297,6 +303,7 @@ export function useDomainScanController(params: {
     }
     setMaxHostsInput(req.maxHosts && req.maxHosts > 0 ? String(req.maxHosts) : '');
     setPortsInput(req.ports?.length ? req.ports.join(', ') : DEFAULT_PORTS_TEXT);
+    setWindowsOnly(req.windowsOnly !== false);
     setTimeoutMs(req.timeoutMs || (isDomain ? 800 : 300));
     setConcurrency(req.concurrency || (isDomain ? 8 : 32));
     setDelayMs(req.delayMs ?? (isDomain ? 25 : 0));
@@ -388,14 +395,24 @@ export function useDomainScanController(params: {
   const filteredHosts = useMemo(() => {
     if (!result) return [];
     const q = searchTerm.trim().toLowerCase();
-    return result.hosts.filter((h) => {
+    const sourceList = filterScope === 'skipped' ? (result.skippedHosts ?? []) : result.hosts;
+    return sourceList.filter((h) => {
       if (filterScope === 'new' && h.alreadyInInventory) return false;
       if (filterScope === 'existing' && !h.alreadyInInventory) return false;
       if (filterScope === 'reachable' && !h.reachable) return false;
       if (!q) return true;
-      return [h.hostname, h.ip, h.osHint, h.ouGroup, h.subGroup, h.adSite, h.adDepartment, h.adManagedBy].some((v) =>
-        (v || '').toLowerCase().includes(q)
-      );
+      return [
+        h.hostname,
+        h.ip,
+        h.osHint,
+        h.ouGroup,
+        h.subGroup,
+        h.adSite,
+        h.adDepartment,
+        h.adManagedBy,
+        h.skipReason,
+        h.verificationNote,
+      ].some((v) => (v || '').toLowerCase().includes(q));
     });
   }, [result, searchTerm, filterScope]);
 
@@ -409,7 +426,9 @@ export function useDomainScanController(params: {
 
   const handleImport = async () => {
     if (!result || selectedIds.size === 0) return;
-    const chosen: DomainDiscoveredHost[] = result.hosts.filter((h) => selectedIds.has(h.id));
+    const pool = [...result.hosts, ...(result.skippedHosts ?? [])];
+    const chosen: DomainDiscoveredHost[] = pool.filter((h) => selectedIds.has(h.id));
+    if (chosen.length === 0) return;
     setImporting(true);
     try {
       const res = await api.importDomainHosts({
@@ -425,6 +444,7 @@ export function useDomainScanController(params: {
           ? {
               ...prev,
               hosts: prev.hosts.map((h) => (selectedIds.has(h.id) ? { ...h, alreadyInInventory: true } : h)),
+              skippedHosts: prev.skippedHosts?.map((h) => (selectedIds.has(h.id) ? { ...h, alreadyInInventory: true } : h)),
               newCount: Math.max(0, prev.hosts.filter((h) => !h.alreadyInInventory && !selectedIds.has(h.id)).length),
               existingCount: prev.hosts.filter((h) => h.alreadyInInventory || selectedIds.has(h.id)).length,
             }
@@ -458,7 +478,7 @@ export function useDomainScanController(params: {
     const rawCount = estimateIpv4TargetCount(cidrInput);
     const cap = Number(maxHostsInput.trim());
     const targetCount = cap > 0 ? Math.min(rawCount, Math.floor(cap)) : rawCount;
-    const portCount = (parsePortsInput(portsInput) ?? [445, 135, 5985, 3389, 22, 443]).length;
+    const portCount = (parsePortsInput(portsInput) ?? [445, 135, 5985, 5986, 3389]).length;
     if (targetCount <= 0) return null;
     const perHostWorstMs = (portProbeMode === 'parallel' ? timeoutMs : timeoutMs * portCount) + delayMs;
     return { targetCount, portCount, worstCaseSeconds: (Math.ceil(targetCount / Math.max(1, concurrency)) * perHostWorstMs) / 1000 };
@@ -473,7 +493,7 @@ export function useDomainScanController(params: {
     ouFilter, setOuFilter, adCredentialRefId, setAdCredentialRefId, hasManuallyChosenAdCred, bindUsername, setBindUsername,
     bindPassword, setBindPassword, cidrInput, setCidrInput, maxHostsInput, setMaxHostsInput, portsInput, setPortsInput,
     timeoutMs, setTimeoutMs, concurrency, setConcurrency, delayMs, setDelayMs, portProbeMode, setPortProbeMode,
-    probePorts, setProbePorts, includeDisabled, setIncludeDisabled, showAdvanced, setShowAdvanced, scanning, scanError,
+    probePorts, setProbePorts, includeDisabled, setIncludeDisabled, windowsOnly, setWindowsOnly, showAdvanced, setShowAdvanced, scanning, scanError,
     result, activeJobId, activeJobMeta, elapsedSec, newProfileName, setNewProfileName, savingProfile, scopedProfiles,
     adCredentials, selectedAdCred, scopedHistory, detectContext, loadJobDetails, startPollingJob, applyProfile,
     handleSaveProfile, handleDeleteProfile, handleStopScan, handleRunScan, searchTerm, setSearchTerm, filterScope,

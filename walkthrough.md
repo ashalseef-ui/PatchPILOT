@@ -84,3 +84,22 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 6. **Build & Automated Regression Suite:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` passed with 0 errors, `compile_applet` and `lint_applet` succeeded, and `npm test` passed `122/122` tests across 20 suites.
 7. **Streamlining & Defect Checks:** Verified zero circular imports remain between `deployments.ts`, `connectorResults.ts`, and `rollback.ts`; verified `streamHttpsDownloadToDisk` pins the single DNS-resolved IP; verified `windowsDeploy.ts` uses `rebootRequired=$false` and sanitizes `stagedFilename`; verified `snmpProbe.ts` strips control/newline characters before writing `snmp.conf`.
 
+# Latest Hardening, Theme System & Verification Update (2026-12-24)
+
+## Enhancements Completed
+| Area | Change |
+| --- | --- |
+| **Theme & Layout System** (`src/theme/`, `src/index.css`, `src/components/settings/AppearanceTab.tsx`, `src/components/layout/ThemeQuickSwitcher.tsx`, `FloatingDock.tsx`) | Added 5 built-in presets, 4 layout shells, 8 accent options, density/radius tokens, dark-mode surface mapping with zero `!important`, and `seefscan-*` preference persistence (migrating legacy `netwatch-*` keys automatically). |
+| **Dependency Cleanup** (`package.json`, `bun.lock`) | Moved `@tailwindcss/vite`, `@vitejs/plugin-react`, and `vite` from `dependencies` to `devDependencies` and synced `bun.lock`. |
+| **Upload & Scan Guardrails** (`server.ts`, `server/routes/assets/installRoutes.ts`, `server/domainScan/scanner.ts`, `src/components/domain/`) | Replaced the global `300mb` parser with route-scoped parsers (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap), added `guardUpload` (max `2` concurrent large uploads, returning `429` + `Retry-After: 10`), and lowered CIDR/AD scan max concurrency from `256` to `64` workers. |
+| **HTTP Security Headers & Rate Limiting** (`server.ts`) | Disabled `x-powered-by`, added iframe-safe headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, conditional HTTPS HSTS — omitting `X-Frame-Options` for embedded previews), and added a `300 req/min` per-IP `/api` rate limiter (skipping `/connector/heartbeat`). |
+| **Windows Installer Hardening** (`install.bat`) | Fixed UAC auto-elevation quoting by passing `SCRIPT_DIR` and `SELF_FILE` via environment variables, and replaced the pinned Node.js URL with dynamic `latest-v22.x/SHASUMS256.txt` lookup (using CRLF/LF-safe `'\r?\n'` parsing) plus mandatory SHA-256 verification before silent install. |
+| **Threat-Feed Backoff & Pacing** (`server/feeds/threatFeeds.ts`) | Added abortable `Retry-After` backoff (1 retry on HTTP `429`/`503`) for EPSS/NVD lookups plus gentle NVD inter-request pacing (`150ms` unauthenticated / `40ms` with `NVD_API_KEY`). |
+| **Deployment Dry-Run Pre-Flight** (`server/routes/deployments.ts`) | Added non-mutating `{ dryRun: true }` support to `POST /api/deployments/:id/execute`, returning approval, maintenance window, readiness, staged artifact, and per-target plan without prompting for credentials or modifying devices. |
+| **Documentation & Build Timestamp** (`shared/buildInfo.ts`, `README.md`, `AGENTS.md`, `walkthrough.md`, `src/components/guide/tutorialData.ts`) | Updated `LAST_CODE_UPDATED_ISO` to `2026-12-24T13:17:06Z` and synchronized all architecture maps, glossary entries, and verification counts. |
+
+## Verification Status
+- `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
+- `npm test`: **143/143** tests passed across **24 suites** (16 test files)
+- `compile_applet` & `lint_applet`: Passed
+- `bun audit`: 0 vulnerabilities across installed packages

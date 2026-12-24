@@ -72,10 +72,10 @@ export function AuthGate({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col justify-center items-center p-3 sm:p-4">
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg overflow-hidden">
+    <div className="min-h-screen flex flex-col justify-center items-center p-3 sm:p-4" data-theme-scope>
+      <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg overflow-hidden shadow-lg">
         <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-200 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-blue-700 text-white flex items-center justify-center shrink-0">
+          <div className="w-9 h-9 rounded-lg pp-accent-fill flex items-center justify-center shrink-0">
             <Activity className="w-5 h-5" />
           </div>
           <div>

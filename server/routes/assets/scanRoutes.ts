@@ -1,5 +1,7 @@
 import os from 'node:os';
 import type { Router } from 'express';
+import type { ScanScope } from '../../../shared/types.ts';
+import { getActivityTitleForScope } from '../../../shared/scanScopes.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -155,12 +157,26 @@ export function registerAssetScanRoutes(router: Router): void {
       const db = getDatabase();
       const actor = req.user!;
       const tenantId = req.tenantId!;
-      const { assetIds, credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+      const { assetIds, credentialRefId, domainUsername, domainPassword, scanScope } = (req.body || {}) as {
         assetIds?: string[];
         credentialRefId?: string | null;
         domainUsername?: unknown;
         domainPassword?: unknown;
+        scanScope?: unknown;
       };
+
+      const validScopes: ScanScope[] = [
+        'all',
+        'reachability',
+        'hardware',
+        'software',
+        'pending_updates',
+        'compliance',
+      ];
+      const effectiveScope: ScanScope =
+        typeof scanScope === 'string' && (validScopes as string[]).includes(scanScope)
+          ? (scanScope as ScanScope)
+          : 'all';
 
       const overrideCredId =
         typeof credentialRefId === 'string' && credentialRefId.trim()
@@ -177,8 +193,11 @@ export function registerAssetScanRoutes(router: Router): void {
         res.status(400).json({ error: domainCredError });
         return;
       }
-      if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
-        return;
+
+      if (effectiveScope !== 'reachability' && effectiveScope !== 'compliance') {
+        if (!requireVaultCredentials(db, tenantId, res, { allowInline: Boolean(ephemeralDomainCtx) })) {
+          return;
+        }
       }
 
       const requestedSelection = Array.isArray(assetIds) && assetIds.length > 0;
@@ -205,7 +224,8 @@ export function registerAssetScanRoutes(router: Router): void {
           targets,
           overrideCredId,
           ephemeralDomainCtx,
-          activityTitle: 'Manual Read-Only Scan',
+          scanScope: effectiveScope,
+          activityTitle: getActivityTitleForScope(effectiveScope, targets.length),
         });
         res.json(result);
       } finally {

@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import net from 'node:net';
 import os from 'node:os';
 import type {
   Asset,
@@ -12,7 +13,7 @@ import type {
 import { cleanStr, ensureArray, normalizeDateString } from '../inventory/helpers.ts';
 import { probeSnmpV3Udp, probeTcpPort } from '../adapters.ts';
 import { queryActiveDirectoryComputers, type EphemeralAdAuth } from './adLdap.ts';
-import { extractAdGroupingDetails, inferAssetType } from './adParser.ts';
+import { evaluateHostEligibility, extractAdGroupingDetails, inferAssetType } from './adParser.ts';
 import {
   countSpanTargets,
   intToIp,
@@ -22,7 +23,68 @@ import {
   sleepMs,
 } from './ipv4.ts';
 
-export const DEFAULT_READ_ONLY_PORTS = [445, 135, 5985, 3389, 22, 443];
+export const DEFAULT_READ_ONLY_PORTS = [445, 135, 5985, 5986, 3389];
+const SECONDARY_APPLIANCE_PORTS = [9100, 631, 515, 554, 5060, 5061];
+const MAX_SKIPPED_HOSTS = 500;
+
+/** Zero-auth read-only HTTP banner check on WinRM 5985 to verify Microsoft-HTTPAPI. */
+export async function probeWinRmBanner(
+  host: string,
+  port = 5985,
+  timeoutMs = 450,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (signal?.aborted) return false;
+  return new Promise((resolve) => {
+    let settled = false;
+    let buf = '';
+    const socket = net.createConnection({ host, port });
+    const onAbort = () => finish(false);
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener('abort', onAbort);
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(ok);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+    socket.setTimeout(timeoutMs);
+    socket.once('connect', () => {
+      try {
+        socket.write(`HEAD /wsman HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+      } catch {
+        finish(false);
+      }
+    });
+    socket.on('data', (chunk: Buffer) => {
+      buf += chunk.toString('latin1');
+      if (/microsoft-httpapi/i.test(buf)) {
+        finish(true);
+      } else if (buf.length > 2048 || buf.includes('\r\n\r\n')) {
+        finish(false);
+      }
+    });
+    socket.once('end', () => finish(/microsoft-httpapi/i.test(buf)));
+    socket.once('timeout', () => finish(false));
+    socket.once('error', () => finish(false));
+  });
+}
+
+async function probeSecondaryAppliancePorts(
+  host: string,
+  alreadyOpen: number[],
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<number[]> {
+  const candidates = SECONDARY_APPLIANCE_PORTS.filter((p) => !alreadyOpen.includes(p));
+  if (candidates.length === 0 || signal?.aborted) return [];
+  const checkTimeout = Math.max(150, Math.min(timeoutMs, 350));
+  const results = await Promise.all(
+    candidates.map((port) => probeTcpPort(host, port, checkTimeout, signal))
+  );
+  return candidates.filter((_, idx) => results[idx].reachable);
+}
 
 function sanitizePorts(ports?: number[]): number[] {
   if (!Array.isArray(ports) || ports.length === 0) {
@@ -252,21 +314,24 @@ export async function scanDomainAndNetwork(
   const defaultConcurrency = mode === 'ad' ? 8 : 32;
   const defaultDelay = mode === 'ad' ? 25 : 0;
   const timeoutMs = Math.max(100, Math.min(Number(request.timeoutMs) || defaultTimeout, 10_000));
-  const concurrency = Math.max(1, Math.min(Number(request.concurrency) || defaultConcurrency, 256));
+  const concurrency = Math.max(1, Math.min(Number(request.concurrency) || defaultConcurrency, 64));
   const delayMs =
     request.delayMs === undefined || request.delayMs === null
       ? defaultDelay
       : Math.max(0, Math.min(Number(request.delayMs) || 0, 5000));
   const includeDisabled = request.includeDisabled !== false;
+  const windowsOnly = request.windowsOnly !== false;
 
   const warnings: string[] = [];
   const hostMap = new Map<string, DomainDiscoveredHost>();
+  const skippedHosts: DomainDiscoveredHost[] = [];
   const adEntriesByIp = new Map<string, DomainDiscoveredHost[]>();
   const adEntriesByName = new Map<string, DomainDiscoveredHost[]>();
 
   let domainQueried: string | null = null;
   let cidrScanned: string | null = null;
   let totalTargetsChecked = 0;
+  let skippedNonWindowsCount = 0;
   let aborted = false;
 
   if (mode === 'ad' || mode === 'both') {
@@ -314,6 +379,21 @@ export async function scanDomainAndNetwork(
           memberOf: ensureArray(comp.memberOf).filter((x): x is string => typeof x === 'string'),
         });
 
+        const suggestedAssetType = inferAssetType(
+          osHint,
+          openPorts,
+          `${fqdn || shortName} ${adGrouping.adDescription || ''} ${adGrouping.ouPath}`
+        );
+        const eligibility = evaluateHostEligibility({
+          osHint,
+          suggestedAssetType,
+          openPorts,
+          hostname: fqdn || shortName,
+          description: adGrouping.adDescription,
+          ouPath: adGrouping.ouPath,
+          source: 'AD Directory',
+        });
+
         const entry: DomainDiscoveredHost = {
           id: `disc-${crypto
             .createHash('sha1')
@@ -325,11 +405,7 @@ export async function scanDomainAndNetwork(
           ip,
           osHint: comp.disabled ? `${osHint} (Disabled in AD)` : osHint,
           osVersion: cleanStr(comp.operatingSystemVersion),
-          suggestedAssetType: inferAssetType(
-            osHint,
-            openPorts,
-            `${fqdn || shortName} ${adGrouping.adDescription || ''} ${adGrouping.ouPath}`
-          ),
+          suggestedAssetType,
           ouGroup: adGrouping.ouGroup,
           subGroup: adGrouping.subGroup,
           ouPath: adGrouping.ouPath,
@@ -347,7 +423,17 @@ export async function scanDomainAndNetwork(
           source: 'AD Directory',
           alreadyInInventory: Boolean(existing),
           existingAssetId: existing?.id ?? null,
+          windowsConfidence: eligibility.confidence,
+          verificationNote: eligibility.verificationNote,
+          ...(eligibility.skipReason ? { skipReason: eligibility.skipReason } : {}),
         };
+        if (windowsOnly && !eligibility.include) {
+          skippedNonWindowsCount++;
+          if (skippedHosts.length < MAX_SKIPPED_HOSTS) skippedHosts.push(entry);
+          adProcessed++;
+          emitProgress({ checked: adProcessed, total: adTargets.length, found: hostMap.size, phase: 'ad' });
+          return;
+        }
         hostMap.set(`ad:${entry.hostname.toLowerCase()}`, entry);
         indexAdDiscoveredEntry(adEntriesByIp, adEntriesByName, entry);
         adProcessed++;
@@ -400,42 +486,80 @@ export async function scanDomainAndNetwork(
 
           const displayHost = rdns || ip;
           const existing = findExistingAssetIndexed(assetIndex, displayHost, rdns, ip);
-          const osHint =
-            openPorts.includes(62078) || openPorts.includes(5555)
-              ? 'Mobile Device (iOS / Android)'
-              : openPorts.includes(548)
-                ? 'macOS / Apple Host'
-                : openPorts.includes(902)
-                  ? 'VMware ESXi / Hypervisor'
-                  : openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
-                    ? 'Windows Host (port signature)'
-                    : openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)
-                      ? 'SMB / Windows or NAS Host'
-                      : openPorts.includes(22)
-                        ? 'Linux / SSH Managed Host'
-                        : openPorts.includes(161) || openPorts.includes(9100)
-                          ? 'Network / SNMP / Printer Device'
-                          : 'Network / Web Managed Host';
 
-          hostMap.set(ip, {
+          // Real protocol verification: check WinRM banner on 5985 and probe printer/camera/VoIP
+          // ports ONLY on ambiguous responders (never adds cost to offline IPs).
+          const winRmVerified = openPorts.includes(5985)
+            ? await probeWinRmBanner(ip, 5985, Math.min(timeoutMs, 500), signal)
+            : false;
+          const hasStrongWinPort = winRmVerified || openPorts.includes(5986) || openPorts.includes(3389);
+          const secondaryAppliancePorts = !hasStrongWinPort && windowsOnly
+            ? await probeSecondaryAppliancePorts(ip, openPorts, timeoutMs, signal)
+            : [];
+          const combinedPorts = Array.from(new Set([...openPorts, ...secondaryAppliancePorts]));
+
+          const osHint =
+            combinedPorts.includes(9100) || combinedPorts.includes(515) || combinedPorts.includes(631)
+              ? 'Network Printer / Copier'
+              : combinedPorts.includes(554) || combinedPorts.includes(5060) || combinedPorts.includes(5061)
+                ? 'Camera / VoIP / IoT Appliance'
+                : combinedPorts.includes(62078) || combinedPorts.includes(5555)
+                  ? 'Mobile Device (iOS / Android)'
+                  : combinedPorts.includes(548)
+                    ? 'macOS / Apple Host'
+                    : combinedPorts.includes(902)
+                      ? 'VMware ESXi / Hypervisor'
+                      : winRmVerified || openPorts.includes(5985) || openPorts.includes(5986) || openPorts.includes(3389)
+                        ? 'Windows Host (verified port signature)'
+                        : openPorts.includes(445) || openPorts.includes(139) || openPorts.includes(135)
+                          ? 'Windows / SMB Host'
+                          : openPorts.includes(22)
+                            ? 'Linux / SSH Managed Host'
+                            : openPorts.includes(161)
+                              ? 'Network / SNMP Device'
+                              : 'Network / Web Managed Host';
+
+          const suggestedAssetType = inferAssetType(osHint, combinedPorts, displayHost);
+          const eligibility = evaluateHostEligibility({
+            osHint,
+            suggestedAssetType,
+            openPorts,
+            hostname: displayHost,
+            source: 'LAN Subnet Probe',
+            winRmVerified,
+            secondaryAppliancePorts,
+          });
+
+          const discEntry: DomainDiscoveredHost = {
             id: `disc-${crypto.createHash('sha1').update(ip).digest('hex').slice(0, 10)}`,
             hostname: displayHost,
             fqdn: rdns,
             ip,
             osHint,
             osVersion: null,
-            suggestedAssetType: inferAssetType(osHint, openPorts, displayHost),
+            suggestedAssetType,
             ouGroup: `Subnet ${rawCidr.split(/[\s,;]+/)[0]}`,
             distinguishedName: null,
             domain: domainQueried,
             lastLogon: new Date().toISOString().slice(0, 10),
-            openPorts,
+            openPorts: combinedPorts,
             reachable: true,
             portProbed: true,
             source: 'LAN Subnet Probe',
             alreadyInInventory: Boolean(existing),
             existingAssetId: existing?.id ?? null,
-          });
+            windowsConfidence: eligibility.confidence,
+            verificationNote: eligibility.verificationNote,
+            ...(eligibility.skipReason ? { skipReason: eligibility.skipReason } : {}),
+          };
+
+          if (windowsOnly && !eligibility.include) {
+            skippedNonWindowsCount++;
+            if (skippedHosts.length < MAX_SKIPPED_HOSTS) skippedHosts.push(discEntry);
+            return;
+          }
+
+          hostMap.set(ip, discEntry);
         },
         signal,
         (completedCount) => {
@@ -499,15 +623,23 @@ export async function scanDomainAndNetwork(
     }
   }
 
+  if (skippedNonWindowsCount > 0) {
+    warnings.push(
+      `Skipped ${skippedNonWindowsCount} printer, network, or non-Windows device(s). Open the Skipped tab below to review the exact reason and import any device manually.`
+    );
+  }
+
   return {
     mode,
     domainQueried,
     cidrScanned,
     hosts,
+    skippedHosts,
     totalFound: hosts.length,
     reachableCount,
     newCount,
     existingCount,
+    skippedNonWindowsCount,
     durationMs: Date.now() - startedAt,
     warnings,
     scannedAt: new Date().toISOString(),

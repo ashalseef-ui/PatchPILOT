@@ -28,7 +28,7 @@
 - **MANDATORY:** Update `LAST_CODE_UPDATED_ISO` in `shared/buildInfo.ts` to the current UTC ISO timestamp (`date -u '+%Y-%m-%dT%H:%M:%SZ'`) after every code change so the Startup Setup Wizard always shows when the codebase was last updated.
 - Keep code clean, TypeScript-strict (`npm run lint`), zero unused variables/exports (`tsc --noEmit --noUnusedLocals --noUnusedParameters`), and passing all tests (`npm test`).
 - Never expose internal error stacks, secrets, or `window.alert` / `window.open` dialogs in the UI.
-- Keep `NODE_ENV=production` authentication and multi-approver governance gates strictly enforced on the backend.
+- Keep `NODE_ENV=production` authentication, multi-approver governance gates, scoped upload limits (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap, max 2 concurrent uploads), `64`-worker CIDR/AD scan ceiling, API rate limiter (`300 req/min`), and threat-feed `Retry-After` backoff intact.
 
 ## 4. Code Sequence & Quick File Map (Read Before Searching)
 Always follow the layered code sequence (`shared/` → `server/` → `src/` → `tests/`). Jump directly to the file below instead of scanning the codebase:
@@ -70,10 +70,10 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `server/routes/auth.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
 
 ### 4.3 `src/` — Frontend Client, Utilities & Modular Domain Folders
-- **API & Utils**: `src/api.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`
+- **API, Theme & Utils**: `src/api.ts`, `src/theme/themeConfig.ts`, `src/theme/ThemeContext.tsx`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`
 - **App Shell & Modals**:
   - `src/App.tsx` (orchestrator)
-  - `src/components/layout/`: `ConsoleSidebar.tsx`, `ConsoleHeader.tsx`
+  - `src/components/layout/`: `ConsoleSidebar.tsx`, `ConsoleHeader.tsx`, `ThemeQuickSwitcher.tsx`, `FloatingDock.tsx`
   - `src/components/modals/`: `AlertsDrawer.tsx`, `ExcludeAssetModal.tsx`, `GlobalSearchModal.tsx`
   - `src/components/auth/`: `AuthGate.tsx`
   - `src/components/ui/`: `StatusBadge.tsx`, `ErrorBoundary.tsx`, `DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
@@ -86,10 +86,10 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `src/components/credentials/`: `CredentialsView.tsx`, `ActionCredentialModal.tsx`, `CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
   - `src/components/deployments/`: `DeploymentsView.tsx`, `DeploymentReadinessPanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
   - `src/components/reports/`: `ReportsView.tsx`, `AuditLogView.tsx`, `reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
-  - `src/components/settings/`: `SettingsView.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
+  - `src/components/settings/`: `SettingsView.tsx`, `AppearanceTab.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
   - `src/components/wizard/`: `SetupWizardModal.tsx`, `wizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`, `WizardScanProgressCard.tsx`, `wizardDiscoverUtils.ts`
   - `src/components/guide/`: `TutorialView.tsx`, `tutorialData.ts`, `WorkflowFlowchartDiagram.tsx`
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
 - Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites: `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/install_sequence.test.ts`, `tests/install_reliability.test.ts`, `tests/rollback.test.ts`, `tests/update_sources.test.ts`, `tests/windows_patch_downloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/security_and_api.test.ts`, `tests/edge_cases_business_logic.test.ts`
+- Test suites (16 files / 24 suites / 143 tests): `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/install_sequence.test.ts`, `tests/install_reliability.test.ts`, `tests/rollback.test.ts`, `tests/update_sources.test.ts`, `tests/windows_patch_downloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/persistence_stress.test.ts`, `tests/security_and_api.test.ts`, `tests/theme_system.test.ts`, `tests/xlsx_export.test.ts`, `tests/edge_cases_business_logic.test.ts`

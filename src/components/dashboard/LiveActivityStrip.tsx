@@ -36,10 +36,16 @@ function StatusIcon({ status, className = 'w-3.5 h-3.5 shrink-0' }: { status: Ac
 }
 
 function barTone(status: ActivityStatus): string {
-  if (status === 'running') return 'border-blue-200 bg-blue-50/90 text-slate-900';
-  if (status === 'completed') return 'border-emerald-200 bg-emerald-50/80 text-slate-900';
-  if (status === 'warning') return 'border-amber-200 bg-amber-50/90 text-slate-900';
-  return 'border-red-200 bg-red-50/90 text-slate-900';
+  if (status === 'running') {
+    return 'border-blue-200 dark:border-blue-500/35 bg-blue-50/90 dark:bg-blue-950/60 text-slate-900 dark:text-slate-100';
+  }
+  if (status === 'completed') {
+    return 'border-emerald-200 dark:border-emerald-500/35 bg-emerald-50/80 dark:bg-emerald-950/55 text-slate-900 dark:text-slate-100';
+  }
+  if (status === 'warning') {
+    return 'border-amber-200 dark:border-amber-500/35 bg-amber-50/90 dark:bg-amber-950/55 text-slate-900 dark:text-slate-100';
+  }
+  return 'border-red-200 dark:border-red-500/35 bg-red-50/90 dark:bg-red-950/55 text-slate-900 dark:text-slate-100';
 }
 
 export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
@@ -277,15 +283,15 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
           className="h-0.5 w-full bg-blue-100 overflow-hidden"
         >
           <div
-            className="h-full bg-blue-600 transition-all duration-300"
-            style={{ width: `${Math.max(2, progressPct)}%` }}
+            className="h-full transition-all duration-300"
+            style={{ width: `${Math.max(2, progressPct)}%`, backgroundColor: 'var(--nw-accent)' }}
           />
         </div>
       )}
 
       {/* Expanded full process & command details */}
       {expanded && (
-        <div className="border-t border-slate-200/80 bg-white px-3 lg:px-4 py-2.5">
+        <div className="border-t border-[var(--pp-border)] bg-[var(--pp-surface)] px-3 lg:px-4 py-2.5">
           <div className="w-full space-y-2.5 text-xs">
             {/* Task switcher when multiple active/recent tasks exist */}
             {allTasks.filter((t) => t.status === 'running' || !dismissedIds.has(t.id)).length > 1 && (

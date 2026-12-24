@@ -23,19 +23,19 @@ interface RadialGaugeProps {
 }
 
 const TONE_STROKES: Record<NonNullable<RadialGaugeProps['tone']>, string> = {
-  blue: '#1d4ed8',
-  emerald: '#16a34a',
-  amber: '#d97706',
-  red: '#dc2626',
+  blue: 'var(--nw-accent)',
+  emerald: '#10b981',
+  amber: '#f59e0b',
+  red: '#ef4444',
   slate: '#64748b',
 };
 
 const TONE_TEXT: Record<NonNullable<RadialGaugeProps['tone']>, string> = {
-  blue: 'text-blue-700',
-  emerald: 'text-emerald-700',
-  amber: 'text-amber-700',
-  red: 'text-red-700',
-  slate: 'text-slate-600',
+  blue: 'text-blue-700 dark:text-[var(--nw-accent-text)]',
+  emerald: 'text-emerald-700 dark:text-emerald-400',
+  amber: 'text-amber-700 dark:text-amber-400',
+  red: 'text-red-700 dark:text-red-400',
+  slate: 'text-slate-600 dark:text-slate-400',
 };
 
 function resolveAutoTone(percent: number, explicitTone: RadialGaugeProps['tone'] | undefined, invertTone: boolean): NonNullable<RadialGaugeProps['tone']> {
@@ -108,7 +108,7 @@ export function RadialGauge({
 
       <div className="flex flex-col items-center my-1">
         <svg width={size} height={98} viewBox={`0 0 ${size} 108`} className="overflow-visible select-none" aria-label={`${title}: ${hasValue ? `${displayValue}${unit}` : 'No data'}`}>
-          <path d={fullArcPath} fill="none" stroke="#e2e8f0" strokeWidth={strokeWidth} strokeLinecap="round" />
+          <path d={fullArcPath} fill="none" stroke="var(--pp-chart-track)" strokeWidth={strokeWidth} strokeLinecap="round" />
           {hasValue && ratio > 0 && (
             <path
               d={fullArcPath}
@@ -287,7 +287,7 @@ export function InteractiveAreaChart({
           const y = padT + plotH - (t / yMax) * plotH;
           return (
             <g key={t}>
-              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="#e2e8f0" strokeWidth="1" />
+              <line x1={padL} y1={y} x2={width - padR} y2={y} stroke="var(--pp-chart-grid)" strokeWidth="1" />
               <text x={padL - 8} y={y + 3.5} textAnchor="end" className="fill-slate-400 font-mono tabular-nums" style={{ fontSize: '10px' }}>
                 {t}
                 {unit}
@@ -305,7 +305,7 @@ export function InteractiveAreaChart({
           return (
             <g key={`${c.point.label}-${idx}`}>
               {(isHovered || coords.length <= 12) && (
-                <circle cx={c.x} cy={c.y} r={isHovered ? 5 : 2.8} fill="#ffffff" stroke={color} strokeWidth={isHovered ? 2.5 : 1.8} />
+                <circle cx={c.x} cy={c.y} r={isHovered ? 5 : 2.8} fill="var(--pp-chart-dot-bg)" stroke={color} strokeWidth={isHovered ? 2.5 : 1.8} />
               )}
               <rect
                 x={c.x - Math.max(plotW / Math.max(coords.length * 2, 2), 10)}
@@ -515,7 +515,7 @@ export function InteractiveDonutChart({
     <div className="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center">
       <div className="sm:col-span-5 flex items-center justify-center">
         <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="select-none overflow-visible" role="img" aria-label={`${centerLabel}: ${centerValue}`}>
-          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="#f1f5f9" strokeWidth={strokeWidth} />
+          <circle cx={size / 2} cy={size / 2} r={radius} fill="none" stroke="var(--pp-chart-track)" strokeWidth={strokeWidth} />
           <g transform={`rotate(-90 ${size / 2} ${size / 2})`}>
             {slices.map((s) => {
               const isHovered = hoveredKey === s.datum.key;

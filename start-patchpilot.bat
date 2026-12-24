@@ -1,79 +1,148 @@
 @echo off
 setlocal enabledelayedexpansion
 title PatchPilot Control Plane
-cd /d "%~dp0"
+
+:: 1. Normalize working directory (handles spaces and trailing slashes safely)
+set "SCRIPT_DIR=%~dp0"
+if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
+cd /d "%SCRIPT_DIR%"
 
 echo ==================================================
 echo   PatchPilot - Patch Management ^& Inventory Console
 echo ==================================================
 echo.
 
+:: 2. Check Node.js availability and version (Node 22.5+ required for native node:sqlite)
 where node >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] Node.js is not installed or not in PATH.
-  echo Please install Node.js 22 LTS+ from https://nodejs.org/ and try again.
+  echo [HINT]  Run install.bat to auto-install Node.js 22 LTS, or download
+  echo         the installer manually from https://nodejs.org/
+  echo.
   pause
   exit /b 1
 )
 
 for /f "delims=" %%g in ('node --version 2^>nul') do set "NODE_VER=%%g"
-for /f "tokens=1 delims=." %%m in ("!NODE_VER:v=!") do set "NODE_MAJOR=%%m"
-if defined NODE_MAJOR if !NODE_MAJOR! lss 22 (
-  echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer.
-  echo Please upgrade from https://nodejs.org/ and try again.
-  pause
-  exit /b 1
+for /f "tokens=1,2 delims=." %%a in ("!NODE_VER:v=!") do (
+  set "NODE_MAJOR=%%a"
+  set "NODE_MINOR=%%b"
 )
-
-where npm >nul 2>nul
-if errorlevel 1 (
-  echo [ERROR] npm is not available in PATH.
-  pause
-  exit /b 1
-)
-
-if not exist "node_modules" (
-  echo [INFO] Installing dependencies for first run...
-  call npm install
-  if errorlevel 1 (
-    echo [ERROR] Dependency installation failed.
+if defined NODE_MAJOR (
+  if !NODE_MAJOR! lss 22 (
+    echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer.
+    echo [HINT]  Run install.bat to auto-upgrade to Node.js 22 LTS.
+    echo.
     pause
     exit /b 1
   )
-  echo.
-)
-
-if not exist ".env" (
-  if exist ".env.example" (
-    copy /Y ".env.example" ".env" >nul
-    echo [INFO] Created .env from .env.example - edit if needed.
+  if !NODE_MAJOR! equ 22 (
+    if defined NODE_MINOR if !NODE_MINOR! lss 5 (
+      echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer for native SQLite.
+      echo [HINT]  Run install.bat to auto-upgrade to Node.js 22 LTS.
+      echo.
+      pause
+      exit /b 1
+    )
   )
 )
 
+:: 3. Check npm availability
+where npm >nul 2>nul
+if errorlevel 1 (
+  echo [ERROR] npm is not available in PATH. Please reinstall Node.js.
+  echo.
+  pause
+  exit /b 1
+)
+
+:: 4. Ensure node_modules are installed
+if not exist "node_modules" (
+  echo [INFO] First run: Installing application dependencies via npm...
+  call npm install
+  if errorlevel 1 (
+    echo [ERROR] Dependency installation failed. Please check your network connection.
+    echo.
+    pause
+    exit /b 1
+  )
+  echo [OK] Dependencies installed successfully.
+  echo.
+)
+
+:: 5. Ensure .env file exists
+if not exist ".env" (
+  if exist ".env.example" (
+    copy /Y ".env.example" ".env" >nul
+    echo [INFO] Created .env configuration from .env.example template.
+  )
+)
+
+:: 6. Validate PORT
 if not defined PORT set "PORT=3000"
 echo !PORT!| findstr /r "^[0-9][0-9]*$" >nul
 if errorlevel 1 (
-  echo [WARN] Invalid PORT "!PORT!" - falling back to 3000.
+  echo [WARN] Invalid PORT "!PORT!" specified; falling back to 3000.
   set "PORT=3000"
 )
 
+:: 7. Check if port is already listening
+netstat -ano 2>nul | findstr /r /c:":!PORT! .*LISTENING" >nul 2>&1
+if !errorLevel! equ 0 (
+  echo [WARN] Port !PORT! is already in use by another process.
+  echo [WARN] If PatchPilot is already running, you can connect at http://localhost:!PORT!
+  echo [WARN] To use a different port, set PORT before running: set PORT=3001 ^&^& start-patchpilot.bat
+  echo.
+)
+
+:: 8. Ensure production build exists (prevents slow dev-server cold start & ERR_CONNECTION_REFUSED)
+set "USE_DEV_SERVER=0"
+set "NEED_BUILD=0"
+if not exist "dist-server\server.js" set "NEED_BUILD=1"
+if not exist "dist\index.html" set "NEED_BUILD=1"
+
+if "!NEED_BUILD!"=="1" (
+  echo [INFO] Production bundle not found. Building web console and server...
+  echo [INFO] This takes ~8-12 seconds and will only happen once.
+  call npm run build
+  if errorlevel 1 (
+    echo [WARN] Production build encountered an issue. Falling back to development server...
+    set "USE_DEV_SERVER=1"
+  ) else (
+    echo [OK] Production build compiled successfully.
+    echo.
+  )
+)
+
 echo [INFO] Starting PatchPilot on http://localhost:!PORT!
-echo [INFO] Press Ctrl+C in this window to stop the server.
+echo [INFO] The web console will open in your default browser once the server is ready.
+echo [INFO] Press Ctrl+C in this window at any time to stop the server.
 echo.
 
-start "" cmd /c "timeout /t 3 /nobreak >nul && start http://localhost:!PORT!"
-if exist "dist-server\server.js" if exist "dist\index.html" (
-  if not defined NODE_ENV set "NODE_ENV=production"
-  echo [INFO] Running production bundle ^(NODE_ENV=!NODE_ENV!^)...
-  call npm run start
-) else (
-  echo [INFO] Production bundle not found - running development server...
+:: 9. Background port watcher: opens the browser the EXACT millisecond the TCP port is listening
+:: (Avoids premature ERR_CONNECTION_REFUSED caused by hardcoded timeouts)
+start "" /b powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$port=[int]!PORT!; $t=(Get-Date).AddSeconds(45); while((Get-Date) -lt $t){ try{ $c=New-Object System.Net.Sockets.TcpClient('127.0.0.1',$port); $c.Close(); Start-Process \"http://localhost:$port\"; break }catch{ Start-Sleep -Milliseconds 350 } }" >nul 2>&1
+
+:: 10. Run the server
+if "!USE_DEV_SERVER!"=="1" (
+  echo [INFO] Running in development mode ^(tsx server.ts^)...
   call npm run dev
+) else (
+  if not defined NODE_ENV set "NODE_ENV=production"
+  echo [INFO] Running in production mode ^(NODE_ENV=!NODE_ENV!^)...
+  call node dist-server\server.js
 )
 
 if errorlevel 1 (
   echo.
-  echo [ERROR] PatchPilot stopped with an error.
+  echo ==================================================
+  echo [ERROR] PatchPilot stopped unexpectedly (code: !errorLevel!).
+  echo ==================================================
+  echo [HINT] Common causes:
+  echo   1. Port !PORT! is already in use by another app or another PatchPilot window.
+  echo   2. Missing dependencies: Run install.bat to repair.
+  echo   3. Node.js version conflict: Node.js 22.5+ LTS is required.
+  echo.
   pause
 )
 

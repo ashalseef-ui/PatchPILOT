@@ -1,6 +1,6 @@
 import os from 'node:os';
 import crypto from 'node:crypto';
-import type { Asset, InstalledSoftware, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
+import type { Asset, InstalledSoftware, PatchPilotDatabase, ScanScope, UserAccount } from '../../shared/types.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import {
   addActivityStep,
@@ -38,6 +38,7 @@ interface InventoryScanBatchOptions {
   auditReason?: string;
   signal?: AbortSignal;
   concurrency?: number;
+  scanScope?: ScanScope;
 }
 
 interface InventoryScanBatchResult {
@@ -82,6 +83,53 @@ export async function runInventoryScanForTargets(
   let lastInventoryWarning: string | null = null;
   let softwareItemsCollected = 0;
   let stoppedByUser = false;
+
+  if (opts.scanScope === 'compliance') {
+    const matchedPairs = assessAllAssetsAgainstUpdates(db);
+    recordDailyTrendSnapshot(db);
+    persistDatabase();
+    appendAudit(
+      db,
+      actor,
+      'FLEET_COMPLIANCE_EVALUATED',
+      'Asset',
+      'fleet',
+      'Fleet Threat Feed & Catalog Compliance',
+      'Prior catalog state',
+      `Evaluated ${targets.length} asset(s) against catalog: ${matchedPairs} update match(es) refreshed.`,
+      opts.auditReason || 'Threat Feed & Catalog Compliance Scan'
+    );
+    if (ownActivity) {
+      const compActId = startActivity(tenantId, {
+        kind: 'manual-scan',
+        title: activityTitle,
+        targetLabel: targets.length === 1 ? targets[0].hostname : `${targets.length} device(s)`,
+        currentStep: 'Re-evaluated fleet against catalog',
+        currentCommand: 'Local threat-feed & catalog compliance matching',
+        totalCount: 1,
+      });
+      setActivityProgress(tenantId, compActId, { completedCount: 1 });
+      finishActivity(
+        tenantId,
+        compActId,
+        'completed',
+        `Evaluated ${targets.length} asset(s) · ${matchedPairs} update match(es)`
+      );
+    }
+    return {
+      discoveredCount: targets.length,
+      unreachableCount: 0,
+      queuedConnectorCount: 0,
+      credentialedCount: 0,
+      authFailedCount: 0,
+      inventoryWarningCount: 0,
+      lastInventoryWarning: null,
+      softwareItemsCollected: 0,
+      matchedPairs,
+      stopped: false,
+      timestamp: new Date().toISOString(),
+    };
+  }
 
   if (targets.length === 0) {
     return {
@@ -129,6 +177,10 @@ export async function runInventoryScanForTargets(
   const scanSignal = combinedController.signal;
 
   let processedCount = 0;
+  const isReachabilityOnly = opts.scanScope === 'reachability';
+  const isPendingOnly = opts.scanScope === 'pending_updates';
+  const isHardwareOnly = opts.scanScope === 'hardware';
+  const isSoftwareOnly = opts.scanScope === 'software';
 
   try {
     for (const asset of localTargets) {
@@ -138,14 +190,39 @@ export async function runInventoryScanForTargets(
       }
       const stepId = addActivityStep(tenantId, actId, {
         label: `Scanning local host ${asset.hostname}`,
-        command:
-          os.platform() === 'win32'
-            ? 'powershell.exe -> Local OS, hardware, drivers, KBs, software'
-            : 'Local host OS & package inventory collector',
+        command: isReachabilityOnly
+          ? 'Local host loopback reachability probe'
+          : isPendingOnly
+            ? 'Microsoft.Update.Session.Search + winget.exe upgrade'
+            : os.platform() === 'win32'
+              ? 'powershell.exe -> Local OS, hardware, drivers, KBs, software'
+              : 'Local host OS & package inventory collector',
       });
-      await discoverLiveLocalHost(db, asset);
-      softwareItemsCollected += db.installedSoftware.filter((s) => s.assetId === asset.id).length;
-      if (os.platform() === 'win32' && !scanSignal.aborted && !isActivityCancelled(tenantId, actId)) {
+
+      if (isReachabilityOnly) {
+        asset.lastScanAt = new Date().toISOString();
+        asset.lastCheckInAt = asset.lastScanAt;
+        asset.connectorHealth = 'Healthy';
+        asset.discoveryError = null;
+        updateActivityStep(tenantId, actId, stepId, {
+          status: 'completed',
+          command: 'Local loopback',
+          detail: 'Host online and responding',
+        });
+        processedCount++;
+        if (ownActivity) {
+          setActivityProgress(tenantId, actId, { completedCount: processedCount });
+        }
+        discoveredCount++;
+        continue;
+      }
+
+      if (!isPendingOnly) {
+        await discoverLiveLocalHost(db, asset);
+        softwareItemsCollected += db.installedSoftware.filter((s) => s.assetId === asset.id).length;
+      }
+
+      if ((!opts.scanScope || opts.scanScope === 'all' || isPendingOnly) && os.platform() === 'win32' && !scanSignal.aborted && !isActivityCancelled(tenantId, actId)) {
         setActivityProgress(tenantId, actId, {
           currentStep: `Checking live updates on ${asset.hostname}`,
           currentCommand:
@@ -155,7 +232,15 @@ export async function runInventoryScanForTargets(
       }
       updateActivityStep(tenantId, actId, stepId, {
         status: asset.pendingUpdatesNote ? 'warning' : 'completed',
-        detail: asset.pendingUpdatesNote || 'Hardware, software & live updates collected',
+        detail: asset.pendingUpdatesNote || (
+          isPendingOnly
+            ? 'Pending Windows updates checked'
+            : isHardwareOnly
+              ? 'Local hardware & drivers collected'
+              : isSoftwareOnly
+                ? 'Local software & KBs collected'
+                : 'Hardware, software & live updates collected'
+        ),
       });
       processedCount++;
       if (ownActivity) {
@@ -173,11 +258,43 @@ export async function runInventoryScanForTargets(
       const batch = remoteTargets.slice(i, i + batchSize);
       const batchResults = await Promise.all(
         batch.map(async (asset) => {
+          const targetHint = asset.hostname || asset.ipAddresses[0] || asset.id;
+          if (isReachabilityOnly) {
+            const stepId = addActivityStep(tenantId, actId, {
+              label: `Probing reachability for ${targetHint}`,
+              command: `TCP / ICMP network reachability probe -> ${targetHint}`,
+            });
+            const probeRes = await resolveAdapterForAsset(asset).discover(asset);
+            return {
+              asset,
+              ctx: null,
+              outcome: {
+                result: probeRes,
+                credentialUsed: false,
+              },
+              stepId,
+            };
+          }
           const ctx = overrideCredId
             ? resolveVaultedCredentialContext(db, tenantId, overrideCredId)
             : ephemeralDomainCtx ??
               resolveVaultedCredentialContext(db, tenantId, asset.credentialRefId);
-          const targetHint = asset.hostname || asset.ipAddresses[0] || asset.id;
+          if (isPendingOnly) {
+            const stepId = addActivityStep(tenantId, actId, {
+              label: `Probing ${targetHint} for pending updates`,
+              command: `TCP reachability probe -> ${targetHint} (followed by WUA / WinGet scan)`,
+            });
+            const probeRes = await resolveAdapterForAsset(asset).discover(asset);
+            return {
+              asset,
+              ctx,
+              outcome: {
+                result: probeRes,
+                credentialUsed: Boolean(ctx),
+              },
+              stepId,
+            };
+          }
           const isWin = isWindowsAssetForAgentlessScan(asset);
           const cmdHint =
             isWin && os.platform() === 'win32'
@@ -201,6 +318,31 @@ export async function runInventoryScanForTargets(
 
       for (const { asset, ctx, outcome, stepId } of batchResults) {
         const { result } = outcome;
+        if (isReachabilityOnly) {
+          asset.lastDiscoveryAt = result.timestamp;
+          asset.lastScanAt = result.timestamp;
+          if (result.reachable) {
+            asset.lastCheckInAt = result.timestamp;
+            asset.connectorHealth = 'Healthy';
+            asset.discoveryError = null;
+            discoveredCount++;
+          } else {
+            asset.connectorHealth = 'Unreachable';
+            asset.discoveryError = result.error || 'Host unreachable during network probe';
+            unreachableCount++;
+          }
+          updateActivityStep(tenantId, actId, stepId, {
+            status: result.reachable ? 'completed' : 'warning',
+            command: result.adapterName,
+            detail: result.reachable ? 'Online and responding' : (result.error || 'Host unreachable'),
+          });
+          processedCount++;
+          if (ownActivity) {
+            setActivityProgress(tenantId, actId, { completedCount: processedCount });
+          }
+          continue;
+        }
+
         if (outcome.credentialUsed) {
           credentialedCount++;
           if (
@@ -261,7 +403,7 @@ export async function runInventoryScanForTargets(
           if (outcome.collectedPrimaryMac && outcome.collectedPrimaryMac !== '00:00:00:00:00:00') {
             asset.macAddress = outcome.collectedPrimaryMac;
           }
-          if (outcome.collectedHardware) {
+          if (!isSoftwareOnly && !isPendingOnly && outcome.collectedHardware) {
             asset.hardware = outcome.collectedHardware;
             if (outcome.collectedHardware.domainOrWorkgroup) {
               asset.adMetadata = {
@@ -270,7 +412,7 @@ export async function runInventoryScanForTargets(
               };
             }
           }
-          if (outcome.collectedSoftware && outcome.collectedSoftware.length > 0) {
+          if (!isHardwareOnly && !isPendingOnly && outcome.collectedSoftware && outcome.collectedSoftware.length > 0) {
             db.installedSoftware = db.installedSoftware.filter((s) => s.assetId !== asset.id);
             const swRows: InstalledSoftware[] = outcome.collectedSoftware
               .slice(0, MAX_SOFTWARE_PER_ASSET)
@@ -291,14 +433,19 @@ export async function runInventoryScanForTargets(
             softwareItemsCollected += swRows.length;
           }
 
-          const swCount = outcome.collectedSoftware?.length ?? 0;
-          const drvCount = outcome.collectedHardware?.drivers?.length ?? 0;
+          const swCount = isHardwareOnly || isPendingOnly ? 0 : (outcome.collectedSoftware?.length ?? 0);
+          const drvCount = isSoftwareOnly || isPendingOnly ? 0 : (outcome.collectedHardware?.drivers?.length ?? 0);
           updateActivityStep(tenantId, actId, stepId, {
-            status: result.error || (!collectedAnyInventory && !asset.hardware && isWinAsset) ? 'warning' : 'completed',
+            status:
+              result.error || (!isPendingOnly && !collectedAnyInventory && !asset.hardware && isWinAsset)
+                ? 'warning'
+                : 'completed',
             command: result.adapterName,
             detail: asset.discoveryError
               ? asset.discoveryError
-              : `${result.adapterName}${swCount ? ` · ${swCount} apps/KBs` : ''}${drvCount ? ` · ${drvCount} drivers` : ''}`,
+              : isPendingOnly
+                ? `${result.adapterName} · ready for pending updates check`
+                : `${result.adapterName}${swCount ? ` · ${swCount} apps/KBs` : ''}${drvCount ? ` · ${drvCount} drivers` : ''}`,
           });
           processedCount++;
           if (ownActivity) {
@@ -368,8 +515,14 @@ export async function runInventoryScanForTargets(
         }
       }
 
-      // Live pending Windows Update / WinGet checks in bounded concurrent batches (no 15-device cutoff)
-      if (!stoppedByUser && !scanSignal.aborted && !isActivityCancelled(tenantId, actId) && os.platform() === 'win32') {
+      // Live pending Windows Update / WinGet checks in bounded concurrent batches (for all or pending_updates scopes)
+      if (
+        (!opts.scanScope || opts.scanScope === 'all' || opts.scanScope === 'pending_updates') &&
+        !stoppedByUser &&
+        !scanSignal.aborted &&
+        !isActivityCancelled(tenantId, actId) &&
+        os.platform() === 'win32'
+      ) {
         const pendingCandidates = batchResults.filter(
           ({ asset, outcome }) =>
             outcome.result.reachable &&
@@ -403,7 +556,8 @@ export async function runInventoryScanForTargets(
       }
     }
 
-    const matchedPairs = assessAllAssetsAgainstUpdates(db);
+    const matchedPairs =
+      isReachabilityOnly ? db.assetUpdates.length : assessAllAssetsAgainstUpdates(db);
 
     appendAudit(
       db,

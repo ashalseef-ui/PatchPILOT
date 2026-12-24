@@ -3,7 +3,7 @@ import type { DomainDiscoveredHost, DomainScanResult } from '../../../shared/typ
 import { SegmentedToggle } from '../ui/DashboardCharts.tsx';
 import { StatCard } from '../ui/ModalShell.tsx';
 
-export type HostFilterScope = 'all' | 'new' | 'reachable' | 'existing';
+export type HostFilterScope = 'all' | 'new' | 'reachable' | 'existing' | 'skipped';
 
 export function DomainScanResultsTable({
   isDomain,
@@ -103,6 +103,9 @@ export function DomainScanResultsTable({
                       : ''
                   }`
                 : ''}
+              {result.skippedNonWindowsCount && result.skippedNonWindowsCount > 0
+                ? ` · ${result.skippedNonWindowsCount} skipped (non-Windows/printer)`
+                : ''}
             </>
           }
         />
@@ -162,6 +165,9 @@ export function DomainScanResultsTable({
                 { value: 'new', label: `New (${result.newCount})` },
                 { value: 'reachable', label: `Online (${result.reachableCount})` },
                 { value: 'existing', label: `Tracked (${result.existingCount})` },
+                ...((result.skippedHosts?.length ?? 0) > 0
+                  ? [{ value: 'skipped' as const, label: `Skipped (${result.skippedHosts!.length})` }]
+                  : []),
               ]}
             />
           </div>
@@ -223,9 +229,11 @@ export function DomainScanResultsTable({
         {filteredHosts.length === 0 ? (
           <div className="p-10 text-center space-y-2">
             <div className="text-xs font-semibold text-slate-700">
-              {result.totalFound === 0
-                ? 'No reachable hosts found'
-                : 'No discovered hosts match the active filter'}
+              {result.totalFound === 0 && filterScope !== 'skipped'
+                ? 'No Windows hosts found'
+                : filterScope === 'skipped'
+                  ? 'No skipped devices match the search'
+                  : 'No discovered hosts match the active filter'}
             </div>
             <p className="text-[11px] text-slate-500 max-w-md mx-auto">
               {result.totalFound === 0
@@ -316,9 +324,25 @@ export function DomainScanResultsTable({
                       </td>
                       <td className="px-3 py-2.5 text-slate-700">
                         <div>{h.osHint}</div>
-                        {h.osVersion && (
+                        {filterScope === 'skipped' && h.skipReason ? (
+                          <div className="text-[10px] text-amber-800 font-medium mt-0.5">
+                            {h.skipReason}
+                          </div>
+                        ) : h.verificationNote ? (
+                          <div
+                            className={`text-[10px] mt-0.5 ${
+                              h.windowsConfidence === 'verified'
+                                ? 'text-emerald-700'
+                                : h.windowsConfidence === 'likely'
+                                  ? 'text-blue-700'
+                                  : 'text-amber-700'
+                            }`}
+                          >
+                            {h.verificationNote}
+                          </div>
+                        ) : h.osVersion ? (
                           <div className="font-mono text-[10px] text-slate-400">{h.osVersion}</div>
-                        )}
+                        ) : null}
                       </td>
                       {isDomain && (
                         <>

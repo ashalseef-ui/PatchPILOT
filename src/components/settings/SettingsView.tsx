@@ -6,11 +6,12 @@ import { ConnectorsView } from './ConnectorsView.tsx';
 import { CredentialsView } from '../credentials/CredentialsView.tsx';
 import { ReportsView } from '../reports/ReportsView.tsx';
 import { AlertingTab } from './AlertingTab.tsx';
+import { AppearanceTab } from './AppearanceTab.tsx';
 import { GovernancePolicyTab } from './GovernancePolicyTab.tsx';
 import { ClearAllDatabaseModal } from './SettingsSafetyModals.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
 
-export type SettingsTab = 'general' | 'alerts' | 'connectors' | 'credentials' | 'audit';
+export type SettingsTab = 'general' | 'appearance' | 'alerts' | 'connectors' | 'credentials' | 'audit';
 
 export function SettingsView({
   workspace,
@@ -68,12 +69,15 @@ export function SettingsView({
         onChange={setActiveTab}
         tabs={[
           { id: 'general', label: 'Policy & Safety' },
+          { id: 'appearance', label: 'Appearance' },
           { id: 'alerts', label: 'Webhooks & Alerts' },
           { id: 'connectors', label: 'Connectors', count: workspace.connectors.length },
           { id: 'credentials', label: 'Credentials', count: workspace.credentialRefs.length },
           { id: 'audit', label: 'Audit & Reports', count: workspace.totalAuditCount },
         ]}
       />
+
+      {activeTab === 'appearance' && <AppearanceTab onNotify={onNotify} />}
 
       {activeTab === 'general' && (
         <GovernancePolicyTab

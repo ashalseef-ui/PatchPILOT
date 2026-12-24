@@ -76,9 +76,20 @@ export function registerAssetInstallRoutes(router: Router): void {
         return;
       }
 
+      const MAX_MSI_BYTES = 100 * 1024 * 1024;
+      const MAX_MSI_BASE64_CHARS = Math.ceil((MAX_MSI_BYTES * 4) / 3) + 64;
+      if (contentBase64.length > MAX_MSI_BASE64_CHARS) {
+        res.status(413).json({ error: 'MSI installer exceeds the 100 MB upload limit.' });
+        return;
+      }
+
       const buffer = Buffer.from(contentBase64, 'base64');
       if (buffer.byteLength === 0) {
         res.status(400).json({ error: 'Installer file content decoded to 0 bytes.' });
+        return;
+      }
+      if (buffer.byteLength > MAX_MSI_BYTES) {
+        res.status(413).json({ error: 'MSI installer exceeds the 100 MB upload limit.' });
         return;
       }
 

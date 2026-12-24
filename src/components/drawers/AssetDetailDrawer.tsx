@@ -1,10 +1,25 @@
-import { AlertTriangle, Archive, RefreshCw, Square, Upload, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Archive,
+  ChevronDown,
+  Clock,
+  Cpu,
+  Package,
+  Radio,
+  RefreshCw,
+  ShieldCheck,
+  Square,
+  Upload,
+  X,
+} from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { SCAN_SCOPES } from '../../../shared/scanScopes.ts';
 import type {
   Asset,
   Criticality,
   EnvironmentType,
   InstalledSoftware,
+  ScanScope,
   StagedPatchFile,
   UpdateItem,
 } from '../../../shared/types.ts';
@@ -16,6 +31,7 @@ import {
 import type { WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
+import { ScanOptionsModal } from '../assets/ScanOptionsModal.tsx';
 import {
   AssetDriversTab,
   AssetHardwareTab,
@@ -53,7 +69,7 @@ export function AssetDetailDrawer({
   workspace: WorkspacePayload;
   canOperate: boolean;
   onClose: () => void;
-  onDiscoverOne: (assetId: string) => Promise<void>;
+  onDiscoverOne: (assetId: string, scope?: ScanScope, credentialRefId?: string | null) => Promise<void>;
   onCaptureBackup: (assetId: string) => Promise<void>;
   onUpdateAsset: (
     assetId: string,
@@ -113,6 +129,9 @@ export function AssetDetailDrawer({
   const [busy, setBusy] = useState(false);
   const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
   const scanActive = busy || Boolean(activeScan);
+  const [showScanModal, setShowScanModal] = useState(false);
+  const [scanMenuOpen, setScanMenuOpen] = useState(false);
+  const scanMenuRef = useRef<HTMLDivElement | null>(null);
   const [activeTab, setActiveTab] = useState<
     'overview' | 'hardware' | 'software' | 'patches' | 'updates'
   >('overview');
@@ -124,6 +143,24 @@ export function AssetDetailDrawer({
     setHwSubTab('specs');
     setShowMsiInstaller(false);
   }, [asset?.id]);
+
+  useEffect(() => {
+    if (!scanMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (scanMenuRef.current && !scanMenuRef.current.contains(e.target as Node)) {
+        setScanMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setScanMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [scanMenuOpen]);
 
   const existingGroups = useMemo(
     () =>
@@ -297,23 +334,102 @@ export function AssetDetailDrawer({
 
           {canOperate && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                disabled={scanActive}
-                onClick={async () => {
-                  setBusy(true);
-                  try {
-                    await onDiscoverOne(asset.id);
-                  } finally {
-                    setBusy(false);
-                  }
-                }}
-                title={activeScan ? `${activeScan.title} is already running` : 'Scan this endpoint'}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${scanActive ? 'animate-spin' : ''}`} />
-                <span>{busy ? 'Scanning...' : activeScan ? 'Scan Running…' : 'Scan Device'}</span>
-              </button>
+              <div ref={scanMenuRef} className="relative inline-flex rounded-lg shadow-xs">
+                <button
+                  type="button"
+                  disabled={scanActive}
+                  onClick={() => setShowScanModal(true)}
+                  title={activeScan ? `${activeScan.title} is already running` : 'Select scan options'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-l-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${scanActive ? 'animate-spin' : ''}`} />
+                  <span>{busy ? 'Scanning...' : activeScan ? 'Scan Running…' : 'Scan Device'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={scanActive}
+                  onClick={() => setScanMenuOpen((v) => !v)}
+                  title="Choose scan type"
+                  aria-expanded={scanMenuOpen}
+                  aria-haspopup="true"
+                  className="inline-flex items-center px-2 py-1.5 text-xs font-medium rounded-r-lg border-l border-blue-600 bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                >
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+
+                {scanMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute left-0 top-full mt-1.5 w-72 bg-white border border-slate-200 rounded-xl shadow-xl z-30 p-1.5 space-y-1 divide-y divide-slate-100"
+                  >
+                    <div className="px-2.5 py-1 text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
+                      Scan {asset.hostname}
+                    </div>
+                    <div className="pt-1 space-y-0.5">
+                      {SCAN_SCOPES.map((scope) => (
+                        <button
+                          key={scope.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={async () => {
+                            setScanMenuOpen(false);
+                            setBusy(true);
+                            try {
+                              await onDiscoverOne(asset.id, scope.id);
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                          className="w-full text-left flex items-start gap-2 px-2.5 py-1.5 rounded-lg text-xs hover:bg-slate-50 transition-colors group"
+                        >
+                          <span className="p-1 rounded bg-slate-100 text-slate-700 group-hover:bg-blue-100 group-hover:text-blue-700 mt-0.5 shrink-0">
+                            {scope.id === 'reachability' ? (
+                              <Radio className="w-3.5 h-3.5" />
+                            ) : scope.id === 'hardware' ? (
+                              <Cpu className="w-3.5 h-3.5" />
+                            ) : scope.id === 'software' ? (
+                              <Package className="w-3.5 h-3.5" />
+                            ) : scope.id === 'pending_updates' ? (
+                              <Clock className="w-3.5 h-3.5" />
+                            ) : scope.id === 'compliance' ? (
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                            ) : (
+                              <RefreshCw className="w-3.5 h-3.5" />
+                            )}
+                          </span>
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center justify-between gap-1">
+                              <span className="font-semibold text-slate-900 group-hover:text-blue-700 truncate">
+                                {scope.title}
+                              </span>
+                              <span className="text-[10px] text-slate-400 shrink-0 font-mono">
+                                {scope.approxDuration}
+                              </span>
+                            </div>
+                            <p className="text-[11px] text-slate-500 line-clamp-1 mt-0.5">
+                              {scope.description}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          setScanMenuOpen(false);
+                          setShowScanModal(true);
+                        }}
+                        className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold text-blue-700 hover:bg-blue-50 flex items-center justify-between"
+                      >
+                        <span>More Scan Options...</span>
+                        <ChevronDown className="w-3.5 h-3.5 -rotate-90" />
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
               {scanActive && (
                 <button
                   type="button"
@@ -483,6 +599,24 @@ export function AssetDetailDrawer({
             />
           )}
         </div>
+        {showScanModal && (
+          <ScanOptionsModal
+            isOpen={showScanModal}
+            onClose={() => setShowScanModal(false)}
+            targetLabel={asset.hostname}
+            targetCount={1}
+            credentialRefs={workspace.credentialRefs}
+            busy={busy || scanActive}
+            onRunScan={async (scope, credId) => {
+              setBusy(true);
+              try {
+                await onDiscoverOne(asset.id, scope, credId);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          />
+        )}
       </div>
     </div>
   );

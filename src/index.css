@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
@@ -6,12 +7,262 @@
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+/* ==========================================================================
+   Semantic Theme Tokens (5 Built-In Presets)
+   ========================================================================== */
+:root,
+html[data-ui-theme="nordic-daylight"] {
+  color-scheme: light;
+  --nw-accent: #2563eb;
+  --nw-accent-fg: #ffffff;
+  --nw-accent-hover: #1d4ed8;
+  --nw-accent-soft: rgba(37, 99, 235, 0.1);
+  --nw-accent-border: rgba(37, 99, 235, 0.3);
+  --nw-accent-text: #1d4ed8;
+
+  --pp-canvas: #f5f6f8;
+  --pp-canvas-image: none;
+  --pp-canvas-size: auto;
+  --pp-surface: #ffffff;
+  --pp-surface-elevated: #ffffff;
+  --pp-surface-muted: #f8fafc;
+  --pp-surface-subtle: #f1f5f9;
+  --pp-surface-hover: #f1f5f9;
+  --pp-header-bg: rgba(255, 255, 255, 0.92);
+  --pp-dock-bg: rgba(255, 255, 255, 0.88);
+  --pp-glass-blur: 12px;
+
+  --pp-border: #e2e8f0;
+  --pp-border-subtle: #eef2f6;
+  --pp-border-strong: #cbd5e1;
+
+  --pp-text: #0f172a;
+  --pp-text-secondary: #334155;
+  --pp-text-muted: #64748b;
+  --pp-text-subtle: #94a3b8;
+
+  --pp-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --pp-shadow-float: 0 14px 36px rgba(15, 23, 42, 0.14), 0 2px 6px rgba(15, 23, 42, 0.06);
+  --pp-backdrop: rgba(15, 23, 42, 0.38);
+
+  --pp-chart-grid: #e2e8f0;
+  --pp-chart-track: #e2e8f0;
+  --pp-chart-secondary: #10b981;
+  --pp-chart-dot-bg: #ffffff;
+
+  /* Default density (balanced) */
+  --pp-main-pad: 1rem;
+  --pp-card-pad: 1rem;
+  --pp-nav-py: 0.5rem;
+  --pp-cell-py: 0.5rem;
+
+  /* Default radius (crisp) */
+  --pp-radius-sm: 4px;
+  --pp-radius-md: 6px;
+  --pp-radius-lg: 8px;
+  --pp-radius-xl: 12px;
+}
+
+html[data-ui-theme="prism-pulse"] {
+  color-scheme: light;
+  --pp-canvas: #f5f4fb;
+  --pp-canvas-image:
+    radial-gradient(ellipse 65% 45% at 8% 0%, rgba(124, 58, 237, 0.11), transparent 70%),
+    radial-gradient(ellipse 55% 40% at 92% 4%, rgba(6, 182, 212, 0.1), transparent 70%),
+    radial-gradient(ellipse 50% 45% at 50% 100%, rgba(244, 63, 94, 0.07), transparent 72%);
+  --pp-canvas-size: auto;
+  --pp-surface: rgba(255, 255, 255, 0.94);
+  --pp-surface-elevated: #ffffff;
+  --pp-surface-muted: #f7f6fc;
+  --pp-surface-subtle: #eeebf9;
+  --pp-surface-hover: #f1eefc;
+  --pp-header-bg: rgba(255, 255, 255, 0.85);
+  --pp-dock-bg: rgba(255, 255, 255, 0.82);
+  --pp-glass-blur: 14px;
+
+  --pp-border: #e4e0f2;
+  --pp-border-subtle: #efecf8;
+  --pp-border-strong: #cfc8e8;
+
+  --pp-text: #1b1734;
+  --pp-text-secondary: #373058;
+  --pp-text-muted: #625a82;
+  --pp-text-subtle: #8b83ab;
+
+  --pp-shadow-card: 0 2px 10px rgba(76, 29, 149, 0.05);
+  --pp-shadow-float: 0 18px 40px rgba(76, 29, 149, 0.16), 0 4px 10px rgba(6, 182, 212, 0.08);
+  --pp-backdrop: rgba(27, 23, 52, 0.36);
+
+  --pp-chart-grid: #e8e4f5;
+  --pp-chart-track: #ece8f8;
+  --pp-chart-secondary: #06b6d4;
+  --pp-chart-dot-bg: #ffffff;
+}
+
+html[data-ui-theme="studio-obsidian"] {
+  color-scheme: dark;
+  --pp-canvas: #0f1216;
+  --pp-canvas-image: none;
+  --pp-canvas-size: auto;
+  --pp-surface: #161b22;
+  --pp-surface-elevated: #1c222b;
+  --pp-surface-muted: #12171d;
+  --pp-surface-subtle: #202731;
+  --pp-surface-hover: #212833;
+  --pp-header-bg: rgba(20, 25, 32, 0.9);
+  --pp-dock-bg: rgba(22, 27, 34, 0.86);
+  --pp-glass-blur: 14px;
+
+  --pp-border: #28313d;
+  --pp-border-subtle: #1f2630;
+  --pp-border-strong: #394657;
+
+  --pp-text: #f1f5f9;
+  --pp-text-secondary: #cbd5e1;
+  --pp-text-muted: #94a3b8;
+  --pp-text-subtle: #64748b;
+
+  --pp-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --pp-shadow-float: 0 18px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --pp-backdrop: rgba(2, 6, 12, 0.68);
+
+  --pp-chart-grid: #252e3a;
+  --pp-chart-track: #252e3a;
+  --pp-chart-secondary: #34d399;
+  --pp-chart-dot-bg: #161b22;
+}
+
+html[data-ui-theme="tactical-amber"] {
+  color-scheme: dark;
+  --pp-canvas: #0d0f11;
+  --pp-canvas-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  --pp-canvas-size: 28px 28px;
+  --pp-surface: #14171b;
+  --pp-surface-elevated: #1a1e24;
+  --pp-surface-muted: #101316;
+  --pp-surface-subtle: #1f242b;
+  --pp-surface-hover: #222730;
+  --pp-header-bg: rgba(18, 21, 25, 0.94);
+  --pp-dock-bg: rgba(18, 21, 25, 0.92);
+  --pp-glass-blur: 10px;
+
+  --pp-border: #292f38;
+  --pp-border-subtle: #1f242b;
+  --pp-border-strong: #3d4654;
+
+  --pp-text: #f3f4f6;
+  --pp-text-secondary: #d1d5db;
+  --pp-text-muted: #9ca3af;
+  --pp-text-subtle: #6b7280;
+
+  --pp-shadow-card: none;
+  --pp-shadow-float: 0 18px 42px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(245, 158, 11, 0.16);
+  --pp-backdrop: rgba(4, 5, 7, 0.72);
+
+  --pp-chart-grid: #252b34;
+  --pp-chart-track: #222730;
+  --pp-chart-secondary: #38bdf8;
+  --pp-chart-dot-bg: #14171b;
+}
+
+html[data-ui-theme="spatial-atlas"] {
+  color-scheme: dark;
+  --pp-canvas: #070b1a;
+  --pp-canvas-image:
+    radial-gradient(ellipse 68% 50% at 12% 0%, rgba(20, 241, 217, 0.11), transparent 70%),
+    radial-gradient(ellipse 58% 48% at 88% 8%, rgba(79, 70, 229, 0.2), transparent 72%),
+    radial-gradient(ellipse 60% 45% at 50% 100%, rgba(14, 165, 233, 0.12), transparent 75%);
+  --pp-canvas-size: auto;
+  --pp-surface: rgba(16, 23, 44, 0.78);
+  --pp-surface-elevated: rgba(20, 29, 54, 0.9);
+  --pp-surface-muted: rgba(11, 16, 33, 0.72);
+  --pp-surface-subtle: rgba(28, 39, 71, 0.72);
+  --pp-surface-hover: rgba(34, 48, 84, 0.78);
+  --pp-header-bg: rgba(10, 15, 31, 0.74);
+  --pp-dock-bg: rgba(14, 21, 41, 0.76);
+  --pp-glass-blur: 16px;
+
+  --pp-border: rgba(125, 155, 224, 0.2);
+  --pp-border-subtle: rgba(125, 155, 224, 0.12);
+  --pp-border-strong: rgba(20, 241, 217, 0.34);
+
+  --pp-text: #eef6ff;
+  --pp-text-secondary: #c7d6ee;
+  --pp-text-muted: #8ea4ca;
+  --pp-text-subtle: #647ba5;
+
+  --pp-shadow-card: 0 4px 20px rgba(2, 6, 23, 0.35);
+  --pp-shadow-float: 0 22px 52px rgba(2, 6, 23, 0.65), 0 0 0 1px rgba(20, 241, 217, 0.2);
+  --pp-backdrop: rgba(3, 6, 18, 0.7);
+
+  --pp-chart-grid: rgba(125, 155, 224, 0.16);
+  --pp-chart-track: rgba(125, 155, 224, 0.14);
+  --pp-chart-secondary: #60a5fa;
+  --pp-chart-dot-bg: #10172c;
+}
+
+/* ==========================================================================
+   Density Tokens
+   ========================================================================== */
+html[data-density="compact"] {
+  --pp-main-pad: 0.625rem;
+  --pp-card-pad: 0.625rem;
+  --pp-nav-py: 0.35rem;
+  --pp-cell-py: 0.32rem;
+}
+
+html[data-density="balanced"] {
+  --pp-main-pad: 1rem;
+  --pp-card-pad: 0.9rem;
+  --pp-nav-py: 0.5rem;
+  --pp-cell-py: 0.5rem;
+}
+
+html[data-density="spacious"] {
+  --pp-main-pad: 1.5rem;
+  --pp-card-pad: 1.25rem;
+  --pp-nav-py: 0.65rem;
+  --pp-cell-py: 0.72rem;
+}
+
+/* ==========================================================================
+   Corner Geometry Tokens (sharp: 0/2px, crisp: 6/8px, soft: 12/16px)
+   ========================================================================== */
+html[data-radius="sharp"] {
+  --pp-radius-sm: 0px;
+  --pp-radius-md: 2px;
+  --pp-radius-lg: 2px;
+  --pp-radius-xl: 2px;
+}
+
+html[data-radius="crisp"] {
+  --pp-radius-sm: 4px;
+  --pp-radius-md: 6px;
+  --pp-radius-lg: 8px;
+  --pp-radius-xl: 12px;
+}
+
+html[data-radius="soft"] {
+  --pp-radius-sm: 8px;
+  --pp-radius-md: 12px;
+  --pp-radius-lg: 14px;
+  --pp-radius-xl: 16px;
+}
+
+/* ==========================================================================
+   Base Document Styles
+   ========================================================================== */
 @layer base {
   html,
   body {
     font-family: var(--font-sans);
-    background-color: #f7f8fa;
-    color: #0f172a;
+    background-color: var(--pp-canvas);
+    background-image: var(--pp-canvas-image);
+    background-size: var(--pp-canvas-size);
+    background-attachment: fixed;
+    color: var(--pp-text);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
@@ -31,9 +282,344 @@
   }
 
   *:focus-visible {
-    outline: 2px solid rgb(29 78 216 / 0.85);
+    outline: 2px solid var(--nw-accent);
     outline-offset: 2px;
   }
+
+  input,
+  select,
+  textarea {
+    color-scheme: inherit;
+  }
+}
+
+/* ==========================================================================
+   Semantic Helper Classes for Shell & Theme Controls
+   ========================================================================== */
+.pp-surface {
+  background-color: var(--pp-surface);
+  border-color: var(--pp-border);
+  box-shadow: var(--pp-shadow-card);
+}
+
+.pp-surface-glass {
+  background-color: var(--pp-dock-bg);
+  border-color: var(--pp-border);
+  backdrop-filter: blur(var(--pp-glass-blur));
+  -webkit-backdrop-filter: blur(var(--pp-glass-blur));
+  box-shadow: var(--pp-shadow-float);
+}
+
+html[data-ui-theme="spatial-atlas"] .pp-surface,
+html[data-ui-theme="spatial-atlas"] [role="dialog"] > div {
+  backdrop-filter: blur(var(--pp-glass-blur));
+  -webkit-backdrop-filter: blur(var(--pp-glass-blur));
+}
+
+.pp-header {
+  background-color: var(--pp-header-bg);
+  border-color: var(--pp-border);
+  backdrop-filter: blur(var(--pp-glass-blur));
+  -webkit-backdrop-filter: blur(var(--pp-glass-blur));
+}
+
+.pp-accent-fill {
+  background-color: var(--nw-accent);
+  color: var(--nw-accent-fg);
+}
+
+.pp-accent-fill:hover:not(:disabled) {
+  background-color: var(--nw-accent-hover);
+}
+
+.pp-accent-soft {
+  background-color: var(--nw-accent-soft);
+  color: var(--nw-accent-text);
+  border-color: var(--nw-accent-border);
+}
+
+.pp-accent-text {
+  color: var(--nw-accent-text);
+}
+
+.pp-main-pad {
+  padding: var(--pp-main-pad);
+}
+
+/* Keep rounded-full elements circular; adapt box geometry across sharp/crisp/soft */
+html[data-radius] .rounded {
+  border-radius: var(--pp-radius-sm);
+}
+html[data-radius] .rounded-md {
+  border-radius: var(--pp-radius-md);
+}
+html[data-radius] .rounded-lg {
+  border-radius: var(--pp-radius-lg);
+}
+html[data-radius] .rounded-xl {
+  border-radius: var(--pp-radius-xl);
+}
+
+/* Subtle density adjustment on data table cells inside main workspace */
+html[data-density="compact"] main table th,
+html[data-density="compact"] main table td {
+  padding-top: var(--pp-cell-py);
+  padding-bottom: var(--pp-cell-py);
+}
+html[data-density="spacious"] main table th,
+html[data-density="spacious"] main table td {
+  padding-top: var(--pp-cell-py);
+  padding-bottom: var(--pp-cell-py);
+}
+
+/* ==========================================================================
+   Cohesive Surface Adaptation for Dark Themes (no !important)
+   Maps neutral slate surfaces/borders/text cleanly so every view, drawer,
+   table, and modal harmonizes with obsidian, carbon, and midnight presets
+   while leaving solid primary buttons and semantic colors intact.
+   ========================================================================== */
+html.dark main .bg-white,
+html.dark [role="dialog"] .bg-white,
+html.dark [data-theme-scope] .bg-white {
+  background-color: var(--pp-surface);
+}
+html.dark main .bg-white\/90,
+html.dark main .bg-white\/95,
+html.dark [role="dialog"] .bg-white\/90,
+html.dark [role="dialog"] .bg-white\/95 {
+  background-color: var(--pp-surface-elevated);
+}
+html.dark main .bg-slate-50,
+html.dark main .bg-slate-50\/40,
+html.dark main .bg-slate-50\/50,
+html.dark main .bg-slate-50\/60,
+html.dark main .bg-slate-50\/70,
+html.dark main .bg-slate-50\/80,
+html.dark [role="dialog"] .bg-slate-50,
+html.dark [role="dialog"] .bg-slate-50\/70,
+html.dark [data-theme-scope] .bg-slate-50 {
+  background-color: var(--pp-surface-muted);
+}
+html.dark main .bg-slate-100,
+html.dark main .bg-slate-100\/80,
+html.dark [role="dialog"] .bg-slate-100,
+html.dark [data-theme-scope] .bg-slate-100 {
+  background-color: var(--pp-surface-subtle);
+}
+html.dark main .bg-slate-200,
+html.dark [role="dialog"] .bg-slate-200 {
+  background-color: var(--pp-border);
+}
+
+html.dark main .hover\:bg-slate-50:hover,
+html.dark main .hover\:bg-slate-50\/40:hover,
+html.dark main .hover\:bg-slate-50\/70:hover,
+html.dark main .hover\:bg-slate-100:hover,
+html.dark [role="dialog"] .hover\:bg-slate-50:hover,
+html.dark [role="dialog"] .hover\:bg-slate-100:hover {
+  background-color: var(--pp-surface-hover);
+}
+
+html.dark main .border-slate-100,
+html.dark [role="dialog"] .border-slate-100,
+html.dark [data-theme-scope] .border-slate-100 {
+  border-color: var(--pp-border-subtle);
+}
+html.dark main .border-slate-200,
+html.dark main .border-slate-200\/80,
+html.dark [role="dialog"] .border-slate-200,
+html.dark [data-theme-scope] .border-slate-200 {
+  border-color: var(--pp-border);
+}
+html.dark main .border-slate-300,
+html.dark [role="dialog"] .border-slate-300,
+html.dark [data-theme-scope] .border-slate-300 {
+  border-color: var(--pp-border-strong);
+}
+
+html.dark main .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
+html.dark [role="dialog"] .divide-slate-100 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--pp-border-subtle);
+}
+html.dark main .divide-slate-200 > :not([hidden]) ~ :not([hidden]),
+html.dark [role="dialog"] .divide-slate-200 > :not([hidden]) ~ :not([hidden]) {
+  border-color: var(--pp-border);
+}
+
+html.dark main .text-slate-900,
+html.dark main .text-slate-800,
+html.dark [role="dialog"] .text-slate-900,
+html.dark [role="dialog"] .text-slate-800,
+html.dark [data-theme-scope] .text-slate-900,
+html.dark [data-theme-scope] .text-slate-800 {
+  color: var(--pp-text);
+}
+html.dark main .text-slate-700,
+html.dark [role="dialog"] .text-slate-700,
+html.dark [data-theme-scope] .text-slate-700 {
+  color: var(--pp-text-secondary);
+}
+html.dark main .text-slate-600,
+html.dark main .text-slate-500,
+html.dark [role="dialog"] .text-slate-600,
+html.dark [role="dialog"] .text-slate-500,
+html.dark [data-theme-scope] .text-slate-600,
+html.dark [data-theme-scope] .text-slate-500 {
+  color: var(--pp-text-muted);
+}
+html.dark main .text-slate-400,
+html.dark [role="dialog"] .text-slate-400,
+html.dark [data-theme-scope] .text-slate-400 {
+  color: var(--pp-text-subtle);
+}
+
+html.dark main .hover\:text-slate-900:hover,
+html.dark main .hover\:text-slate-800:hover,
+html.dark [role="dialog"] .hover\:text-slate-900:hover {
+  color: var(--pp-text);
+}
+
+/* Form controls inside dark themes */
+html.dark main input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.dark main select,
+html.dark main textarea,
+html.dark [role="dialog"] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.dark [role="dialog"] select,
+html.dark [role="dialog"] textarea,
+html.dark [data-theme-scope] input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+html.dark [data-theme-scope] select,
+html.dark [data-theme-scope] textarea {
+  background-color: var(--pp-surface-muted);
+  border-color: var(--pp-border-strong);
+  color: var(--pp-text);
+}
+html.dark main input::placeholder,
+html.dark main textarea::placeholder,
+html.dark [role="dialog"] input::placeholder,
+html.dark [role="dialog"] textarea::placeholder,
+html.dark [data-theme-scope] input::placeholder,
+html.dark [data-theme-scope] textarea::placeholder {
+  color: var(--pp-text-subtle);
+}
+
+/* Tinted status banners & info callouts in dark mode */
+html.dark main .bg-blue-50,
+html.dark main .bg-blue-50\/60,
+html.dark main .bg-blue-50\/70,
+html.dark main .bg-blue-50\/80,
+html.dark main .bg-blue-50\/90,
+html.dark [role="dialog"] .bg-blue-50 {
+  background-color: rgba(59, 130, 246, 0.14);
+}
+html.dark main .border-blue-200,
+html.dark main .border-blue-300,
+html.dark [role="dialog"] .border-blue-200,
+html.dark [role="dialog"] .border-blue-300 {
+  border-color: rgba(96, 165, 250, 0.34);
+}
+html.dark main .text-blue-700,
+html.dark main .text-blue-800,
+html.dark main .text-blue-900,
+html.dark main .text-blue-950,
+html.dark [role="dialog"] .text-blue-700,
+html.dark [role="dialog"] .text-blue-800,
+html.dark [role="dialog"] .text-blue-900 {
+  color: var(--nw-accent-text);
+}
+
+html.dark main .bg-emerald-50,
+html.dark main .bg-emerald-50\/80,
+html.dark [role="dialog"] .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+}
+html.dark main .border-emerald-200,
+html.dark main .border-emerald-300,
+html.dark [role="dialog"] .border-emerald-200 {
+  border-color: rgba(52, 211, 153, 0.34);
+}
+html.dark main .text-emerald-700,
+html.dark main .text-emerald-800,
+html.dark main .text-emerald-900,
+html.dark [role="dialog"] .text-emerald-700,
+html.dark [role="dialog"] .text-emerald-800 {
+  color: #6ee7b7;
+}
+
+html.dark main .bg-amber-50,
+html.dark main .bg-amber-50\/90,
+html.dark [role="dialog"] .bg-amber-50,
+html.dark [data-theme-scope] .bg-amber-50 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.dark main .border-amber-200,
+html.dark main .border-amber-300,
+html.dark [role="dialog"] .border-amber-200,
+html.dark [data-theme-scope] .border-amber-300 {
+  border-color: rgba(251, 191, 36, 0.36);
+}
+html.dark main .text-amber-700,
+html.dark main .text-amber-800,
+html.dark main .text-amber-900,
+html.dark main .text-amber-950,
+html.dark [role="dialog"] .text-amber-800,
+html.dark [data-theme-scope] .text-amber-950 {
+  color: #fcd34d;
+}
+
+html.dark main .bg-red-50,
+html.dark main .bg-red-50\/90,
+html.dark [role="dialog"] .bg-red-50,
+html.dark [data-theme-scope] .bg-red-50 {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+html.dark main .border-red-200,
+html.dark main .border-red-300,
+html.dark [role="dialog"] .border-red-200,
+html.dark [data-theme-scope] .border-red-300 {
+  border-color: rgba(248, 113, 113, 0.36);
+}
+html.dark main .text-red-700,
+html.dark main .text-red-800,
+html.dark main .text-red-900,
+html.dark main .text-red-950,
+html.dark [role="dialog"] .text-red-700,
+html.dark [role="dialog"] .text-red-800,
+html.dark [data-theme-scope] .text-red-950 {
+  color: #fca5a5;
+}
+
+/* Primary blue buttons smoothly follow the active accent override */
+main button.bg-blue-700,
+main button.bg-blue-600,
+[role="dialog"] button.bg-blue-700,
+[role="dialog"] button.bg-blue-600 {
+  background-color: var(--nw-accent);
+  color: var(--nw-accent-fg);
+}
+main button.bg-blue-700:hover:not(:disabled),
+main button.bg-blue-600:hover:not(:disabled),
+[role="dialog"] button.bg-blue-700:hover:not(:disabled),
+[role="dialog"] button.bg-blue-600:hover:not(:disabled) {
+  background-color: var(--nw-accent-hover);
+}
+
+/* Subtle accent alignment for SVG chart strokes and text */
+html.dark svg .fill-slate-900 {
+  fill: var(--pp-text);
+}
+html.dark svg .fill-slate-500 {
+  fill: var(--pp-text-muted);
+}
+html.dark svg .fill-slate-400 {
+  fill: var(--pp-text-subtle);
+}
+
+/* Prism Pulse gentle luminous sheen on active accent highlights */
+html[data-ui-theme="prism-pulse"] .pp-accent-fill {
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--nw-accent) 28%, transparent);
+}
+html[data-ui-theme="spatial-atlas"] .pp-accent-fill {
+  box-shadow: 0 0 18px color-mix(in srgb, var(--nw-accent) 28%, transparent);
 }
 
 .tabular-nums {
@@ -64,5 +650,6 @@
   }
   body {
     background: #ffffff !important;
+    color: #0f172a !important;
   }
 }

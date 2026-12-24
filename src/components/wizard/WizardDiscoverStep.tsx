@@ -500,7 +500,7 @@ export function WizardDiscoverStep({
                 <span>Subnet (CIDR) Sweep</span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5 leading-snug">
-                Sweeps full IP range, assigns login, and enrolls reachable endpoints.
+                Sweeps your IP range for Windows PCs &amp; servers (skipping printers &amp; other devices) and assigns the selected login.
               </p>
             </div>
             <div>

@@ -4,12 +4,18 @@ import type { AutoGroupRule, CredentialRef, PatchPilotDatabase } from '../shared
 import { buildStandaloneAgentScript } from '../server/services/agentScript.ts';
 import { resolveDiscoveryCredentialId } from '../server/domainScan/scheduler.ts';
 import {
+  DEFAULT_READ_ONLY_PORTS,
   buildAssetLookupIndex,
   countSpanTargets,
+  evaluateHostEligibility,
   expandIpv4Cidr,
+  inferAssetType,
+  isNonPatchablePeripheralHint,
+  isWindowsManagedHost,
   parseIpv4TargetSpans,
   scanDomainAndNetwork,
 } from '../server/domainScan.ts';
+import { probeWinRmBanner } from '../server/domainScan/scanner.ts';
 import {
   applyAutoGroupAssignments,
   applySavedAutoGroupRules,
@@ -256,6 +262,180 @@ describe('Discovery robustness (server/domainScan.ts & server/services/agentScri
     assert.equal(missingRes.ok, false);
     assert.equal(missingRes.exitCode, 'ENOENT');
     assert.ok(missingRes.errorMessage);
+  });
+
+  it('defaults discovery ports to Windows management ports and excludes printers, IoT, and web-only devices', () => {
+    assert.deepEqual(DEFAULT_READ_ONLY_PORTS, [445, 135, 5985, 5986, 3389]);
+
+    // Printers (including scan-to-SMB port 445 printers), copiers, cameras, VoIP phones
+    assert.equal(isNonPatchablePeripheralHint('HP-LaserJet-Pro-01', [445, 9100]), true);
+    assert.equal(isNonPatchablePeripheralHint('PRN-FL2', [445]), true);
+    assert.equal(isNonPatchablePeripheralHint('Xerox-WorkCentre-MFP', [443]), true);
+    assert.equal(isNonPatchablePeripheralHint('CAM-LOBBY-01', [554]), true);
+    assert.equal(isNonPatchablePeripheralHint('Yealink-T54W', [5060]), true);
+
+    // Windows Print Server is a real Windows Server that needs patching
+    assert.equal(isNonPatchablePeripheralHint('WIN-PRINTSRV-01', [445, 135, 5985, 3389]), false);
+
+    // Never mislabel printers or web-only appliances as Windows Desktop
+    assert.notEqual(inferAssetType('Network Printer / Copier', [445, 9100], 'PRN-FL2'), 'Windows Desktop');
+    assert.notEqual(inferAssetType('Network / Web Managed Host', [443], '10.0.0.50'), 'Windows Desktop');
+    assert.notEqual(inferAssetType('Camera / VoIP / IoT Appliance', [554, 443], 'CAM-GATE-1'), 'Windows Desktop');
+
+    // Keep Windows PCs, laptops, and servers (including Windows Print Server)
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Windows 11 Enterprise',
+        suggestedAssetType: 'Windows Desktop',
+        openPorts: [445, 135, 5985],
+        hostname: 'WS-FIN-01.corp.local',
+        source: 'AD Directory',
+      }),
+      true
+    );
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Windows Server 2022',
+        suggestedAssetType: 'Windows Server',
+        openPorts: [445, 135, 5985, 3389],
+        hostname: 'WIN-PRINTSRV-01.corp.local',
+        ouPath: 'Servers / Print Servers',
+        source: 'AD Directory',
+      }),
+      true
+    );
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Windows / SMB Host',
+        suggestedAssetType: 'Windows Desktop',
+        openPorts: [445, 3389],
+        hostname: 'PC-HR-04.corp.local',
+        source: 'LAN Subnet Probe',
+      }),
+      true
+    );
+
+    // Exclude printers, OU=Printers, Linux/macOS, and web-only appliances
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Windows / SMB Host',
+        suggestedAssetType: 'Windows Desktop',
+        openPorts: [445],
+        hostname: 'PRN-FL2.corp.local',
+        source: 'LAN Subnet Probe',
+      }),
+      false
+    );
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Windows / AD Computer',
+        suggestedAssetType: 'Windows Desktop',
+        openPorts: [],
+        hostname: 'MFP-RECEPTION',
+        ouPath: 'HQ / Printers',
+        source: 'AD Directory',
+      }),
+      false
+    );
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Network / Web Managed Host',
+        suggestedAssetType: 'Network Switch',
+        openPorts: [443],
+        hostname: '192.168.1.250',
+        source: 'LAN Subnet Probe',
+      }),
+      false
+    );
+    assert.equal(
+      isWindowsManagedHost({
+        osHint: 'Ubuntu 24.04 LTS',
+        suggestedAssetType: 'Linux Server',
+        openPorts: [22],
+        hostname: 'app-lnx-01.corp.local',
+        source: 'AD Directory',
+      }),
+      false
+    );
+  });
+
+  it('trusts AD Windows OS over coincidental names, detects printers via secondary ports, and scores confidence', async () => {
+    const net = await import('node:net');
+    // Real Windows PC whose hostname contains "CAM" or "PRINTER" must NOT be skipped when AD says Windows
+    const camLaptop = evaluateHostEligibility({
+      osHint: 'Windows 11 Enterprise',
+      suggestedAssetType: 'Windows Laptop',
+      openPorts: [445, 135],
+      hostname: 'CAM-LAPTOP-01.corp.local',
+      ouPath: 'HQ / Laptops',
+      source: 'AD Directory',
+    });
+    assert.equal(camLaptop.include, true);
+    assert.equal(camLaptop.confidence, 'verified');
+
+    // Nameless SMB-445 printer caught by secondary JetDirect 9100 probe
+    const hiddenPrinter = evaluateHostEligibility({
+      osHint: 'Network Printer / Copier',
+      suggestedAssetType: 'Mobile Device',
+      openPorts: [445],
+      secondaryAppliancePorts: [9100],
+      hostname: '192.168.1.44',
+      source: 'LAN Subnet Probe',
+    });
+    assert.equal(hiddenPrinter.include, false);
+    assert.match(hiddenPrinter.skipReason || '', /9100\/JetDirect/);
+
+    // Windows Server with LPD 515 role and RDP 3389 stays Verified Windows
+    const winLpd = evaluateHostEligibility({
+      osHint: 'Windows Host (verified port signature)',
+      suggestedAssetType: 'Windows Server',
+      openPorts: [445, 135, 3389],
+      secondaryAppliancePorts: [515],
+      hostname: 'WIN-PRT-01.corp.local',
+      source: 'LAN Subnet Probe',
+    });
+    assert.equal(winLpd.include, true);
+    assert.equal(winLpd.confidence, 'verified');
+
+    // SMB 445 only with no RPC/WinRM/RDP is kept for manual review as low-confidence (not auto-enrolled)
+    const smbOnly = evaluateHostEligibility({
+      osHint: 'Windows / SMB Host',
+      suggestedAssetType: 'Windows Desktop',
+      openPorts: [445],
+      hostname: '192.168.1.99',
+      source: 'LAN Subnet Probe',
+    });
+    assert.equal(smbOnly.include, true);
+    assert.equal(smbOnly.confidence, 'low');
+
+    // WinRM HTTPAPI banner probe verifies real WinRM responder and rejects non-WinRM HTTP server
+    const server = net.createServer((sock) => {
+      sock.once('data', () => {
+        sock.end('HTTP/1.1 405 Method Not Allowed\r\nServer: Microsoft-HTTPAPI/2.0\r\n\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+    const addr = server.address();
+    const port = typeof addr === 'object' && addr ? addr.port : 0;
+    try {
+      assert.equal(await probeWinRmBanner('127.0.0.1', port, 500), true);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+
+    const otherServer = net.createServer((sock) => {
+      sock.once('data', () => {
+        sock.end('HTTP/1.1 200 OK\r\nServer: nginx/1.24\r\n\r\n');
+      });
+    });
+    await new Promise<void>((resolve) => otherServer.listen(0, '127.0.0.1', () => resolve()));
+    const otherAddr = otherServer.address();
+    const otherPort = typeof otherAddr === 'object' && otherAddr ? otherAddr.port : 0;
+    try {
+      assert.equal(await probeWinRmBanner('127.0.0.1', otherPort, 500), false);
+    } finally {
+      await new Promise<void>((resolve) => otherServer.close(() => resolve()));
+    }
   });
 });
 

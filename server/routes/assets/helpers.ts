@@ -32,6 +32,7 @@ export function sanitizeDomainScanRequestPayload(
         ? raw.portProbeMode
         : undefined,
     includeDisabled: raw.includeDisabled,
+    windowsOnly: raw.windowsOnly !== false,
     adCredentialRefId:
       mode !== 'subnet' && typeof raw.adCredentialRefId === 'string' && raw.adCredentialRefId.trim()
         ? raw.adCredentialRefId.trim()

@@ -1055,6 +1055,40 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       assert.match(json.error || '', /No credentials are configured/i);
     }
 
+    // Credentialed scan scopes still require credentials when vault is empty
+    for (const scope of ['all', 'hardware', 'software', 'pending_updates']) {
+      const gatedRes = await reqApi('/api/assets/discover', {
+        method: 'POST',
+        token: tenantBToken,
+        body: { assetIds: [emptyAssetId], scanScope: scope },
+      });
+      assert.equal(gatedRes.status, 400, `scanScope=${scope} should require credentials`);
+      const gatedJson = (await gatedRes.json()) as { code?: string };
+      assert.equal(gatedJson.code, 'CREDENTIALS_REQUIRED');
+    }
+
+    // Credential-free scan scopes (compliance, reachability) succeed without credentials
+    const compRes = await reqApi('/api/assets/discover', {
+      method: 'POST',
+      token: tenantBToken,
+      body: { assetIds: [emptyAssetId], scanScope: 'compliance' },
+    });
+    assert.equal(compRes.status, 200);
+    const compJson = (await compRes.json()) as { discoveredCount: number; unreachableCount: number; matchedPairs: number };
+    assert.equal(compJson.discoveredCount, 1);
+    assert.equal(compJson.unreachableCount, 0);
+    assert.equal(typeof compJson.matchedPairs, 'number');
+
+    const reachRes = await reqApi('/api/assets/discover', {
+      method: 'POST',
+      token: tenantBToken,
+      body: { assetIds: [emptyAssetId], scanScope: 'reachability' },
+    });
+    assert.equal(reachRes.status, 200);
+    const reachJson = (await reachRes.json()) as { discoveredCount: number; unreachableCount: number; stopped: boolean };
+    assert.equal(reachJson.stopped, false);
+    assert.equal(reachJson.discoveredCount + reachJson.unreachableCount, 1);
+
     // Adding a credential remains allowed while vault is empty
     const addCred = await reqApi('/api/credentials', {
       method: 'POST',

@@ -574,11 +574,12 @@ export function createDeploymentsRouter(): Router {
   router.post('/deployments/:id/execute', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
-    const { credentialRefId, domainUsername, domainPassword, targetAssetIds } = (req.body || {}) as {
+    const { credentialRefId, domainUsername, domainPassword, targetAssetIds, dryRun } = (req.body || {}) as {
       credentialRefId?: string;
       domainUsername?: string;
       domainPassword?: string;
       targetAssetIds?: unknown;
+      dryRun?: boolean;
     };
 
     const targetIdsCheck = parseOptionalTargetAssetIds(
@@ -587,6 +588,80 @@ export function createDeploymentsRouter(): Router {
       'Select at least one target device to install.'
     );
     if (!targetIdsCheck.ok) return;
+    const validatedTargetAssetIds = targetIdsCheck.targetAssetIds;
+
+    if (dryRun === true) {
+      const dep = db.deployments.find((d) => d.id === req.params.id);
+      if (!dep) {
+        res.status(404).json({ error: 'Deployment not found.' });
+        return;
+      }
+      const approval = db.approvals.find((a) => a.deploymentId === dep.id);
+      const selectedSet = validatedTargetAssetIds ? new Set(validatedTargetAssetIds) : null;
+      const targetRows = db.deploymentTargets.filter(
+        (t) => t.deploymentId === dep.id && (!selectedSet || selectedSet.has(t.assetId))
+      );
+      const assetIds = targetRows.map((t) => t.assetId);
+      const readiness = evaluateDeploymentReadiness(db, dep.updateId, assetIds);
+      const mw = dep.maintenanceWindowId
+        ? db.maintenanceWindows.find((w) => w.id === dep.maintenanceWindowId) || null
+        : null;
+      const mwCheck = mw
+        ? validateMaintenanceWindowEligibility(mw, dep.outsideWindowOverride)
+        : { valid: true as const };
+      const staged = findVerifiedStagedPatchForUpdate(db, dep.updateId, req.tenantId!);
+      const blockedReasons: string[] = [];
+      if (approval && approval.status !== 'Approved') {
+        blockedReasons.push(`Approval status is ${approval.status} (must be Approved before execution).`);
+      }
+      if (!mwCheck.valid && mwCheck.reason) {
+        blockedReasons.push(mwCheck.reason);
+      }
+      if (readiness.missingStagedRepoArtifact) {
+        blockedReasons.push(readiness.missingStagedRepoArtifact);
+      }
+      if (readiness.missingBackupAssets.length > 0) {
+        blockedReasons.push(
+          `${readiness.missingBackupAssets.length} target(s) missing a recent verified backup.`
+        );
+      }
+      if (readiness.pendingPrerequisites.length > 0) {
+        blockedReasons.push(...readiness.pendingPrerequisites);
+      }
+
+      const targetPlan = targetRows.map((t) => {
+        const asset = db.assets.find((a) => a.id === t.assetId);
+        const adapter = asset ? resolveAdapterForAsset(asset) : null;
+        return {
+          assetId: t.assetId,
+          hostname: asset?.hostname || t.assetId,
+          currentStatus: t.status,
+          connectorHealth: asset?.connectorHealth || 'Unknown',
+          executionPath: asset ? (isLocalHostAsset(asset) ? 'local' : adapter ? 'adapter' : 'connector') : 'unknown',
+          stagedArtifact: staged ? staged.record.filename : null,
+          wouldRun: Boolean(asset && asset.connectorHealth !== 'Unreachable' && asset.connectorHealth !== 'Stale' && blockedReasons.length === 0),
+        };
+      });
+
+      res.json({
+        dryRun: true,
+        deploymentId: dep.id,
+        deploymentName: dep.name,
+        wouldExecute: blockedReasons.length === 0 && targetPlan.some((p) => p.wouldRun),
+        blockedReasons,
+        readiness,
+        stagedPatch: staged
+          ? {
+              filename: staged.record.filename,
+              sha256: staged.record.sha256,
+              sizeBytes: staged.record.sizeBytes,
+            }
+          : null,
+        targetPlan,
+      });
+      return;
+    }
+
     const resolvedCreds = resolveActionCredentials(db, req.tenantId!, res, {
       credentialRefId,
       domainUsername,
@@ -594,7 +669,6 @@ export function createDeploymentsRouter(): Router {
     });
     if (!resolvedCreds) return;
     const { overrideCredentialRefId: overrideCredId, ephemeralDomainCtx } = resolvedCreds;
-    const validatedTargetAssetIds = targetIdsCheck.targetAssetIds;
     try {
       const result = await runDeploymentExecution(db, req.params.id, actor, {
         tenantId: req.tenantId!,

@@ -8,10 +8,12 @@ import { ErrorBoundary } from './components/ui/ErrorBoundary.tsx';
 import { LiveActivityStrip } from './components/dashboard/LiveActivityStrip.tsx';
 import { ConsoleHeader } from './components/layout/ConsoleHeader.tsx';
 import { ConsoleSidebar, PRIMARY_NAV, type PrimaryView } from './components/layout/ConsoleSidebar.tsx';
+import { FloatingDock } from './components/layout/FloatingDock.tsx';
 import type { DownloadConfirmRequest } from './components/modals/ConfirmDownloadModal.tsx';
 import type { SettingsTab } from './components/settings/SettingsView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
 import type { WizardStepId } from './components/wizard/wizardStepsMeta.ts';
+import { useTheme } from './theme/ThemeContext.tsx';
 import { buildAppHandlers } from './utils/appActions.ts';
 import { downloadBlob } from './utils/download.ts';
 
@@ -80,6 +82,7 @@ function ViewLoadingFallback() {
 export type { PrimaryView };
 
 export default function App() {
+  const { theme } = useTheme();
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [workspace, setWorkspace] = useState<WorkspacePayload | null>(null);
   const [loading, setLoading] = useState(true);
@@ -276,11 +279,11 @@ export default function App() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 w-full max-w-md space-y-2.5">
-          <div className="text-sm font-semibold text-slate-900">Loading PatchPilot Console</div>
-          <div className="h-2.5 bg-slate-100 rounded w-3/4" />
-          <div className="h-2.5 bg-slate-100 rounded w-1/2" />
+      <div className="min-h-screen flex items-center justify-center p-4" data-theme-scope>
+        <div className="rounded-lg border border-[var(--pp-border)] bg-[var(--pp-surface)] p-4 sm:p-5 w-full max-w-md space-y-2.5">
+          <div className="text-sm font-semibold text-[var(--pp-text)]">Loading PatchPilot Console</div>
+          <div className="h-2.5 bg-[var(--pp-surface-subtle)] rounded w-3/4" />
+          <div className="h-2.5 bg-[var(--pp-surface-subtle)] rounded w-1/2" />
         </div>
       </div>
     );
@@ -288,10 +291,10 @@ export default function App() {
 
   if (error) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="rounded-lg border border-red-200 bg-white p-4 sm:p-5 max-w-md space-y-2 text-sm">
-          <div className="font-semibold text-red-800">Unable to load PatchPilot</div>
-          <p className="text-slate-600">{error}</p>
+      <div className="min-h-screen flex items-center justify-center p-4" data-theme-scope>
+        <div className="rounded-lg border border-red-300 bg-[var(--pp-surface)] p-4 sm:p-5 max-w-md space-y-2 text-sm">
+          <div className="font-semibold text-red-500">Unable to load PatchPilot</div>
+          <p className="text-[var(--pp-text-muted)]">{error}</p>
         </div>
       </div>
     );
@@ -415,17 +418,24 @@ export default function App() {
   const activeNavTitle = PRIMARY_NAV.find((n) => n.id === activeView)?.label || 'Overview';
   const unackedAlertsCount = workspace.alerts.filter((a) => !a.acknowledged).length;
 
+  const openAppearanceSettings = () => {
+    setActiveView('settings');
+    setSettingsTab('appearance');
+    setMobileNavOpen(false);
+  };
+
   return (
-    <div className="min-h-screen bg-[#f7f8fa] text-slate-900 flex">
+    <div className="min-h-screen flex text-[var(--pp-text)]" data-theme-scope>
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:rounded-md focus:bg-blue-700 focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:rounded-md pp-accent-fill focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:shadow-lg"
       >
         Skip to main content
       </a>
 
       <ConsoleSidebar
         activeView={activeView}
+        layout={theme.layout}
         failedDeploymentsCount={workspace.summary.failedDeployments.length}
         tenantName={workspace.tenant.name}
         mobileNavOpen={mobileNavOpen}
@@ -436,16 +446,21 @@ export default function App() {
       <div className="flex-1 min-w-0 flex flex-col">
         <ConsoleHeader
           title={activeNavTitle}
+          activeView={activeView}
+          layout={theme.layout}
+          failedDeploymentsCount={workspace.summary.failedDeployments.length}
           workspace={workspace}
           policyConfirmed={policyConfirmed}
           unackedAlertsCount={unackedAlertsCount}
           authDisabled={Boolean(authStatus?.authDisabled)}
           mobileNavOpen={mobileNavOpen}
+          onNavigate={navigateTo}
           onOpenMobileNav={() => setMobileNavOpen(true)}
           onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
           onOpenSetupWizard={(step) => { setSetupWizardStep(step); setSetupWizardOpen(true); }}
           onOpenTutorial={() => setTutorialModalOpen(true)}
           onOpenAlerts={() => setAlertsOpen(true)}
+          onOpenAppearance={openAppearanceSettings}
           onSignOut={handleSignOut}
         />
 
@@ -467,7 +482,7 @@ export default function App() {
         )}
 
         {toast && (
-          <div className="fixed top-4 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
+          <div className="fixed top-14 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
             <div
               role={toast.isError ? 'alert' : 'status'}
               aria-live={toast.isError ? 'assertive' : 'polite'}
@@ -479,7 +494,13 @@ export default function App() {
           </div>
         )}
 
-        <main id="main-content" tabIndex={-1} className="flex-1 p-2.5 sm:p-3 lg:p-4 max-w-[1600px] mx-auto w-full focus:outline-none">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className={`flex-1 max-w-[1600px] mx-auto w-full focus:outline-none pp-main-pad ${
+            theme.layout === 'floating-dock' ? 'pb-24' : ''
+          }`}
+        >
           <ErrorBoundary scope={`${activeView.replace('-', ' ')} view`} resetKey={activeView}>
             <Suspense fallback={<ViewLoadingFallback />}>
               {activeView === 'dashboard' && (
@@ -905,6 +926,15 @@ export default function App() {
             onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
           />
         </Suspense>
+      )}
+
+      {theme.layout === 'floating-dock' && (
+        <FloatingDock
+          activeView={activeView}
+          failedDeploymentsCount={workspace.summary.failedDeployments.length}
+          onNavigate={navigateTo}
+          onOpenAppearance={openAppearanceSettings}
+        />
       )}
     </div>
   );

@@ -40,6 +40,7 @@ import type {
   PatchRepoHealth,
   PrivilegeEscalationMethod,
   SavedFilter,
+  ScanScope,
   SnmpV3Config,
   SoftwareSourceCategory,
   StagedPatchFile,
@@ -183,7 +184,12 @@ export const api = {
 
   discoverLocalHost: () =>
     sendJson<{ asset: Asset; softwareCount: number; created: boolean; matchedPairs: number; stopped?: boolean }>('POST', '/api/assets/discover-local'),
-  discoverAssets: (assetIds?: string[], credentialRefId?: string | null, domainCreds?: { username: string; password: string } | null) =>
+  discoverAssets: (
+    assetIds?: string[],
+    credentialRefId?: string | null,
+    domainCreds?: { username: string; password: string } | null,
+    scanScope?: ScanScope
+  ) =>
     sendJson<{
       discoveredCount: number;
       unreachableCount: number;
@@ -202,6 +208,7 @@ export const api = {
       ...(domainCreds?.username.trim() || domainCreds?.password
         ? { domainUsername: domainCreds.username.trim(), domainPassword: domainCreds.password }
         : {}),
+      scanScope: scanScope || 'all',
     }),
   getDomainInfo: () => apiFetch<DomainContextInfo>('/api/assets/domain-info'),
   runDomainScan: (payload: DomainScanRequest & { bindUsername?: string; bindPassword?: string }, signal?: AbortSignal) =>
@@ -269,6 +276,8 @@ export const api = {
   }) => sendJson<{ updatedCount: number; skippedCount?: number; missingAssetIds?: string[] }>('POST', '/api/assets/bulk-update', payload),
   bulkDeleteAssets: (assetIds: string[]) =>
     sendJson<{ deletedCount: number; skippedCount?: number; missingAssetIds?: string[] }>('POST', '/api/assets/bulk-delete', { assetIds }),
+  wakeOnLAN: (assetIds?: string[], macAddresses?: string[]) =>
+    sendJson<{ successCount: number; totalCount: number; results: Array<{ mac: string; success: boolean; error?: string }> }>('POST', '/api/assets/wake-on-lan', { assetIds, macAddresses }),
   autoGroupAssets: (payload: { assignments: Array<{ assetId: string; groupTag: string; addTag?: string }>; strategyLabel?: string }) =>
     sendJson<{
       updatedCount: number;

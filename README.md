@@ -2,7 +2,7 @@
 
 Enterprise patch governance, asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane. Credentials are requested **on demand only when making device changes** (install, uninstall, patch deployment, or rollback).
 
-> **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules. **Mandatory:** always update `LAST_CODE_UPDATED` in `shared/buildInfo.ts` (`DD-Mmm-yy / hh:mm am/pm Kuwait Time`) after any code change so the Startup Setup Wizard shows the latest build timestamp next to `v1.0.0`.
+> **AI & Contributor Note:** Read [`AGENTS.md`](./AGENTS.md) before making changes — every feature must remain user-friendly, plain-language, Windows-focused where specified, and consistent with the existing workflow rules. **Mandatory:** always update `LAST_CODE_UPDATED_ISO` in `shared/buildInfo.ts` to the current UTC ISO timestamp after any code change; the Startup Setup Wizard formats `LAST_CODE_UPDATED` in the viewer's local timezone as `DD-Mmm-yy / hh:mm am/pm` right next to `v1.0.0`.
 
 ## Core Capabilities
 
@@ -34,6 +34,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 ```
 ├── src/                   React + Tailwind CSS frontend
 │   ├── hooks/             Shared React hooks (download progress polling)
+│   ├── theme/             Theme presets, layout shells, density/radius tokens & persistence (`themeConfig.ts`, `ThemeContext.tsx`)
 │   ├── utils/             API actions, dashboard analytics, PDF export, asset grouping
 │   └── components/        Organized cleanly by domain:
 │       ├── assets/        Fleet table, bulk actions, CSV import, MSI/software tabs
@@ -41,18 +42,18 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       ├── credentials/   8-protocol vault table, drawers, on-demand action modal
 │       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity
 │       ├── deployments/   Deployment readiness panel, jobs table, schedule modal
-│       ├── domain/        AD / CIDR network scanner UI & controller hook
+│       ├── domain/        AD / CIDR network scanner UI & controller hook (max 64 parallel workers)
 │       ├── drawers/       Device, update, and deployment slide-over drawers + tabs
 │       ├── guide/         Interactive workflow tutorial & setup flowchart diagram
-│       ├── layout/        Console sidebar & top command header
+│       ├── layout/        Console sidebar, top command header, theme quick switcher & floating dock
 │       ├── modals/        Global search (`Ctrl/Cmd+K`), alerts drawer, exclusion modal
 │       ├── reports/       Compliance/audit exports & filter panels
-│       ├── settings/      Governance policy, alerting, connectors & SSO settings
+│       ├── settings/      Appearance, governance policy, alerting, connectors & SSO settings
 │       ├── ui/            Charts, badges, modal shell, tabs, error boundary
 │       ├── updates/       Missing & priority queues, install sequence, patch storage, sources, compliance
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
-└── tests/                 Modular Node.js test suites covering unit logic, SQLite, and API security
+└── tests/                 16 modular Node.js test files (24 suites, 143 tests) covering unit logic, themes, SQLite, and API security
 ```
 
 ## Security Architecture
@@ -61,13 +62,14 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 - **Dual-Control & Governance Enforcement**: Critical Production rollouts require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
 - **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`server/security/vault.ts`), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
 - **SSRF, Path & Command Hardening**: Outbound HTTPS fetches (OIDC discovery, alert webhooks, Microsoft Catalog downloads) pin resolved public DNS addresses and block redirects and private/loopback/metadata IPs. Uploaded `.msi` filenames are sanitized via basename + `os.tmpdir()` containment checks, and remote/local scripts receive user values exclusively via environment variables (`PATCHPILOT_CHECK_PATTERN`, `extraEnv`).
+- **HTTP Headers, Rate Limits & Resource Guardrails**: Disables `x-powered-by`, sends iframe-safe headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and conditional HTTPS `Strict-Transport-Security`), enforces a 300 req/min per-IP `/api` rate limiter (excluding connector heartbeats), scopes upload body parsers (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap, max 2 concurrent uploads returning `429`), caps CIDR/AD scans at `64` parallel workers, applies abortable `Retry-After` backoff and inter-request pacing on EPSS/NVD feed calls, and supports non-mutating `{ dryRun: true }` pre-flight checks on `POST /api/deployments/:id/execute`.
 - **Tenant Confinement**: Non-default tenants are isolated by `tenant_id` in SQLite (`data/patchpilot.sqlite`) and confined to per-tenant patch repository directories.
 
 ## Quick Start
 
-1. Install dependencies (see `install.bat` on Windows for automated setup):
+1. Install dependencies (on Windows, `install.bat` auto-elevates safely and downloads/SHA-256 verifies the latest Node.js 22 LTS installer; keep installs aligned with `bun.lock` / Bun or your chosen single package manager):
    ```bash
-   npm install
+   bun install   # or npm install
    ```
 2. Copy environment defaults as needed:
    ```bash
@@ -89,7 +91,7 @@ See `.env.example` for supported configuration variables. Data persists in `data
 
 ## Verification & Testing
 
-- Run all 10 unit and HTTP security integration test suites:
+- Run all 16 test files (24 suites, 143 unit, theme, SQLite, and HTTP security integration tests):
   ```bash
   npm test
   ```

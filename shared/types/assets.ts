@@ -206,6 +206,14 @@ export interface InstalledSoftware {
   sizeMb?: number;
 }
 
+export type ScanScope =
+  | 'all'
+  | 'reachability'
+  | 'hardware'
+  | 'software'
+  | 'pending_updates'
+  | 'compliance';
+
 export type DomainScanMode = 'ad' | 'subnet' | 'both';
 
 export interface DomainContextInfo {
@@ -243,6 +251,9 @@ export interface DomainDiscoveredHost {
   source: 'AD Directory' | 'LAN Subnet Probe' | 'AD + LAN Probe';
   alreadyInInventory: boolean;
   existingAssetId: string | null;
+  windowsConfidence?: 'verified' | 'likely' | 'low';
+  verificationNote?: string;
+  skipReason?: string;
 }
 
 export interface DomainScanRequest {
@@ -258,6 +269,7 @@ export interface DomainScanRequest {
   delayMs?: number;
   portProbeMode?: 'parallel' | 'sequential';
   includeDisabled?: boolean;
+  windowsOnly?: boolean;
   adCredentialRefId?: string | null;
 }
 
@@ -266,10 +278,12 @@ export interface DomainScanResult {
   domainQueried: string | null;
   cidrScanned: string | null;
   hosts: DomainDiscoveredHost[];
+  skippedHosts?: DomainDiscoveredHost[];
   totalFound: number;
   reachableCount: number;
   newCount: number;
   existingCount: number;
+  skippedNonWindowsCount?: number;
   durationMs: number;
   warnings: string[];
   scannedAt: string;

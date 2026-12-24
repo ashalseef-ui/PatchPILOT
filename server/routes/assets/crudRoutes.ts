@@ -10,8 +10,10 @@ import {
   VALID_CRITICALITIES,
   VALID_ENVIRONMENTS,
   requireRole,
+  asyncHandler,
 } from '../../security/middleware.ts';
 import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage.ts';
+import { sendWakeOnLanPacket } from '../../services/wol.ts';
 
 export function registerAssetCrudRoutes(router: Router): void {
   router.get('/assets', (req: AuthedRequest, res) => {
@@ -529,5 +531,61 @@ export function registerAssetCrudRoutes(router: Router): void {
         missingAssetIds: missingAssetIds.slice(0, 25),
       });
     }
+  );
+
+  router.post(
+    '/assets/wake-on-lan',
+    requireRole(['Administrator', 'Operator']),
+    asyncHandler(async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { assetIds, macAddresses } = (req.body || {}) as {
+        assetIds?: string[];
+        macAddresses?: string[];
+      };
+      const macList: string[] = [];
+      const assetMap = new Map(db.assets.map((a) => [a.id, a]));
+
+      if (Array.isArray(assetIds)) {
+        for (const id of assetIds) {
+          const asset = assetMap.get(id);
+          if (asset && asset.macAddress && asset.macAddress !== '00:00:00:00:00:00') {
+            macList.push(asset.macAddress);
+          }
+        }
+      }
+      if (Array.isArray(macAddresses)) {
+        for (const m of macAddresses) {
+          if (typeof m === 'string' && m.trim()) macList.push(m.trim());
+        }
+      }
+
+      const uniqueMacs = Array.from(new Set(macList));
+      if (uniqueMacs.length === 0) {
+        res.status(400).json({ error: 'No valid MAC addresses or target assets with configured MAC addresses provided for Wake-on-LAN.' });
+        return;
+      }
+
+      const results = [];
+      for (const mac of uniqueMacs) {
+        const outcome = await sendWakeOnLanPacket(mac);
+        results.push(outcome);
+      }
+
+      const successCount = results.filter((r) => r.success).length;
+      appendAudit(
+        db,
+        actor,
+        'WAKE_ON_LAN_SENT',
+        'AssetBatch',
+        'wol',
+        `${successCount}/${results.length} WoL packet(s) sent`,
+        'Sleep state',
+        'Wake-on-LAN Magic Packet broadcast',
+        `Broadcasted WoL magic packets to ${successCount} MAC address(es)`
+      );
+      persistDatabase();
+      res.json({ successCount, totalCount: results.length, results });
+    })
   );
 }

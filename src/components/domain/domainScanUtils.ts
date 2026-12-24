@@ -1,6 +1,6 @@
 import { ipv4ToUint32, isValidIpv4 } from '../../../shared/utils.ts';
 
-export const DEFAULT_PORTS_TEXT = '445, 135, 5985, 3389, 22, 443';
+export const DEFAULT_PORTS_TEXT = '445, 135, 5985, 5986, 3389';
 
 export const CIDR_SPEED_PRESETS: Array<{
   id: 'fast' | 'balanced' | 'wan' | 'gentle';
@@ -14,9 +14,9 @@ export const CIDR_SPEED_PRESETS: Array<{
   {
     id: 'fast',
     label: 'Fast LAN',
-    hint: '128 workers · 150ms · parallel',
+    hint: '64 workers · 150ms · parallel',
     timeoutMs: 150,
-    concurrency: 128,
+    concurrency: 64,
     delayMs: 0,
     portProbeMode: 'parallel',
   },
@@ -50,9 +50,9 @@ export const CIDR_SPEED_PRESETS: Array<{
 ];
 
 export const PORT_PROFILE_PRESETS: Array<{ label: string; ports: string }> = [
-  { label: 'Default (6)', ports: DEFAULT_PORTS_TEXT },
-  { label: 'Fast Core (4)', ports: '445, 3389, 22, 443' },
-  { label: 'Windows / AD (4)', ports: '445, 135, 5985, 3389' },
+  { label: 'Windows / AD (5)', ports: DEFAULT_PORTS_TEXT },
+  { label: 'Core Windows (4)', ports: '445, 135, 5985, 3389' },
+  { label: 'All OS / Mixed (6)', ports: '445, 135, 5985, 3389, 22, 443' },
   { label: 'Linux / Net (4)', ports: '22, 443, 80, 161' },
 ];
 

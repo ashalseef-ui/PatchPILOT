@@ -5,11 +5,15 @@ export {
   suggestLocalCidrs,
 } from './domainScan/ipv4.ts';
 export {
+  evaluateHostEligibility,
   extractAdGroupingDetails,
   extractCnFromDn,
   inferAssetType,
+  isNonPatchablePeripheralHint,
+  isWindowsManagedHost,
   parseLdifComputerEntries,
   type AdGroupingDetails,
+  type HostEligibilityResult,
 } from './domainScan/adParser.ts';
 export {
   detectLocalDomainContext,

@@ -1,5 +1,6 @@
 import type { ActionCredentialChoice, ActionCredentialPromptRequest } from '../components/credentials/ActionCredentialModal.tsx';
 import { formatFriendlyError } from '../../shared/errorHints.ts';
+import type { ScanScope } from '../../shared/types.ts';
 import type { FleetInstalledPatchGroup, UninstallBatchOutcome } from '../../shared/uninstall.ts';
 import { api, type WorkspacePayload } from '../api.ts';
 import { downloadBlob } from './download.ts';
@@ -432,11 +433,18 @@ export function buildAppHandlers(ctx: {
     }, 'Feed sync failed');
   };
 
-  const handleDiscover = async (ids?: string[]): Promise<boolean> => {
-    if (!(await ensureCredentialsConfigured('Scan Endpoints', ids?.length ? `${ids.length} selected device(s)` : 'All Endpoints'))) return false;
+  const handleDiscover = async (
+    ids?: string[],
+    scope: ScanScope = 'all',
+    credentialRefId?: string | null
+  ): Promise<boolean> => {
+    const isCredFree = scope === 'reachability' || scope === 'compliance';
+    if (!isCredFree) {
+      if (!(await ensureCredentialsConfigured('Scan Endpoints', ids?.length ? `${ids.length} selected device(s)` : 'All Endpoints'))) return false;
+    }
     try {
       triggerImmediateActivityPoll();
-      const res = await api.discoverAssets(ids);
+      const res = await api.discoverAssets(ids, credentialRefId, null, scope);
       void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       await refreshWorkspace();
       const parts = [
@@ -451,10 +459,24 @@ export function buildAppHandlers(ctx: {
         res.authFailedCount ||
         res.inventoryWarningCount
       );
+      const scopeLabel =
+        scope === 'all'
+          ? 'Full scan'
+          : scope === 'reachability'
+            ? 'Reachability check'
+            : scope === 'hardware'
+              ? 'Hardware & drivers scan'
+              : scope === 'software'
+                ? 'Software & KBs scan'
+                : scope === 'pending_updates'
+                  ? 'Pending updates scan'
+                  : 'Compliance check';
       notify(
         res.stopped
-          ? `Scan stopped by user: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.`
-          : `Manual scan complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
+          ? `${scopeLabel} stopped by user: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.`
+          : scope === 'compliance'
+            ? `Compliance check complete: evaluated ${res.discoveredCount} device(s), ${res.matchedPairs} update match(es) refreshed.`
+            : `${scopeLabel} complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
         hasWarn
       );
       return !res.stopped;
@@ -478,19 +500,29 @@ export function buildAppHandlers(ctx: {
     handleSyncFeeds,
     handleDiscover,
     ensureCredentialsConfigured,
-    handleDiscoverOne: async (assetId: string) => {
-      if (!(await ensureCredentialsConfigured('Scan Device', assetId))) return;
+    handleDiscoverOne: async (
+      assetId: string,
+      scope: ScanScope = 'all',
+      credentialRefId?: string | null
+    ) => {
+      const isCredFree = scope === 'reachability' || scope === 'compliance';
+      if (!isCredFree) {
+        if (!(await ensureCredentialsConfigured('Scan Device', assetId))) return;
+      }
       await runAndRefresh(async () => {
         triggerImmediateActivityPoll();
-        const res = await api.discoverAssets([assetId]);
+        const res = await api.discoverAssets([assetId], credentialRefId, null, scope);
         void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
         if (res.stopped) return { msg: 'Device scan stopped by user.', err: true };
+        if (scope === 'compliance') {
+          return { msg: `Compliance check complete: ${res.matchedPairs} update match(es) refreshed.` };
+        }
         if (res.queuedConnectorCount) return { msg: 'Direct probe unreachable; queued Discovery job for the asset’s Online connector.' };
         if (res.authFailedCount) return { msg: 'Credentialed scan failed authentication — inspect error details or rotate secret.', err: true };
         if (res.inventoryWarningCount) return { msg: res.lastInventoryWarning || 'Host is reachable, but no hardware/software inventory was collected.', err: true };
         return {
           msg: res.discoveredCount > 0
-            ? res.credentialedCount ? 'Credentialed scan succeeded.' : 'Manual scan succeeded.'
+            ? res.credentialedCount ? 'Credentialed scan succeeded.' : scope === 'reachability' ? 'Device is online and reachable.' : 'Manual scan succeeded.'
             : 'Manual scan confirmed asset unreachable.',
           err: res.unreachableCount > 0,
         };

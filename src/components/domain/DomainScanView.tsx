@@ -179,6 +179,8 @@ export function DomainScanView({
         onProbePortsChange={c.setProbePorts}
         includeDisabled={c.includeDisabled}
         onIncludeDisabledChange={c.setIncludeDisabled}
+        windowsOnly={c.windowsOnly}
+        onWindowsOnlyChange={c.setWindowsOnly}
         showAdvanced={c.showAdvanced}
         onToggleAdvanced={() => c.setShowAdvanced((v) => !v)}
         activeSpeedPresetId={c.activeSpeedPresetId}

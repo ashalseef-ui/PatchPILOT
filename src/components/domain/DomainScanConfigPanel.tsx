@@ -52,6 +52,8 @@ interface DomainScanConfigPanelProps {
   onProbePortsChange: (v: boolean) => void;
   includeDisabled: boolean;
   onIncludeDisabledChange: (v: boolean) => void;
+  windowsOnly: boolean;
+  onWindowsOnlyChange: (v: boolean) => void;
   showAdvanced: boolean;
   onToggleAdvanced: () => void;
   activeSpeedPresetId: string | undefined;
@@ -339,6 +341,15 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
       )}
 
       <div className="flex flex-wrap items-center gap-4 text-xs">
+        <label className="inline-flex items-center gap-2 text-slate-800 font-medium cursor-pointer select-none">
+          <input
+            type="checkbox"
+            checked={p.windowsOnly}
+            onChange={(e) => p.onWindowsOnlyChange(e.target.checked)}
+            className="rounded border-slate-300"
+          />
+          <span>Windows PCs &amp; Servers only (skip printers &amp; other devices)</span>
+        </label>
         {p.isDomain && (
           <>
             <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer select-none">
@@ -401,14 +412,14 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
             />
           </div>
           <div className={p.isDomain ? 'md:col-span-2' : 'md:col-span-3'}>
-            <label className="block font-medium text-slate-700 mb-1">Workers (1–256)</label>
+            <label className="block font-medium text-slate-700 mb-1">Workers (1–64)</label>
             <input
               type="number"
               min={1}
-              max={256}
+              max={64}
               value={p.concurrency}
               onChange={(e) =>
-                p.onConcurrencyChange(Math.max(1, Math.min(256, Number(e.target.value) || (p.isDomain ? 8 : 32))))
+                p.onConcurrencyChange(Math.max(1, Math.min(64, Number(e.target.value) || (p.isDomain ? 8 : 32))))
               }
               className="w-28 rounded-lg border border-slate-300 px-3 py-2 text-xs font-mono tabular-nums"
             />

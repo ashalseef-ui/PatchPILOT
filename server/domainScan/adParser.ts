@@ -105,6 +105,235 @@ export function extractAdGroupingDetails(input: {
   };
 }
 
+const WINDOWS_MGMT_PORTS = [445, 135, 5985, 5986, 3389];
+const PRINTER_PORTS = [9100, 631, 515];
+const MEDIA_VOIP_PORTS = [554, 5060, 5061, 62078, 5555];
+const NON_PATCHABLE_PORTS = [...PRINTER_PORTS, ...MEDIA_VOIP_PORTS];
+
+const PRINTER_KEYWORD_RE =
+  /\b(?:printer|printers|mfp|copier|scanner|plotter|laserjet|officejet|deskjet|designjet|colorlaser|ricoh|xerox|canon|brother|epson|kyocera|konica|minolta|lexmark|zebra|sharp[-_ ]?mx|toshiba[-_ ]?e|hp[-_ ]?(?:lj|mfp|laser)|npi[0-9a-f]{4,}|km[0-9a-f]{4,}|brn[0-9a-f]{4,})\b/i;
+const PRINTER_TOKEN_RE = /(?:^|[\s\-_.])(?:prn|prt|mfp|copier|scanner|plotter)(?:\d+|[\s\-_.]|$)/i;
+const IOT_AV_KEYWORD_RE =
+  /\b(?:camera|cctv|nvr|dvr|hikvision|dahua|axis[-_ ]?cam|voip|polycom|yealink|grandstream|avaya|ip[-_ ]?phone|intercom|door[-_ ]?ctrl|badge[-_ ]?reader|thermostat|chromecast|apple[-_ ]?tv|roku|smart[-_ ]?tv|projector|kiosk)\b/i;
+const IOT_AV_TOKEN_RE = /(?:^|[\s\-_.])(?:cam|cctv|nvr|dvr|voip|phone|sip|tv)(?:\d+|[\s\-_.]|$)/i;
+const NON_WINDOWS_OS_RE =
+  /\b(?:linux|ubuntu|debian|red hat|rhel|centos|rocky|alpine|suse|fedora|oracle linux|macos|mac os|os x|darwin|macbook|imac|chrome\s?os|android|ios|iphone|ipad|ipados|vmware|esxi|proxmox|synology|qnap|truenas|netapp|mikrotik|juniper|cisco|forti|palo alto|pfsense|opnsense|sonicwall|ubiquiti|unifi|aruba)\b/i;
+const WINDOWS_SERVER_NAME_RE = /\bprint\s*server\b|printsrv|printsvr/i;
+const EXPLICIT_WINDOWS_OS_RE = /\bwindows\b(?!\s*\/\s*ad\s*computer)/i;
+
+export interface HostEligibilityResult {
+  include: boolean;
+  confidence: 'verified' | 'likely' | 'low';
+  verificationNote: string;
+  skipReason?: string;
+}
+
+export function isNonPatchablePeripheralHint(text: string, openPorts: number[] = []): boolean {
+  if (openPorts.some((p) => NON_PATCHABLE_PORTS.includes(p))) return true;
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  if (IOT_AV_KEYWORD_RE.test(trimmed) || IOT_AV_TOKEN_RE.test(trimmed)) return true;
+  if (WINDOWS_SERVER_NAME_RE.test(trimmed) && !/\b(?:ou=printers|laserjet|officejet|ricoh|xerox|canon|brother|epson|kyocera|konica|lexmark|zebra|mfp|copier|plotter)\b/i.test(trimmed)) {
+    return false;
+  }
+  return PRINTER_KEYWORD_RE.test(trimmed) || PRINTER_TOKEN_RE.test(trimmed);
+}
+
+export function evaluateHostEligibility(input: {
+  osHint: string;
+  suggestedAssetType: AssetType;
+  openPorts: number[];
+  hostname?: string;
+  description?: string | null;
+  ouPath?: string | null;
+  source?: string;
+  winRmVerified?: boolean;
+  secondaryAppliancePorts?: number[];
+}): HostEligibilityResult {
+  const {
+    osHint,
+    suggestedAssetType,
+    openPorts,
+    hostname = '',
+    description = '',
+    ouPath = '',
+    source = '',
+    winRmVerified = false,
+    secondaryAppliancePorts = [],
+  } = input;
+  const allPorts = Array.from(new Set([...openPorts, ...secondaryAppliancePorts]));
+  const lowerOs = osHint.toLowerCase();
+  const isSubnetOnly = source === 'LAN Subnet Probe';
+  const hasExplicitAdWinOs = !isSubnetOnly && EXPLICIT_WINDOWS_OS_RE.test(osHint) && !/windows\s*\/\s*(?:smb|ad)/i.test(osHint);
+  const hasStrongWinMgmtPort =
+    winRmVerified || openPorts.includes(5986) || openPorts.includes(3389);
+  const isPrinterOu = /\bprinters?\b/i.test(ouPath || '') && !/print\s*servers?/i.test(ouPath || '');
+  const isNonComputerOu = /\b(?:cameras?|voip|ip\s*phones?|appliances?)\b/i.test(ouPath || '');
+
+  // 1. Explicit non-computer AD OU (e.g. OU=Printers, not Print Servers)
+  if (isPrinterOu || isNonComputerOu) {
+    return {
+      include: false,
+      confidence: 'low',
+      verificationNote: 'Excluded by AD organizational unit',
+      skipReason: `Located in non-PC Active Directory OU (${ouPath})`,
+    };
+  }
+
+  // 2. Authoritative AD OS metadata wins over coincidental hostname keywords (e.g. CAM-LAPTOP, PRINTER-DESK)
+  if (hasExplicitAdWinOs) {
+    return {
+      include: true,
+      confidence: 'verified',
+      verificationNote: winRmVerified
+        ? 'Verified · AD Windows OS + WinRM banner'
+        : 'Verified · AD Windows OS metadata',
+    };
+  }
+
+  // 3. Explicit non-Windows AD OS metadata
+  if (!isSubnetOnly && NON_WINDOWS_OS_RE.test(lowerOs) && !lowerOs.includes('windows')) {
+    return {
+      include: false,
+      confidence: 'low',
+      verificationNote: 'Non-Windows OS reported by AD',
+      skipReason: `Active Directory OS is non-Windows (${osHint})`,
+    };
+  }
+
+  // 4. Verified WinRM HTTPAPI banner (strongest live network proof)
+  if (winRmVerified) {
+    return {
+      include: true,
+      confidence: 'verified',
+      verificationNote: 'Verified · WinRM (Microsoft-HTTPAPI) banner',
+    };
+  }
+
+  // 5. Real printer / camera / VoIP / mobile protocol response (when no strong Windows mgmt port exists)
+  const hitPrinterPorts = allPorts.filter((p) => PRINTER_PORTS.includes(p));
+  if (hitPrinterPorts.length > 0 && !hasStrongWinMgmtPort) {
+    const label = hitPrinterPorts.map((p) => (p === 9100 ? '9100/JetDirect' : p === 631 ? '631/IPP' : '515/LPD')).join(', ');
+    return {
+      include: false,
+      confidence: 'low',
+      verificationNote: 'Printer port responded',
+      skipReason: `Answered on printer port ${label}`,
+    };
+  }
+  const hitMediaPorts = allPorts.filter((p) => MEDIA_VOIP_PORTS.includes(p));
+  if (hitMediaPorts.length > 0 && !hasStrongWinMgmtPort) {
+    const label = hitMediaPorts
+      .map((p) => (p === 554 ? '554/RTSP' : p === 5060 || p === 5061 ? `${p}/SIP` : p === 62078 ? '62078/iOS' : `${p}/Mobile`))
+      .join(', ');
+    return {
+      include: false,
+      confidence: 'low',
+      verificationNote: 'Camera/VoIP/mobile port responded',
+      skipReason: `Answered on camera, VoIP, or mobile port ${label}`,
+    };
+  }
+
+  // 6. Strong Windows management ports (WinRM HTTPS / RDP)
+  if (hasStrongWinMgmtPort) {
+    const winPorts = openPorts.filter((p) => [5985, 5986, 3389].includes(p));
+    return {
+      include: true,
+      confidence: 'verified',
+      verificationNote: `Verified · Windows management port${winPorts.length > 1 ? 's' : ''} (${winPorts.join(', ')})`,
+    };
+  }
+
+  // 7. Generic/subnet host check
+  const nameMeta = `${hostname} ${description || ''} ${ouPath || ''}`.trim();
+  const isWindowsType =
+    suggestedAssetType === 'Windows Server' ||
+    suggestedAssetType === 'Windows Desktop' ||
+    suggestedAssetType === 'Windows Laptop' ||
+    suggestedAssetType === 'Virtual Machine';
+
+  if (isSubnetOnly) {
+    const hasSmb = openPorts.includes(445) || openPorts.includes(139);
+    const hasRpc = openPorts.includes(135);
+    const hasAnyWinPort = openPorts.some((p) => WINDOWS_MGMT_PORTS.includes(p));
+    if (!hasAnyWinPort) {
+      return {
+        include: false,
+        confidence: 'low',
+        verificationNote: 'No Windows management ports open',
+        skipReason: `No Windows ports open (only ${openPorts.join(', ') || 'none'})`,
+      };
+    }
+    if (isNonPatchablePeripheralHint(nameMeta, allPorts)) {
+      return {
+        include: false,
+        confidence: 'low',
+        verificationNote: 'SMB-only host matched peripheral name',
+        skipReason: 'Matched printer or appliance name pattern (review if this is a PC)',
+      };
+    }
+    if (!isWindowsType) {
+      return {
+        include: false,
+        confidence: 'low',
+        verificationNote: `Detected as ${suggestedAssetType}`,
+        skipReason: `Classified as non-Windows (${osHint})`,
+      };
+    }
+    if (hasSmb && hasRpc) {
+      return {
+        include: true,
+        confidence: 'likely',
+        verificationNote: 'Likely Windows · SMB 445 + RPC 135 open',
+      };
+    }
+    return {
+      include: true,
+      confidence: 'low',
+      verificationNote: `Unconfirmed · only port ${openPorts.join(', ')} open (verify before enrolling)`,
+    };
+  }
+
+  // 8. AD computer object with blank/generic OS string
+  if (isNonPatchablePeripheralHint(nameMeta, allPorts)) {
+    return {
+      include: false,
+      confidence: 'low',
+      verificationNote: 'Generic AD object matched peripheral name',
+      skipReason: 'Generic AD object matched printer or appliance name pattern',
+    };
+  }
+
+  if (isWindowsType) {
+    return {
+      include: true,
+      confidence: 'likely',
+      verificationNote: 'AD computer object (OS version not yet confirmed)',
+    };
+  }
+
+  return {
+    include: false,
+    confidence: 'low',
+    verificationNote: `Classified as ${suggestedAssetType}`,
+    skipReason: `Classified as non-Windows (${osHint})`,
+  };
+}
+
+export function isWindowsManagedHost(input: {
+  osHint: string;
+  suggestedAssetType: AssetType;
+  openPorts: number[];
+  hostname?: string;
+  description?: string | null;
+  ouPath?: string | null;
+  source?: string;
+  winRmVerified?: boolean;
+  secondaryAppliancePorts?: number[];
+}): boolean {
+  return evaluateHostEligibility(input).include;
+}
+
 export function inferAssetType(
   osHint: string,
   openPorts: number[],
@@ -116,7 +345,21 @@ export function inferAssetType(
   if (
     openPorts.includes(62078) ||
     openPorts.includes(5555) ||
-    /\b(?:ios|iphone|ipad|ipados|android|mobile|pixel|galaxy)\b/.test(metaLower)
+    openPorts.includes(5060) ||
+    openPorts.includes(5061) ||
+    /\b(?:ios|iphone|ipad|ipados|android|mobile|pixel|galaxy)\b/.test(metaLower) ||
+    IOT_AV_KEYWORD_RE.test(metaLower) ||
+    IOT_AV_TOKEN_RE.test(hostnameOrMeta)
+  ) {
+    return 'Mobile Device';
+  }
+
+  if (
+    openPorts.includes(9100) ||
+    openPorts.includes(515) ||
+    openPorts.includes(631) ||
+    openPorts.includes(554) ||
+    isNonPatchablePeripheralHint(metaLower, openPorts)
   ) {
     return 'Mobile Device';
   }
@@ -235,7 +478,9 @@ export function inferAssetType(
     return /^(?:lt|lpt|nb|laptop)-/i.test(hostnameOrMeta.trim()) ? 'Windows Laptop' : 'Windows Desktop';
   }
   if (openPorts.includes(22)) return 'Linux Server';
-  if (openPorts.includes(161)) return 'Network Switch';
+  if (openPorts.includes(161) || openPorts.includes(443) || openPorts.includes(80)) {
+    return 'Network Switch';
+  }
   return 'Windows Desktop';
 }
 
