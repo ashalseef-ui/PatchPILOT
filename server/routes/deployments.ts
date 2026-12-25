@@ -930,6 +930,14 @@ export function createDeploymentsRouter(): Router {
       return;
     }
 
+    if (db.settings.requireRebootApproval && !(req.body || {}).approvedReboot) {
+      res.status(400).json({
+        error: 'Reboot approval required: This deployment requires system restarts. Confirm reboot approval before launching restart wave.',
+        requiresRebootApproval: true,
+      });
+      return;
+    }
+
     const targetIdsCheck = parseOptionalTargetAssetIds(
       targetAssetIds,
       res,

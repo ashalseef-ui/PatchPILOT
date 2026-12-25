@@ -8,8 +8,10 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import {
   ACCENT_PRESETS,
+  applyThemeToDocument,
   DEFAULT_THEME_STATE,
   getAccessibleAccentFg,
+  getThemePreset,
   LEGACY_THEME_STORAGE_KEYS,
   LAYOUT_OPTIONS,
   loadThemeState,
@@ -1218,6 +1220,7 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
       THEME_PRESETS.map((p) => p.id),
       [
         'studio-obsidian', 'tactical-amber', 'nordic-daylight', 'spatial-atlas', 'prism-pulse',
+        'aurora-glass', 'high-contrast', 'twilight-slate', 'monochrome-ink', 'blueprint-grid',
         'bento-aurora', 'obsidian-emerald', 'action-daylight', 'spatial-glass', 'swiss-editorial', 'spotlight-console',
       ]
     );
@@ -1230,6 +1233,11 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(storage.data[THEME_STORAGE_KEYS.preset], 'spatial-atlas');
     assert.equal(storage.data[THEME_STORAGE_KEYS.colorMode], 'dark');
     assert.deepEqual(loadThemeState(storage), { presetId: 'spatial-atlas', layout: 'floating-dock', accent: '#f43f5e', density: 'compact', radius: 'soft' });
+
+    saveThemeState({ presetId: 'aurora-glass', layout: 'floating-dock', accent: 'theme-default', density: 'balanced', radius: 'soft' }, storage);
+    assert.equal(storage.data[THEME_STORAGE_KEYS.preset], 'aurora-glass');
+    assert.equal(storage.data[THEME_STORAGE_KEYS.colorMode], 'light');
+    assert.deepEqual(loadThemeState(storage), { presetId: 'aurora-glass', layout: 'floating-dock', accent: 'theme-default', density: 'balanced', radius: 'soft' });
 
     const legacyStorage = createMemoryStorage({
       [LEGACY_THEME_STORAGE_KEYS.preset]: 'tactical-amber',
@@ -1250,8 +1258,45 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     });
     assert.deepEqual(loadThemeState(malformed), DEFAULT_THEME_STATE);
 
+    assert.equal(getThemePreset('aurora-glass').designStyle, 'frosted-glass');
+    assert.equal(getThemePreset('high-contrast').designStyle, 'high-contrast');
+    assert.equal(getThemePreset('twilight-slate').designStyle, 'layered-slate');
+    assert.equal(getThemePreset('monochrome-ink').designStyle, 'editorial');
+    assert.equal(getThemePreset('blueprint-grid').designStyle, 'technical-hud');
+
+    // Verify applyThemeToDocument toggles dark class and writes data-design-style attribute
+    const attrs: Record<string, string> = {};
+    const props: Record<string, string> = {};
+    let isDarkClass = false;
+    const mockDoc = {
+      documentElement: {
+        classList: { toggle: (_name: string, force?: boolean) => { isDarkClass = Boolean(force); return isDarkClass; } },
+        setAttribute: (k: string, v: string) => { attrs[k] = v; },
+        style: { setProperty: (k: string, v: string) => { props[k] = v; } },
+      },
+    } as unknown as Document;
+
+    applyThemeToDocument({ presetId: 'aurora-glass', layout: 'floating-dock', accent: 'theme-default', density: 'balanced', radius: 'soft' }, mockDoc);
+    assert.equal(isDarkClass, false);
+    assert.equal(attrs['data-ui-theme'], 'aurora-glass');
+    assert.equal(attrs['data-design-style'], 'frosted-glass');
+    assert.equal(props['--nw-accent'], '#0369a1');
+    assert.equal(props['--nw-accent-fg'], '#ffffff');
+
+    applyThemeToDocument({ presetId: 'blueprint-grid', layout: 'rail-dock', accent: 'theme-default', density: 'compact', radius: 'sharp' }, mockDoc);
+    assert.equal(isDarkClass, true);
+    assert.equal(attrs['data-ui-theme'], 'blueprint-grid');
+    assert.equal(attrs['data-design-style'], 'technical-hud');
+    assert.equal(props['--nw-accent'], '#22d3ee');
+    assert.equal(props['--nw-accent-fg'], '#061114');
+
     assert.equal(resolveAccentHex({ presetId: 'spatial-atlas', accent: 'theme-default' }), '#14f1d9');
     assert.equal(resolveAccentHex({ presetId: 'prism-pulse', accent: '#ef4444' }), '#ef4444');
+    assert.equal(resolveAccentHex({ presetId: 'aurora-glass', accent: 'theme-default' }), '#0369a1');
+    assert.equal(resolveAccentHex({ presetId: 'high-contrast', accent: 'theme-default' }), '#1d4ed8');
+    assert.equal(resolveAccentHex({ presetId: 'twilight-slate', accent: 'theme-default' }), '#38bdf8');
+    assert.equal(resolveAccentHex({ presetId: 'monochrome-ink', accent: 'theme-default' }), '#18181b');
+    assert.equal(resolveAccentHex({ presetId: 'blueprint-grid', accent: 'theme-default' }), '#22d3ee');
     assert.equal(resolveAccentHex({ presetId: 'bento-aurora', accent: 'theme-default' }), '#3b82f6');
     assert.equal(resolveAccentHex({ presetId: 'obsidian-emerald', accent: 'theme-default' }), '#10b981');
     assert.equal(resolveAccentHex({ presetId: 'action-daylight', accent: 'theme-default' }), '#2563eb');
@@ -1262,6 +1307,10 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(getAccessibleAccentFg('#f59e0b'), '#061114');
     assert.equal(getAccessibleAccentFg('#10b981'), '#061114');
     assert.equal(getAccessibleAccentFg('#38bdf8'), '#061114');
+    assert.equal(getAccessibleAccentFg('#22d3ee'), '#061114');
+    assert.equal(getAccessibleAccentFg('#0369a1'), '#ffffff');
+    assert.equal(getAccessibleAccentFg('#1d4ed8'), '#ffffff');
+    assert.equal(getAccessibleAccentFg('#18181b'), '#ffffff');
     assert.equal(getAccessibleAccentFg('#2563eb'), '#ffffff');
     assert.equal(getAccessibleAccentFg('#7c3aed'), '#ffffff');
   });

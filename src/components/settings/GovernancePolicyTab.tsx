@@ -250,6 +250,29 @@ export function GovernancePolicyTab({
                         type="checkbox"
                         className="mt-0.5"
                         disabled={!isAdmin}
+                        checked={Boolean(settings.requireRebootApproval)}
+                        onChange={(e) =>
+                          onSettingsChange({
+                            ...settings,
+                            requireRebootApproval: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-slate-900 block">
+                          Require explicit approval for reboot-required updates
+                        </span>
+                        <span className="text-slate-500 block">
+                          Pauses restart waves until an administrator explicitly confirms reboot approval.
+                        </span>
+                      </span>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        disabled={!isAdmin}
                         checked={Boolean(settings.requireAuthenticodeSignature)}
                         onChange={(e) =>
                           onSettingsChange({

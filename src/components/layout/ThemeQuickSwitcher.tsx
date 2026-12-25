@@ -66,8 +66,8 @@ export function ThemeQuickSwitcher({
               <div className="font-display text-xs font-semibold text-[var(--pp-text)]">
                 Appearance
               </div>
-              <div className="text-[11px] text-[var(--pp-text-muted)]">
-                {preset.name} · {preset.colorMode === 'dark' ? 'Dark' : 'Light'}
+              <div className="text-[11px] text-[var(--pp-text-muted)] truncate">
+                {preset.name} · {preset.designLabel}
               </div>
             </div>
             <button
@@ -95,6 +95,7 @@ export function ThemeQuickSwitcher({
                     key={item.id}
                     type="button"
                     onClick={() => setPreset(item.id, { applyDefaults: true })}
+                    title={`${item.name} — ${item.designLabel}`}
                     className={`w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-md border text-left transition-colors ${
                       active
                         ? 'border-[var(--nw-accent-border)] bg-[var(--nw-accent-soft)] text-[var(--pp-text)]'
@@ -119,7 +120,12 @@ export function ThemeQuickSwitcher({
                           style={{ backgroundColor: item.swatches.accent }}
                         />
                       </span>
-                      <span className="font-medium truncate">{item.name}</span>
+                      <span className="min-w-0">
+                        <span className="font-medium truncate block leading-tight">{item.name}</span>
+                        <span className="text-[10px] text-[var(--pp-text-muted)] truncate block leading-tight">
+                          {item.designLabel}
+                        </span>
+                      </span>
                     </span>
                     <span className="flex items-center gap-1 shrink-0 text-[var(--pp-text-muted)]">
                       {item.colorMode === 'dark' ? (

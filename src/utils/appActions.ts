@@ -574,20 +574,45 @@ export function buildAppHandlers(ctx: {
       credsPayload = await resolveActionCredPayload(choice, targetIds);
     }
 
-    await runAndRefresh(async () => {
-      const res = await api.orchestrateDeploymentReboots(deploymentId, {
-        ...options,
-        ...credsPayload,
-      });
-      const s = res.summary;
-      return {
-        msg:
-          options.strategy === 'VerifyOnly'
-            ? `Post-reboot check: ${s.rebootedAndVerifiedCount} compliant, ${s.failedCount} still unverified.`
-            : `Reboot orchestration (${s.strategy}): ${s.rebootedAndVerifiedCount} verified, ${s.triggeredCount} rebooting, ${s.suppressedCount} suppressed, ${s.failedCount} failed.`,
-        err: s.failedCount > 0 && s.rebootedAndVerifiedCount === 0 && s.triggeredCount === 0,
-      };
-    }, 'Reboot orchestration failed');
+    try {
+      await runAndRefresh(async () => {
+        const res = await api.orchestrateDeploymentReboots(deploymentId, {
+          ...options,
+          ...credsPayload,
+        });
+        const s = res.summary;
+        return {
+          msg:
+            options.strategy === 'VerifyOnly'
+              ? `Post-reboot check: ${s.rebootedAndVerifiedCount} compliant, ${s.failedCount} still unverified.`
+              : `Reboot orchestration (${s.strategy}): ${s.rebootedAndVerifiedCount} verified, ${s.triggeredCount} rebooting, ${s.suppressedCount} suppressed, ${s.failedCount} failed.`,
+          err: s.failedCount > 0 && s.rebootedAndVerifiedCount === 0 && s.triggeredCount === 0,
+        };
+      }, 'Reboot orchestration failed');
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      if (errMsg.includes('Reboot approval required') || (err as { requiresRebootApproval?: boolean })?.requiresRebootApproval) {
+        const approved = window.confirm(
+          'Reboot Approval Required:\nThis deployment includes updates requiring system restarts.\n\nDo you explicitly approve and authorize launching this restart wave?'
+        );
+        if (approved) {
+          await runAndRefresh(async () => {
+            const res = await api.orchestrateDeploymentReboots(deploymentId, {
+              ...options,
+              ...credsPayload,
+              approvedReboot: true,
+            });
+            const s = res.summary;
+            return {
+              msg: `Reboot orchestration approved & executed (${s.strategy}): ${s.rebootedAndVerifiedCount} verified, ${s.triggeredCount} rebooting.`,
+              err: false,
+            };
+          }, 'Reboot approval orchestration failed');
+          return;
+        }
+      }
+      throw err;
+    }
   };
 
   const handleCreateRestorePoint = async (

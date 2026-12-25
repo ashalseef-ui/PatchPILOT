@@ -162,3 +162,17 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 ## Verification Status
 - `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
 - `npm test`: **66/66** tests passed across **8 suites** (`8` domain test files)
+
+# Reboot Approval & Confirmation Gate Update (2026-12-25)
+
+## Changes Completed
+| Area | Change |
+| --- | --- |
+| **Reboot Approval Governance** (`shared/types/operations.ts`, `server/routes/admin/settingsHelpers.ts`, `GovernancePolicyTab.tsx`) | Added `requireRebootApproval` policy toggle under **Settings → Policy & Safety** to mandate administrator confirmation before launching reboot-required restart waves. |
+| **Reboot Gate & Frontend Prompt** (`server/routes/deployments.ts`, `src/utils/appActions.ts`) | Enforced reboot approval checks in `POST /api/deployments/:id/reboot-orchestrate` (returning HTTP `400` with `requiresRebootApproval: true` when pending), and added automatic confirmation prompting in frontend actions to authorize and retry with `approvedReboot: true`. |
+| **Build Stamp & Verification** (`shared/buildInfo.ts`, `walkthrough.md`) | Updated `LAST_CODE_UPDATED_ISO` (`2026-12-25T15:53:55Z`) and verified all build and test passes (`66/66`). |
+
+## Current Verification Status
+- `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
+- `npm test`: **66/66** tests passed across **8 suites** (`8` domain test files)
+- `compile_applet` & `lint_applet`: Passed

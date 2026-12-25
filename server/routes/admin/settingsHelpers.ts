@@ -64,6 +64,9 @@ export function normalizeSettingsPatch(
   if (safePatch.suspendBitlockerForFirmware !== undefined) {
     safePatch.suspendBitlockerForFirmware = Boolean(safePatch.suspendBitlockerForFirmware);
   }
+  if (safePatch.requireRebootApproval !== undefined) {
+    safePatch.requireRebootApproval = Boolean(safePatch.requireRebootApproval);
+  }
   if (safePatch.defaultFailureThresholdPercent !== undefined) {
     const pct = Number(safePatch.defaultFailureThresholdPercent);
     safePatch.defaultFailureThresholdPercent = Number.isFinite(pct)
@@ -131,6 +134,7 @@ const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   postPatchRebootMode: 'Post-Patch Reboot Policy',
   requireRestorePointBeforeOsPatch: 'Pre-Patch System Restore Point',
   suspendBitlockerForFirmware: 'Auto-Suspend BitLocker for Firmware',
+  requireRebootApproval: 'Require Reboot Approval',
 };
 
 export function diffGovernanceSettings(

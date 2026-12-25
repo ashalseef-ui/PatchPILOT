@@ -1,9 +1,9 @@
 import { Check, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useTheme } from '../../theme/ThemeContext.tsx';
-import { getConceptMiniPreviewBackground } from '../../theme/conceptThemes.ts';
 import {
   ACCENT_PRESETS,
   DENSITY_OPTIONS,
+  getThemeMiniPreviewBackground,
   LAYOUT_OPTIONS,
   RADIUS_OPTIONS,
   THEME_PRESETS,
@@ -16,8 +16,18 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
   const isRail = preset.defaultLayout === 'rail-dock';
   const isTop = preset.defaultLayout === 'top-ribbon';
   const isDock = preset.defaultLayout === 'floating-dock';
+  const isFrosted = preset.designStyle === 'frosted-glass';
+  const isHighContrast = preset.designStyle === 'high-contrast';
+  const isHud = preset.designStyle === 'technical-hud';
+  const cardRadiusClass =
+    preset.defaultRadius === 'soft'
+      ? 'rounded-md'
+      : preset.defaultRadius === 'sharp'
+        ? 'rounded-none'
+        : 'rounded-[3px]';
+  const cardBorderWidth = isHighContrast ? 2 : 1;
 
-  const conceptBg = getConceptMiniPreviewBackground(preset.id);
+  const previewBg = getThemeMiniPreviewBackground(preset.id);
 
   return (
     <div
@@ -26,22 +36,20 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
       style={{
         backgroundColor: canvas,
         borderColor: border,
-        backgroundImage:
-          conceptBg.backgroundImage ??
-          (preset.id === 'tactical-amber'
-            ? 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)'
-            : preset.id === 'spatial-atlas'
-              ? 'radial-gradient(circle at 18% 12%, rgba(20,241,217,0.22), transparent 60%), radial-gradient(circle at 86% 24%, rgba(79,70,229,0.28), transparent 65%)'
-              : preset.id === 'prism-pulse'
-                ? 'radial-gradient(circle at 14% 0%, rgba(124,58,237,0.2), transparent 60%), radial-gradient(circle at 88% 10%, rgba(6,182,212,0.18), transparent 58%)'
-                : undefined),
-        backgroundSize: conceptBg.backgroundSize ?? (preset.id === 'tactical-amber' ? '12px 12px' : undefined),
+        borderWidth: cardBorderWidth,
+        backgroundImage: previewBg.backgroundImage,
+        backgroundSize: previewBg.backgroundSize,
       }}
     >
       {isTop && (
         <div
-          className="h-3 w-full rounded-[2px] border flex items-center gap-1 px-1"
-          style={{ backgroundColor: surface, borderColor: border }}
+          className={`h-3 w-full ${cardRadiusClass} border flex items-center gap-1 px-1`}
+          style={{
+            backgroundColor: surface,
+            borderColor: border,
+            borderWidth: cardBorderWidth,
+            backdropFilter: isFrosted ? 'blur(6px)' : undefined,
+          }}
         >
           <span className="h-1.5 w-4 rounded-full" style={{ backgroundColor: accent }} />
           <span className="h-1 w-3 rounded-full opacity-40" style={{ backgroundColor: text }} />
@@ -52,8 +60,13 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
       <div className="flex-1 flex gap-1.5 min-h-0">
         {!isTop && !isDock && (
           <div
-            className={`${isRail ? 'w-3' : 'w-8'} rounded-[2px] border p-1 flex flex-col gap-1 shrink-0`}
-            style={{ backgroundColor: surface, borderColor: border }}
+            className={`${isRail ? 'w-3' : 'w-8'} ${cardRadiusClass} border p-1 flex flex-col gap-1 shrink-0`}
+            style={{
+              backgroundColor: surface,
+              borderColor: border,
+              borderWidth: cardBorderWidth,
+              backdropFilter: isFrosted ? 'blur(6px)' : undefined,
+            }}
           >
             <span className="h-1.5 w-full rounded-[1px]" style={{ backgroundColor: accent }} />
             <span className="h-1 w-full rounded-[1px] opacity-30" style={{ backgroundColor: text }} />
@@ -63,31 +76,46 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
 
         <div className="flex-1 flex flex-col gap-1.5 min-w-0">
           <div className="grid grid-cols-3 gap-1">
-            <div
-              className="h-5 rounded-[2px] border p-1 flex items-end"
-              style={{ backgroundColor: surface, borderColor: border }}
-            >
-              <span className="h-1 w-3/4 rounded-full" style={{ backgroundColor: accent }} />
-            </div>
-            <div
-              className="h-5 rounded-[2px] border p-1 flex items-end"
-              style={{ backgroundColor: surface, borderColor: border }}
-            >
-              <span className="h-1 w-2/3 rounded-full" style={{ backgroundColor: secondary }} />
-            </div>
-            <div
-              className="h-5 rounded-[2px] border p-1 flex items-end"
-              style={{ backgroundColor: surface, borderColor: border }}
-            >
-              <span className="h-1 w-1/2 rounded-full opacity-40" style={{ backgroundColor: text }} />
-            </div>
+            {[accent, secondary, null].map((barColor, idx) => (
+              <div
+                key={idx}
+                className={`h-5 ${cardRadiusClass} border p-1 flex items-end`}
+                style={{
+                  backgroundColor: surface,
+                  borderColor: border,
+                  borderWidth: cardBorderWidth,
+                  backdropFilter: isFrosted ? 'blur(6px)' : undefined,
+                  boxShadow: isFrosted ? 'inset 0 1px 0 rgba(255,255,255,0.45)' : undefined,
+                }}
+              >
+                <span
+                  className={`h-1 ${idx === 0 ? 'w-3/4' : idx === 1 ? 'w-2/3' : 'w-1/2 opacity-40'} rounded-full`}
+                  style={{ backgroundColor: barColor ?? text }}
+                />
+              </div>
+            ))}
           </div>
 
           <div
-            className="flex-1 rounded-[2px] border p-1.5 flex flex-col justify-between"
-            style={{ backgroundColor: surface, borderColor: border }}
+            className={`flex-1 ${cardRadiusClass} border p-1.5 flex flex-col justify-between`}
+            style={{
+              backgroundColor: surface,
+              borderColor: border,
+              borderWidth: cardBorderWidth,
+              backdropFilter: isFrosted ? 'blur(6px)' : undefined,
+              boxShadow: isFrosted ? 'inset 0 1px 0 rgba(255,255,255,0.45)' : undefined,
+            }}
           >
-            <span className="h-1 w-1/2 rounded-full opacity-55" style={{ backgroundColor: text }} />
+            <div className="flex items-center gap-1">
+              {isHud ? (
+                <>
+                  <span className="h-1.5 w-5 border-t-2" style={{ borderColor: accent }} />
+                  <span className="h-1 w-4 opacity-30" style={{ backgroundColor: text }} />
+                </>
+              ) : (
+                <span className="h-1 w-1/2 rounded-full opacity-55" style={{ backgroundColor: text }} />
+              )}
+            </div>
             <span className="h-1 w-3/4 rounded-full opacity-25" style={{ backgroundColor: text }} />
           </div>
         </div>
@@ -96,7 +124,11 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
       {isDock && (
         <div
           className="absolute bottom-1.5 left-1/2 -translate-x-1/2 h-3.5 px-2 rounded-full border flex items-center gap-1"
-          style={{ backgroundColor: surface, borderColor: accent }}
+          style={{
+            backgroundColor: surface,
+            borderColor: accent,
+            backdropFilter: isFrosted ? 'blur(8px)' : undefined,
+          }}
         >
           <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: accent }} />
           <span className="h-1.5 w-1.5 rounded-full opacity-40" style={{ backgroundColor: text }} />
@@ -157,7 +189,7 @@ export function AppearanceTab({
             Appearance &amp; Layout
           </h2>
           <p className="text-xs text-[var(--pp-text-muted)] mt-0.5">
-            Active preset: <strong className="text-[var(--pp-text)]">{preset.name}</strong> ({preset.colorMode === 'dark' ? 'Dark' : 'Light'}) · Changes apply immediately and save to this browser.
+            Active preset: <strong className="text-[var(--pp-text)]">{preset.name}</strong> ({preset.colorMode === 'dark' ? 'Dark' : 'Light'} · {preset.designLabel}) · Changes apply immediately and save to this browser.
           </p>
         </div>
         <button
@@ -221,9 +253,11 @@ export function AppearanceTab({
                       {item.tagline}
                     </p>
                   </div>
-                  <div className="pt-1.5 flex items-center justify-between text-[10px] font-mono text-[var(--pp-text-muted)]">
-                    <span>{item.colorMode === 'dark' ? 'Dark' : 'Light'}</span>
-                    <span className="inline-flex items-center gap-1">
+                  <div className="pt-1.5 flex items-center justify-between gap-2 text-[10px] font-mono text-[var(--pp-text-muted)]">
+                    <span className="truncate">
+                      {item.colorMode === 'dark' ? 'Dark' : 'Light'} · {item.designLabel}
+                    </span>
+                    <span className="inline-flex items-center gap-1 shrink-0">
                       <span
                         className="h-2 w-2 rounded-full"
                         style={{ backgroundColor: item.defaultAccent }}

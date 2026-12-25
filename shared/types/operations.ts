@@ -249,6 +249,7 @@ export interface GovernanceSettings {
   postPatchRebootMode?: 'Manual' | 'Auto Staggered' | 'Suppress';
   requireRestorePointBeforeOsPatch?: boolean;
   suspendBitlockerForFirmware?: boolean;
+  requireRebootApproval?: boolean;
 }
 
 export interface PatchRepoHealth {

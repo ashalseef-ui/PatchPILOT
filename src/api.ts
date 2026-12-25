@@ -507,6 +507,7 @@ export const api = {
       batchSize?: number;
       targetAssetIds?: string[];
       overrideSuppress?: boolean;
+      approvedReboot?: boolean;
       credentialRefId?: string;
       domainUsername?: string;
       domainPassword?: string;

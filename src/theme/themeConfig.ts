@@ -1,4 +1,8 @@
-import { CONCEPT_THEME_PRESETS, type ConceptThemePresetId } from './conceptThemes.ts';
+import {
+  CONCEPT_THEME_PRESETS,
+  getConceptMiniPreviewBackground,
+  type ConceptThemePresetId,
+} from './conceptThemes.ts';
 
 export type ThemePresetId =
   | 'studio-obsidian'
@@ -16,10 +20,20 @@ export type RadiusMode = 'sharp' | 'crisp' | 'soft';
 
 export type ColorMode = 'dark' | 'light';
 
+export type DesignStyle =
+  | 'workbench'
+  | 'frosted-glass'
+  | 'editorial'
+  | 'technical-hud'
+  | 'high-contrast'
+  | 'layered-slate';
+
 export interface ThemePreset {
   id: ThemePresetId;
   name: string;
   colorMode: ColorMode;
+  designStyle: DesignStyle;
+  designLabel: string;
   tagline: string;
   defaultLayout: LayoutMode;
   defaultRadius: RadiusMode;
@@ -72,6 +86,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'studio-obsidian',
     name: 'Obsidian Classic',
     colorMode: 'dark',
+    designStyle: 'workbench',
+    designLabel: 'Graphite Workbench',
     tagline: 'High-contrast dark graphite workbench with precision emerald highlights.',
     defaultLayout: 'sidebar',
     defaultRadius: 'crisp',
@@ -90,7 +106,9 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'tactical-amber',
     name: 'Tactical NOC',
     colorMode: 'dark',
-    tagline: 'Matte carbon canvas with fine grid hairlines, warm amber, and sharp 2px edges.',
+    designStyle: 'technical-hud',
+    designLabel: 'Tactical HUD',
+    tagline: 'Matte carbon canvas with fine grid hairlines, boxed HUD tabs, and sharp 2px edges.',
     defaultLayout: 'rail-dock',
     defaultRadius: 'sharp',
     defaultAccent: '#f59e0b',
@@ -108,6 +126,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'nordic-daylight',
     name: 'Nordic Daylight',
     colorMode: 'light',
+    designStyle: 'workbench',
+    designLabel: 'Daylight Studio',
     tagline: 'Alabaster studio paper with white hairline cards and cobalt-blue precision.',
     defaultLayout: 'top-ribbon',
     defaultRadius: 'crisp',
@@ -126,6 +146,8 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'spatial-atlas',
     name: 'Spatial Midnight',
     colorMode: 'dark',
+    designStyle: 'frosted-glass',
+    designLabel: 'Midnight Glass',
     tagline: 'Deep midnight indigo atmosphere with frosted glass panels and bioluminescent teal.',
     defaultLayout: 'floating-dock',
     defaultRadius: 'soft',
@@ -144,7 +166,9 @@ export const THEME_PRESETS: ThemePreset[] = [
     id: 'prism-pulse',
     name: 'Prism Pulse',
     colorMode: 'light',
-    tagline: 'Luminous light canvas with daylight cards and vivid violet-cyan-coral accents.',
+    designStyle: 'layered-slate',
+    designLabel: 'Luminous Elevation',
+    tagline: 'Luminous light canvas with daylight cards, elevated pill tabs, and vivid violet-cyan accents.',
     defaultLayout: 'top-ribbon',
     defaultRadius: 'soft',
     defaultAccent: '#7c3aed',
@@ -246,6 +270,35 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function getThemePreset(id: ThemePresetId): ThemePreset {
   return THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[2];
+}
+
+export function getThemeMiniPreviewBackground(id: ThemePresetId): {
+  backgroundImage?: string;
+  backgroundSize?: string;
+} {
+  const conceptBg = getConceptMiniPreviewBackground(id);
+  if (conceptBg.backgroundImage) return conceptBg;
+
+  switch (id) {
+    case 'tactical-amber':
+      return {
+        backgroundImage:
+          'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)',
+        backgroundSize: '12px 12px',
+      };
+    case 'spatial-atlas':
+      return {
+        backgroundImage:
+          'radial-gradient(circle at 18% 12%, rgba(20,241,217,0.22), transparent 60%), radial-gradient(circle at 86% 24%, rgba(79,70,229,0.28), transparent 65%)',
+      };
+    case 'prism-pulse':
+      return {
+        backgroundImage:
+          'radial-gradient(circle at 14% 0%, rgba(124,58,237,0.2), transparent 60%), radial-gradient(circle at 88% 10%, rgba(6,182,212,0.18), transparent 58%)',
+      };
+    default:
+      return {};
+  }
 }
 
 export function resolveAccentHex(state: Pick<ThemeState, 'presetId' | 'accent'>): string {
@@ -390,6 +443,7 @@ export function applyThemeToDocument(state: ThemeState, doc?: Document): void {
 
   root.classList.toggle('dark', isDark);
   root.setAttribute('data-ui-theme', preset.id);
+  root.setAttribute('data-design-style', preset.designStyle);
   root.setAttribute('data-layout', state.layout);
   root.setAttribute('data-density', state.density);
   root.setAttribute('data-radius', state.radius);

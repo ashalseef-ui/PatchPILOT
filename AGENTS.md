@@ -76,7 +76,7 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `server/routes/auth.ts`, `backups.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
 
 ### 4.3 `src/` — Frontend Client, Utilities & Modular Domain Folders
-- **API, Theme, Hooks & Utils**: `src/api.ts`, `src/theme/themeConfig.ts`, `src/theme/ThemeContext.tsx`, `src/hooks/useDialogA11y.ts`, `src/hooks/usePatchDownloadProgress.ts`, `src/utils/activityProgress.ts`, `src/utils/activityStore.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`
+- **API, Theme, Hooks & Utils**: `src/api.ts`, `src/theme/themeConfig.ts`, `src/theme/conceptThemes.ts`, `src/theme/ThemeContext.tsx`, `src/index.css` (Tailwind v4 + semantic surface/design-style tokens), `src/hooks/useDialogA11y.ts`, `src/hooks/usePatchDownloadProgress.ts`, `src/utils/activityProgress.ts`, `src/utils/activityStore.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`
 - **App Shell & Modals**:
   - `src/App.tsx` (orchestrator)
   - `src/components/layout/`: `ConsoleSidebar.tsx`, `ConsoleHeader.tsx`, `ThemeQuickSwitcher.tsx`, `FloatingDock.tsx`

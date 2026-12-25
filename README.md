@@ -34,7 +34,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 ```
 ├── src/                   React + Tailwind CSS frontend
 │   ├── hooks/             Shared React hooks (`useDialogA11y`, `usePatchDownloadProgress`)
-│   ├── theme/             Theme presets, layout shells, density/radius tokens & persistence (`themeConfig.ts`, `ThemeContext.tsx`)
+│   ├── theme/             16 visual design presets, 6 architectural design styles, layout shells, density/radius & preview tokens (`themeConfig.ts`, `conceptThemes.ts`, `ThemeContext.tsx`)
 │   ├── utils/             API actions, live activity polling/progress, dashboard analytics, Excel/PDF exports, asset grouping
 │   └── components/        Organized cleanly by domain:
 │       ├── assets/        Fleet table, hardware/warranty lifecycle tab, bulk actions, scan-scope picker, CSV import, MSI/software tabs
