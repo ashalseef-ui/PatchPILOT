@@ -1,6 +1,7 @@
 import {
   ArrowRight,
   Filter,
+  Monitor,
   Radar,
   RefreshCw,
   RotateCcw,
@@ -40,6 +41,7 @@ export function DashboardCommandHeader({
   setupCompletedCount,
   onOpenSetupWizard,
   onDismissChecklist,
+  onOpenNocWallboard,
 }: {
   activeFilterCount: number;
   scopedAssetsCount: number;
@@ -69,6 +71,7 @@ export function DashboardCommandHeader({
   setupCompletedCount: number;
   onOpenSetupWizard?: (step?: WizardStepId) => void;
   onDismissChecklist?: () => void;
+  onOpenNocWallboard?: () => void;
 }) {
   const [scopeOpen, setScopeOpen] = useState(false);
   const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
@@ -106,6 +109,18 @@ export function DashboardCommandHeader({
                 className={`w-3.5 h-3.5 text-slate-500 ${refreshing ? 'animate-spin' : ''}`}
               />
               <span>Refresh</span>
+            </button>
+          )}
+
+          {onOpenNocWallboard && (
+            <button
+              type="button"
+              onClick={onOpenNocWallboard}
+              title="Open full-screen Dark-Room / NOC Wallboard"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <Monitor className="w-3.5 h-3.5 text-slate-500" />
+              <span>NOC Wallboard</span>
             </button>
           )}
 

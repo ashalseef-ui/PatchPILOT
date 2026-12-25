@@ -120,6 +120,36 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     summary: 'Lightweight passphrase-encrypted disaster recovery snapshots under Settings → Backup & Restore (and Restore from backup in the Startup Setup Wizard).',
     details: 'Backs up your central SQLite database, devices, updates, settings, audit logs, and encrypted Credential Vault secrets—excluding downloaded patch installer binaries so backups stay small. Supports scheduled auto-backups with retention rotation, optional mirroring to an external folder or network share, preview-before-restore integrity checks, automatic pre-restore/pre-clear safety snapshots, and missing-patch re-download alerts.',
   },
+  {
+    term: 'Patch Impact & Reboot Estimator',
+    category: 'Deployment & Governance',
+    summary: 'Pre-deploy calculator shown when opening an update or scheduling a deployment.',
+    details: 'Estimates total local payload transfer size, reachable vs. offline targets, reboot wave counts, estimated duration range, approval tier (Standard vs. Dual-Control), and pre-flight warnings (low disk space, missing prerequisites, BitLocker/backup or restore-point requirements) before you queue changes.',
+  },
+  {
+    term: 'Pre-Patch Restore Point & BitLocker Safeguard',
+    category: 'Deployment & Governance',
+    summary: 'Creates a Windows System Restore checkpoint and optionally suspends BitLocker for 1 reboot before risky OS, driver, or firmware changes.',
+    details: 'Configured under Settings → Policy & Safety (or triggered manually on a Windows endpoint under Hardware & Drivers). Before installation, PatchPilot creates a local restore point (Checkpoint-Computer) and safely suspends BitLocker protection for 1 reboot cycle on BIOS/Firmware rollouts.',
+  },
+  {
+    term: 'Post-Patch Reboot Orchestration',
+    category: 'Deployment & Governance',
+    summary: 'Controlled Staggered, Immediate, or Verify-Only reboot execution with post-reboot compliance verification.',
+    details: 'Inside Deployment Details, when endpoints report Reboot required, pick Staggered waves (with configurable batch size and inter-wave delay), Immediate restart, or Verify Only (for endpoints already restarted manually). Respects Suppress reboot policies unless overridden, logs an audited Reboot job, and clears pending-reboot flags once verified online.',
+  },
+  {
+    term: 'Hardware & Warranty Lifecycle Tracker',
+    category: 'Inventory & Discovery',
+    summary: 'Fleet and per-device aging view under Endpoints → Hardware & Warranty covering purchase/warranty dates, OS EoL, BIOS age, and SMART disk health.',
+    details: 'Edit Purchase Date, Warranty End Date, and OS/Firmware EoL Date on any device’s Overview tab to classify assets into Healthy, Expiring Soon (≤90 days), Expired / EoL, or At Risk (BIOS ≥3 years old or SMART disk failure), filter by status, and export hardware lifecycle CSV reports.',
+  },
+  {
+    term: 'Dark-Room / NOC Wallboard Mode',
+    category: 'Compliance & Statuses',
+    summary: 'Full-screen high-contrast dark slate display mode launched from Overview → NOC Wallboard for operations monitors.',
+    details: 'Shows a live clock, configurable 30s / 60s / Off auto-refresh timer, Fullscreen toggle, live fleet compliance %, active rollout health, site compliance matrix, top critical/KEV gaps, and hardware/warranty alerts. Press Esc or click Exit Wallboard to return to the console.',
+  },
 ];
 
 export function buildTutorialSteps(
@@ -181,10 +211,10 @@ export function buildTutorialSteps(
       steps: [
         { action: 'Verify credentials or connector assignment', detail: 'Remote Windows devices automatically use WinRM (5985/5986) or CIM/DCOM even when a Domain User / Password profile uses port 445. On Linux servers, pair a Windows On-Premises Connector for full Windows inventory.' },
         { action: 'Select devices & run a Targeted or Full Scan', detail: 'In Endpoints, check one or more devices and click "Scan" (or open its dropdown) to pick Full Deep Scan, Quick Reachability, Hardware & Drivers, Installed Software & KBs, Pending Windows Updates, or Compliance Only — or scan from inside a single device drawer. Clicking Scan with no devices selected prompts you to select devices first.' },
-        { action: 'Inspect collected software & patches', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches". All 3 Software Catalog views (OS & Endpoints, App Matrix, Per-Machine) update automatically across all devices.' },
+        { action: 'Inspect collected software, patches & hardware lifecycle', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches", or record Purchase / Warranty End / OS EoL dates under "Overview" to track aging, BIOS age, and SMART disk health in Endpoints → Hardware & Warranty.' },
       ],
       keyOutputs: [
-        'Real OS/firmware, hardware, BIOS, driver, and KB data (never placeholder specs)',
+        'Real OS/firmware, hardware, BIOS, driver, SMART health, and KB data (never placeholder specs)',
         'Complete Software Catalog across HKLM/HKCU/HKU Registry, Store/Appx, winget, dpkg, rpm, and hotfixes',
       ],
       completed: scannedAssetsCount > 0 || workspace.installedSoftware.length > 0,
@@ -224,7 +254,7 @@ export function buildTutorialSteps(
       whyItMatters: 'Instead of guessing what a machine is missing, you can inspect gaps at three levels: single-device view, risk-prioritized queue, or full compliance matrix.',
       steps: [
         { action: 'Quick jump with Ctrl+K (or Cmd+K) anywhere', detail: 'Press Ctrl+K (or click Search in the top bar) to jump straight to any device, update, installed app, rollout, or page.' },
-        { action: 'Option A — Overview queue ("By Update" or "By Device")', detail: 'In Overview → What needs attention, switch between "By Update" and "By Device". Empty secondary tabs hide automatically until they have items.' },
+        { action: 'Option A — Overview queue ("By Update" / "By Device") or NOC Wallboard', detail: 'In Overview → What needs attention, switch between "By Update" and "By Device", or open "NOC Wallboard" for a full-screen dark-slate monitor view of KPIs, site compliance, and hardware/warranty alerts. Empty secondary tabs hide automatically until they have items.' },
         { action: 'Option B — Single device or priority queue', detail: 'Open a device drawer (Updates tab) for one PC, or go to Patches → Missing & Priority to switch between "Priority Risk" and phased "Install Sequence".' },
         { action: 'Option C — Filter the full fleet matrix (Patches → Compliance & Catalog)', detail: 'Use the "Compliance Matrix" switcher, filter by "Pending" (or "Reboot required" / "Failed"), and search by hostname, KB, or CVE to review or export gaps.' },
       ],
@@ -249,9 +279,9 @@ export function buildTutorialSteps(
       definition: 'Stage SHA-256 verified installers under Patches → Storage & Sources and deploy updates directly to all eligible devices or a selected subset — no mode lock to unlock first.',
       whyItMatters: 'You can prepare downloads and inspect devices freely, while every install, uninstall, deployment, or rollback prompts for credentials and records a complete audit trail.',
       steps: [
-        { action: 'Review scan defaults & thresholds (Settings → Policy & Safety)', detail: 'PatchPilot v1.0.0 runs with direct actions enabled and credential prompts on changes only. Expand "Advanced policy, automation & SLA thresholds" if you need custom pause, stale, sync, or SLA settings, or switch themes under Settings → Appearance.' },
+        { action: 'Review policy safeguards & impact estimates before scheduling', detail: 'Under Settings → Policy & Safety, enable Windows System Restore checkpoints, 1-reboot BitLocker suspension for BIOS/firmware updates, and default Post-Patch Reboot policy. When opening an update or scheduling a deployment, review the Patch Impact & Reboot Estimate (transfer size, duration, reboot waves, and safety warnings) first.' },
         { action: 'Stage OS patches and drivers separately (with existing-file pre-check)', detail: 'In a device’s Updates tab or under Patches, OS Patches and Drivers show item sizes plus total size on top and download separately with an inline progress bar. Before downloading, PatchPilot checks local storage for existing files and disables the download button once everything in that category is stored.' },
-        { action: 'Verify readiness (or dry-run) & patch strictly from local storage', detail: 'The Patch button only activates after an update’s verified file is stored locally (never online). Choose all eligible devices or pick specific devices (API also supports dryRun: true for a non-mutating pre-flight check), click Deploy Update, confirm credentials in the popup, and endpoints copy the SHA-256 verified file from your repo, install locally, and rescan to report Compliant, Failed, or Reboot required.' },
+        { action: 'Deploy from local storage & orchestrate post-patch reboots', detail: 'The Patch button only activates after an update’s verified file is stored locally (never online). Click Deploy Update, confirm credentials in the popup so endpoints install from local storage and record restore-point/BitLocker safeguards, and when endpoints report Reboot required, launch Staggered, Immediate, or Verify-Only reboot orchestration directly from Deployment Details.' },
       ],
       keyOutputs: [
         'Change-controlled rollouts with pre-update backups and audit trail',

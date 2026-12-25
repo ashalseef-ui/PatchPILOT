@@ -525,6 +525,115 @@ export function buildAppHandlers(ctx: {
     }
   };
 
+  const handleRebootOrchestrate = async (
+    deploymentId: string,
+    options: {
+      strategy: 'Staggered' | 'Immediate' | 'VerifyOnly';
+      delaySeconds?: number;
+      batchSize?: number;
+      targetAssetIds?: string[];
+      overrideSuppress?: boolean;
+    }
+  ) => {
+    const dep = workspace.deployments.find((d) => d.id === deploymentId);
+    const depTargets = workspace.deploymentTargets.filter(
+      (t) => t.deploymentId === deploymentId && t.status === 'Reboot Required'
+    );
+    const targetIds = options.targetAssetIds?.length
+      ? options.targetAssetIds
+      : depTargets.map((t) => t.assetId);
+    const singleAsset =
+      targetIds.length === 1 ? workspace.assets.find((a) => a.id === targetIds[0]) : undefined;
+
+    let credsPayload: { credentialRefId?: string; domainUsername?: string; domainPassword?: string } =
+      {};
+    if (options.strategy !== 'VerifyOnly') {
+      const needsFirstCred = !hasUsableCredentials();
+      const choice = await promptForActionCredentials({
+        actionLabel: 'Post-Patch Reboot Orchestration',
+        title: dep ? `Reboot ${dep.name}` : `Reboot ${deploymentId}`,
+        targetLabel:
+          targetIds.length === 1
+            ? singleAsset?.hostname || '1 device'
+            : `${Math.max(1, targetIds.length)} device(s)`,
+        detail: needsFirstCred
+          ? 'Enter a login below to trigger controlled reboots and post-reboot verification.'
+          : undefined,
+        summaryLines: [
+          `Strategy: ${options.strategy === 'Staggered' ? `Staggered waves (batch ${options.batchSize ?? 2})` : 'Immediate controlled reboot'}`,
+          `Grace countdown: ${options.delaySeconds ?? 15}s before restart`,
+          'Post-reboot status and pending reboot flags are verified and audit logged',
+        ],
+        preferredCredentialRefId: singleAsset?.credentialRefId || null,
+        allowDefaultSession: !needsFirstCred,
+        defaultSaveToVault: needsFirstCred,
+        confirmLabel: 'Authorize & Orchestrate Reboot',
+        tone: 'primary',
+      });
+      if (!choice) return;
+      credsPayload = await resolveActionCredPayload(choice, targetIds);
+    }
+
+    await runAndRefresh(async () => {
+      const res = await api.orchestrateDeploymentReboots(deploymentId, {
+        ...options,
+        ...credsPayload,
+      });
+      const s = res.summary;
+      return {
+        msg:
+          options.strategy === 'VerifyOnly'
+            ? `Post-reboot check: ${s.rebootedAndVerifiedCount} compliant, ${s.failedCount} still unverified.`
+            : `Reboot orchestration (${s.strategy}): ${s.rebootedAndVerifiedCount} verified, ${s.triggeredCount} rebooting, ${s.suppressedCount} suppressed, ${s.failedCount} failed.`,
+        err: s.failedCount > 0 && s.rebootedAndVerifiedCount === 0 && s.triggeredCount === 0,
+      };
+    }, 'Reboot orchestration failed');
+  };
+
+  const handleCreateRestorePoint = async (
+    assetId: string,
+    suspendBitlocker = false
+  ) => {
+    const target = workspace.assets.find((a) => a.id === assetId);
+    const needsFirstCred = !hasUsableCredentials();
+    const choice = await promptForActionCredentials({
+      actionLabel: 'Pre-Patch Restore Point Check',
+      title: `Restore Point & Safety Check`,
+      targetLabel: target?.hostname || assetId,
+      detail: needsFirstCred
+        ? 'Enter Windows admin credentials to inspect System Restore & create a checkpoint.'
+        : undefined,
+      summaryLines: [
+        'Checks free disk, battery AC status, and pending reboot flags',
+        'Creates a Windows System Restore checkpoint if none was taken in the last 24h',
+        ...(suspendBitlocker
+          ? ['Suspends BitLocker protection for 1 reboot cycle']
+          : []),
+      ],
+      preferredCredentialRefId: target?.credentialRefId || null,
+      allowDefaultSession: !needsFirstCred,
+      defaultSaveToVault: needsFirstCred,
+      confirmLabel: 'Authorize & Run Check',
+      tone: 'primary',
+    });
+    if (!choice) return undefined;
+    const credsPayload = await resolveActionCredPayload(choice, [assetId]);
+    let checkResult: Awaited<ReturnType<typeof api.createAssetRestorePoint>>['safetyCheck'] | undefined;
+    await runAndRefresh(async () => {
+      const res = await api.createAssetRestorePoint(assetId, {
+        suspendBitlocker,
+        ...credsPayload,
+      });
+      checkResult = res.safetyCheck;
+      const statusLabel = res.safetyCheck.restorePointStatus ?? 'Skipped';
+      return {
+        msg: `Pre-patch check (${target?.hostname ?? assetId}): Restore Point ${statusLabel}${res.safetyCheck.bitlockerSuspended ? ' · BitLocker suspended for 1 reboot' : ''}.`,
+        err: !res.safetyCheck.safe,
+      };
+    }, 'Restore point check failed');
+    return checkResult;
+  };
+
   return {
     runAction,
     runAndRefresh,
@@ -534,6 +643,8 @@ export function buildAppHandlers(ctx: {
     authorizeDeploymentAction,
     handleExecuteDeployment,
     handleRollbackDeployment,
+    handleRebootOrchestrate,
+    handleCreateRestorePoint,
     handleDiscoverLocal,
     handleSyncFeeds,
     handleDiscover,

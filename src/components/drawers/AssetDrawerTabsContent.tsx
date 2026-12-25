@@ -56,6 +56,9 @@ export function AssetOverviewTabContent({
       tags?: string[];
       internetFacing?: boolean;
       credentialRefId?: string | null;
+      warrantyEndDate?: string | null;
+      purchaseDate?: string | null;
+      eolDate?: string | null;
     }
   ) => Promise<void>;
 }) {

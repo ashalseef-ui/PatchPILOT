@@ -133,12 +133,23 @@ interface RawWindowsSafetyProbe {
   installerLockActive?: boolean;
   lockDetails?: string | null;
   bitlockerStatus?: string | null;
+  bitlockerSuspended?: boolean;
+  restorePointStatus?:
+    | 'Created'
+    | 'Existing Recent'
+    | 'BitLocker Suspended'
+    | 'Skipped'
+    | 'Unavailable'
+    | 'Failed'
+    | null;
+  restorePointDetail?: string | null;
   reason?: string | null;
 }
 
 function buildWindowsSafetyProbeScript(): string {
   return `${WINRM_PS_CONFIG_PRELUDE}
 $probeScript = {
+  param([bool]$createRestorePoint, [bool]$suspendBitlocker)
   $pendingShutdown = $false
   $pendingReboot = $false
   $installerLockActive = $false
@@ -211,12 +222,62 @@ $probeScript = {
   }
 
   $bitlockerStatus = $null
+  $bitlockerSuspended = $false
   try {
     if (Get-Command Get-BitLockerVolume -ErrorAction SilentlyContinue) {
       $bl = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction SilentlyContinue
-      if ($bl) { $bitlockerStatus = [string]$bl.ProtectionStatus }
+      if ($bl) {
+        $bitlockerStatus = [string]$bl.ProtectionStatus
+        if ($suspendBitlocker -and $bitlockerStatus -eq 'On' -and (Get-Command Suspend-BitLocker -ErrorAction SilentlyContinue)) {
+          try {
+            Suspend-BitLocker -MountPoint $env:SystemDrive -RebootCount 1 -ErrorAction Stop | Out-Null
+            $bitlockerSuspended = $true
+            $bitlockerStatus = 'Suspended (1 reboot)'
+          } catch {}
+        }
+      }
     }
   } catch {}
+
+  $restorePointStatus = $null
+  $restorePointDetail = $null
+  if ($createRestorePoint) {
+    try {
+      $hasRecent = $false
+      if (Get-Command Get-ComputerRestorePoint -ErrorAction SilentlyContinue) {
+        $recent = @(Get-ComputerRestorePoint -ErrorAction SilentlyContinue | Where-Object {
+          try {
+            $dt = [System.Management.ManagementDateTimeConverter]::ToDateTime($_.CreationTime)
+            $dt -ge (Get-Date).AddHours(-24)
+          } catch { $false }
+        })
+        if ($recent.Count -gt 0) {
+          $hasRecent = $true
+          $latest = $recent[-1]
+          $restorePointStatus = 'Existing Recent'
+          $restorePointDetail = ('Recent restore point #' + $latest.SequenceNumber + ': ' + $latest.Description)
+        }
+      }
+      if (-not $hasRecent) {
+        if (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue) {
+          Checkpoint-Computer -Description 'PatchPilot Pre-Patch Safeguard' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
+          $restorePointStatus = 'Created'
+          $restorePointDetail = 'Created System Restore point before patching'
+        } else {
+          $restorePointStatus = 'Unavailable'
+          $restorePointDetail = 'System Restore (Checkpoint-Computer) not supported on this OS SKU'
+        }
+      }
+    } catch {
+      $msg = $_.Exception.Message
+      if ($msg -match 'disabled|frequency|1440|not supported|service') {
+        $restorePointStatus = 'Unavailable'
+      } else {
+        $restorePointStatus = 'Failed'
+      }
+      $restorePointDetail = $msg
+    }
+  }
 
   return @{
     ok = $true
@@ -225,20 +286,26 @@ $probeScript = {
     installerLockActive = $installerLockActive
     lockDetails = if ($lockItems.Count -gt 0) { ($lockItems -join ', ') } else { $null }
     bitlockerStatus = $bitlockerStatus
+    bitlockerSuspended = $bitlockerSuspended
+    restorePointStatus = $restorePointStatus
+    restorePointDetail = $restorePointDetail
     reason = if ($reasons.Count -gt 0) { ($reasons -join '; ') } else { $null }
   }
 }
 
+$doRestorePoint = [bool]$cfg.createRestorePoint
+$doSuspendBl = [bool]$cfg.suspendBitlocker
+
 try {
   if ([bool]$cfg.local) {
-    $res = & $probeScript
+    $res = & $probeScript $doRestorePoint $doSuspendBl
     $res | ConvertTo-Json -Compress -Depth 4
     exit 0
   }
   $winrmSessOpt = New-PSSessionOption -OpenTimeout 8000 -OperationTimeout 15000 -CancelTimeout 4000
   $lastErr = $null
   foreach ($tgt in $targets) {
-    $isIp = $tgt -match '^(\d{1,3}\.){3}\d{1,3}$'
+    $isIp = $tgt -match '^(\\d{1,3}\\.){3}\\d{1,3}$'
     $authList = if ($isIp) { @('Negotiate', 'Default') } elseif ($auth -eq 'Kerberos') { @('Kerberos', 'Default') } elseif ($auth -eq 'Negotiate') { @('Negotiate', 'Default') } else { @('Kerberos', 'Negotiate', 'Default') }
     foreach ($am in $authList) {
       if ($am -eq 'Kerberos' -and $isIp) { continue }
@@ -249,6 +316,7 @@ try {
           Authentication = $am
           SessionOption = $winrmSessOpt
           ScriptBlock = $probeScript
+          ArgumentList = @($doRestorePoint, $doSuspendBl)
           ErrorAction = 'Stop'
         }
         if ($ssl) { $icm.UseSSL = $true }
@@ -276,6 +344,12 @@ export async function runPreInstallSafetyCheck(
     credCtx: VaultedCredentialContext | null;
     signal?: AbortSignal;
     checkDisk?: boolean;
+    createRestorePoint?: boolean;
+    suspendBitlocker?: boolean;
+    windowsProbeRunner?: (
+      script: string,
+      stdinPayload: string
+    ) => Promise<RawWindowsSafetyProbe | null>;
   }
 ): Promise<PreInstallSafetyCheck> {
   const checkedAt = new Date().toISOString();
@@ -286,6 +360,9 @@ export async function runPreInstallSafetyCheck(
   let pendingReboot = false;
   let installerLockActive = false;
   let bitlockerStatus: string | null = null;
+  let bitlockerSuspended = false;
+  let restorePointStatus: PreInstallSafetyCheck['restorePointStatus'] = null;
+  let restorePointDetail: string | null = null;
   const lockItems: string[] = [];
   const reasons: string[] = [];
 
@@ -293,8 +370,13 @@ export async function runPreInstallSafetyCheck(
     reasons.push(diskRes.reason);
   }
 
+  const wantsWindowsSafeguard = Boolean(options.createRestorePoint || options.suspendBitlocker);
+  const canProbeWindows =
+    (os.platform() === 'win32' || Boolean(options.windowsProbeRunner)) &&
+    (options.isLocal || isWindowsAssetForAgentlessScan(asset));
+
   // Windows local or remote agentless probe (WinRM stdin JSON config, no shell interpolation)
-  if (os.platform() === 'win32' && (options.isLocal || isWindowsAssetForAgentlessScan(asset))) {
+  if (canProbeWindows) {
     const { host, explicitPort, fallbackIp } = options.isLocal
       ? { host: 'localhost', explicitPort: 5985, fallbackIp: undefined }
       : extractPrimaryTargetHost(asset, true);
@@ -310,21 +392,37 @@ export async function runPreInstallSafetyCheck(
             useSsl: false,
           }
         : buildWinRmConnectionConfig({ host, explicitPort, fallbackIp, ctx: options.credCtx });
-      const stdinPayload = JSON.stringify({ local: options.isLocal, ...winRmCfg });
-      const psRes = await runPowerShellWithFallback(buildWindowsSafetyProbeScript(), {
-        timeoutMs: PRE_INSTALL_PROBE_TIMEOUT_MS,
-        maxBuffer: 512 * 1024,
-        stdinPayload,
-        signal: options.signal,
+      const stdinPayload = JSON.stringify({
+        local: options.isLocal,
+        createRestorePoint: Boolean(options.createRestorePoint),
+        suspendBitlocker: Boolean(options.suspendBitlocker),
+        ...winRmCfg,
       });
-      const parsed = parseJsonSafe<RawWindowsSafetyProbe>(psRes.stdout);
+      const parsed = options.windowsProbeRunner
+        ? await options.windowsProbeRunner(buildWindowsSafetyProbeScript(), stdinPayload)
+        : parseJsonSafe<RawWindowsSafetyProbe>(
+            (
+              await runPowerShellWithFallback(buildWindowsSafetyProbeScript(), {
+                timeoutMs: PRE_INSTALL_PROBE_TIMEOUT_MS,
+                maxBuffer: 512 * 1024,
+                stdinPayload,
+                signal: options.signal,
+              })
+            ).stdout
+          );
       if (parsed?.ok) {
         pendingShutdown = Boolean(parsed.pendingShutdown);
         pendingReboot = Boolean(parsed.pendingReboot);
         installerLockActive = Boolean(parsed.installerLockActive);
         bitlockerStatus = parsed.bitlockerStatus ?? null;
+        bitlockerSuspended = Boolean(parsed.bitlockerSuspended);
+        restorePointStatus = parsed.restorePointStatus ?? (options.createRestorePoint ? 'Unavailable' : null);
+        restorePointDetail = parsed.restorePointDetail ?? null;
         if (parsed.lockDetails) lockItems.push(parsed.lockDetails);
         if (parsed.reason) reasons.push(parsed.reason);
+      } else if (wantsWindowsSafeguard) {
+        restorePointStatus = options.createRestorePoint ? 'Unavailable' : null;
+        restorePointDetail = parsed?.reason || 'Unable to query Windows restore point state.';
       }
     }
   } else if (options.isLocal && os.platform() !== 'win32') {
@@ -366,6 +464,13 @@ export async function runPreInstallSafetyCheck(
     } catch {
       // ignore ps failures in restricted containers
     }
+    if (options.createRestorePoint) {
+      restorePointStatus = 'Skipped';
+      restorePointDetail = 'Windows System Restore points apply to Windows endpoints only.';
+    }
+  } else if (options.createRestorePoint) {
+    restorePointStatus = 'Unavailable';
+    restorePointDetail = 'Pre-patch System Restore point check requires a Windows host or online Windows WinRM target.';
   }
 
   const deferrable = pendingShutdown || pendingReboot || installerLockActive;
@@ -380,9 +485,62 @@ export async function runPreInstallSafetyCheck(
     lockDetails: lockItems.length > 0 ? lockItems.join(', ') : null,
     diskOk: diskRes.ok,
     diskReason: diskRes.ok ? null : diskRes.reason,
-    bitlockerStatus: update.updateType === 'Firmware' ? bitlockerStatus : null,
-    bitlockerSuspended: false,
+    bitlockerStatus: update.updateType === 'Firmware' || bitlockerSuspended ? bitlockerStatus : null,
+    bitlockerSuspended,
+    restorePointStatus,
+    restorePointDetail,
     checkedAt,
     reason: reasons.length > 0 ? reasons.join('; ') : null,
   };
+}
+
+export async function createPrePatchRestorePoint(
+  asset: Asset,
+  options: {
+    isLocal: boolean;
+    credCtx: VaultedCredentialContext | null;
+    suspendBitlocker?: boolean;
+    signal?: AbortSignal;
+    windowsProbeRunner?: (
+      script: string,
+      stdinPayload: string
+    ) => Promise<RawWindowsSafetyProbe | null>;
+  }
+): Promise<PreInstallSafetyCheck> {
+  const placeholderUpdate: UpdateItem = {
+    id: 'pre-patch-safeguard',
+    externalId: 'PRE-PATCH-SAFEGUARD',
+    title: 'Pre-Patch Restore Point & Safeguard Check',
+    updateType: options.suspendBitlocker ? 'Firmware' : 'OS Patch',
+    vendor: 'Microsoft',
+    category: 'Safeguard',
+    bulletinId: 'SAFEGUARD',
+    cves: [],
+    severity: 'Moderate',
+    cvssScore: 0,
+    knownExploited: false,
+    affectedProducts: [],
+    targetVersion: '1.0',
+    minRequiredVersion: null,
+    intermediateReleases: [],
+    releaseDate: new Date().toISOString().slice(0, 10),
+    downloadSizeMb: 0,
+    source: 'Manual Import',
+    supersededBy: null,
+    prerequisites: [],
+    rebootRequired: false,
+    serviceDisruption: false,
+    upgradePathNotes: '',
+    supportStatus: 'Supported',
+    eolDate: null,
+  };
+  return runPreInstallSafetyCheck(asset, placeholderUpdate, {
+    isLocal: options.isLocal,
+    credCtx: options.credCtx,
+    signal: options.signal,
+    checkDisk: true,
+    createRestorePoint: true,
+    suspendBitlocker: Boolean(options.suspendBitlocker),
+    windowsProbeRunner: options.windowsProbeRunner,
+  });
 }

@@ -6,6 +6,19 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import {
+  ACCENT_PRESETS,
+  DEFAULT_THEME_STATE,
+  getAccessibleAccentFg,
+  LEGACY_THEME_STORAGE_KEYS,
+  LAYOUT_OPTIONS,
+  loadThemeState,
+  resolveAccentHex,
+  saveThemeState,
+  THEME_PRESETS,
+  THEME_STORAGE_KEYS,
+  type StorageLike,
+} from '../src/theme/themeConfig.ts';
 import { makeAsset, makeConnector, makeDomainHost, makeJob, makeSoftware } from './testFixtures.ts';
 
 const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'patchpilot-sec-test-'));
@@ -290,6 +303,15 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     );
     assert.equal(filtered.length, 1);
     assert.equal(filtered[0].id, 'ev-1');
+
+    const isoFiltered = workspaceMod.filterAuditEvents(
+      [
+        { id: 'ev-iso-1', timestamp: '2026-12-15T10:00:00.000Z', actorUserId: 'u-1', actorName: 'Alice', actorRole: 'Administrator', action: 'TEST', targetType: 'Asset', targetId: 'a-1', targetLabel: 'HOST-1', previousValue: '', newValue: '', reason: '', correlationId: 'c-1' },
+        { id: 'ev-iso-2', timestamp: '2026-12-15T18:00:00.000Z', actorUserId: 'u-1', actorName: 'Alice', actorRole: 'Administrator', action: 'TEST', targetType: 'Asset', targetId: 'a-2', targetLabel: 'HOST-2', previousValue: '', newValue: '', reason: '', correlationId: 'c-2' },
+      ],
+      { dateFrom: '2026-12-15T00:00:00.000Z', dateTo: '2026-12-15T12:00:00.000Z' }
+    );
+    assert.deepEqual(isoFiltered.map((e) => e.id), ['ev-iso-1']);
   });
 
   it('allows direct POST /api/uninstalls without read-only lock, allows sole-admin immediate executeNow, and preserves dual-admin segregation', async () => {
@@ -1181,6 +1203,66 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     }
     assert.equal(allowed, 20, 'Backup preview rate limiter must block attempts past 20');
   });
+
+  it('validates UI theme presets, localStorage persistence, legacy netwatch-* migration, safe fallbacks, and accessible ink contrast', () => {
+    const createMemoryStorage = (initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } => {
+      const data: Record<string, string> = { ...initial };
+      return {
+        data,
+        getItem: (key) => (Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null),
+        setItem: (key, value) => { data[key] = value; },
+      };
+    };
+
+    assert.deepEqual(
+      THEME_PRESETS.map((p) => p.id),
+      [
+        'studio-obsidian', 'tactical-amber', 'nordic-daylight', 'spatial-atlas', 'prism-pulse',
+        'bento-aurora', 'obsidian-emerald', 'action-daylight', 'spatial-glass', 'swiss-editorial', 'spotlight-console',
+      ]
+    );
+    assert.deepEqual(LAYOUT_OPTIONS.map((l) => l.id), ['sidebar', 'rail-dock', 'top-ribbon', 'floating-dock']);
+    assert.equal(ACCENT_PRESETS.length, 8);
+    assert.equal(ACCENT_PRESETS[0].id, 'theme-default');
+
+    const storage = createMemoryStorage();
+    saveThemeState({ presetId: 'spatial-atlas', layout: 'floating-dock', accent: '#f43f5e', density: 'compact', radius: 'soft' }, storage);
+    assert.equal(storage.data[THEME_STORAGE_KEYS.preset], 'spatial-atlas');
+    assert.equal(storage.data[THEME_STORAGE_KEYS.colorMode], 'dark');
+    assert.deepEqual(loadThemeState(storage), { presetId: 'spatial-atlas', layout: 'floating-dock', accent: '#f43f5e', density: 'compact', radius: 'soft' });
+
+    const legacyStorage = createMemoryStorage({
+      [LEGACY_THEME_STORAGE_KEYS.preset]: 'tactical-amber',
+      [LEGACY_THEME_STORAGE_KEYS.layout]: 'rail-dock',
+      [LEGACY_THEME_STORAGE_KEYS.accent]: '#f59e0b',
+      [LEGACY_THEME_STORAGE_KEYS.density]: 'spacious',
+      [LEGACY_THEME_STORAGE_KEYS.radius]: 'sharp',
+    });
+    assert.deepEqual(loadThemeState(legacyStorage), { presetId: 'tactical-amber', layout: 'rail-dock', accent: '#f59e0b', density: 'spacious', radius: 'sharp' });
+    assert.equal(legacyStorage.data[THEME_STORAGE_KEYS.preset], 'tactical-amber');
+
+    const malformed = createMemoryStorage({
+      [THEME_STORAGE_KEYS.preset]: 'unknown-preset',
+      [THEME_STORAGE_KEYS.layout]: 'invalid-layout',
+      [THEME_STORAGE_KEYS.accent]: 'not-a-color',
+      [THEME_STORAGE_KEYS.density]: 'huge',
+      [THEME_STORAGE_KEYS.radius]: 'bubble',
+    });
+    assert.deepEqual(loadThemeState(malformed), DEFAULT_THEME_STATE);
+
+    assert.equal(resolveAccentHex({ presetId: 'spatial-atlas', accent: 'theme-default' }), '#14f1d9');
+    assert.equal(resolveAccentHex({ presetId: 'prism-pulse', accent: '#ef4444' }), '#ef4444');
+    assert.equal(resolveAccentHex({ presetId: 'bento-aurora', accent: 'theme-default' }), '#3b82f6');
+    assert.equal(resolveAccentHex({ presetId: 'obsidian-emerald', accent: 'theme-default' }), '#10b981');
+    assert.equal(resolveAccentHex({ presetId: 'action-daylight', accent: 'theme-default' }), '#2563eb');
+    assert.equal(resolveAccentHex({ presetId: 'spatial-glass', accent: 'theme-default' }), '#38bdf8');
+    assert.equal(resolveAccentHex({ presetId: 'swiss-editorial', accent: 'theme-default' }), '#2563eb');
+    assert.equal(resolveAccentHex({ presetId: 'spotlight-console', accent: 'theme-default' }), '#6366f1');
+    assert.equal(getAccessibleAccentFg('#14f1d9'), '#061114');
+    assert.equal(getAccessibleAccentFg('#f59e0b'), '#061114');
+    assert.equal(getAccessibleAccentFg('#10b981'), '#061114');
+    assert.equal(getAccessibleAccentFg('#38bdf8'), '#061114');
+    assert.equal(getAccessibleAccentFg('#2563eb'), '#ffffff');
+    assert.equal(getAccessibleAccentFg('#7c3aed'), '#ffffff');
+  });
 });
-
-

@@ -30,6 +30,12 @@ const AssetsView = lazy(() =>
 const SoftwareCatalogTab = lazy(() =>
   import('./components/assets/SoftwareCatalogTab.tsx').then((m) => ({ default: m.SoftwareCatalogTab }))
 );
+const HardwareLifecycleTab = lazy(() =>
+  import('./components/assets/HardwareLifecycleTab.tsx').then((m) => ({ default: m.HardwareLifecycleTab }))
+);
+const NocWallboardView = lazy(() =>
+  import('./components/dashboard/NocWallboardView.tsx').then((m) => ({ default: m.NocWallboardView }))
+);
 const DomainScanView = lazy(() =>
   import('./components/domain/DomainScanView.tsx').then((m) => ({ default: m.DomainScanView }))
 );
@@ -93,11 +99,12 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
-  const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'domain' | 'cidr'>('inventory');
+  const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'lifecycle' | 'domain' | 'cidr'>('inventory');
   const [updatesInitialTab, setUpdatesInitialTab] = useState<'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources'>('risk');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
   const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
+  const [nocWallboardOpen, setNocWallboardOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('credentials');
   const [wizardRunOnStartup, setWizardRunOnStartup] = useState(true);
@@ -138,7 +145,7 @@ export default function App() {
   const credentialsReadyRef = useRef(false);
   const credReturnTargetRef = useRef<{
     view: PrimaryView;
-    assetsTab: 'inventory' | 'software' | 'domain' | 'cidr';
+    assetsTab: 'inventory' | 'software' | 'lifecycle' | 'domain' | 'cidr';
     updatesTab: 'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources';
   } | null>(null);
 
@@ -631,6 +638,7 @@ export default function App() {
                   viewMode={overviewViewMode}
                   onChangeViewMode={setOverviewViewMode}
                   onScanSelected={(ids) => void h.handleDiscover(ids)}
+                  onOpenNocWallboard={() => setNocWallboardOpen(true)}
                 />
               )}
 
@@ -643,12 +651,15 @@ export default function App() {
                     tabs={[
                       { id: 'inventory', label: 'Inventory', count: workspace.assets.length },
                       { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
+                      { id: 'lifecycle', label: 'Hardware & Warranty', count: workspace.assets.length },
                       { id: 'domain', label: 'Domain Scan' },
                       { id: 'cidr', label: 'CIDR Scan' },
                     ]}
                   />
                   {assetsTab === 'software' ? (
                     <SoftwareCatalogTab workspace={workspace} onSelectAsset={(a) => setSelectedAssetId(a.id)} />
+                  ) : assetsTab === 'lifecycle' ? (
+                    <HardwareLifecycleTab workspace={workspace} onSelectAsset={(a) => setSelectedAssetId(a.id)} />
                   ) : assetsTab === 'inventory' ? (
                     <AssetsView
                       workspace={workspace}
@@ -849,6 +860,7 @@ export default function App() {
             }}
             onCollectRequiredPatches={handleCollectRequiredPatchesWithConfirm}
             onScheduleDeployment={(updateId) => { setSelectedAssetId(null); setSchedulePreselectedUpdateId(updateId); setActiveView('deployments'); }}
+            onRunRestorePoint={(assetId, suspendBitlocker) => h.handleCreateRestorePoint(assetId, suspendBitlocker)}
             onUninstallSoftware={(assetId, items, reason) =>
               h.runUninstallBatch({
                 kind: 'software',
@@ -914,6 +926,7 @@ export default function App() {
               if (!(await h.ensureCredentialsConfigured('Verify Rebooted Deployment', depId))) return;
               await h.runAndRefresh(async () => ({ msg: `Post-reboot verification finished (${(await api.verifyRebootedDeployment(depId)).verifiedCount} target(s) verified).` }), 'Reboot verification failed');
             }}
+            onRebootOrchestrate={(depId, options) => h.handleRebootOrchestrate(depId, options)}
             onRollback={(depId, reason, options) => h.handleRollbackDeployment(depId, reason, options)}
             onCancel={(depId) => h.runAndRefresh(async () => { await api.cancelDeployment(depId); return { msg: 'Pending deployment cancelled without marking targets compliant.' }; }, 'Cancel failed')}
             onRefresh={refreshWorkspace}
@@ -1035,6 +1048,19 @@ export default function App() {
             onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
             onSyncFeeds={() => void h.handleSyncFeeds()}
             onSwitchViewMode={setOverviewViewMode}
+          />
+        </Suspense>
+      )}
+
+      {nocWallboardOpen && (
+        <Suspense fallback={null}>
+          <NocWallboardView
+            workspace={workspace}
+            onRefreshWorkspace={refreshWorkspace}
+            onClose={() => setNocWallboardOpen(false)}
+            onSelectAsset={(a) => setSelectedAssetId(a.id)}
+            onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
+            onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
           />
         </Suspense>
       )}

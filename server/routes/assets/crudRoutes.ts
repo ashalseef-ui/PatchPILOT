@@ -1,7 +1,10 @@
 import type { Router } from 'express';
 import type { Asset, AssetType } from '../../../shared/types.ts';
+import { isLocalHostAsset } from '../../adapters.ts';
 import { resolveDiscoveryCredentialId } from '../../domainScan/scheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
+import { resolveWindowsDeployCredentialContext } from '../../engine/deploymentHelpers.ts';
+import { createPrePatchRestorePoint } from '../../engine/preInstallChecks.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
 import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
 import {
@@ -14,6 +17,24 @@ import {
 } from '../../security/middleware.ts';
 import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage.ts';
 import { sendWakeOnLanPacket } from '../../services/wol.ts';
+import { resolveActionCredentials } from '../actionHelpers.ts';
+
+function parseOptionalIsoDate(
+  raw: unknown,
+  fieldLabel: string
+): { ok: true; value: string | null | undefined } | { ok: false; error: string } {
+  if (raw === undefined) return { ok: true, value: undefined };
+  if (raw === null || raw === '') return { ok: true, value: null };
+  if (typeof raw !== 'string') {
+    return { ok: false, error: `${fieldLabel} must be a YYYY-MM-DD string.` };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed) || !Number.isFinite(Date.parse(`${trimmed}T00:00:00Z`))) {
+    return { ok: false, error: `${fieldLabel} must use valid YYYY-MM-DD date format.` };
+  }
+  return { ok: true, value: trimmed };
+}
 
 export function registerAssetCrudRoutes(router: Router): void {
   router.get('/assets', (req: AuthedRequest, res) => {
@@ -107,6 +128,22 @@ export function registerAssetCrudRoutes(router: Router): void {
         ['localhost', '127.0.0.1', '::1', '0.0.0.0'].includes(ip.toLowerCase())
       );
 
+    const eolCheck = parseOptionalIsoDate(body.eolDate, 'eolDate');
+    if (!eolCheck.ok) {
+      res.status(400).json({ error: eolCheck.error });
+      return;
+    }
+    const warrantyCheck = parseOptionalIsoDate(body.warrantyEndDate, 'warrantyEndDate');
+    if (!warrantyCheck.ok) {
+      res.status(400).json({ error: warrantyCheck.error });
+      return;
+    }
+    const purchaseCheck = parseOptionalIsoDate(body.purchaseDate, 'purchaseDate');
+    if (!purchaseCheck.ok) {
+      res.status(400).json({ error: purchaseCheck.error });
+      return;
+    }
+
     const credRes = resolveDiscoveryCredentialId(db, body.credentialRefId);
     if (credRes.error) {
       res.status(400).json({ error: credRes.error });
@@ -143,7 +180,9 @@ export function registerAssetCrudRoutes(router: Router): void {
       connectorHealth: 'Stale',
       discoveryError: 'Pending initial live connectivity probe',
       supportStatus: body.supportStatus || 'Supported',
-      eolDate: body.eolDate ?? null,
+      eolDate: eolCheck.value ?? null,
+      warrantyEndDate: warrantyCheck.value ?? null,
+      purchaseDate: purchaseCheck.value ?? null,
       credentialRefId: validCredId,
     };
 
@@ -314,6 +353,9 @@ export function registerAssetCrudRoutes(router: Router): void {
         | 'maintenanceGroup'
         | 'assetType'
         | 'credentialRefId'
+        | 'warrantyEndDate'
+        | 'purchaseDate'
+        | 'eolDate'
       >
     >;
     if (patch.environment !== undefined && !VALID_ENVIRONMENTS.includes(patch.environment)) {
@@ -326,6 +368,21 @@ export function registerAssetCrudRoutes(router: Router): void {
     }
     if (patch.assetType !== undefined && !VALID_ASSET_TYPES.includes(patch.assetType)) {
       res.status(400).json({ error: 'Invalid assetType value.' });
+      return;
+    }
+    const warrantyCheck = parseOptionalIsoDate(patch.warrantyEndDate, 'warrantyEndDate');
+    if (!warrantyCheck.ok) {
+      res.status(400).json({ error: warrantyCheck.error });
+      return;
+    }
+    const purchaseCheck = parseOptionalIsoDate(patch.purchaseDate, 'purchaseDate');
+    if (!purchaseCheck.ok) {
+      res.status(400).json({ error: purchaseCheck.error });
+      return;
+    }
+    const eolCheck = parseOptionalIsoDate(patch.eolDate, 'eolDate');
+    if (!eolCheck.ok) {
+      res.status(400).json({ error: eolCheck.error });
       return;
     }
     if (
@@ -367,6 +424,9 @@ export function registerAssetCrudRoutes(router: Router): void {
     if (patch.credentialRefId !== undefined) {
       asset.credentialRefId = patch.credentialRefId ? patch.credentialRefId : null;
     }
+    if (warrantyCheck.value !== undefined) asset.warrantyEndDate = warrantyCheck.value;
+    if (purchaseCheck.value !== undefined) asset.purchaseDate = purchaseCheck.value;
+    if (eolCheck.value !== undefined) asset.eolDate = eolCheck.value;
 
     appendAudit(
       db,
@@ -602,6 +662,64 @@ export function registerAssetCrudRoutes(router: Router): void {
       );
       persistDatabase();
       res.json({ successCount, totalCount: results.length, results });
+    })
+  );
+
+  router.post(
+    '/assets/:id/restore-point',
+    requireRole(['Administrator', 'Operator']),
+    asyncHandler(async (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const asset = db.assets.find((a) => a.id === req.params.id);
+      if (!asset) {
+        res.status(404).json({ error: 'Asset not found.' });
+        return;
+      }
+
+      const { suspendBitlocker, credentialRefId, domainUsername, domainPassword } = (req.body || {}) as {
+        suspendBitlocker?: boolean;
+        credentialRefId?: string;
+        domainUsername?: string;
+        domainPassword?: string;
+      };
+
+      const isLocal = isLocalHostAsset(asset);
+      const resolvedCreds = resolveActionCredentials(
+        db,
+        req.tenantId!,
+        res,
+        { credentialRefId, domainUsername, domainPassword },
+        { allowWithoutVault: isLocal }
+      );
+      if (!resolvedCreds) return;
+
+      const credCtx = isLocal
+        ? null
+        : resolveWindowsDeployCredentialContext(db, req.tenantId!, asset, {
+            overrideCredentialRefId: resolvedCreds.overrideCredentialRefId,
+            ephemeralDomainCtx: resolvedCreds.ephemeralDomainCtx,
+          });
+
+      const safetyCheck = await createPrePatchRestorePoint(asset, {
+        isLocal,
+        credCtx,
+        suspendBitlocker: Boolean(suspendBitlocker),
+      });
+
+      appendAudit(
+        db,
+        actor,
+        'PRE_PATCH_RESTORE_POINT',
+        'Asset',
+        asset.id,
+        asset.hostname,
+        'Pre-patch check',
+        safetyCheck.restorePointStatus || (safetyCheck.safe ? 'Checked' : 'Blocked'),
+        safetyCheck.restorePointDetail || safetyCheck.reason || 'Pre-patch safety & restore point check executed'
+      );
+      persistDatabase();
+      res.json({ safetyCheck });
     })
   );
 }

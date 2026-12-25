@@ -46,6 +46,8 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - `shared/maintenance.ts` — Timezone-aware maintenance window & blackout date checks
 - `shared/credentials.ts` — 8-protocol credential catalog, secret validation, rotation health, asset matching
 - `shared/uninstall.ts` — Protected-package guards, Win/Linux uninstall commands, fleet patch/app aggregation
+- `shared/patchImpact.ts` — Pre-deploy transfer, reboot wave, disk, prereq, backup/restore-point & duration estimator (`estimateDeploymentImpact`)
+- `shared/hardwareLifecycle.ts` — Warranty, BIOS age, OS EoL & SMART disk health scoring (`assessAssetHardwareLifecycle`, `summarizeFleetHardwareLifecycle`)
 - `shared/patchRepoUtils.ts` — Staged patch lookup and file-size formatting
 - `shared/scanScopes.ts` — Selective endpoint scan scope definitions & labels (`all`, `reachability`, `hardware`, `software`, `pending_updates`, `compliance`)
 - `shared/utils.ts` — Pure cross-tier IPv4 validation/conversion, CSV escaping, and safe error-message extraction
@@ -57,7 +59,7 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
 - **Security (`server/security/`)**: `middleware.ts`, `vault.ts` (AES-256-GCM vault backed by SQLite `vault_entries`, keys kept separate), `sso.ts`
 - **Storage (`server/storage.ts` barrel)**: `server/storage/store.ts`, `sqliteSchema.ts` (incl. `vault_entries`), `sqliteDb.ts`, `seed.ts`
 - **Shared Services (`server/services/`)**: `activityTracker.ts`, `backupService.ts` (thin barrel) → `server/services/backup/` (`backupConfig.ts`, `backupCrypto.ts`, `backupArchives.ts`, `backupOperations.ts`), `alerts.ts`, `exportExcel.ts`, `xlsxWriter.ts`, `agentScript.ts`, `wol.ts`
-- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `gates.ts`, `deployments.ts`, `retryTimers.ts`, `preInstallChecks.ts`, `rollback.ts`, `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
+- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `gates.ts`, `deployments.ts`, `retryTimers.ts`, `preInstallChecks.ts`, `rebootOrchestration.ts`, `rollback.ts`, `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
 - **Adapters & Threat Feeds**:
   - `server/adapters.ts` (barrel) → `server/adapters/types.ts`, `versions.ts`, `localHost.ts`, `networkProbe.ts`
   - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`, `assessor.ts`
@@ -82,8 +84,8 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `src/components/auth/`: `AuthGate.tsx`
   - `src/components/ui/`: `StatusBadge.tsx`, `ErrorBoundary.tsx`, `DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
 - **Domain Component Modules (`src/components/<domain>/`)**:
-  - `src/components/dashboard/`: `DashboardView.tsx`, `DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`, `MissingUpdatesBanner.tsx`, `LiveActivityStrip.tsx`
-  - `src/components/assets/`: `AssetsView.tsx`, `AssetsTable.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `ScanOptionsModal.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
+  - `src/components/dashboard/`: `DashboardView.tsx`, `DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`, `MissingUpdatesBanner.tsx`, `LiveActivityStrip.tsx`, `NocWallboardView.tsx`
+  - `src/components/assets/`: `AssetsView.tsx`, `AssetsTable.tsx`, `HardwareLifecycleTab.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `ScanOptionsModal.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
   - `src/components/updates/`: `UpdatesView.tsx`, `AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `PatchStorageTables.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`, `RiskPriorityList.tsx`, `PatchDownloadProgressBar.tsx`, `UpdateSourcesTab.tsx`, `CustomUpdateSourceModal.tsx`, `ComplianceView.tsx`
   - `src/components/drawers/`: `index.ts`, `AssetDetailDrawer.tsx`, `AssetDrawerTabsContent.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
   - `src/components/domain/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `domainScanUtils.ts`, `DomainScanResultsTable.tsx`
@@ -96,4 +98,4 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
 - Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites (19 files / 27 suites / 160 tests): `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/install_sequence.test.ts`, `tests/install_reliability.test.ts`, `tests/rollback.test.ts`, `tests/update_sources.test.ts`, `tests/windows_patch_downloader.test.ts`, `tests/fixed_version_resolution.test.ts`, `tests/real_payload_audit.test.ts`, `tests/sqlite_storage.test.ts`, `tests/backup_and_restore.test.ts`, `tests/persistence_stress.test.ts`, `tests/security_and_api.test.ts`, `tests/theme_system.test.ts`, `tests/xlsx_export.test.ts`, `tests/edge_cases_business_logic.test.ts`
+- Test suites (8 files / 8 suites / 66 tests): `tests/assets_and_discovery.test.ts`, `tests/compliance_and_risk.test.ts`, `tests/credentials_and_sources.test.ts`, `tests/deployments_and_approvals.test.ts`, `tests/patch_repo_and_windows_downloads.test.ts`, `tests/security_and_api.test.ts`, `tests/storage_and_backups.test.ts`, `tests/uninstall_and_rollback.test.ts`

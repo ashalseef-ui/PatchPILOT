@@ -46,7 +46,7 @@ export interface Job {
   id: string;
   deploymentId: string | null;
   connectorId: string;
-  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification' | 'Uninstall' | 'Rollback';
+  jobType: 'Discovery' | 'Assessment' | 'Backup' | 'Deployment' | 'Verification' | 'Uninstall' | 'Rollback' | 'Reboot';
   state: DeploymentStatus;
   idempotencyKey: string;
   attempts: number;
@@ -246,6 +246,9 @@ export interface GovernanceSettings {
   autoImportDiscoveredHosts?: boolean;
   lastAutoDiscoveryAt?: string | null;
   lastAutoDiscoverySummary?: string | null;
+  postPatchRebootMode?: 'Manual' | 'Auto Staggered' | 'Suppress';
+  requireRestorePointBeforeOsPatch?: boolean;
+  suspendBitlockerForFirmware?: boolean;
 }
 
 export interface PatchRepoHealth {
@@ -403,6 +406,7 @@ export type ActivityKind =
   | 'uninstall'
   | 'patch-collect'
   | 'rollback'
+  | 'reboot'
   | 'deployment';
 
 export interface ActivityStep {

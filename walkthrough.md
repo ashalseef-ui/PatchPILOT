@@ -134,3 +134,31 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 - `npm test`: **160/160** tests passed across **27 suites** (19 test files)
 - `bun audit`: 0 vulnerabilities (222 packages)
 - `compile_applet` & `lint_applet`: Passed
+
+# Test Suite Consolidation Update (2026-12-25)
+
+## Changes Completed
+| Area | Change |
+| --- | --- |
+| **Domain Test Consolidation** (`tests/*.test.ts`) | Consolidated 20 legacy `.test.ts` files (`28` suites / `175` tests / `9,495` lines) into `8` cohesive domain files with `1` `describe(...)` suite each (`8` suites / `64` tests / `5,177` total lines including `tests/testFixtures.ts`): `assets_and_discovery.test.ts`, `compliance_and_risk.test.ts`, `credentials_and_sources.test.ts`, `deployments_and_approvals.test.ts`, `patch_repo_and_windows_downloads.test.ts`, `security_and_api.test.ts`, `storage_and_backups.test.ts`, and `uninstall_and_rollback.test.ts`. All regression assertions and security/workflow checks were preserved verbatim with zero application feature changes. |
+| **Documentation & Build Timestamp** (`README.md`, `AGENTS.md`, `walkthrough.md`, `shared/buildInfo.ts`) | Updated test suite inventories/counts to `8` files / `8` suites / `64` tests and updated `LAST_CODE_UPDATED_ISO` to `2026-12-25T11:27:40Z`. |
+
+## Current Verification Status
+- `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
+- `npm test`: **64/64** tests passed across **8 suites** (8 test files)
+- `compile_applet` & `lint_applet`: Passed
+
+# Operational Safeguards, Lifecycle & NOC Wallboard Update (2026-12-25)
+
+## Features Implemented
+| Feature | Modules & Highlights |
+| --- | --- |
+| **Automated Post-Patch Reboot Orchestration** | Added `orchestratePostPatchReboots` (`server/engine/rebootOrchestration.ts`) and `POST /api/deployments/:id/reboot-orchestrate` (`server/routes/deployments.ts`) supporting `Staggered` batches, `Immediate`, and `VerifyOnly` flows via parameterized WinRM `shutdown.exe` or online connector `Reboot` jobs, respecting `Suppress` policies unless overridden, clearing `pendingUpdatesRebootPending`, and exposing wave/delay controls in `DeploymentDetailDrawer.tsx`. |
+| **Pre-Patch Snapshot / Restore Point Check** | Extended `buildWindowsSafetyProbeScript()` & `runPreInstallSafetyCheck()` plus exported `createPrePatchRestorePoint()` (`server/engine/preInstallChecks.ts`) and `POST /api/assets/:id/restore-point` (`server/routes/assets/crudRoutes.ts`) to capture recent/new Windows System Restore checkpoints (`Checkpoint-Computer`) and optional 1-reboot BitLocker suspension (`Suspend-BitLocker`), configurable in `GovernancePolicyTab.tsx` and triggerable from `AssetHardwareTab.tsx`. |
+| **Patch Impact & Reboot Estimator** | Added `estimateDeploymentImpact` (`shared/patchImpact.ts`) and surfaced pre-deploy fleet transfer bytes, reachable vs. offline targets, duration window, reboot coordination label, approval tier, and low-disk/prereq/backup/restore-point warnings inside `ScheduleDeploymentModal.tsx` and `UpdateDetailDrawer.tsx`. |
+| **Hardware & Warranty Lifecycle Tracker** | Added `warrantyEndDate` / `purchaseDate` fields (`shared/types/assets.ts`), ISO `YYYY-MM-DD` route validation (`crudRoutes.ts`), pure health/age scoring (`shared/hardwareLifecycle.ts`), `Endpoints → Hardware & Warranty` dashboard + CSV export (`HardwareLifecycleTab.tsx`), and per-device cards/date editors (`AssetMetadataEditor.tsx`, `AssetHardwareTab.tsx`). |
+| **Dark-Room / NOC Wallboard Mode** | Added full-screen high-contrast `#090d16` / `#0f172a` operations display (`src/components/dashboard/NocWallboardView.tsx`) launched from `Overview → NOC Wallboard` with live clock, configurable `30s`/`60s`/`Off` refresh countdown, Fullscreen toggle, `Esc` exit, KPI tiles, site compliance bars, rollout health, top critical/KEV gaps, and hardware/warranty alerts. |
+
+## Verification Status
+- `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
+- `npm test`: **66/66** tests passed across **8 suites** (`8` domain test files)

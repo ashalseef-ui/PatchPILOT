@@ -18,10 +18,13 @@ export {
   applyConnectorJobResult,
   cancelDeferredInstallRetries,
   executeDeploymentRollback,
+  orchestratePostPatchReboots,
   rollbackDeployment,
   runDeploymentExecution,
   verifyRebootedDeployment,
 } from './engine/deployments.ts';
+
+export { createPrePatchRestorePoint } from './engine/preInstallChecks.ts';
 
 export {
   approveUninstallJob,

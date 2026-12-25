@@ -52,6 +52,18 @@ export function normalizeSettingsPatch(
   if (safePatch.autoRollbackOnFailure !== undefined) {
     safePatch.autoRollbackOnFailure = Boolean(safePatch.autoRollbackOnFailure);
   }
+  if (safePatch.postPatchRebootMode !== undefined) {
+    safePatch.postPatchRebootMode =
+      safePatch.postPatchRebootMode === 'Auto Staggered' || safePatch.postPatchRebootMode === 'Suppress'
+        ? safePatch.postPatchRebootMode
+        : 'Manual';
+  }
+  if (safePatch.requireRestorePointBeforeOsPatch !== undefined) {
+    safePatch.requireRestorePointBeforeOsPatch = Boolean(safePatch.requireRestorePointBeforeOsPatch);
+  }
+  if (safePatch.suspendBitlockerForFirmware !== undefined) {
+    safePatch.suspendBitlockerForFirmware = Boolean(safePatch.suspendBitlockerForFirmware);
+  }
   if (safePatch.defaultFailureThresholdPercent !== undefined) {
     const pct = Number(safePatch.defaultFailureThresholdPercent);
     safePatch.defaultFailureThresholdPercent = Number.isFinite(pct)
@@ -116,6 +128,9 @@ const SETTING_LABELS: Partial<Record<keyof GovernanceSettings, string>> = {
   autoDiscoveryCidrs: 'Auto-Discovery CIDRs',
   autoImportDiscoveredHosts: 'Auto-Enroll Discovered Hosts',
   riskSlaDays: 'Risk SLA Targets (days)',
+  postPatchRebootMode: 'Post-Patch Reboot Policy',
+  requireRestorePointBeforeOsPatch: 'Pre-Patch System Restore Point',
+  suspendBitlockerForFirmware: 'Auto-Suspend BitLocker for Firmware',
 };
 
 export function diffGovernanceSettings(

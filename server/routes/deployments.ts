@@ -15,6 +15,7 @@ import {
   isDeploymentCredentialReentryRequired,
   isTransportSupportedForAsset,
   markDeploymentEphemeralCredentials,
+  orchestratePostPatchReboots,
   retrySaveDeployment,
   runDeploymentExecution,
   verifyRebootedDeployment,
@@ -892,6 +893,78 @@ export function createDeploymentsRouter(): Router {
       res.json(result);
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Reboot verification failed' });
+    }
+  }));
+
+  router.post('/deployments/:id/reboot-orchestrate', ...requireWritableOp, asyncHandler(async (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const actor = req.user!;
+    const {
+      strategy,
+      delaySeconds,
+      batchSize,
+      overrideSuppress,
+      targetAssetIds,
+      credentialRefId,
+      domainUsername,
+      domainPassword,
+    } = (req.body || {}) as {
+      strategy?: unknown;
+      delaySeconds?: unknown;
+      batchSize?: unknown;
+      overrideSuppress?: unknown;
+      targetAssetIds?: unknown;
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    };
+
+    const validStrategy =
+      strategy === 'Immediate' || strategy === 'VerifyOnly' || strategy === 'Staggered'
+        ? strategy
+        : strategy === undefined
+          ? 'Staggered'
+          : null;
+    if (!validStrategy) {
+      res.status(400).json({ error: 'strategy must be Staggered, Immediate, or VerifyOnly.' });
+      return;
+    }
+
+    const targetIdsCheck = parseOptionalTargetAssetIds(
+      targetAssetIds,
+      res,
+      'Select at least one reboot-pending target device.'
+    );
+    if (!targetIdsCheck.ok) return;
+
+    const parsedDelay =
+      delaySeconds !== undefined ? Math.max(5, Math.min(300, Math.round(Number(delaySeconds) || 30))) : 30;
+    const parsedBatch =
+      batchSize !== undefined ? Math.max(1, Math.min(25, Math.round(Number(batchSize) || 2))) : undefined;
+
+    const resolvedCreds = resolveActionCredentials(
+      db,
+      req.tenantId!,
+      res,
+      { credentialRefId, domainUsername, domainPassword },
+      { allowWithoutVault: validStrategy === 'VerifyOnly' }
+    );
+    if (!resolvedCreds) return;
+
+    try {
+      const result = await orchestratePostPatchReboots(db, req.params.id, actor, {
+        strategy: validStrategy,
+        delaySeconds: parsedDelay,
+        batchSize: parsedBatch,
+        overrideSuppress: Boolean(overrideSuppress),
+        targetAssetIds: targetIdsCheck.targetAssetIds,
+        tenantId: req.tenantId!,
+        overrideCredentialRefId: resolvedCreds.overrideCredentialRefId,
+        ephemeralDomainCtx: resolvedCreds.ephemeralDomainCtx,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Reboot orchestration failed.' });
     }
   }));
 

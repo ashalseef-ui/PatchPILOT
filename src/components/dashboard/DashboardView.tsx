@@ -74,6 +74,7 @@ export function DashboardView({
   viewMode = 'classic',
   onChangeViewMode,
   onScanSelected,
+  onOpenNocWallboard,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
@@ -92,6 +93,7 @@ export function DashboardView({
   viewMode?: WorkspaceViewMode;
   onChangeViewMode?: (mode: WorkspaceViewMode) => void;
   onScanSelected?: (ids: string[]) => void;
+  onOpenNocWallboard?: () => void;
 }) {
   const {
     summary,
@@ -467,6 +469,7 @@ export function DashboardView({
         setupCompletedCount={setupCompletedCount}
         onOpenSetupWizard={onOpenSetupWizard}
         onDismissChecklist={onDismissChecklist}
+        onOpenNocWallboard={onOpenNocWallboard}
       />
 
       {fullCheckSummary && (

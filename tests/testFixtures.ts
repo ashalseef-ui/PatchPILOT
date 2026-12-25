@@ -2,6 +2,7 @@ import type {
   ApprovalRequest,
   Asset,
   AssetUpdate,
+  AuditEvent,
   Connector,
   Deployment,
   DeploymentTarget,
@@ -12,6 +13,7 @@ import type {
   UpdateItem,
   UserAccount,
 } from '../shared/types.ts';
+import type { PlatformState } from '../server/storage.ts';
 
 export function makeHardware(
   overrides: Partial<NonNullable<Asset['hardware']>> = {}
@@ -298,6 +300,66 @@ export function makeJob(overrides: Partial<Job> = {}): Job {
     timeoutSeconds: 300,
     createdAt: now,
     updatedAt: now,
+    ...overrides,
+  };
+}
+
+export function makeAuditEvent(overrides: Partial<AuditEvent> = {}): AuditEvent {
+  return {
+    id: 'aud-1',
+    timestamp: '2026-12-20T00:00:00.000Z',
+    actorUserId: 'u-1',
+    actorName: 'Admin',
+    actorRole: 'Administrator',
+    action: 'TEST_ACTION',
+    targetType: 'Asset',
+    targetId: 'a-1',
+    targetLabel: 'HOST-1',
+    previousValue: '',
+    newValue: '',
+    reason: 'test',
+    correlationId: 'corr-1',
+    ...overrides,
+  };
+}
+
+export function makePlatformState(
+  tenantId: string,
+  name = 'Test Corp',
+  billingEmail = 'admin@test.local',
+  overrides: Partial<PlatformState> = {}
+): PlatformState {
+  const now = new Date().toISOString();
+  return {
+    schemaVersion: 3,
+    bootstrapClaimed: true,
+    tenants: [
+      {
+        id: tenantId,
+        name,
+        slug: name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, ''),
+        subscriptionStatus: 'Active',
+        billingEmail,
+        createdAt: now,
+        updatedAt: now,
+        ssoConfig: {
+          enabled: false,
+          provider: 'OIDC',
+          issuerUrl: '',
+          clientId: '',
+          domainHint: '',
+          enforceSso: false,
+          defaultRole: 'Read-only user',
+          hasClientSecret: false,
+          lastTestedAt: null,
+          lastTestStatus: null,
+        },
+      },
+    ],
+    userCredentials: {},
+    emailIndex: {},
+    revokedSessionJtis: {},
+    connectorRegistry: {},
     ...overrides,
   };
 }

@@ -23,6 +23,9 @@ export function AssetMetadataEditor({
     tags?: string[];
     internetFacing?: boolean;
     credentialRefId?: string | null;
+    warrantyEndDate?: string | null;
+    purchaseDate?: string | null;
+    eolDate?: string | null;
   }) => Promise<void>;
 }) {
   const [groupTag, setGroupTag] = useState(asset.groupTag || '');
@@ -35,6 +38,9 @@ export function AssetMetadataEditor({
   const [tagsText, setTagsText] = useState((asset.tags || []).join(', '));
   const [internetFacing, setInternetFacing] = useState(Boolean(asset.internetFacing));
   const [credentialRefId, setCredentialRefId] = useState(asset.credentialRefId || '');
+  const [purchaseDate, setPurchaseDate] = useState(asset.purchaseDate || '');
+  const [warrantyEndDate, setWarrantyEndDate] = useState(asset.warrantyEndDate || '');
+  const [eolDate, setEolDate] = useState(asset.eolDate || '');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -93,6 +99,36 @@ export function AssetMetadataEditor({
             </p>
           )}
         </div>
+        <div>
+          <label className="block text-[11px] text-slate-500 mb-1">Purchase Date</label>
+          <input
+            type="date"
+            aria-label="Purchase Date"
+            value={purchaseDate}
+            onChange={(e) => setPurchaseDate(e.target.value)}
+            className="w-full font-mono rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+          />
+        </div>
+        <div>
+          <label className="block text-[11px] text-slate-500 mb-1">Warranty End Date</label>
+          <input
+            type="date"
+            aria-label="Warranty End Date"
+            value={warrantyEndDate}
+            onChange={(e) => setWarrantyEndDate(e.target.value)}
+            className="w-full font-mono rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="block text-[11px] text-slate-500 mb-1">OS / Firmware End-of-Life Date</label>
+          <input
+            type="date"
+            aria-label="OS End-of-Life Date"
+            value={eolDate}
+            onChange={(e) => setEolDate(e.target.value)}
+            className="w-full sm:w-1/2 font-mono rounded border border-slate-300 px-2.5 py-1.5 bg-white"
+          />
+        </div>
         <div className="sm:col-span-2">
           <label className="block text-[11px] text-slate-500 mb-1">Tags (comma-separated)</label>
           <input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="e.g. floor-2, finance, windows-11" className="w-full rounded border border-slate-300 px-2.5 py-1.5 font-mono" />
@@ -121,6 +157,9 @@ export function AssetMetadataEditor({
                 criticality,
                 internetFacing,
                 credentialRefId: credentialRefId || null,
+                purchaseDate: purchaseDate || null,
+                warrantyEndDate: warrantyEndDate || null,
+                eolDate: eolDate || null,
                 tags: tagsText.split(',').map((t) => t.trim()).filter(Boolean),
               });
             } finally {

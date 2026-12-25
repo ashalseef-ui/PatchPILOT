@@ -176,6 +176,15 @@ export interface PreInstallSafetyCheck {
   diskReason: string | null;
   bitlockerSuspended?: boolean;
   bitlockerStatus?: string | null;
+  restorePointStatus?:
+    | 'Created'
+    | 'Existing Recent'
+    | 'BitLocker Suspended'
+    | 'Skipped'
+    | 'Unavailable'
+    | 'Failed'
+    | null;
+  restorePointDetail?: string | null;
   checkedAt: string;
   reason: string | null;
 }
@@ -273,6 +282,43 @@ export interface Deployment {
   requiresCredentialReentry?: boolean;
   rollbackSummary?: RollbackSummary | null;
   executionSummary?: DeploymentExecutionSummary | null;
+  rebootOrchestration?: RebootOrchestrationSummary | null;
+}
+
+export interface RebootOrchestrationTargetResult {
+  assetId: string;
+  hostname: string;
+  wave?: number;
+  status:
+    | 'Rebooted & Verified'
+    | 'Reboot Triggered'
+    | 'Verification Failed'
+    | 'Suppressed'
+    | 'Queued'
+    | 'Failed';
+  mode: 'live-local' | 'live-remote-winrm' | 'connector-queued' | 'verify-only' | 'suppressed' | 'failed';
+  rebootIssued: boolean;
+  verifiedInstalled: boolean;
+  detail: string | null;
+  error: string | null;
+  completedAt: string | null;
+}
+
+export interface RebootOrchestrationSummary {
+  jobId: string;
+  strategy: 'Staggered' | 'Immediate' | 'VerifyOnly';
+  batchSize: number;
+  delaySeconds: number;
+  initiatedByUserId: string;
+  initiatedByName: string;
+  initiatedAt: string;
+  completedAt: string | null;
+  overallStatus: 'Completed' | 'Partially Completed' | 'Awaiting Reboot' | 'Suppressed' | 'Failed';
+  rebootedAndVerifiedCount: number;
+  triggeredCount: number;
+  suppressedCount: number;
+  failedCount: number;
+  targets: RebootOrchestrationTargetResult[];
 }
 
 export interface DeploymentTarget {

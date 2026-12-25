@@ -73,6 +73,8 @@ export {
   verifyRebootedDeployment,
 } from './connectorResults.ts';
 
+export { orchestratePostPatchReboots } from './rebootOrchestration.ts';
+
 export type SafetyCheckerFn = (
   asset: Asset,
   update: UpdateItem,
@@ -81,6 +83,8 @@ export type SafetyCheckerFn = (
     credCtx: VaultedCredentialContext | null;
     signal?: AbortSignal;
     checkDisk?: boolean;
+    createRestorePoint?: boolean;
+    suspendBitlocker?: boolean;
   }
 ) => Promise<PreInstallSafetyCheck>;
 
@@ -959,6 +963,13 @@ export async function runDeploymentExecution(
             credCtx,
             signal: abortSignal,
             checkDisk: runDiskPreCheck,
+            createRestorePoint: Boolean(
+              db.settings.requireRestorePointBeforeOsPatch &&
+                (update.updateType === 'OS Patch' || update.updateType === 'Driver')
+            ),
+            suspendBitlocker: Boolean(
+              db.settings.suspendBitlockerForFirmware && update.updateType === 'Firmware'
+            ),
           });
           if (effectiveTenantId && actId) {
             updateActivityStep(effectiveTenantId, actId, preStepId, {

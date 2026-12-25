@@ -7,8 +7,11 @@ import {
   MemoryStick,
   Monitor,
   Network,
+  ShieldCheck,
 } from 'lucide-react';
-import type { Asset, AssetUpdate, UpdateItem } from '../../../shared/types.ts';
+import { useState } from 'react';
+import { assessAssetHardwareLifecycle } from '../../../shared/hardwareLifecycle.ts';
+import type { Asset, AssetUpdate, PreInstallSafetyCheck, UpdateItem } from '../../../shared/types.ts';
 import {
   MissingUpdatesBanner,
   collectMissingUpdatesForCategory,
@@ -30,22 +33,137 @@ export function AssetHardwareTab({
   asset,
   assetUpdates = [],
   updates = [],
+  canOperate = false,
+  onRunRestorePoint,
   onSelectUpdate,
 }: {
   asset: Asset;
   assetUpdates?: AssetUpdate[];
   updates?: UpdateItem[];
+  canOperate?: boolean;
+  onRunRestorePoint?: (
+    assetId: string,
+    suspendBitlocker?: boolean
+  ) => Promise<PreInstallSafetyCheck | undefined>;
   onSelectUpdate?: (update: UpdateItem) => void;
 }) {
+  const [suspendBitlocker, setSuspendBitlocker] = useState(false);
+  const [checkingRestore, setCheckingRestore] = useState(false);
+  const [lastCheck, setLastCheck] = useState<PreInstallSafetyCheck | null>(null);
+
+  const lifecycle = assessAssetHardwareLifecycle(asset);
+  const isWindowsHost = ['Windows Desktop', 'Windows Laptop', 'Windows Server'].includes(
+    asset.assetType
+  );
   const hw = asset.hardware;
+
+  const lifecycleAndSafeguardCards = (
+    <>
+      <section className="rounded-lg border border-slate-200 p-3 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-semibold text-slate-900">
+            Hardware, BIOS &amp; Warranty Lifecycle
+          </span>
+          <StatusBadge label={lifecycle.overallHealth} compact />
+        </div>
+        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] tabular-nums">
+          <div>
+            <dt className="text-slate-500">Warranty</dt>
+            <dd className="font-medium text-slate-900 mt-0.5">
+              {lifecycle.warrantyStatus}
+              {lifecycle.warrantyEndDate ? ` (${lifecycle.warrantyEndDate})` : ''}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-slate-500">Purchase Age</dt>
+            <dd className="font-mono text-slate-900 mt-0.5">
+              {lifecycle.ageYears !== null ? `${lifecycle.ageYears} yrs` : 'Unset'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-slate-500">BIOS Health</dt>
+            <dd className="font-medium text-slate-900 mt-0.5">
+              {lifecycle.biosHealth}
+              {lifecycle.biosAgeYears !== null ? ` (${lifecycle.biosAgeYears}y)` : ''}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-slate-500">OS / Storage</dt>
+            <dd className="font-medium text-slate-900 mt-0.5">
+              {lifecycle.osSupportStatus} · {lifecycle.diskHealth}
+            </dd>
+          </div>
+        </dl>
+        {lifecycle.reasons.length > 0 && (
+          <p className="text-[11px] text-amber-800">{lifecycle.reasons.join(' · ')}</p>
+        )}
+      </section>
+
+      {isWindowsHost && canOperate && onRunRestorePoint && (
+        <section className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-blue-700" />
+              <span>Pre-Patch Snapshot &amp; Restore Point Check</span>
+            </div>
+            <button
+              type="button"
+              disabled={checkingRestore}
+              onClick={async () => {
+                setCheckingRestore(true);
+                try {
+                  const res = await onRunRestorePoint(asset.id, suspendBitlocker);
+                  if (res) setLastCheck(res);
+                } finally {
+                  setCheckingRestore(false);
+                }
+              }}
+              className="px-3 py-1.5 rounded-md bg-blue-700 text-white text-[11px] font-medium hover:bg-blue-800 disabled:opacity-50"
+            >
+              {checkingRestore ? 'Checking…' : 'Run Pre-Patch Check & Restore Point'}
+            </button>
+          </div>
+          <label className="flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={suspendBitlocker}
+              onChange={(e) => setSuspendBitlocker(e.target.checked)}
+            />
+            <span>Suspend BitLocker protection for 1 reboot (for BIOS/firmware updates)</span>
+          </label>
+          {lastCheck && (
+            <div className="rounded border border-slate-200 bg-white px-2.5 py-2 text-[11px] text-slate-700 space-y-0.5 tabular-nums">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 font-medium">
+                <span className={lastCheck.safe ? 'text-emerald-700' : 'text-red-700'}>
+                  Safety: {lastCheck.safe ? 'Clear' : lastCheck.reason || 'Blocked'}
+                </span>
+                <span>Restore Point: {lastCheck.restorePointStatus ?? 'Skipped'}</span>
+                {lastCheck.bitlockerStatus && <span>BitLocker: {lastCheck.bitlockerStatus}</span>}
+                {lastCheck.bitlockerSuspended && (
+                  <span className="text-blue-700">Suspended for 1 reboot</span>
+                )}
+              </div>
+              {lastCheck.restorePointDetail && (
+                <div className="text-slate-600">{lastCheck.restorePointDetail}</div>
+              )}
+            </div>
+          )}
+        </section>
+      )}
+    </>
+  );
+
   if (!hw) {
     return (
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-600 space-y-1">
-        <div className="font-semibold text-slate-800">No hardware inventory collected yet</div>
-        <p>
-          Click Manual Scan to read CPU, RAM modules, physical disks, volumes, GPUs, BIOS,
-          motherboard, battery, and network adapter details.
-        </p>
+      <div className="space-y-3 text-xs">
+        {lifecycleAndSafeguardCards}
+        <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-600 space-y-1">
+          <div className="font-semibold text-slate-800">No hardware inventory collected yet</div>
+          <p>
+            Click Scan Device to read CPU, RAM modules, physical disks, volumes, GPUs, BIOS,
+            motherboard, battery, and network adapter details.
+          </p>
+        </div>
       </div>
     );
   }
@@ -74,6 +192,7 @@ export function AssetHardwareTab({
 
   return (
     <div className="space-y-3 text-xs">
+      {lifecycleAndSafeguardCards}
       <MissingUpdatesBanner
         title="Missing BIOS / Firmware Updates"
         emptyLabel="BIOS or firmware updates"

@@ -267,6 +267,79 @@ export function GovernancePolicyTab({
                         </span>
                       </span>
                     </label>
+
+                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        disabled={!isAdmin}
+                        checked={Boolean(settings.requireRestorePointBeforeOsPatch)}
+                        onChange={(e) =>
+                          onSettingsChange({
+                            ...settings,
+                            requireRestorePointBeforeOsPatch: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-slate-900 block">
+                          Create Windows System Restore checkpoint before OS &amp; Driver patches
+                        </span>
+                        <span className="text-slate-500 block">
+                          Reuses any checkpoint taken within the last 24 hours or creates one before deploying to Windows endpoints.
+                        </span>
+                      </span>
+                    </label>
+
+                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        className="mt-0.5"
+                        disabled={!isAdmin}
+                        checked={Boolean(settings.suspendBitlockerForFirmware)}
+                        onChange={(e) =>
+                          onSettingsChange({
+                            ...settings,
+                            suspendBitlockerForFirmware: e.target.checked,
+                          })
+                        }
+                      />
+                      <span>
+                        <span className="font-medium text-slate-900 block">
+                          Auto-suspend BitLocker for 1 reboot during BIOS &amp; Firmware updates
+                        </span>
+                        <span className="text-slate-500 block">
+                          Prevents BitLocker recovery lockouts during BIOS/TPM firmware updates; protection automatically resumes on next boot.
+                        </span>
+                      </span>
+                    </label>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <div>
+                        <div className="text-[11px] font-medium text-slate-900">
+                          Post-Patch Reboot Policy
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Controls default reboot orchestration for pending restart deployments.
+                        </div>
+                      </div>
+                      <select
+                        aria-label="Post-Patch Reboot Policy"
+                        disabled={!isAdmin}
+                        value={settings.postPatchRebootMode ?? 'Manual'}
+                        onChange={(e) =>
+                          onSettingsChange({
+                            ...settings,
+                            postPatchRebootMode: e.target.value as 'Manual' | 'Auto Staggered' | 'Suppress',
+                          })
+                        }
+                        className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 disabled:bg-slate-50"
+                      >
+                        <option value="Manual">Manual / Operator Triggered</option>
+                        <option value="Auto Staggered">Auto Staggered Waves</option>
+                        <option value="Suppress">Suppress Remote Reboots</option>
+                      </select>
+                    </div>
                   </div>
                 </div>
 

@@ -189,6 +189,8 @@ export interface Asset {
   discoveryError: string | null;
   supportStatus: SupportStatus;
   eolDate: string | null;
+  warrantyEndDate?: string | null;
+  purchaseDate?: string | null;
   credentialRefId: string | null;
 }
 

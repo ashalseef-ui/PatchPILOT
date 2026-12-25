@@ -1,5 +1,7 @@
 import { Play, X } from 'lucide-react';
 import { isPairVerifiedCompliant } from '../../../shared/compliance.ts';
+import { estimateDeploymentImpact } from '../../../shared/patchImpact.ts';
+import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { computeVulnerabilityRiskScore } from '../../../shared/risk.ts';
 import type { UpdateItem } from '../../../shared/types.ts';
 import type { WorkspacePayload } from '../../api.ts';
@@ -173,25 +175,56 @@ export function UpdateDetailDrawer({
               riskSlaDays: workspace.settings.riskSlaDays,
               earliestExposedAtMs,
             });
+            const impact = exposedAssets.length > 0
+              ? estimateDeploymentImpact({
+                  update,
+                  targetAssets: exposedAssets,
+                  stagedPatches: workspace.stagedPatches,
+                  allUpdates: workspace.updates,
+                  assetUpdates: workspace.assetUpdates,
+                  settings: workspace.settings,
+                })
+              : null;
             return (
-              <div className="border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
-                <span className="font-medium text-slate-700">
-                  Risk score ({risk.tier})
-                </span>
-                <div className="flex items-center gap-2 font-mono tabular-nums">
-                  {risk.slaDaysRemaining !== null && (
-                    <span
-                      className={`text-[11px] ${
-                        risk.isSlaBreached ? 'text-red-700 font-semibold' : 'text-slate-500'
-                      }`}
-                    >
-                      {risk.isSlaBreached
-                        ? `Overdue ${Math.abs(risk.slaDaysRemaining)}d`
-                        : `${risk.slaDaysRemaining}d left`}
-                    </span>
-                  )}
-                  <span className="font-bold text-slate-900">{risk.score}/100</span>
+              <div className="space-y-2">
+                <div className="border border-slate-200 rounded-lg px-3.5 py-2.5 text-xs flex items-center justify-between gap-2">
+                  <span className="font-medium text-slate-700">
+                    Risk score ({risk.tier})
+                  </span>
+                  <div className="flex items-center gap-2 font-mono tabular-nums">
+                    {risk.slaDaysRemaining !== null && (
+                      <span
+                        className={`text-[11px] ${
+                          risk.isSlaBreached ? 'text-red-700 font-semibold' : 'text-slate-500'
+                        }`}
+                      >
+                        {risk.isSlaBreached
+                          ? `Overdue ${Math.abs(risk.slaDaysRemaining)}d`
+                          : `${risk.slaDaysRemaining}d left`}
+                      </span>
+                    )}
+                    <span className="font-bold text-slate-900">{risk.score}/100</span>
+                  </div>
                 </div>
+                {impact && (
+                  <div className="border border-slate-200 rounded-lg px-3.5 py-2.5 text-[11px] bg-slate-50/70 space-y-1">
+                    <div className="flex items-center justify-between font-medium text-slate-800">
+                      <span>Estimated Rollout Scope ({impact.totalTargets} endpoint{impact.totalTargets === 1 ? '' : 's'})</span>
+                      <span className="font-mono tabular-nums">
+                        {impact.estimatedMinutesMin}–{impact.estimatedMinutesMax} min · {impact.requiredApprovals}-approver
+                      </span>
+                    </div>
+                    <div className="text-slate-600 tabular-nums flex flex-wrap gap-x-3 gap-y-0.5">
+                      <span>Transfer: {formatByteSize(impact.totalFleetTransferBytes)}</span>
+                      <span>{impact.rebootCoordinationLabel}</span>
+                      {impact.lowDiskTargets.length > 0 && (
+                        <span className="text-amber-800 font-medium">
+                          {impact.lowDiskTargets.length} low disk warning
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })()}

@@ -1,5 +1,6 @@
-import { HardDriveDownload, Search } from 'lucide-react';
+import { AlertTriangle, HardDriveDownload, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { estimateDeploymentImpact } from '../../../shared/patchImpact.ts';
 import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
@@ -85,8 +86,29 @@ export function ScheduleDeploymentModal({
       .sort((a, b) => Number(isEligible(b.id)) - Number(isEligible(a.id)) || a.hostname.localeCompare(b.hostname));
   }, [workspace.assets, deviceQuery, assetUpdateMap]);
 
-  const effectiveTargetCount =
-    targetMode === 'all' ? eligibleAssets.length : selectedAssetIds.length;
+  const effectiveTargetAssets = useMemo(() => {
+    if (targetMode === 'all') return eligibleAssets;
+    const set = new Set(selectedAssetIds);
+    return workspace.assets.filter((a) => set.has(a.id));
+  }, [targetMode, eligibleAssets, selectedAssetIds, workspace.assets]);
+
+  const effectiveTargetCount = effectiveTargetAssets.length;
+
+  const impactEstimate = useMemo(() => {
+    if (!selUpd || effectiveTargetAssets.length === 0) return null;
+    const groupWindow = workspace.maintenanceWindows.find((mw) =>
+      effectiveTargetAssets.some((a) => a.maintenanceGroup === mw.assetGroup)
+    );
+    return estimateDeploymentImpact({
+      update: selUpd,
+      targetAssets: effectiveTargetAssets,
+      stagedPatches: workspace.stagedPatches,
+      allUpdates: workspace.updates,
+      assetUpdates: workspace.assetUpdates,
+      maintenanceWindow: groupWindow ?? null,
+      settings: workspace.settings,
+    });
+  }, [selUpd, effectiveTargetAssets, workspace]);
 
   const toggleAsset = (id: string) => {
     if (selectedAssetIds.includes(id)) {
@@ -297,14 +319,73 @@ export function ScheduleDeploymentModal({
             </div>
           )}
 
-          {schedUpdateId && effectiveTargetCount > 0 && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-3 py-2 text-[11px] text-blue-950">
-              <strong>{selUpd?.externalId || 'Selected update'}</strong> →{' '}
-              <strong>
-                {effectiveTargetCount} {targetMode === 'all' ? 'eligible ' : ''}device
-                {effectiveTargetCount === 1 ? '' : 's'}
-              </strong>{' '}
-              · Auto-rollback enabled
+          {schedUpdateId && effectiveTargetCount > 0 && impactEstimate && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50/80 p-3 space-y-2 text-[11px]">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-slate-900">
+                  Pre-Deploy Impact &amp; Reboot Estimate
+                </span>
+                <span className="font-mono text-slate-700 tabular-nums">
+                  {impactEstimate.riskLevel} · {impactEstimate.requiredApprovals}-approver
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-2 tabular-nums">
+                <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                  <div className="text-[10px] text-slate-500">Transfer</div>
+                  <div className="font-mono font-semibold text-slate-900">
+                    {formatByteSize(impactEstimate.totalFleetTransferBytes)}
+                  </div>
+                </div>
+                <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                  <div className="text-[10px] text-slate-500">Est. Window</div>
+                  <div className="font-mono font-semibold text-slate-900">
+                    {impactEstimate.estimatedMinutesMin}–{impactEstimate.estimatedMinutesMax} min
+                  </div>
+                </div>
+                <div className="rounded border border-slate-200 bg-white px-2.5 py-1.5">
+                  <div className="text-[10px] text-slate-500">Reachable</div>
+                  <div className="font-mono font-semibold text-slate-900">
+                    {impactEstimate.onlineTargets}/{impactEstimate.totalTargets} online
+                  </div>
+                </div>
+              </div>
+              <div className="text-slate-700 flex flex-wrap gap-x-3 gap-y-0.5">
+                <span>
+                  Reboot: <strong className="font-medium">{impactEstimate.rebootCoordinationLabel}</strong>
+                </span>
+                <span>Auto-rollback ready</span>
+              </div>
+              {(impactEstimate.lowDiskTargets.length > 0 ||
+                impactEstimate.missingPrereqTargets.length > 0 ||
+                impactEstimate.backupRequiredCount > 0 ||
+                impactEstimate.restorePointRecommendedCount > 0) && (
+                <div className="rounded border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-amber-950 space-y-0.5">
+                  {impactEstimate.lowDiskTargets.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      <AlertTriangle className="w-3 h-3 text-amber-700 shrink-0" />
+                      <span>
+                        {impactEstimate.lowDiskTargets.length} device(s) have low free disk space (
+                        {impactEstimate.lowDiskTargets.slice(0, 2).map((d) => `${d.hostname}: ${d.freeGb} GB`).join(', ')})
+                      </span>
+                    </div>
+                  )}
+                  {impactEstimate.missingPrereqTargets.length > 0 && (
+                    <div>
+                      Missing prerequisite updates on {impactEstimate.missingPrereqTargets.length} target(s).
+                    </div>
+                  )}
+                  {impactEstimate.backupRequiredCount > 0 && (
+                    <div>
+                      Requires verified config backup on {impactEstimate.backupRequiredCount} network/storage target(s).
+                    </div>
+                  )}
+                  {impactEstimate.restorePointRecommendedCount > 0 && (
+                    <div>
+                      Windows System Restore point check advised on {impactEstimate.restorePointRecommendedCount} endpoint(s).
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 

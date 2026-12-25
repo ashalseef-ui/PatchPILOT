@@ -10,6 +10,7 @@ import type {
   GovernanceSettings,
   InstalledSoftware,
   PatchPilotDatabase,
+  SetupWizardProgress,
   TenantRecord,
   UpdateItem,
   UserAccount,
@@ -499,13 +500,14 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
   const db = openSqliteDatabase(dataDir);
   const stateRow = db
     .prepare(
-      'SELECT settings_json, acknowledged_alerts_json, last_auto_group_undo_json FROM tenant_state WHERE tenant_id = ?'
+      'SELECT settings_json, acknowledged_alerts_json, last_auto_group_undo_json, wizard_progress_json FROM tenant_state WHERE tenant_id = ?'
     )
     .get(tenantId) as
     | {
         settings_json: string;
         acknowledged_alerts_json: string;
         last_auto_group_undo_json: string | null;
+        wizard_progress_json: string | null;
       }
     | undefined;
   if (!stateRow) return null;
@@ -606,6 +608,7 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
     discoveryProfiles: docsByType.get('discoveryProfiles') as PatchPilotDatabase['discoveryProfiles'],
     domainScanJobs: docsByType.get('domainScanJobs') as PatchPilotDatabase['domainScanJobs'],
     uninstallJobs: docsByType.get('uninstallJobs') as PatchPilotDatabase['uninstallJobs'],
+    quarantinedPatches: docsByType.get('quarantinedPatches') as PatchPilotDatabase['quarantinedPatches'],
     settings: safeJsonParse<GovernanceSettings>(
       stateRow.settings_json,
       `tenant_state[${tenantId}].settings_json`
@@ -618,6 +621,12 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
       ? safeJsonParse<AutoGroupUndoSnapshot>(
           stateRow.last_auto_group_undo_json,
           `tenant_state[${tenantId}].last_auto_group_undo_json`
+        )
+      : null,
+    wizardProgress: stateRow.wizard_progress_json
+      ? safeJsonParse<SetupWizardProgress>(
+          stateRow.wizard_progress_json,
+          `tenant_state[${tenantId}].wizard_progress_json`
         )
       : null,
   };
@@ -648,17 +657,19 @@ export function saveTenantToSqlite(
     const settingsJson = JSON.stringify(tenantDb.settings);
     const ackJson = JSON.stringify(tenantDb.acknowledgedAlerts ?? {});
     const undoJson = tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null;
-    if (shouldWriteDigest('state', hashStrings([settingsJson, ackJson, undoJson ?? 'null']))) {
+    const wizardJson = tenantDb.wizardProgress ? JSON.stringify(tenantDb.wizardProgress) : null;
+    if (shouldWriteDigest('state', hashStrings([settingsJson, ackJson, undoJson ?? 'null', wizardJson ?? 'null']))) {
       const now = new Date().toISOString();
       db.prepare(
-        `INSERT INTO tenant_state (tenant_id, settings_json, acknowledged_alerts_json, last_auto_group_undo_json, updated_at)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO tenant_state (tenant_id, settings_json, acknowledged_alerts_json, last_auto_group_undo_json, wizard_progress_json, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(tenant_id) DO UPDATE SET
            settings_json = excluded.settings_json,
            acknowledged_alerts_json = excluded.acknowledged_alerts_json,
            last_auto_group_undo_json = excluded.last_auto_group_undo_json,
+           wizard_progress_json = excluded.wizard_progress_json,
            updated_at = excluded.updated_at`
-      ).run(tenantId, settingsJson, ackJson, undoJson, now);
+      ).run(tenantId, settingsJson, ackJson, undoJson, wizardJson, now);
     }
 
     const usersPack = serializeItemsOnce(tenantDb.users);
@@ -1116,6 +1127,24 @@ export function createSqliteSnapshotFile(dataDir: string, destinationPath: strin
   } catch {
     // Windows filesystems ignore POSIX chmod
   }
+}
+
+export function createSqliteBackupFile(dataDir: string): {
+  filename: string;
+  sizeBytes: number;
+  createdAt: string;
+} {
+  const now = new Date();
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const filename = `patchpilot-backup-${stamp}.sqlite`;
+  const destPath = path.resolve(dataDir, 'backups', filename);
+  createSqliteSnapshotFile(dataDir, destPath);
+  const stat = fs.statSync(destPath);
+  return {
+    filename,
+    sizeBytes: stat.size,
+    createdAt: now.toISOString(),
+  };
 }
 
 export function inspectSqliteBackupFile(sqliteFilePath: string): {

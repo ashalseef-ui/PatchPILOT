@@ -44,9 +44,13 @@ import type {
   PaginationMeta,
   PatchDownloadPreflight,
   PatchRepoHealth,
+  PreInstallSafetyCheck,
   PrivilegeEscalationMethod,
+  QuarantinedPatchFile,
+  RebootOrchestrationSummary,
   SavedFilter,
   ScanScope,
+  SetupWizardProgress,
   SnmpV3Config,
   SoftwareSourceCategory,
   StagedPatchFile,
@@ -112,6 +116,8 @@ export interface WorkspacePayload {
   discoveryProfiles?: DiscoveryProfile[];
   domainScanJobSummaries?: Array<Omit<DomainScanJobRecord, 'result'>>;
   uninstallJobs?: UninstallJob[];
+  quarantinedPatches?: QuarantinedPatchFile[];
+  wizardProgress?: SetupWizardProgress | null;
   customUpdateSources?: CustomUpdateSource[];
   currentUser: UserAccount;
 }
@@ -265,10 +271,24 @@ export const api = {
     patch: Partial<
       Pick<
         Asset,
-        'groupTag' | 'subGroupTag' | 'tags' | 'internetFacing' | 'site' | 'department' | 'owner' | 'environment' | 'criticality' | 'maintenanceGroup' | 'assetType' | 'credentialRefId'
+        'groupTag' | 'subGroupTag' | 'tags' | 'internetFacing' | 'site' | 'department' | 'owner' | 'environment' | 'criticality' | 'maintenanceGroup' | 'assetType' | 'credentialRefId' | 'warrantyEndDate' | 'purchaseDate' | 'eolDate'
       >
     >
   ) => sendJson<{ asset: Asset }>('PATCH', `/api/assets/${id}`, patch),
+  createAssetRestorePoint: (
+    id: string,
+    payload?: {
+      suspendBitlocker?: boolean;
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    }
+  ) =>
+    sendJson<{ safetyCheck: PreInstallSafetyCheck }>(
+      'POST',
+      `/api/assets/${encodeURIComponent(id)}/restore-point`,
+      payload ?? {}
+    ),
   bulkUpdateAssets: (payload: {
     assetIds: string[];
     groupTag?: string;
@@ -296,10 +316,19 @@ export const api = {
     }>('POST', '/api/assets/auto-group', payload),
 
   syncLiveFeeds: () =>
-    sendJson<{ importedCount: number; kevFetched: number; msrcFetched: number; ransomwareLinkedCount: number; epssEnrichedCount: number; matchedPairs: number; stopped?: boolean; errors: string[] }>(
-      'POST',
-      '/api/updates/sync-feeds'
-    ),
+    sendJson<{
+      importedCount: number;
+      kevFetched: number;
+      msrcFetched: number;
+      ransomwareLinkedCount: number;
+      epssEnrichedCount: number;
+      matchedPairs: number;
+      stopped?: boolean;
+      stale?: boolean;
+      lastGoodFeedSyncAt?: string | null;
+      lastFeedSyncError?: string | null;
+      errors: string[];
+    }>('POST', '/api/updates/sync-feeds'),
   getRiskPrioritization: () => apiFetch<{ rows: RankedVulnerabilityRow[]; summary: RiskPrioritizationSummary }>('/api/risk/prioritization'),
   importUpdateMetadata: (payload: Partial<UpdateItem>) => sendJson<{ update: UpdateItem }>('POST', '/api/updates/import', payload),
 
@@ -377,6 +406,8 @@ export const api = {
       createdFoldersCount: number;
       skippedLinuxCount?: number;
       skippedLinuxIds?: string[];
+      quarantinedIds?: string[];
+      downloadFailedIds?: string[];
       folderPaths: string[];
       awaitingManualIds: string[];
       stopped?: boolean;
@@ -390,9 +421,15 @@ export const api = {
   collectPatchFromUrl: (payload: { url: string; updateId?: string | null; filename?: string; expectedSha256?: string }) =>
     sendJson<{ staged: StagedPatchFile }>('POST', '/api/patch-repo/collect-url', payload),
   deleteStagedPatch: (id: string) => sendJson<{ ok: boolean }>('DELETE', `/api/patch-repo/${id}`),
+  deleteQuarantinedPatch: (id: string) =>
+    sendJson<{ ok: boolean; removed: QuarantinedPatchFile }>('DELETE', `/api/quarantine/${encodeURIComponent(id)}`),
 
   createExclusion: (payload: { assetId: string; updateId: string; reason: string; owner: string; expiresAt: string }) =>
-    sendJson<{ exclusion: Exclusion }>('POST', '/api/exclusions', payload),
+    sendJson<{ exclusion: Exclusion; autoApproved?: boolean }>('POST', '/api/exclusions', payload),
+  approveExclusion: (id: string) =>
+    sendJson<{ exclusion: Exclusion; assetUpdate?: AssetUpdate }>('POST', `/api/exclusions/${encodeURIComponent(id)}/approve`),
+  rejectExclusion: (id: string, reason?: string) =>
+    sendJson<{ exclusion: Exclusion }>('POST', `/api/exclusions/${encodeURIComponent(id)}/reject`, { reason }),
   revokeExclusion: (id: string) => sendJson<{ exclusion: Exclusion }>('POST', `/api/exclusions/${id}/revoke`),
   checkDeploymentReadiness: (updateId: string, assetIds?: string[]) =>
     apiFetch<DeploymentReadinessReport>(
@@ -429,6 +466,29 @@ export const api = {
         ? payload
         : undefined
     ),
+  preflightDeploymentTargets: (id: string) =>
+    sendJson<{
+      deploymentId: string;
+      requiresCredentialReentry: boolean;
+      targets: Array<{
+        assetId: string;
+        hostname: string;
+        state: 'online' | 'offline' | 'unsupported';
+        reason: string | null;
+        macAddress: string | null;
+        canWol: boolean;
+      }>;
+    }>('POST', `/api/deployments/${encodeURIComponent(id)}/preflight-targets`),
+  wakeDeploymentTargets: (id: string, assetIds?: string[]) =>
+    sendJson<{
+      ok: boolean;
+      timeoutMs: number;
+      results: Array<{ assetId: string; hostname: string; mac: string; success: boolean; error?: string; deadlineAt: string }>;
+    }>('POST', `/api/deployments/${encodeURIComponent(id)}/wol`, { assetIds }),
+  cancelDeploymentConfirm: (id: string, stage?: string) =>
+    sendJson<{ ok: boolean }>('POST', `/api/deployments/${encodeURIComponent(id)}/cancel-confirm`, { stage }),
+  retrySaveDeployment: (id: string) =>
+    sendJson<{ ok: boolean; deployment: Deployment }>('POST', `/api/deployments/${encodeURIComponent(id)}/retry-save`),
   cancelDeployment: (id: string) => sendJson<{ deployment: Deployment }>('POST', `/api/deployments/${id}/cancel`),
   verifyRebootedDeployment: (
     id: string,
@@ -439,6 +499,23 @@ export const api = {
       `/api/deployments/${id}/reboot-verify`,
       creds && (creds.credentialRefId || creds.domainUsername || creds.domainPassword) ? creds : undefined
     ),
+  orchestrateDeploymentReboots: (
+    id: string,
+    payload: {
+      strategy: 'Staggered' | 'Immediate' | 'VerifyOnly';
+      delaySeconds?: number;
+      batchSize?: number;
+      targetAssetIds?: string[];
+      overrideSuppress?: boolean;
+      credentialRefId?: string;
+      domainUsername?: string;
+      domainPassword?: string;
+    }
+  ) =>
+    sendJson<{
+      deployment: Deployment;
+      summary: RebootOrchestrationSummary;
+    }>('POST', `/api/deployments/${encodeURIComponent(id)}/reboot-orchestrate`, payload),
   rollbackDeployment: (
     id: string,
     payload?: {
@@ -618,6 +695,10 @@ export const api = {
   },
   clearAllDatabase: (confirmText: string, exportReceipt: string) =>
     sendJson<{ ok: boolean; clearedAt: string; preservedAdminId: string; cleanedPatchFiles: number; safetyBackupId?: string | null }>('POST', '/api/admin/clear-all', { confirmText, exportReceipt }),
+  createSqliteBackup: () =>
+    sendJson<{ ok: boolean; backup: { filename: string; sizeBytes: number; createdAt: string } }>('POST', '/api/admin/sqlite-backup'),
+  saveWizardProgress: (payload: Omit<Partial<SetupWizardProgress>, 'skippedStepIds'> & { skippedStepIds?: string[] }) =>
+    sendJson<{ wizardProgress: SetupWizardProgress }>('PUT', '/api/tenant/wizard-progress', payload),
 
   getBackups: () =>
     apiFetch<{

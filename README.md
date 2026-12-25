@@ -6,23 +6,23 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Core Capabilities
 
-- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`). Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
+- **Asset Inventory, Hardware & Warranty Lifecycle & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`) and a dedicated **Hardware & Warranty** lifecycle tracker (`shared/hardwareLifecycle.ts`, `src/components/assets/HardwareLifecycleTab.tsx`) scoring purchase/warranty expiry, OS EoL, BIOS age, and SMART disk health. Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
-- **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
-- **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
+- **Threat-Intelligence Feed Synchronization & Dark-Room NOC Wallboard**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`), plus a full-screen dark-slate **NOC Wallboard** display mode (`NocWallboardView.tsx`) with live clock, configurable auto-refresh (`30s`/`60s`/`Off`), site compliance, and hardware/warranty alerts.
+- **Pre-Deploy Impact Estimator, Pre-Patch Safeguards & Post-Patch Reboot Orchestration**: Calculates fleet transfer size, reboot waves, duration, low-disk/prereq warnings, and approval tier prior to scheduling (`shared/patchImpact.ts`), supports Windows System Restore checkpoints (`Checkpoint-Computer`) and 1-reboot BitLocker suspension before OS/driver/firmware updates (`server/engine/preInstallChecks.ts`), and orchestrates `Staggered`, `Immediate`, or `VerifyOnly` post-patch reboots (`server/engine/rebootOrchestration.ts`) alongside maintenance windows, dual-approver controls, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
 - **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
 - **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `data/patchpilot.sqlite`) storing all runtime application data—including encrypted Credential Vault entries (`vault_entries`)—with SHA-256 per-collection incremental persistence for 500+ endpoints, passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backupService.ts`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
 
 ```text
-├── shared/                Cross-tier build stamp (`buildInfo.ts`), types, risk/compliance math, install sequence, update source registry
+├── shared/                Cross-tier build stamp (`buildInfo.ts`), types, risk/compliance/lifecycle/impact math, install sequence, update source registry
 │   ├── types/             Domain contracts (auth, assets, updates, operations)
 │   └── updateSources/     Microsoft endpoint allowlists, feed URLs, hostname matchers
 ├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners (thin barrels at root)
 │   ├── adapters/          Local host probes, version matching, network reachability
 │   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
-│   ├── engine/            Tenant context, readiness checks, deployments, uninstall lifecycle & execution, reporting
+│   ├── engine/            Tenant context, pre-install restore-point/safety checks, deployments, post-patch reboot orchestration, uninstalls, reporting
 │   ├── feeds/             External threat feed sync, host telemetry scoring & vulnerability assessor
 │   ├── inventory/         OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
 │   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
@@ -37,10 +37,10 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │   ├── theme/             Theme presets, layout shells, density/radius tokens & persistence (`themeConfig.ts`, `ThemeContext.tsx`)
 │   ├── utils/             API actions, live activity polling/progress, dashboard analytics, Excel/PDF exports, asset grouping
 │   └── components/        Organized cleanly by domain:
-│       ├── assets/        Fleet table, bulk actions, scan-scope picker, CSV import, MSI/software tabs
+│       ├── assets/        Fleet table, hardware/warranty lifecycle tab, bulk actions, scan-scope picker, CSV import, MSI/software tabs
 │       ├── auth/          Authentication gate
 │       ├── credentials/   8-protocol vault table, drawers, on-demand action modal
-│       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity
+│       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity, NOC wallboard mode
 │       ├── deployments/   Deployment readiness panel, jobs table, schedule modal
 │       ├── domain/        AD / CIDR network scanner UI & controller hook (max 64 parallel workers)
 │       ├── drawers/       Device, update, and deployment slide-over drawers + tabs
@@ -54,7 +54,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 ├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 19 modular Node.js test files (27 suites, 160 tests) covering unit logic, themes, SQLite vault, backups, real payloads, and API security
+└── tests/                 8 domain test files (8 suites, 66 tests) covering discovery, hardware lifecycle, risk, credentials, deployments/reboots, patch repo, SQLite vault/backups, uninstall/rollback, and API security
 ```
 
 ## Security Architecture
@@ -92,7 +92,7 @@ See `.env.example` for supported configuration variables. All runtime applicatio
 
 ## Verification & Testing
 
-- Run all 19 test files (27 suites, 160 unit, theme, SQLite vault, backup/restore, real-payload, and HTTP security integration tests):
+- Run all 8 domain test files (8 suites, 66 unit, theme, SQLite vault, backup/restore, real-payload, and HTTP security integration tests):
   ```bash
   npm test
   ```

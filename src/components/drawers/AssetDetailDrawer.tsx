@@ -19,6 +19,7 @@ import type {
   Criticality,
   EnvironmentType,
   InstalledSoftware,
+  PreInstallSafetyCheck,
   ScanScope,
   StagedPatchFile,
   UpdateItem,
@@ -63,6 +64,7 @@ export function AssetDetailDrawer({
   onPreCheckExistingFiles,
   onCollectRequiredPatches,
   onScheduleDeployment,
+  onRunRestorePoint,
   onNotify,
 }: {
   asset: Asset | null;
@@ -84,6 +86,9 @@ export function AssetDetailDrawer({
       tags?: string[];
       internetFacing?: boolean;
       credentialRefId?: string | null;
+      warrantyEndDate?: string | null;
+      purchaseDate?: string | null;
+      eolDate?: string | null;
     }
   ) => Promise<void>;
   onOpenExclude: (assetId: string, updateId: string) => void;
@@ -124,6 +129,10 @@ export function AssetDetailDrawer({
   onPreCheckExistingFiles?: () => Promise<StagedPatchFile[]>;
   onCollectRequiredPatches?: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
   onScheduleDeployment?: (updateId: string) => void;
+  onRunRestorePoint?: (
+    assetId: string,
+    suspendBitlocker?: boolean
+  ) => Promise<PreInstallSafetyCheck | undefined>;
   onNotify?: (msg: string, isError?: boolean) => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -522,6 +531,8 @@ export function AssetDetailDrawer({
                   asset={asset}
                   assetUpdates={pairs}
                   updates={workspace.updates}
+                  canOperate={canOperate}
+                  onRunRestorePoint={onRunRestorePoint}
                   onSelectUpdate={onSelectUpdate}
                 />
               ) : (
