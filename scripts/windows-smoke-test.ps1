@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Run this on a Windows 10/11 or Windows Server host to verify:
-    1. Node.js 22.5+ runtime, npm, and built production artifacts
+    1. Node.js 26 LTS (22.5+ minimum) runtime, npm, and built production artifacts
     2. Local Windows inventory (CIM, HotFix, Uninstall registry, winget UTF-8)
     3. Space-safe quoted process execution (matching PatchPilot's Invoke-ProcBounded)
     4. Active Directory RootDSE / DirectorySearcher connectivity (optional)
@@ -71,15 +71,17 @@ Write-Host "=== PatchPilot Windows & AD Smoke Test ===" -ForegroundColor Cyan
 # 1. Runtime & Build Artifacts
 $nodeCmd = Get-Command node.exe -ErrorAction SilentlyContinue
 if (-not $nodeCmd) {
-  Report 'FAIL' 'Node.js runtime' 'node.exe not found in PATH (install Node.js 22.5+ LTS).'
+  Report 'FAIL' 'Node.js runtime' 'node.exe not found in PATH (install Node.js 26 LTS).'
 } else {
   $verRaw = (& node.exe --version 2>$null).Trim()
   $major = 0; $minor = 0
   if ($verRaw -match '^v(\d+)\.(\d+)') { $major = [int]$Matches[1]; $minor = [int]$Matches[2] }
-  if ($major -gt 22 -or ($major -eq 22 -and $minor -ge 5)) {
-    Report 'PASS' "Node.js version ($verRaw)" 'Meets Node 22.5+ requirement for built-in SQLite.'
+  if ($major -ge 26) {
+    Report 'PASS' "Node.js version ($verRaw)" 'Meets Node.js 26 LTS target and built-in SQLite requirement.'
+  } elseif ($major -gt 22 -or ($major -eq 22 -and $minor -ge 5)) {
+    Report 'PASS' "Node.js version ($verRaw)" 'Meets 22.5+ SQLite minimum (Node.js 26 LTS recommended).'
   } else {
-    Report 'FAIL' "Node.js version ($verRaw)" 'PatchPilot requires Node.js 22.5 or newer.'
+    Report 'FAIL' "Node.js version ($verRaw)" 'PatchPilot requires Node.js 22.5 or newer (Node.js 26 LTS recommended).'
   }
 }
 

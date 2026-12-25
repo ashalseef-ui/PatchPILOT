@@ -198,12 +198,36 @@ describe('SQLite Storage, Stress/Recovery, Encrypted Backups (.ppbackup) & OOXML
       dbOpt.auditLog = [{ id: 'aud-1', timestamp: '2026-12-20T00:00:00.000Z', actorUserId: 'u-1', actorName: 'Admin', actorRole: 'Administrator', action: 'INIT', targetType: 'System', targetId: 'sys', targetLabel: 'System', previousValue: '', newValue: '1', reason: 'seed', correlationId: 'c-1' }];
       saveTenantToSqlite(optDir, 't-opt', dbOpt);
       dbOpt.assets = [makeAsset({ id: 'a-1', hostname: 'HOST-1-UPDATED' })];
+      dbOpt.assets.unshift(makeAsset({ id: 'a-0', hostname: 'HOST-0-PREPENDED' }));
+      dbOpt.savedFilters = [{ id: 'sf-1', view: 'assets', name: 'Prod', criteria: { env: 'Production' } }];
+      dbOpt.customUpdateSources = [
+        {
+          id: 'cus-1',
+          category: 'ms-catalog',
+          label: 'Internal Vendor Mirror',
+          hostPattern: 'updates.corp.example',
+          url: 'https://updates.corp.example/feed',
+          description: 'Custom vendor patches',
+          protocol: 'HTTPS',
+          allowBinaryDownload: true,
+          enabled: true,
+          createdAt: '2026-12-25T00:00:00.000Z',
+          updatedAt: '2026-12-25T00:00:00.000Z',
+        },
+      ];
       dbOpt.auditLog.unshift({ id: 'aud-2', timestamp: '2026-12-21T00:00:00.000Z', actorUserId: 'u-1', actorName: 'Admin', actorRole: 'Administrator', action: 'EDIT', targetType: 'Asset', targetId: 'a-1', targetLabel: 'HOST-1-UPDATED', previousValue: 'HOST-1', newValue: 'HOST-1-UPDATED', reason: 'rename', correlationId: 'c-2' });
       saveTenantToSqlite(optDir, 't-opt', dbOpt);
+      dbOpt.savedFilters.unshift({ id: 'sf-2', view: 'assets', name: 'Critical', criteria: { criticality: 'Critical' } });
+      saveTenantToSqlite(optDir, 't-opt', dbOpt);
+      // No-op save after no mutations should succeed cleanly without opening a write transaction
+      saveTenantToSqlite(optDir, 't-opt', dbOpt);
       checkpointSqlite(optDir);
+      closeSqlite();
 
       const reloadedOpt = loadTenantFromSqlite(optDir, 't-opt');
-      assert.deepEqual(reloadedOpt?.assets.map((a) => `${a.id}:${a.hostname}`), ['a-1:HOST-1-UPDATED']);
+      assert.deepEqual(reloadedOpt?.assets.map((a) => `${a.id}:${a.hostname}`), ['a-0:HOST-0-PREPENDED', 'a-1:HOST-1-UPDATED']);
+      assert.deepEqual(reloadedOpt?.savedFilters.map((f) => f.id), ['sf-2', 'sf-1']);
+      assert.deepEqual(reloadedOpt?.customUpdateSources?.map((s) => s.id), ['cus-1']);
       assert.deepEqual(reloadedOpt?.auditLog.map((e) => e.id), ['aud-2', 'aud-1']);
 
       const probe = new DatabaseSync(getSqliteDatabasePath(optDir), { readOnly: true });

@@ -68,7 +68,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Quick Start
 
-1. Install dependencies (on Windows, `install.bat` auto-elevates safely and downloads/SHA-256 verifies the latest Node.js 22 LTS installer; keep installs aligned with `bun.lock` / Bun or your chosen single package manager):
+1. Install dependencies (on Windows, `install.bat` auto-elevates safely and downloads/SHA-256 verifies the latest Node.js 26 LTS installer; keep installs aligned with `bun.lock` / Bun or your chosen single package manager):
    ```bash
    bun install   # or npm install
    ```

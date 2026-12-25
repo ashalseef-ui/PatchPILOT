@@ -25,7 +25,7 @@ if %errorLevel% neq 0 (
 )
 echo [OK] Running with Administrator privileges.
 
-:: 2. Check Node.js Runtime (Node 22.5+ required for built-in SQLite)
+:: 2. Check Node.js Runtime (Node.js 26 LTS target; 22.5+ minimum for built-in SQLite)
 set "NEED_NODE=0"
 where node >nul 2>&1
 if %errorLevel% neq 0 (
@@ -38,24 +38,18 @@ if %errorLevel% neq 0 (
     )
     if not defined NODE_MAJOR set "NEED_NODE=1"
     if defined NODE_MAJOR (
-        if !NODE_MAJOR! lss 22 (
-            echo [!] Node.js !NODE_VER! is older than required v22.5+.
+        if !NODE_MAJOR! lss 26 (
+            echo [!] Node.js !NODE_VER! is older than target Node.js 26 LTS.
             set "NEED_NODE=1"
-        )
-        if !NODE_MAJOR! equ 22 (
-            if defined NODE_MINOR if !NODE_MINOR! lss 5 (
-                echo [!] Node.js !NODE_VER! does not support native SQLite ^(v22.5+ required^).
-                set "NEED_NODE=1"
-            )
         )
     )
 )
 
 if "!NEED_NODE!"=="1" (
-    echo [*] Downloading and verifying latest Node.js 22 LTS installer...
-    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $base='https://nodejs.org/dist/latest-v22.x'; $sums=(Invoke-WebRequest -UseBasicParsing -Uri ($base+'/SHASUMS256.txt')).Content; $line=(($sums -split '\r?\n') | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+(node-v22\.\d+\.\d+-x64\.msi)\s*$' } | Select-Object -First 1); if(-not $line){ throw 'Could not locate latest Node.js 22 x64 MSI checksum.' }; $parts=$line.Trim() -split '\s+'; $expected=$parts[0].ToLower(); $file=$parts[1]; $out=Join-Path $env:TEMP 'node_installer.msi'; Invoke-WebRequest -UseBasicParsing -Uri ($base+'/'+$file) -OutFile $out; $actual=(Get-FileHash -Path $out -Algorithm SHA256).Hash.ToLower(); if($actual -ne $expected){ Remove-Item -Force $out -ErrorAction SilentlyContinue; throw ('SHA-256 verification failed for '+$file) }; Write-Output ('Verified '+$file+' (SHA-256 '+$actual.Substring(0,12)+'...)')"
+    echo [*] Downloading and verifying latest Node.js 26 LTS installer...
+    powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $base='https://nodejs.org/dist/latest-v26.x'; $sums=(Invoke-WebRequest -UseBasicParsing -Uri ($base+'/SHASUMS256.txt')).Content; $line=(($sums -split '\r?\n') | Where-Object { $_ -match '^([0-9a-fA-F]{64})\s+(node-v26\.\d+\.\d+-x64\.msi)\s*$' } | Select-Object -First 1); if(-not $line){ throw 'Could not locate latest Node.js 26 x64 MSI checksum.' }; $parts=$line.Trim() -split '\s+'; $expected=$parts[0].ToLower(); $file=$parts[1]; $out=Join-Path $env:TEMP 'node_installer.msi'; Invoke-WebRequest -UseBasicParsing -Uri ($base+'/'+$file) -OutFile $out; $actual=(Get-FileHash -Path $out -Algorithm SHA256).Hash.ToLower(); if($actual -ne $expected){ Remove-Item -Force $out -ErrorAction SilentlyContinue; throw ('SHA-256 verification failed for '+$file) }; Write-Output ('Verified '+$file+' (SHA-256 '+$actual.Substring(0,12)+'...)')"
     if !errorLevel! neq 0 (
-        echo [!] Failed to download or verify Node.js 22 LTS automatically. Please install Node.js v22 LTS manually from https://nodejs.org
+        echo [!] Failed to download or verify Node.js 26 LTS automatically. Please install Node.js v26 LTS manually from https://nodejs.org
         if exist "%TEMP%\node_installer.msi" del /q "%TEMP%\node_installer.msi" >nul 2>&1
         pause
         exit /b 1
@@ -66,14 +60,14 @@ if "!NEED_NODE!"=="1" (
         set "MSI_RC=!errorLevel!"
         del /q "%TEMP%\node_installer.msi" >nul 2>&1
         if not "!MSI_RC!"=="0" if not "!MSI_RC!"=="3010" (
-            echo [!] Node.js installer exited with code !MSI_RC!. Please install Node.js v22 LTS manually from https://nodejs.org
+            echo [!] Node.js installer exited with code !MSI_RC!. Please install Node.js v26 LTS manually from https://nodejs.org
             pause
             exit /b 1
         )
         if "!MSI_RC!"=="3010" echo [*] Node.js installed; a reboot may be required later.
         set "PATH=%ProgramFiles%\nodejs;!PATH!"
     ) else (
-        echo [!] Node.js installer file missing after download. Please install Node.js v22 LTS manually from https://nodejs.org
+        echo [!] Node.js installer file missing after download. Please install Node.js v26 LTS manually from https://nodejs.org
         pause
         exit /b 1
     )

@@ -15,26 +15,31 @@ export type TenantDocCollectionKey = Exclude<
   | 'wizardProgress'
 >;
 
-export const TENANT_DOC_KEYS: ReadonlyArray<TenantDocCollectionKey> = [
-  'stagedPatches',
-  'maintenanceWindows',
-  'deployments',
-  'deploymentTargets',
-  'approvals',
-  'exclusions',
-  'connectors',
-  'jobs',
-  'jobEvents',
-  'configurationBackups',
-  'credentialRefs',
-  'savedFilters',
-  'trendHistory',
-  'autoGroupRules',
-  'discoveryProfiles',
-  'domainScanJobs',
-  'uninstallJobs',
-  'quarantinedPatches',
-];
+const TENANT_DOC_KEY_MAP: Record<TenantDocCollectionKey, true> = {
+  stagedPatches: true,
+  customUpdateSources: true,
+  maintenanceWindows: true,
+  deployments: true,
+  deploymentTargets: true,
+  approvals: true,
+  exclusions: true,
+  connectors: true,
+  jobs: true,
+  jobEvents: true,
+  configurationBackups: true,
+  credentialRefs: true,
+  savedFilters: true,
+  trendHistory: true,
+  autoGroupRules: true,
+  discoveryProfiles: true,
+  domainScanJobs: true,
+  uninstallJobs: true,
+  quarantinedPatches: true,
+};
+
+export const TENANT_DOC_KEYS: ReadonlyArray<TenantDocCollectionKey> = Object.keys(
+  TENANT_DOC_KEY_MAP
+) as TenantDocCollectionKey[];
 
 export function initSqliteSchema(db: DatabaseSync): void {
   db.exec(`

@@ -84,6 +84,7 @@ function normalizeDbSettings(parsed: PatchPilotDatabase): PatchPilotDatabase {
   return {
     ...parsed,
     stagedPatches: parsed.stagedPatches ?? [],
+    customUpdateSources: parsed.customUpdateSources ?? [],
     acknowledgedAlerts: parsed.acknowledgedAlerts ?? {},
     autoGroupRules: parsed.autoGroupRules ?? [],
     lastAutoGroupUndo: parsed.lastAutoGroupUndo ?? null,

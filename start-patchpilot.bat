@@ -12,11 +12,11 @@ echo   PatchPilot - Patch Management ^& Inventory Console
 echo ==================================================
 echo.
 
-:: 2. Check Node.js availability and version (Node 22.5+ required for native node:sqlite)
+:: 2. Check Node.js availability and version (Node.js 26 LTS recommended; 22.5+ minimum for native node:sqlite)
 where node >nul 2>nul
 if errorlevel 1 (
   echo [ERROR] Node.js is not installed or not in PATH.
-  echo [HINT]  Run install.bat to auto-install Node.js 22 LTS, or download
+  echo [HINT]  Run install.bat to auto-install Node.js 26 LTS, or download
   echo         the installer manually from https://nodejs.org/
   echo.
   pause
@@ -30,8 +30,8 @@ for /f "tokens=1,2 delims=." %%a in ("!NODE_VER:v=!") do (
 )
 if defined NODE_MAJOR (
   if !NODE_MAJOR! lss 22 (
-    echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer.
-    echo [HINT]  Run install.bat to auto-upgrade to Node.js 22 LTS.
+    echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer ^(Node.js 26 LTS recommended^).
+    echo [HINT]  Run install.bat to auto-upgrade to Node.js 26 LTS.
     echo.
     pause
     exit /b 1
@@ -39,7 +39,7 @@ if defined NODE_MAJOR (
   if !NODE_MAJOR! equ 22 (
     if defined NODE_MINOR if !NODE_MINOR! lss 5 (
       echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer for native SQLite.
-      echo [HINT]  Run install.bat to auto-upgrade to Node.js 22 LTS.
+      echo [HINT]  Run install.bat to auto-upgrade to Node.js 26 LTS.
       echo.
       pause
       exit /b 1
@@ -141,7 +141,7 @@ if errorlevel 1 (
   echo [HINT] Common causes:
   echo   1. Port !PORT! is already in use by another app or another PatchPilot window.
   echo   2. Missing dependencies: Run install.bat to repair.
-  echo   3. Node.js version conflict: Node.js 22.5+ LTS is required.
+  echo   3. Node.js version conflict: Node.js 22.5+ ^(26 LTS recommended^) is required.
   echo.
   pause
 )

@@ -592,6 +592,7 @@ export function loadTenantFromSqlite(dataDir: string, tenantId: string): PatchPi
     assetUpdates,
     auditLog,
     stagedPatches: docsByType.get('stagedPatches') as PatchPilotDatabase['stagedPatches'],
+    customUpdateSources: docsByType.get('customUpdateSources') as PatchPilotDatabase['customUpdateSources'],
     maintenanceWindows: docsByType.get('maintenanceWindows') as PatchPilotDatabase['maintenanceWindows'],
     deployments: docsByType.get('deployments') as PatchPilotDatabase['deployments'],
     deploymentTargets: docsByType.get('deploymentTargets') as PatchPilotDatabase['deploymentTargets'],
@@ -653,12 +654,91 @@ export function saveTenantToSqlite(
     return true;
   };
 
+  // Serialize and compute SHA-256 row diffs BEFORE BEGIN IMMEDIATE so SQLite's
+  // exclusive write lock is only held for actual DB reads/writes.
+  const stateSettingsJson = JSON.stringify(tenantDb.settings);
+  const stateAckJson = JSON.stringify(tenantDb.acknowledgedAlerts ?? {});
+  const stateUndoJson = tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null;
+  const stateWizardJson = tenantDb.wizardProgress ? JSON.stringify(tenantDb.wizardProgress) : null;
+  const writeState = shouldWriteDigest(
+    'state',
+    hashStrings([stateSettingsJson, stateAckJson, stateUndoJson ?? 'null', stateWizardJson ?? 'null'])
+  );
+
+  // Tail-anchored sort_order (-(total - 1 - i)) keeps existing items' sort_order
+  // and row hash intact when new items are prepended with Array.prototype.unshift().
+  const tailSortOrder = (i: number, total: number) => -(total - 1 - i);
+
+  const usersPack = serializeItemsOnce(tenantDb.users);
+  const usersDiff = shouldWriteDigest('users', usersPack.digest)
+    ? computeRowDiff(`${hashPrefix}users`, tenantDb.users, usersPack.serialized, (u) => u.id, (i) => i)
+    : null;
+
+  const assetsPack = serializeItemsOnce(tenantDb.assets);
+  const assetsDiff = shouldWriteDigest('assets', assetsPack.digest)
+    ? computeRowDiff(`${hashPrefix}assets`, tenantDb.assets, assetsPack.serialized, (a) => a.id, tailSortOrder)
+    : null;
+
+  const swPack = serializeItemsOnce(tenantDb.installedSoftware);
+  const swDiff = shouldWriteDigest('installedSoftware', swPack.digest)
+    ? computeRowDiff(`${hashPrefix}installedSoftware`, tenantDb.installedSoftware, swPack.serialized, (s) => s.id, (i) => i)
+    : null;
+
+  const updatesPack = serializeItemsOnce(tenantDb.updates);
+  const updatesDiff = shouldWriteDigest('updates', updatesPack.digest)
+    ? computeRowDiff(`${hashPrefix}updates`, tenantDb.updates, updatesPack.serialized, (u) => u.id, tailSortOrder)
+    : null;
+
+  const auPack = serializeItemsOnce(tenantDb.assetUpdates);
+  const auDiff = shouldWriteDigest('assetUpdates', auPack.digest)
+    ? computeRowDiff(`${hashPrefix}assetUpdates`, tenantDb.assetUpdates, auPack.serialized, (au) => au.id, (i) => i)
+    : null;
+
+  const auditPack = serializeItemsOnce(tenantDb.auditLog);
+  const auditDiff = shouldWriteDigest('auditLog', auditPack.digest)
+    ? computeRowDiff(`${hashPrefix}auditLog`, tenantDb.auditLog, auditPack.serialized, (ev) => ev.id, tailSortOrder)
+    : null;
+
+  const docDiffs: Array<{
+    key: TenantDocCollectionKey;
+    rowKey: string;
+    diff: DiffSyncResult<unknown>;
+  }> = [];
+  for (const key of TENANT_DOC_KEYS) {
+    const items = tenantDb[key];
+    const safeItems: ReadonlyArray<unknown> = Array.isArray(items) ? items : [];
+    const docPack = serializeItemsOnce(safeItems);
+    if (!shouldWriteDigest(`doc:${key}`, docPack.digest)) continue;
+    const rowKey = `${hashPrefix}doc:${key}`;
+    const diff = computeRowDiff(
+      rowKey,
+      safeItems,
+      docPack.serialized,
+      (item, i) => {
+        const rec = item as { id?: string; date?: string };
+        return rec.id || (key === 'trendHistory' && rec.date ? `${rec.date}-${i}` : `${key}-${i}`);
+      },
+      key === 'trendHistory' ? (i) => i : tailSortOrder
+    );
+    docDiffs.push({ key, rowKey, diff });
+  }
+
+  // Nothing changed — skip opening a write transaction completely.
+  if (
+    !writeState &&
+    !usersDiff &&
+    !assetsDiff &&
+    !swDiff &&
+    !updatesDiff &&
+    !auDiff &&
+    !auditDiff &&
+    docDiffs.length === 0
+  ) {
+    return;
+  }
+
   withSqliteTransaction(db, () => {
-    const settingsJson = JSON.stringify(tenantDb.settings);
-    const ackJson = JSON.stringify(tenantDb.acknowledgedAlerts ?? {});
-    const undoJson = tenantDb.lastAutoGroupUndo ? JSON.stringify(tenantDb.lastAutoGroupUndo) : null;
-    const wizardJson = tenantDb.wizardProgress ? JSON.stringify(tenantDb.wizardProgress) : null;
-    if (shouldWriteDigest('state', hashStrings([settingsJson, ackJson, undoJson ?? 'null', wizardJson ?? 'null']))) {
+    if (writeState) {
       const now = new Date().toISOString();
       db.prepare(
         `INSERT INTO tenant_state (tenant_id, settings_json, acknowledged_alerts_json, last_auto_group_undo_json, wizard_progress_json, updated_at)
@@ -669,24 +749,22 @@ export function saveTenantToSqlite(
            last_auto_group_undo_json = excluded.last_auto_group_undo_json,
            wizard_progress_json = excluded.wizard_progress_json,
            updated_at = excluded.updated_at`
-      ).run(tenantId, settingsJson, ackJson, undoJson, wizardJson, now);
+      ).run(tenantId, stateSettingsJson, stateAckJson, stateUndoJson, stateWizardJson, now);
     }
 
-    const usersPack = serializeItemsOnce(tenantDb.users);
-    if (shouldWriteDigest('users', usersPack.digest)) {
+    if (usersDiff) {
       const rowKey = `${hashPrefix}users`;
-      const diff = computeRowDiff(rowKey, tenantDb.users, usersPack.serialized, (u) => u.id, (i) => i);
-      if (!diff.hasPrev) {
+      if (!usersDiff.hasPrev) {
         db.prepare('DELETE FROM users WHERE tenant_id = ?').run(tenantId);
-      } else if (diff.deletes.length > 0) {
+      } else if (usersDiff.deletes.length > 0) {
         const delStmt = db.prepare('DELETE FROM users WHERE tenant_id = ? AND id = ?');
-        for (const id of diff.deletes) delStmt.run(tenantId, id);
+        for (const id of usersDiff.deletes) delStmt.run(tenantId, id);
       }
-      if (diff.upserts.length > 0) {
+      if (usersDiff.upserts.length > 0) {
         const insertUser = db.prepare(
           'INSERT OR REPLACE INTO users (tenant_id, id, email, name, role, department, active, password_set, last_login_at, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        for (const rec of diff.upserts) {
+        for (const rec of usersDiff.upserts) {
           const u = rec.item;
           insertUser.run(
             tenantId,
@@ -702,20 +780,18 @@ export function saveTenantToSqlite(
           );
         }
       }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
+      pendingRowMaps.push([rowKey, usersDiff.nextMap]);
     }
 
-    const assetsPack = serializeItemsOnce(tenantDb.assets);
-    if (shouldWriteDigest('assets', assetsPack.digest)) {
+    if (assetsDiff) {
       const rowKey = `${hashPrefix}assets`;
-      const diff = computeRowDiff(rowKey, tenantDb.assets, assetsPack.serialized, (a) => a.id, (i) => i);
-      if (!diff.hasPrev) {
+      if (!assetsDiff.hasPrev) {
         db.prepare('DELETE FROM assets WHERE tenant_id = ?').run(tenantId);
-      } else if (diff.deletes.length > 0) {
+      } else if (assetsDiff.deletes.length > 0) {
         const delStmt = db.prepare('DELETE FROM assets WHERE tenant_id = ? AND id = ?');
-        for (const id of diff.deletes) delStmt.run(tenantId, id);
+        for (const id of assetsDiff.deletes) delStmt.run(tenantId, id);
       }
-      if (diff.upserts.length > 0) {
+      if (assetsDiff.upserts.length > 0) {
         const insertAsset = db.prepare(
           `INSERT OR REPLACE INTO assets (
             tenant_id, id, hostname, ip_primary, mac_address, asset_type, site, department,
@@ -723,7 +799,7 @@ export function saveTenantToSqlite(
             support_status, last_scan_at, credential_ref_id, sort_order, data_json
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         );
-        for (const rec of diff.upserts) {
+        for (const rec of assetsDiff.upserts) {
           const a = rec.item;
           insertAsset.run(
             tenantId,
@@ -747,30 +823,22 @@ export function saveTenantToSqlite(
           );
         }
       }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
+      pendingRowMaps.push([rowKey, assetsDiff.nextMap]);
     }
 
-    const swPack = serializeItemsOnce(tenantDb.installedSoftware);
-    if (shouldWriteDigest('installedSoftware', swPack.digest)) {
+    if (swDiff) {
       const rowKey = `${hashPrefix}installedSoftware`;
-      const diff = computeRowDiff(
-        rowKey,
-        tenantDb.installedSoftware,
-        swPack.serialized,
-        (s) => s.id,
-        (i) => i
-      );
-      if (!diff.hasPrev) {
+      if (!swDiff.hasPrev) {
         db.prepare('DELETE FROM installed_software WHERE tenant_id = ?').run(tenantId);
-      } else if (diff.deletes.length > 0) {
+      } else if (swDiff.deletes.length > 0) {
         const delStmt = db.prepare('DELETE FROM installed_software WHERE tenant_id = ? AND id = ?');
-        for (const id of diff.deletes) delStmt.run(tenantId, id);
+        for (const id of swDiff.deletes) delStmt.run(tenantId, id);
       }
-      if (diff.upserts.length > 0) {
+      if (swDiff.upserts.length > 0) {
         const insertSw = db.prepare(
           'INSERT OR REPLACE INTO installed_software (tenant_id, id, asset_id, name, vendor, version, source_category, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        for (const rec of diff.upserts) {
+        for (const rec of swDiff.upserts) {
           const s = rec.item;
           insertSw.run(
             tenantId,
@@ -785,24 +853,22 @@ export function saveTenantToSqlite(
           );
         }
       }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
+      pendingRowMaps.push([rowKey, swDiff.nextMap]);
     }
 
-    const updatesPack = serializeItemsOnce(tenantDb.updates);
-    if (shouldWriteDigest('updates', updatesPack.digest)) {
+    if (updatesDiff) {
       const rowKey = `${hashPrefix}updates`;
-      const diff = computeRowDiff(rowKey, tenantDb.updates, updatesPack.serialized, (u) => u.id, (i) => i);
-      if (!diff.hasPrev) {
+      if (!updatesDiff.hasPrev) {
         db.prepare('DELETE FROM updates WHERE tenant_id = ?').run(tenantId);
-      } else if (diff.deletes.length > 0) {
+      } else if (updatesDiff.deletes.length > 0) {
         const delStmt = db.prepare('DELETE FROM updates WHERE tenant_id = ? AND id = ?');
-        for (const id of diff.deletes) delStmt.run(tenantId, id);
+        for (const id of updatesDiff.deletes) delStmt.run(tenantId, id);
       }
-      if (diff.upserts.length > 0) {
+      if (updatesDiff.upserts.length > 0) {
         const insertUpd = db.prepare(
           'INSERT OR REPLACE INTO updates (tenant_id, id, external_id, severity, update_type, known_exploited, release_date, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        for (const rec of diff.upserts) {
+        for (const rec of updatesDiff.upserts) {
           const u = rec.item;
           insertUpd.run(
             tenantId,
@@ -817,30 +883,22 @@ export function saveTenantToSqlite(
           );
         }
       }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
+      pendingRowMaps.push([rowKey, updatesDiff.nextMap]);
     }
 
-    const auPack = serializeItemsOnce(tenantDb.assetUpdates);
-    if (shouldWriteDigest('assetUpdates', auPack.digest)) {
+    if (auDiff) {
       const rowKey = `${hashPrefix}assetUpdates`;
-      const diff = computeRowDiff(
-        rowKey,
-        tenantDb.assetUpdates,
-        auPack.serialized,
-        (au) => au.id,
-        (i) => i
-      );
-      if (!diff.hasPrev) {
+      if (!auDiff.hasPrev) {
         db.prepare('DELETE FROM asset_updates WHERE tenant_id = ?').run(tenantId);
-      } else if (diff.deletes.length > 0) {
+      } else if (auDiff.deletes.length > 0) {
         const delStmt = db.prepare('DELETE FROM asset_updates WHERE tenant_id = ? AND id = ?');
-        for (const id of diff.deletes) delStmt.run(tenantId, id);
+        for (const id of auDiff.deletes) delStmt.run(tenantId, id);
       }
-      if (diff.upserts.length > 0) {
+      if (auDiff.upserts.length > 0) {
         const insertAu = db.prepare(
           'INSERT OR REPLACE INTO asset_updates (tenant_id, id, asset_id, update_id, status, updated_at, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        for (const rec of diff.upserts) {
+        for (const rec of auDiff.upserts) {
           const au = rec.item;
           insertAu.run(
             tenantId,
@@ -854,32 +912,22 @@ export function saveTenantToSqlite(
           );
         }
       }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
+      pendingRowMaps.push([rowKey, auDiff.nextMap]);
     }
 
-    // Use negative sort_order counting backward from the tail so unshift(newEvent)
-    // leaves every older audit event's sort_order and hash unchanged (1 INSERT per event!).
-    const auditPack = serializeItemsOnce(tenantDb.auditLog);
-    if (shouldWriteDigest('auditLog', auditPack.digest)) {
+    if (auditDiff) {
       const rowKey = `${hashPrefix}auditLog`;
-      const diff = computeRowDiff(
-        rowKey,
-        tenantDb.auditLog,
-        auditPack.serialized,
-        (ev) => ev.id,
-        (i, total) => -(total - 1 - i)
-      );
-      if (!diff.hasPrev) {
+      if (!auditDiff.hasPrev) {
         db.prepare('DELETE FROM audit_log WHERE tenant_id = ?').run(tenantId);
-      } else if (diff.deletes.length > 0) {
+      } else if (auditDiff.deletes.length > 0) {
         const delStmt = db.prepare('DELETE FROM audit_log WHERE tenant_id = ? AND id = ?');
-        for (const id of diff.deletes) delStmt.run(tenantId, id);
+        for (const id of auditDiff.deletes) delStmt.run(tenantId, id);
       }
-      if (diff.upserts.length > 0) {
+      if (auditDiff.upserts.length > 0) {
         const insertAudit = db.prepare(
           'INSERT OR REPLACE INTO audit_log (tenant_id, id, timestamp, actor_user_id, action, target_type, target_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
         );
-        for (const rec of diff.upserts) {
+        for (const rec of auditDiff.upserts) {
           const ev = rec.item;
           insertAudit.run(
             tenantId,
@@ -894,43 +942,30 @@ export function saveTenantToSqlite(
           );
         }
       }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
+      pendingRowMaps.push([rowKey, auditDiff.nextMap]);
     }
 
-    const deleteDocAllStmt = db.prepare(
-      'DELETE FROM tenant_documents WHERE tenant_id = ? AND doc_type = ?'
-    );
-    const deleteDocOneStmt = db.prepare(
-      'DELETE FROM tenant_documents WHERE tenant_id = ? AND doc_type = ? AND item_id = ?'
-    );
-    const insertDoc = db.prepare(
-      'INSERT OR REPLACE INTO tenant_documents (tenant_id, doc_type, item_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?)'
-    );
-    for (const key of TENANT_DOC_KEYS) {
-      const items = tenantDb[key];
-      const safeItems: ReadonlyArray<unknown> = Array.isArray(items) ? items : [];
-      const docPack = serializeItemsOnce(safeItems);
-      if (!shouldWriteDigest(`doc:${key}`, docPack.digest)) continue;
-      const rowKey = `${hashPrefix}doc:${key}`;
-      const diff = computeRowDiff(
-        rowKey,
-        safeItems,
-        docPack.serialized,
-        (item, i) => {
-          const rec = item as { id?: string; date?: string };
-          return rec.id || (key === 'trendHistory' && rec.date ? `${rec.date}-${i}` : `${key}-${i}`);
-        },
-        (i) => i
+    if (docDiffs.length > 0) {
+      const deleteDocAllStmt = db.prepare(
+        'DELETE FROM tenant_documents WHERE tenant_id = ? AND doc_type = ?'
       );
-      if (!diff.hasPrev) {
-        deleteDocAllStmt.run(tenantId, key);
-      } else if (diff.deletes.length > 0) {
-        for (const itemId of diff.deletes) deleteDocOneStmt.run(tenantId, key, itemId);
+      const deleteDocOneStmt = db.prepare(
+        'DELETE FROM tenant_documents WHERE tenant_id = ? AND doc_type = ? AND item_id = ?'
+      );
+      const insertDoc = db.prepare(
+        'INSERT OR REPLACE INTO tenant_documents (tenant_id, doc_type, item_id, sort_order, data_json) VALUES (?, ?, ?, ?, ?)'
+      );
+      for (const { key, rowKey, diff } of docDiffs) {
+        if (!diff.hasPrev) {
+          deleteDocAllStmt.run(tenantId, key);
+        } else if (diff.deletes.length > 0) {
+          for (const itemId of diff.deletes) deleteDocOneStmt.run(tenantId, key, itemId);
+        }
+        for (const rec of diff.upserts) {
+          insertDoc.run(tenantId, key, rec.id, rec.sortOrder, rec.json);
+        }
+        pendingRowMaps.push([rowKey, diff.nextMap]);
       }
-      for (const rec of diff.upserts) {
-        insertDoc.run(tenantId, key, rec.id, rec.sortOrder, rec.json);
-      }
-      pendingRowMaps.push([rowKey, diff.nextMap]);
     }
   });
 
