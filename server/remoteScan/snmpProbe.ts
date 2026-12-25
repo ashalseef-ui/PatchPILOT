@@ -3,7 +3,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import tls from 'node:tls';
-import { probeSnmpV3Udp } from '../adapters.ts';
+import { probeSnmpV3Udp } from '../adapters/probes.ts';
 import { spawnWithEnv, type RemoteScanOutcome, type VaultedCredentialContext } from './context.ts';
 
 function encodeBerLength(len: number): Buffer {

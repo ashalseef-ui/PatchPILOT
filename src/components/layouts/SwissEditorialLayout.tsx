@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRight, ScanSearch } from 'lucide-react';
 import type { Asset } from '../../../shared/types.ts';
-import type { NavView } from '../dashboard/DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import { getDeviceStateMeta, type LiveFleetOverviewStats } from './layoutMetrics.ts';
 import { LiveBarSparkline } from './LayoutVisuals.tsx';
 

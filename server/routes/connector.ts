@@ -292,7 +292,11 @@ export function createConnectorRouter(): Router {
       res.status(400).json({ error: 'status must be "Completed" or "Failed".' });
       return;
     }
-    if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature) || !completedAt || !summary) {
+    if (typeof summary !== 'string' || !summary.trim() || summary.length > 2000) {
+      res.status(400).json({ error: 'summary must be a non-empty string of at most 2000 characters.' });
+      return;
+    }
+    if (typeof signature !== 'string' || !/^[a-f0-9]{64}$/i.test(signature) || !completedAt) {
       res.status(401).json({ error: 'Invalid or missing connector payload HMAC signature.' });
       return;
     }

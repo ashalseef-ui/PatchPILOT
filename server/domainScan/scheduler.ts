@@ -11,7 +11,9 @@ import {
   startActivity,
   updateActivityStep,
 } from '../services/activityTracker.ts';
-import { DEFAULT_READ_ONLY_PORTS, isWindowsManagedHost, scanDomainAndNetwork, suggestLocalCidrs } from '../domainScan.ts';
+import { isWindowsManagedHost } from './adParser.ts';
+import { suggestLocalCidrs } from './ipv4.ts';
+import { DEFAULT_READ_ONLY_PORTS, scanDomainAndNetwork } from './scanner.ts';
 import {
   CREDENTIALS_REQUIRED_ERROR,
   appendAudit,

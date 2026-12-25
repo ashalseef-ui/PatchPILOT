@@ -258,7 +258,7 @@ try{
       if($LASTEXITCODE -ne 0){
         return [PSCustomObject]@{ok=$false;notFound=$false;rebootRequired=$false;commandExecuted='schtasks.exe /Run';details=$null;error="Failed to launch SYSTEM update task: $($rOut -join ' ')"}
       }
-      for($i=0;$i -lt 150;$i++){
+      for($i=0;$i -lt 120;$i++){
         if(Test-Path -LiteralPath $outJson){
           Start-Sleep -Milliseconds 300
           $rawTxt=(Get-Content -LiteralPath $outJson -Raw -ErrorAction SilentlyContinue)

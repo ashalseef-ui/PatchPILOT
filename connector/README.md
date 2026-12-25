@@ -13,7 +13,7 @@ The PatchPilot on-premises connector runs inside private network segments where 
 1. `GET /api/connector/agent.mjs` — Downloads the standalone host inventory & optional job-executor agent script (`patchpilot-agent.mjs`).
 2. `POST /api/connector/heartbeat` — Reports connector health, version, capabilities, and optional `hostTelemetry` payload (requires `X-Connector-Token`).
 3. `GET /api/connector/jobs` — Retrieves authorized `Queued` jobs scoped to the connector (requires `X-Connector-Token`).
-4. `POST /api/connector/jobs/:jobId/result` — Submits job execution summaries signed with HMAC-SHA256 using `payloadSigningKey` over canonical JSON:
+4. `POST /api/connector/jobs/:jobId/result` — Submits job execution summaries (`summary` non-empty `<= 2000` chars) signed with 64-char hex HMAC-SHA256 using `payloadSigningKey` over canonical JSON:
    ```json
    {"jobId":"...","connectorId":"...","status":"Completed|Failed","completedAt":"<ISO-8601>","summary":"..."}
    ```

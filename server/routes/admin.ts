@@ -16,12 +16,18 @@ import {
   requireAuth,
   requireRole,
 } from '../security/middleware.ts';
+import { getVaultDiagnostics, rotateVaultMasterKey } from '../security/vault.ts';
 import {
   resolvePatchRepoDir,
   resolveSafeRepoRelativeFile,
   validateAndConfigurePatchRepoPath,
 } from '../patchRepo.ts';
-import { createSqliteBackup, getCurrentTenant, persistPlatformState } from '../storage.ts';
+import {
+  DEFAULT_TENANT_ID,
+  createSqliteBackup,
+  getCurrentTenant,
+  persistPlatformState,
+} from '../storage.ts';
 import { buildReportCsvData } from './admin/reportExport.ts';
 import { normalizeSettingsPatch } from './admin/settingsHelpers.ts';
 import { registerAdminUserRoutes } from './admin/userRoutes.ts';
@@ -38,12 +44,26 @@ export function createAdminRouter(): Router {
     (req: AuthedRequest, res) => {
       const db = getDatabase();
       const actor = req.user!;
-      const alertId = req.params.id;
+      const alertId = String(req.params.id || '').trim();
+      if (!alertId || alertId.length > 128 || !/^[a-zA-Z0-9._:-]+$/.test(alertId)) {
+        res.status(400).json({ error: 'Invalid alert identifier.' });
+        return;
+      }
+      const activeAlerts = computeAlerts(db);
+      if (!activeAlerts.some((a) => a.id === alertId)) {
+        res.status(404).json({ error: 'Alert not found or no longer active.' });
+        return;
+      }
       db.acknowledgedAlerts = db.acknowledgedAlerts ?? {};
       db.acknowledgedAlerts[alertId] = {
         by: `${actor.name} (${actor.role})`,
         at: new Date().toISOString(),
       };
+      const ackEntries = Object.entries(db.acknowledgedAlerts);
+      if (ackEntries.length > 500) {
+        ackEntries.sort((a, b) => Date.parse(b[1].at) - Date.parse(a[1].at));
+        db.acknowledgedAlerts = Object.fromEntries(ackEntries.slice(0, 500));
+      }
       appendAudit(
         db,
         actor,
@@ -114,16 +134,6 @@ export function createAdminRouter(): Router {
     const actor = req.user!;
     const patch = (req.body || {}) as Partial<typeof db.settings>;
 
-    if (typeof patch.localPatchRepoPath === 'string') {
-      try {
-        validateAndConfigurePatchRepoPath(db, patch.localPatchRepoPath, req.tenantId);
-      } catch (err) {
-        res.status(400).json({
-          error: err instanceof Error ? err.message : 'Invalid local patch storage path.',
-        });
-        return;
-      }
-    }
     if (typeof patch.alertWebhookUrl === 'string' && patch.alertWebhookUrl.trim()) {
       try {
         patch.alertWebhookUrl = await validateAlertWebhookUrl(patch.alertWebhookUrl);
@@ -146,6 +156,16 @@ export function createAdminRouter(): Router {
     if (typeof patch.orgName === 'string' && !patch.orgName.trim()) {
       res.status(400).json({ error: 'Organization name cannot be blank.' });
       return;
+    }
+    if (typeof patch.localPatchRepoPath === 'string') {
+      try {
+        validateAndConfigurePatchRepoPath(db, patch.localPatchRepoPath, req.tenantId);
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Invalid local patch storage path.',
+        });
+        return;
+      }
     }
 
     const prevSettings = { ...db.settings };
@@ -325,6 +345,12 @@ export function createAdminRouter(): Router {
   });
 
   router.post('/admin/sqlite-backup', requireAdmin, (req: AuthedRequest, res) => {
+    if (req.tenantId !== DEFAULT_TENANT_ID) {
+      res.status(403).json({
+        error: 'Instance-wide SQLite backups can only be created by the primary workspace Administrator.',
+      });
+      return;
+    }
     const actor = req.user!;
     const db = getDatabase();
     try {
@@ -345,6 +371,51 @@ export function createAdminRouter(): Router {
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : 'Failed to create WAL-safe SQLite backup.',
+      });
+    }
+  });
+
+  router.post('/admin/vault/rotate-key', requireAdmin, (req: AuthedRequest, res) => {
+    if (req.tenantId !== DEFAULT_TENANT_ID) {
+      res.status(403).json({
+        error: 'Instance-wide vault master key rotation can only be executed by the primary workspace Administrator.',
+      });
+      return;
+    }
+    const actor = req.user!;
+    const db = getDatabase();
+    const { rotateSessionSecret, rotateConnectorSecret } = (req.body || {}) as {
+      rotateSessionSecret?: boolean;
+      rotateConnectorSecret?: boolean;
+    };
+    try {
+      const result = rotateVaultMasterKey({
+        rotateSessionSecret: Boolean(rotateSessionSecret),
+        rotateConnectorSecret: Boolean(rotateConnectorSecret),
+      });
+      appendAudit(
+        db,
+        actor,
+        'VAULT_MASTER_KEY_ROTATED',
+        'Security',
+        'vault',
+        'Master Key Rotation',
+        'Previous vault key version',
+        `Rotated ${result.rotatedCount} encrypted secret(s)`,
+        `sessionRotated=${result.sessionSecretRotated}, connectorRotated=${result.connectorSecretRotated}`
+      );
+      persistDatabase();
+      res.json({
+        ok: true,
+        rotatedCount: result.rotatedCount,
+        rotatedAt: result.rotatedAt,
+        sessionSecretRotated: result.sessionSecretRotated,
+        connectorSecretRotated: result.connectorSecretRotated,
+        diagnostics: getVaultDiagnostics(),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Vault master key rotation failed.',
       });
     }
   });

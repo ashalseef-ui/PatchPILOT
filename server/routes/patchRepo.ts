@@ -286,6 +286,12 @@ export function createPatchRepoRouter(): Router {
     let matchedCount = (db.stagedPatches ?? []).filter((s) => Boolean(s.updateId)).length;
 
     try {
+      if (typeof body.localPatchRepoPath === 'string') {
+        const result = validateAndConfigurePatchRepoPath(db, body.localPatchRepoPath, tenantId);
+        health = result.health;
+        scannedCount = result.scan.scannedCount;
+        matchedCount = result.scan.matchedCount;
+      }
       if (body.patchRepoMode === 'local' || body.patchRepoMode === 'shared') {
         db.settings.patchRepoMode = body.patchRepoMode;
         if (body.patchRepoMode === 'shared' && body.organizeByUpdateFolders === undefined) {
@@ -297,12 +303,6 @@ export function createPatchRepoRouter(): Router {
       }
       if (typeof body.organizeByUpdateFolders === 'boolean') {
         db.settings.organizeByUpdateFolders = body.organizeByUpdateFolders;
-      }
-      if (typeof body.localPatchRepoPath === 'string') {
-        const result = validateAndConfigurePatchRepoPath(db, body.localPatchRepoPath, tenantId);
-        health = result.health;
-        scannedCount = result.scan.scannedCount;
-        matchedCount = result.scan.matchedCount;
       }
       if (typeof body.preferLocalPatchRepo === 'boolean') {
         db.settings.preferLocalPatchRepo = body.preferLocalPatchRepo;
@@ -317,6 +317,7 @@ export function createPatchRepoRouter(): Router {
         db.settings.preferLocalPatchRepo = true;
       }
     } catch (err) {
+      db.settings = prevSettings;
       res.status(400).json({
         error:
           err instanceof Error
@@ -378,6 +379,11 @@ export function createPatchRepoRouter(): Router {
         error: err instanceof Error ? err.message : 'Failed to scan local patch repository.',
       });
     }
+  });
+
+  router.get('/quarantine', (_req: AuthedRequest, res) => {
+    const db = getDatabase();
+    res.json({ quarantinedPatches: db.quarantinedPatches ?? [] });
   });
 
   // Mutating artifact staging/downloading/deletion enforces Operator/Admin role
@@ -601,11 +607,6 @@ export function createPatchRepoRouter(): Router {
     );
     persistDatabase();
     res.json({ ok: true, removed });
-  });
-
-  router.get('/quarantine', (_req: AuthedRequest, res) => {
-    const db = getDatabase();
-    res.json({ quarantinedPatches: db.quarantinedPatches ?? [] });
   });
 
   router.delete('/quarantine/:id', (req: AuthedRequest, res) => {

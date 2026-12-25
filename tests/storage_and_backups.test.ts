@@ -376,13 +376,67 @@ describe('SQLite Storage, Stress/Recovery, Encrypted Backups (.ppbackup) & OOXML
       saveTenantToSqlite(tenantDir, 't-alpha', dbA);
       assert.equal(loadTenantFromSqlite(tenantDir, 't-alpha')?.assets[0]?.hostname, 'ALPHA-01');
 
-      const badDir = createTempDir('pp-corrupt-json-');
-      saveTenantToSqlite(badDir, 't-bad', dbA);
+      const schemaDir = createTempDir('pp-normalized-schema-');
+      saveTenantToSqlite(schemaDir, 't-norm', dbA);
       closeSqlite();
-      const rawDb = new DatabaseSync(getSqliteDatabasePath(badDir));
-      rawDb.prepare('UPDATE assets SET data_json = ? WHERE tenant_id = ? AND id = ?').run('{not-valid-json', 't-bad', 'shared-id');
-      rawDb.close();
-      assert.throws(() => loadTenantFromSqlite(badDir, 't-bad'), /Corrupt JSON in SQLite assets\[t-bad:shared-id\]\.data_json/);
+      const normDb = new DatabaseSync(getSqliteDatabasePath(schemaDir), { readOnly: true });
+      try {
+        const tables = (normDb.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name);
+        assert.equal(tables.includes('tenant_documents'), false, 'tenant_documents blob table must not exist');
+        assert.equal(tables.includes('tenant_state'), false, 'tenant_state JSON table must not exist');
+        for (const t of tables) {
+          const cols = (normDb.prepare(`PRAGMA table_info("${t.replace(/"/g, '""')}")`).all() as Array<{ name: string }>).map((c) => c.name);
+          assert.equal(cols.some((c) => c.endsWith('_json')), false, `Table ${t} must not contain any *_json blob column`);
+        }
+      } finally {
+        normDb.close();
+      }
+
+      // Legacy v1 blob SQLite database auto-migrates losslessly to normalized v2 schema
+      const legacyDir = createTempDir('pp-legacy-blob-migrate-');
+      const rawLegacy = new DatabaseSync(getSqliteDatabasePath(legacyDir));
+      rawLegacy.exec(`
+        CREATE TABLE platform_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE tenants (id TEXT PRIMARY KEY, name TEXT NOT NULL, slug TEXT NOT NULL, subscription_status TEXT NOT NULL, billing_email TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL, sso_config_json TEXT NOT NULL);
+        CREATE TABLE tenant_state (tenant_id TEXT PRIMARY KEY, settings_json TEXT NOT NULL, acknowledged_alerts_json TEXT NOT NULL DEFAULT '{}', last_auto_group_undo_json TEXT, wizard_progress_json TEXT, updated_at TEXT NOT NULL);
+        CREATE TABLE users (tenant_id TEXT NOT NULL, id TEXT NOT NULL, email TEXT NOT NULL, name TEXT NOT NULL, role TEXT NOT NULL, department TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, password_set INTEGER NOT NULL DEFAULT 0, last_login_at TEXT, sort_order INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (tenant_id, id));
+        CREATE TABLE assets (tenant_id TEXT NOT NULL, id TEXT NOT NULL, hostname TEXT NOT NULL, ip_primary TEXT, mac_address TEXT, asset_type TEXT NOT NULL, site TEXT NOT NULL, department TEXT NOT NULL, environment TEXT NOT NULL, criticality TEXT NOT NULL, group_tag TEXT, sub_group_tag TEXT, connector_health TEXT NOT NULL, support_status TEXT NOT NULL, last_scan_at TEXT, credential_ref_id TEXT, sort_order INTEGER NOT NULL DEFAULT 0, data_json TEXT NOT NULL, PRIMARY KEY (tenant_id, id));
+        CREATE TABLE tenant_documents (tenant_id TEXT NOT NULL, doc_type TEXT NOT NULL, item_id TEXT NOT NULL, sort_order INTEGER NOT NULL DEFAULT 0, data_json TEXT NOT NULL, PRIMARY KEY (tenant_id, doc_type, item_id));
+      `);
+      rawLegacy.prepare('INSERT INTO platform_meta (key, value) VALUES (?, ?)').run('schemaVersion', '3');
+      rawLegacy.prepare('INSERT INTO tenants VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(
+        't-old', 'Legacy Corp', 'legacy-corp', 'Active', 'ops@legacy.test', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z',
+        JSON.stringify({ enabled: true, provider: 'OIDC', issuerUrl: 'https://idp.legacy.test', clientId: 'cid', domainHint: 'legacy.test', enforceSso: false, defaultRole: 'Read-only user' })
+      );
+      rawLegacy.prepare('INSERT INTO tenant_state VALUES (?, ?, ?, ?, ?, ?)').run(
+        't-old', JSON.stringify(dbA.settings), JSON.stringify({ 'alert-1': { by: 'Admin', at: '2026-01-02T00:00:00.000Z' } }),
+        null, JSON.stringify({ lastStepId: 'discover', skippedStepIds: ['credentials'], credentialsPending: true, completedAt: null, savedAt: '2026-01-02T00:00:00.000Z' }), '2026-01-02T00:00:00.000Z'
+      );
+      rawLegacy.prepare('INSERT INTO assets VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)').run(
+        't-old', 'old-ast-1', 'LEGACY-HOST-01', '10.9.9.9', 'aa:bb:cc:dd:ee:ff', 'Windows Server', 'HQ', 'IT', 'Production', 'High', null, null, 'Healthy', 'Supported', null, null, 0,
+        JSON.stringify(makeAsset({ id: 'old-ast-1', hostname: 'LEGACY-HOST-01', ipAddresses: ['10.9.9.9'], tags: ['migrated'] }))
+      );
+      rawLegacy.prepare('INSERT INTO tenant_documents VALUES (?, ?, ?, ?, ?)').run(
+        't-old', 'savedFilters', 'sf-old', 0, JSON.stringify({ id: 'sf-old', view: 'assets', name: 'Migrated Filter', criteria: { site: 'HQ' } })
+      );
+      rawLegacy.close();
+      const migratedOld = loadTenantFromSqlite(legacyDir, 't-old');
+      assert.equal(migratedOld?.assets[0]?.hostname, 'LEGACY-HOST-01');
+      assert.deepEqual(migratedOld?.assets[0]?.ipAddresses, ['10.9.9.9']);
+      assert.deepEqual(migratedOld?.assets[0]?.tags, ['migrated']);
+      assert.equal(migratedOld?.acknowledgedAlerts?.['alert-1']?.by, 'Admin');
+      assert.equal(migratedOld?.wizardProgress?.credentialsPending, true);
+      assert.equal(migratedOld?.savedFilters[0]?.criteria?.site, 'HQ');
+      closeSqlite();
+      const postMigProbe = new DatabaseSync(getSqliteDatabasePath(legacyDir), { readOnly: true });
+      try {
+        const migTables = (postMigProbe.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>).map((r) => r.name);
+        assert.equal(migTables.includes('tenant_documents'), false);
+        assert.equal(migTables.includes('tenant_state'), false);
+      } finally {
+        postMigProbe.close();
+      }
+
 
       // Audit FIFO cap at 5,000
       const capDb = createLiveDatabase();

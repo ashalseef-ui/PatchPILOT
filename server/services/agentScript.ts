@@ -26,9 +26,26 @@ const CONTROL_PLANE_URL = (args.url || process.env.PATCHPILOT_URL || 'http://loc
 const CONNECTOR_ID = args.id || process.env.PATCHPILOT_CONNECTOR_ID || '';
 const CONNECTOR_TOKEN = args.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
 const CONNECTOR_SIGNING_KEY = args['signing-key'] || process.env.PATCHPILOT_CONNECTOR_SIGNING_KEY || '';
+const ALLOW_INSECURE_HTTP = args['allow-insecure-http'] === 'true' || process.env.PATCHPILOT_ALLOW_INSECURE_HTTP === 'true';
 const EXECUTE_JOBS = args['execute-jobs'] === 'true' || args.watch === 'true';
 const WATCH_MODE = args.watch === 'true';
 const WATCH_INTERVAL_MS = Math.max(5000, (Number(args.interval) || 30) * 1000);
+
+if (args.token || args['signing-key']) {
+  console.warn('Warning: Passing --token or --signing-key via CLI arguments exposes secrets in process listings. Prefer PATCHPILOT_CONNECTOR_TOKEN and PATCHPILOT_CONNECTOR_SIGNING_KEY environment variables.');
+}
+try {
+  const parsedUrl = new URL(CONTROL_PLANE_URL);
+  const host = parsedUrl.hostname.toLowerCase();
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+  if (parsedUrl.protocol === 'http:' && !isLoopback && !ALLOW_INSECURE_HTTP) {
+    console.error(\`Refusing to send connector credentials over plaintext HTTP to \${CONTROL_PLANE_URL}. Use HTTPS or explicitly pass --allow-insecure-http=true.\`);
+    process.exit(1);
+  }
+} catch {
+  console.error(\`Invalid control-plane URL: \${CONTROL_PLANE_URL}\`);
+  process.exit(1);
+}
 
 const PROTECTED_PKGS = new Set([
   'apt', 'apt-get', 'base-files', 'bash', 'ca-certificates', 'coreutils', 'csrss', 'dash', 'dnf',
@@ -346,7 +363,15 @@ async function runPs(script, timeout = 25000) {
             shell,
             psArgs,
             { timeout, maxBuffer: 12 * 1024 * 1024, windowsHide: true },
-            (err, stdout) => resolve(!err && stdout && stdout.trim() ? stdout : (stdout && stdout.trim() ? stdout : ''))
+            (err, stdout, stderr) => {
+              if (err) {
+                const detail = String(stderr || err.message || '').trim().slice(0, 240);
+                if (detail) console.error(\`[agent] \${shell} failed: \${detail}\`);
+                resolve('');
+                return;
+              }
+              resolve(stdout && stdout.trim() ? stdout : '');
+            }
           );
           if (child.stdin) {
             child.stdin.on('error', () => {});
@@ -717,13 +742,19 @@ async function run() {
   if (WATCH_MODE) {
     let passInFlight = false;
     console.log(\`Polling for queued jobs every \${Math.round(WATCH_INTERVAL_MS / 1000)}s...\`);
-    setInterval(() => {
+    const timer = setInterval(() => {
       if (passInFlight) return;
       passInFlight = true;
       runSinglePass()
         .catch((e) => console.error('Agent pass error:', e.message))
         .finally(() => { passInFlight = false; });
     }, WATCH_INTERVAL_MS);
+    const stop = () => {
+      clearInterval(timer);
+      process.exit(0);
+    };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
   }
 }
 

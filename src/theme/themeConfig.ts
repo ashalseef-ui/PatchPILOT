@@ -1,53 +1,28 @@
 import {
   CONCEPT_THEME_PRESETS,
   getConceptMiniPreviewBackground,
-  type ConceptThemePresetId,
 } from './conceptThemes.ts';
+import type {
+  ColorMode,
+  ConceptThemePresetId,
+  DensityMode,
+  DesignStyle,
+  LayoutMode,
+  RadiusMode,
+  ThemePreset,
+  ThemePresetId,
+} from './themeTypes.ts';
 
-export type ThemePresetId =
-  | 'studio-obsidian'
-  | 'tactical-amber'
-  | 'nordic-daylight'
-  | 'spatial-atlas'
-  | 'prism-pulse'
-  | ConceptThemePresetId;
-
-export type LayoutMode = 'sidebar' | 'rail-dock' | 'top-ribbon' | 'floating-dock';
-
-export type DensityMode = 'compact' | 'balanced' | 'spacious';
-
-export type RadiusMode = 'sharp' | 'crisp' | 'soft';
-
-export type ColorMode = 'dark' | 'light';
-
-export type DesignStyle =
-  | 'workbench'
-  | 'frosted-glass'
-  | 'editorial'
-  | 'technical-hud'
-  | 'high-contrast'
-  | 'layered-slate';
-
-export interface ThemePreset {
-  id: ThemePresetId;
-  name: string;
-  colorMode: ColorMode;
-  designStyle: DesignStyle;
-  designLabel: string;
-  tagline: string;
-  defaultLayout: LayoutMode;
-  defaultRadius: RadiusMode;
-  defaultAccent: string;
-  defaultAccentLabel: string;
-  swatches: {
-    canvas: string;
-    surface: string;
-    border: string;
-    accent: string;
-    secondary: string;
-    text: string;
-  };
-}
+export type {
+  ColorMode,
+  ConceptThemePresetId,
+  DensityMode,
+  DesignStyle,
+  LayoutMode,
+  RadiusMode,
+  ThemePreset,
+  ThemePresetId,
+};
 
 export interface LayoutOption {
   id: LayoutMode;

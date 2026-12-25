@@ -1,17 +1,6 @@
-import type { DesignStyle, ThemePreset } from './themeConfig.ts';
+import type { ConceptThemePresetId, DesignStyle, ThemePreset } from './themeTypes.ts';
 
-export type ConceptThemePresetId =
-  | 'bento-aurora'
-  | 'obsidian-emerald'
-  | 'action-daylight'
-  | 'spatial-glass'
-  | 'swiss-editorial'
-  | 'spotlight-console'
-  | 'aurora-glass'
-  | 'high-contrast'
-  | 'twilight-slate'
-  | 'monochrome-ink'
-  | 'blueprint-grid';
+export type { ConceptThemePresetId };
 
 export type ConceptThemePreset = Omit<ThemePreset, 'id'> & {
   id: ConceptThemePresetId;

@@ -124,6 +124,57 @@ export function registerAssetInstallRoutes(router: Router): void {
         res.status(400).json({ error: 'Additional MSI arguments must be under 1000 characters and cannot contain control characters.' });
         return;
       }
+      const extraTokens: string[] = [];
+      if (rawExtra) {
+        const extraRegex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
+        let m: RegExpExecArray | null;
+        while ((m = extraRegex.exec(rawExtra)) !== null) {
+          const val = m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[0];
+          if (val) extraTokens.push(val);
+        }
+        if (extraTokens.length > 24) {
+          res.status(400).json({ error: 'Too many additional MSI arguments (maximum 24 tokens).' });
+          return;
+        }
+        const allowedFlags = new Set(['/qn', '/quiet', '/passive', '/norestart', '/n']);
+        const blockedProps = new Set(['TRANSFORMS', 'PATCH', 'MSIPATCH', 'MSIPATCHREMOVE', 'ACTION', 'LOG']);
+        for (const tok of extraTokens) {
+          const lower = tok.toLowerCase();
+          if (tok.startsWith('/') || tok.startsWith('-')) {
+            if (!allowedFlags.has(lower)) {
+              res.status(400).json({
+                error: `Disallowed MSI flag "${tok}". Only silent/no-restart flags (/qn, /quiet, /passive, /norestart) and safe PROPERTY=VALUE pairs are permitted.`,
+              });
+              return;
+            }
+            continue;
+          }
+          const eqIdx = tok.indexOf('=');
+          if (eqIdx <= 0) {
+            res.status(400).json({
+              error: `Invalid MSI argument "${tok}". Use PROPERTY=VALUE syntax or allowed silent flags.`,
+            });
+            return;
+          }
+          const propName = tok.slice(0, eqIdx);
+          const propVal = tok.slice(eqIdx + 1);
+          if (!/^[A-Za-z][A-Za-z0-9_]{0,63}$/.test(propName)) {
+            res.status(400).json({ error: `Invalid MSI property name "${propName}".` });
+            return;
+          }
+          const upperProp = propName.toUpperCase();
+          if (blockedProps.has(upperProp)) {
+            res.status(400).json({ error: `MSI property "${propName}" is not permitted via additionalArgs.` });
+            return;
+          }
+          if (upperProp === 'REBOOT' && !['reallysuppress', 'suppress'].includes(propVal.trim().toLowerCase())) {
+            res.status(400).json({
+              error: 'REBOOT property may only be set to ReallySuppress or Suppress.',
+            });
+            return;
+          }
+        }
+      }
 
       const maskedToken = cleanToken
         ? cleanToken.length > 10
@@ -173,14 +224,9 @@ export function registerAssetInstallRoutes(router: Router): void {
         if (cleanToken) {
           execArgs.push(`SITE_TOKEN=${cleanToken}`);
         }
-        if (rawExtra) {
-          const extraRegex = /[^\s"']+|"([^"]*)"|'([^']*)'/g;
-          let m: RegExpExecArray | null;
-          while ((m = extraRegex.exec(rawExtra)) !== null) {
-            const val = m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[0];
-            if (val && !execArgs.includes(val)) {
-              execArgs.push(val);
-            }
+        for (const val of extraTokens) {
+          if (!execArgs.includes(val)) {
+            execArgs.push(val);
           }
         }
         if (!execArgs.some((a) => a.toLowerCase() === '/qn' || a.toLowerCase() === '/quiet' || a.toLowerCase() === '/passive')) {

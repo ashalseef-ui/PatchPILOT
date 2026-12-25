@@ -16,12 +16,14 @@ const KEYS_FILE = process.env.PATCHPILOT_KEYS_FILE?.trim()
   ? path.resolve(process.cwd(), process.env.PATCHPILOT_KEYS_FILE.trim())
   : path.join(DATA_DIR, '.patchpilot-keys.json');
 const VAULT_FILE = path.join(DATA_DIR, 'vault-store.json');
+const MIN_SECRET_LENGTH = 32;
 
 interface PersistedKeyBundle {
   sessionSecret: string;
   connectorSecret: string;
   vaultKey: string;
   createdAt: string;
+  rotatedAt?: string;
 }
 
 interface VaultEntry {
@@ -159,15 +161,50 @@ function loadOrCreatePersistedKeys(): {
   const envConnector = process.env.PATCHPILOT_CONNECTOR_SECRET?.trim();
   const envVault = process.env.PATCHPILOT_VAULT_KEY?.trim();
 
-  const sessionFromEnv = Boolean(envSession && envSession.length >= 16);
-  const connectorFromEnv = Boolean(envConnector && envConnector.length >= 16);
-  const vaultFromEnv = Boolean(envVault && envVault.length >= 16);
+  if (envSession && envSession.length < MIN_SECRET_LENGTH) {
+    throw new Error(`PATCHPILOT_SESSION_SECRET must be at least ${MIN_SECRET_LENGTH} characters long.`);
+  }
+  if (envConnector && envConnector.length < MIN_SECRET_LENGTH) {
+    throw new Error(`PATCHPILOT_CONNECTOR_SECRET must be at least ${MIN_SECRET_LENGTH} characters long.`);
+  }
+  if (envVault && envVault.length < MIN_SECRET_LENGTH) {
+    throw new Error(`PATCHPILOT_VAULT_KEY must be at least ${MIN_SECRET_LENGTH} characters long.`);
+  }
+
+  const sessionFromEnv = Boolean(envSession && envSession.length >= MIN_SECRET_LENGTH);
+  const connectorFromEnv = Boolean(envConnector && envConnector.length >= MIN_SECRET_LENGTH);
+  const vaultFromEnv = Boolean(envVault && envVault.length >= MIN_SECRET_LENGTH);
+
+  if (
+    process.env.NODE_ENV === 'production' &&
+    process.env.PATCHPILOT_ALLOW_DISK_KEYS !== 'true' &&
+    (!sessionFromEnv || !connectorFromEnv || !vaultFromEnv)
+  ) {
+    const missing: string[] = [];
+    if (!sessionFromEnv) missing.push('PATCHPILOT_SESSION_SECRET');
+    if (!connectorFromEnv) missing.push('PATCHPILOT_CONNECTOR_SECRET');
+    if (!vaultFromEnv) missing.push('PATCHPILOT_VAULT_KEY');
+    throw new Error(
+      `Production startup requires env secrets (${missing.join(', ')}, each >= ${MIN_SECRET_LENGTH} chars). Set PATCHPILOT_ALLOW_DISK_KEYS=true only for single-node appliances.`
+    );
+  }
+
+  if (fs.existsSync(KEYS_FILE)) {
+    try {
+      const mode = fs.statSync(KEYS_FILE).mode & 0o777;
+      if ((mode & 0o077) !== 0) {
+        fs.chmodSync(KEYS_FILE, 0o600);
+      }
+    } catch {
+      // Windows filesystems ignore POSIX chmod
+    }
+  }
 
   let changed = false;
   const sessionSecret =
     sessionFromEnv && envSession
       ? envSession
-      : persisted.sessionSecret && persisted.sessionSecret.length >= 32
+      : persisted.sessionSecret && persisted.sessionSecret.length >= MIN_SECRET_LENGTH
         ? persisted.sessionSecret
         : (() => {
             changed = true;
@@ -177,7 +214,7 @@ function loadOrCreatePersistedKeys(): {
   const connectorSecret =
     connectorFromEnv && envConnector
       ? envConnector
-      : persisted.connectorSecret && persisted.connectorSecret.length >= 32
+      : persisted.connectorSecret && persisted.connectorSecret.length >= MIN_SECRET_LENGTH
         ? persisted.connectorSecret
         : (() => {
             changed = true;
@@ -187,7 +224,7 @@ function loadOrCreatePersistedKeys(): {
   const vaultKey =
     vaultFromEnv && envVault
       ? envVault
-      : persisted.vaultKey && persisted.vaultKey.length >= 32
+      : persisted.vaultKey && persisted.vaultKey.length >= MIN_SECRET_LENGTH
         ? persisted.vaultKey
         : (() => {
             changed = true;
@@ -257,13 +294,27 @@ export function restoreMasterKeyBundle(bundle: MasterKeyBundle): {
   if (
     !bundle ||
     typeof bundle.sessionSecret !== 'string' ||
-    bundle.sessionSecret.length < 16 ||
+    bundle.sessionSecret.length < MIN_SECRET_LENGTH ||
     typeof bundle.connectorSecret !== 'string' ||
-    bundle.connectorSecret.length < 16 ||
+    bundle.connectorSecret.length < MIN_SECRET_LENGTH ||
     typeof bundle.vaultKey !== 'string' ||
-    bundle.vaultKey.length < 16
+    bundle.vaultKey.length < MIN_SECRET_LENGTH
   ) {
-    throw new Error('Backup key bundle is missing valid master key material.');
+    throw new Error(
+      `Backup key bundle is missing valid master key material (minimum ${MIN_SECRET_LENGTH} characters each).`
+    );
+  }
+  const envConflicts: string[] = [];
+  const envSession = process.env.PATCHPILOT_SESSION_SECRET?.trim();
+  const envConnector = process.env.PATCHPILOT_CONNECTOR_SECRET?.trim();
+  const envVault = process.env.PATCHPILOT_VAULT_KEY?.trim();
+  if (envSession && envSession !== bundle.sessionSecret) envConflicts.push('PATCHPILOT_SESSION_SECRET');
+  if (envConnector && envConnector !== bundle.connectorSecret) envConflicts.push('PATCHPILOT_CONNECTOR_SECRET');
+  if (envVault && envVault !== bundle.vaultKey) envConflicts.push('PATCHPILOT_VAULT_KEY');
+  if (envConflicts.length > 0) {
+    throw new Error(
+      `Cannot restore backup master keys while differing environment variable(s) are set (${envConflicts.join(', ')}). Update or unset them first so the next restart stays aligned with the restored vault.`
+    );
   }
   const sessionSecretChanged = bundle.sessionSecret !== SESSION_SECRET;
   let keysBackupPath: string | null = null;
@@ -303,6 +354,184 @@ export function restoreMasterKeyBundle(bundle: MasterKeyBundle): {
   vaultMasterKey = crypto.createHash('sha256').update(bundle.vaultKey).digest();
   keyLoadError = null;
   return { sessionSecretChanged, keysBackupPath };
+}
+
+export function rotateVaultMasterKey(options?: {
+  newVaultKey?: string;
+  rotateSessionSecret?: boolean;
+  rotateConnectorSecret?: boolean;
+}): {
+  rotatedCount: number;
+  rotatedAt: string;
+  keysBackupPath: string | null;
+  sessionSecretRotated: boolean;
+  connectorSecretRotated: boolean;
+} {
+  const envSession = process.env.PATCHPILOT_SESSION_SECRET?.trim();
+  const envConnector = process.env.PATCHPILOT_CONNECTOR_SECRET?.trim();
+  const envVault = process.env.PATCHPILOT_VAULT_KEY?.trim();
+  if (envVault) {
+    throw new Error(
+      'Cannot rotate vault master key while PATCHPILOT_VAULT_KEY is pinned by environment variable.'
+    );
+  }
+  const rotateSessionSecret = Boolean(options?.rotateSessionSecret);
+  const rotateConnectorSecret = Boolean(options?.rotateConnectorSecret);
+  if (rotateSessionSecret && envSession) {
+    throw new Error(
+      'Cannot rotate session secret while PATCHPILOT_SESSION_SECRET is pinned by environment variable.'
+    );
+  }
+  if (rotateConnectorSecret && envConnector) {
+    throw new Error(
+      'Cannot rotate connector secret while PATCHPILOT_CONNECTOR_SECRET is pinned by environment variable.'
+    );
+  }
+
+  const nextVaultKey = options?.newVaultKey?.trim() || crypto.randomBytes(32).toString('hex');
+  if (nextVaultKey.length < MIN_SECRET_LENGTH) {
+    throw new Error(`New vault master key must be at least ${MIN_SECRET_LENGTH} characters long.`);
+  }
+  const nextSessionSecret = rotateSessionSecret
+    ? crypto.randomBytes(32).toString('hex')
+    : SESSION_SECRET;
+  const nextConnectorSecret = rotateConnectorSecret
+    ? crypto.randomBytes(32).toString('hex')
+    : CONNECTOR_SIGNING_SECRET;
+  const nextMasterKeyBuf = crypto.createHash('sha256').update(nextVaultKey).digest();
+  const rotatedAt = new Date().toISOString();
+
+  // Phase 1: decrypt every entry under the current key before mutating storage or keys
+  const previousRecords: VaultEntryRecord[] = [];
+  const reEncryptedRecords: VaultEntryRecord[] = [];
+  for (const [vaultKeyId, entry] of serverVault.entries()) {
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      vaultMasterKey,
+      Buffer.from(entry.iv, 'base64')
+    );
+    decipher.setAAD(Buffer.from(`${entry.tenantId}:${vaultKeyId}`, 'utf8'));
+    decipher.setAuthTag(Buffer.from(entry.tag, 'base64'));
+    const plaintext = Buffer.concat([
+      decipher.update(Buffer.from(entry.encryptedPayload, 'base64')),
+      decipher.final(),
+    ]).toString('utf8');
+
+    previousRecords.push({
+      vaultKeyId,
+      tenantId: entry.tenantId,
+      encryptedPayload: entry.encryptedPayload,
+      iv: entry.iv,
+      tag: entry.tag,
+      keyVersion: entry.keyVersion,
+      updatedAt: entry.updatedAt,
+    });
+
+    const iv = crypto.randomBytes(12);
+    const cipher = crypto.createCipheriv('aes-256-gcm', nextMasterKeyBuf, iv);
+    cipher.setAAD(Buffer.from(`${entry.tenantId}:${vaultKeyId}`, 'utf8'));
+    const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+    reEncryptedRecords.push({
+      vaultKeyId,
+      tenantId: entry.tenantId,
+      encryptedPayload: encrypted.toString('base64'),
+      iv: iv.toString('base64'),
+      tag: cipher.getAuthTag().toString('base64'),
+      keyVersion: entry.keyVersion + 1,
+      updatedAt: rotatedAt,
+    });
+  }
+
+  // Phase 2: snapshot existing keys file with restricted mode
+  const prevKeys = { ...resolvedKeys };
+  const prevSession = SESSION_SECRET;
+  const prevConnector = CONNECTOR_SIGNING_SECRET;
+  const prevMasterKeyBuf = vaultMasterKey;
+  let keysBackupPath: string | null = null;
+  let createdAt = rotatedAt;
+  if (fs.existsSync(KEYS_FILE)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8')) as Partial<PersistedKeyBundle>;
+      if (typeof parsed.createdAt === 'string' && parsed.createdAt) {
+        createdAt = parsed.createdAt;
+      }
+      const stamp = rotatedAt.replace(/[:.]/g, '-');
+      keysBackupPath = `${KEYS_FILE}.pre-rotate.${stamp}.bak`;
+      fs.copyFileSync(KEYS_FILE, keysBackupPath);
+      try {
+        fs.chmodSync(keysBackupPath, 0o600);
+      } catch {
+        // Windows filesystems ignore POSIX chmod
+      }
+    } catch {
+      keysBackupPath = null;
+    }
+  }
+
+  // Phase 3: persist re-encrypted vault entries and updated key bundle with rollback on error
+  try {
+    if (reEncryptedRecords.length > 0) {
+      upsertVaultEntriesBatchInSqlite(DATA_DIR, reEncryptedRecords);
+    }
+    atomicWriteJsonRestricted(KEYS_FILE, {
+      sessionSecret: envSession ? '' : nextSessionSecret,
+      connectorSecret: envConnector ? '' : nextConnectorSecret,
+      vaultKey: nextVaultKey,
+      createdAt,
+      rotatedAt,
+    });
+  } catch (err) {
+    try {
+      if (previousRecords.length > 0) {
+        upsertVaultEntriesBatchInSqlite(DATA_DIR, previousRecords);
+      }
+      if (keysBackupPath && fs.existsSync(keysBackupPath)) {
+        fs.copyFileSync(keysBackupPath, KEYS_FILE);
+        try {
+          fs.chmodSync(KEYS_FILE, 0o600);
+        } catch {
+          // Windows filesystems ignore POSIX chmod
+        }
+      }
+    } catch {
+      // Preserve original error
+    }
+    resolvedKeys = prevKeys;
+    SESSION_SECRET = prevSession;
+    CONNECTOR_SIGNING_SECRET = prevConnector;
+    vaultMasterKey = prevMasterKeyBuf;
+    throw err;
+  }
+
+  for (const rec of reEncryptedRecords) {
+    serverVault.set(rec.vaultKeyId, {
+      encryptedPayload: rec.encryptedPayload,
+      iv: rec.iv,
+      tag: rec.tag,
+      tenantId: rec.tenantId,
+      keyVersion: rec.keyVersion,
+      updatedAt: rec.updatedAt,
+    });
+  }
+  resolvedKeys = {
+    sessionSecret: nextSessionSecret,
+    connectorSecret: nextConnectorSecret,
+    vaultKey: nextVaultKey,
+    persistentKeysActive: true,
+  };
+  SESSION_SECRET = nextSessionSecret;
+  CONNECTOR_SIGNING_SECRET = nextConnectorSecret;
+  vaultMasterKey = nextMasterKeyBuf;
+  keyLoadError = null;
+  vaultLoadError = null;
+
+  return {
+    rotatedCount: reEncryptedRecords.length,
+    rotatedAt,
+    keysBackupPath,
+    sessionSecretRotated: rotateSessionSecret,
+    connectorSecretRotated: rotateConnectorSecret,
+  };
 }
 
 export function encryptAutoBackupPassphrase(passphrase: string): {
@@ -435,7 +664,7 @@ export function reloadVaultFromStorage(): void {
           updatedAt: rec.updatedAt,
         });
       }
-      console.log(`[vault] Migrated ${toMigrate.length} encrypted vault secret(s) into SQLite.`);
+      console.info(`[vault] Migrated ${toMigrate.length} encrypted vault secret(s) into SQLite.`);
     }
     archiveMigratedLegacyVaultFile();
     vaultLoadError = null;
@@ -457,6 +686,8 @@ export function getVaultDiagnostics(): {
   persistentKeysActive: boolean;
   vaultLoadError: string | null;
   keyLoadError: string | null;
+  keyRotationSupported: boolean;
+  keyFilePermissionsRestricted: boolean;
   envSecretsConfigured: {
     sessionSecret: boolean;
     connectorSecret: boolean;
@@ -464,6 +695,14 @@ export function getVaultDiagnostics(): {
     adminPasscode: boolean;
   };
 } {
+  let keyFilePermissionsRestricted = !fs.existsSync(KEYS_FILE);
+  if (fs.existsSync(KEYS_FILE)) {
+    try {
+      keyFilePermissionsRestricted = (fs.statSync(KEYS_FILE).mode & 0o077) === 0;
+    } catch {
+      keyFilePermissionsRestricted = true;
+    }
+  }
   return {
     vaultEntries: serverVault.size,
     storageBackend: 'sqlite',
@@ -471,16 +710,20 @@ export function getVaultDiagnostics(): {
     persistentKeysActive: resolvedKeys.persistentKeysActive,
     vaultLoadError,
     keyLoadError,
+    keyRotationSupported: !process.env.PATCHPILOT_VAULT_KEY?.trim(),
+    keyFilePermissionsRestricted,
     envSecretsConfigured: {
       sessionSecret: Boolean(
-        process.env.PATCHPILOT_SESSION_SECRET && process.env.PATCHPILOT_SESSION_SECRET.trim().length >= 16
+        process.env.PATCHPILOT_SESSION_SECRET &&
+          process.env.PATCHPILOT_SESSION_SECRET.trim().length >= MIN_SECRET_LENGTH
       ),
       connectorSecret: Boolean(
         process.env.PATCHPILOT_CONNECTOR_SECRET &&
-          process.env.PATCHPILOT_CONNECTOR_SECRET.trim().length >= 16
+          process.env.PATCHPILOT_CONNECTOR_SECRET.trim().length >= MIN_SECRET_LENGTH
       ),
       vaultKey: Boolean(
-        process.env.PATCHPILOT_VAULT_KEY && process.env.PATCHPILOT_VAULT_KEY.trim().length >= 16
+        process.env.PATCHPILOT_VAULT_KEY &&
+          process.env.PATCHPILOT_VAULT_KEY.trim().length >= MIN_SECRET_LENGTH
       ),
       adminPasscode: Boolean(
         process.env.PATCHPILOT_ADMIN_PASSCODE && process.env.PATCHPILOT_ADMIN_PASSCODE.trim().length > 0

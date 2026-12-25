@@ -1,7 +1,8 @@
 import os from 'node:os';
 import { getProtocolDefinition } from '../../shared/credentials.ts';
 import type { Asset, AssetHardwareDetails } from '../../shared/types.ts';
-import { type DiscoveryResult, probeTcpPort } from '../adapters.ts';
+import { probeTcpPort } from '../adapters/probes.ts';
+import type { DiscoveryResult } from '../adapters/types.ts';
 import {
   type CollectedSoftwareItem,
   cleanStr,

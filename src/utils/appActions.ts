@@ -592,10 +592,26 @@ export function buildAppHandlers(ctx: {
     } catch (err: unknown) {
       const errMsg = err instanceof Error ? err.message : String(err);
       if (errMsg.includes('Reboot approval required') || (err as { requiresRebootApproval?: boolean })?.requiresRebootApproval) {
-        const approved = window.confirm(
-          'Reboot Approval Required:\nThis deployment includes updates requiring system restarts.\n\nDo you explicitly approve and authorize launching this restart wave?'
-        );
-        if (approved) {
+        const approvalChoice = await promptForActionCredentials({
+          actionLabel: 'Reboot Approval Required',
+          title: dep ? `Approve Reboot: ${dep.name}` : `Approve Reboot: ${deploymentId}`,
+          targetLabel:
+            targetIds.length === 1
+              ? singleAsset?.hostname || '1 device'
+              : `${Math.max(1, targetIds.length)} device(s)`,
+          detail:
+            'This deployment includes updates requiring system restarts. Confirm below to explicitly authorize launching this restart wave (Administrator required if no pre-approved record exists).',
+          summaryLines: [
+            `Strategy: ${options.strategy === 'Staggered' ? `Staggered waves (batch ${options.batchSize ?? 2})` : 'Immediate controlled reboot'}`,
+            `Grace countdown: ${options.delaySeconds ?? 15}s before restart`,
+          ],
+          preferredCredentialRefId: singleAsset?.credentialRefId || null,
+          allowDefaultSession: true,
+          defaultSaveToVault: false,
+          confirmLabel: 'Approve & Launch Reboot Wave',
+          tone: 'danger',
+        });
+        if (approvalChoice) {
           await runAndRefresh(async () => {
             const res = await api.orchestrateDeploymentReboots(deploymentId, {
               ...options,

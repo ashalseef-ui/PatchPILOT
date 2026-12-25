@@ -239,7 +239,7 @@ export function DomainScanView({
       {c.result && c.result.warnings.length > 0 && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-1">
           <div className="font-semibold">Discovery Notes</div>
-          {c.result.warnings.map((w, i) => <div key={i}>{w}</div>)}
+          {c.result.warnings.map((w, i) => <div key={`${w}-${i}`}>{w}</div>)}
         </div>
       )}
 

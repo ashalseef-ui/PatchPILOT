@@ -2,13 +2,11 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { rankVulnerabilitiesByRisk } from '../../shared/risk.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
-import { sweepExpiredExclusions } from '../engine/exclusions.ts';
 import {
   computeAlerts,
   computeDashboardSummary,
   sanitizeForExport,
 } from '../engine/reporting.ts';
-import { syncPendingUpdatesToCatalog } from '../feeds.ts';
 import { type AuthedRequest, requireAuth, requireRole } from '../security/middleware.ts';
 import {
   getPatchRepoHealth,
@@ -114,11 +112,6 @@ export function createWorkspaceRouter(): Router {
     const tenantId = req.tenantId!;
     const tenant = getCurrentTenant();
     const db = getDatabase();
-    const syncedUpdates = syncPendingUpdatesToCatalog(db);
-    const expiredExclusions = sweepExpiredExclusions(db);
-    if (syncedUpdates > 0 || expiredExclusions > 0) {
-      persistDatabase();
-    }
     const summary = computeDashboardSummary(db);
     const softwareCountsByAsset = buildSoftwareCountsByAsset(db.installedSoftware);
     const includeFullSoftware = req.query.lite !== 'true';

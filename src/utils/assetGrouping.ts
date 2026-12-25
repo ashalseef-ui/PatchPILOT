@@ -275,8 +275,14 @@ export function buildAutoGroupPreview(params: {
 
   let compiledRegex: RegExp | null = null;
   if (strategy === 'customRule' && customOp === 'regex' && customPattern.trim()) {
+    const rawRegex = customPattern.trim();
+    const hasNestedQuantifier =
+      /\((?:[^()\\]|\\.)*(?:[+*]|\{\d+(?:,\d*)?\})(?:[^()\\]|\\.)*\)(?:[+*]|\{\d+(?:,\d*)?\})/.test(rawRegex);
+    if (rawRegex.length > 120 || hasNestedQuantifier) {
+      return [];
+    }
     try {
-      compiledRegex = new RegExp(customPattern.trim(), 'i');
+      compiledRegex = new RegExp(rawRegex, 'i');
     } catch {
       return [];
     }

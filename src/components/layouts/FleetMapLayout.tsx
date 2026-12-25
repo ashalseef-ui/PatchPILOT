@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Check, ExternalLink, KeyRound, ScanSearch, X } from 'lucide-react';
 import type { Asset } from '../../../shared/types.ts';
-import type { NavView } from '../dashboard/DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import {
   getDeviceStateMeta,
   type LiveFleetOverviewStats,

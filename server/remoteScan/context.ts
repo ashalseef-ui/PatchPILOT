@@ -10,7 +10,7 @@ import type {
   CredentialRef,
   PatchPilotDatabase,
 } from '../../shared/types.ts';
-import type { DiscoveryResult } from '../adapters.ts';
+import type { DiscoveryResult } from '../adapters/types.ts';
 import type { CollectedSoftwareItem } from '../inventory/helpers.ts';
 import { getVaultSecret } from '../security/vault.ts';
 

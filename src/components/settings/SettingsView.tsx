@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { type ComponentProps, useEffect, useState } from 'react';
 import type { GovernanceSettings } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { AuditLogView } from '../reports/AuditLogView.tsx';
@@ -40,8 +40,8 @@ export function SettingsView({
   onUpdateSettings: (patch: Partial<GovernanceSettings>) => Promise<void>;
   onClearAll: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
-  onRegisterConnector?: (payload: { name: string; site: string; allowedCidrs?: string }) => Promise<any>;
-  onRotateToken?: (connId: string) => Promise<any>;
+  onRegisterConnector?: ComponentProps<typeof ConnectorsView>['onRegisterConnector'];
+  onRotateToken?: ComponentProps<typeof ConnectorsView>['onRotateToken'];
   onDeleteConnector?: (connId: string) => Promise<void>;
   onCaptureBackups?: (assetIds: string[]) => Promise<void>;
   onExportCsv?: (reportType: string, filters: Record<string, string>) => Promise<void>;
@@ -127,8 +127,18 @@ export function SettingsView({
           canOperate={canOperate}
           onRefreshWorkspace={onRefreshWorkspace ?? (async () => {})}
           onNotify={onNotify}
-          onRegisterConnector={onRegisterConnector ?? (async () => ({} as any))}
-          onRotateToken={onRotateToken ?? (async () => ({} as any))}
+          onRegisterConnector={
+            onRegisterConnector ??
+            (async () => {
+              throw new Error('Connector registration handler is unavailable.');
+            })
+          }
+          onRotateToken={
+            onRotateToken ??
+            (async () => {
+              throw new Error('Connector token rotation handler is unavailable.');
+            })
+          }
           onDeleteConnector={onDeleteConnector ?? (async () => {})}
           onCaptureBackups={onCaptureBackups ?? (async () => {})}
         />

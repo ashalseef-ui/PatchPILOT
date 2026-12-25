@@ -40,7 +40,7 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     term: 'Domain User / Password & Vaulted Credentials',
     category: 'Inventory & Discovery',
     summary: 'AES-256-GCM encrypted login profiles used to authenticate scans and remote patching.',
-    details: 'Use Domain User / Password for straightforward Windows/AD accounts, WinRM / Kerberos or SSH Ed25519 for hardened fleet automation, or SNMPv3 / Vendor API Token for network hardware and cloud services. Secrets stay sealed on the server and are never exposed to the browser.',
+    details: 'Use Domain User / Password for straightforward Windows/AD accounts, WinRM / Kerberos or SSH Ed25519 for hardened fleet automation, or SNMPv3 / Vendor API Token for network hardware and cloud services. Secrets stay encrypted inside SQLite with separated master keys (supporting atomic key rotation) and are never exposed to the browser.',
   },
   {
     term: 'Domain Scan vs. CIDR Scan',

@@ -255,7 +255,8 @@ export function restoreEncryptedBackup(input: {
     }
 
     const liveDbPath = getSqliteDatabasePath(dataDir);
-    if (fs.existsSync(liveDbPath)) {
+    const liveDbExisted = fs.existsSync(liveDbPath);
+    if (liveDbExisted) {
       try {
         const safetyPass = resolveConfiguredPassphrase(readBackupConfig()).passphrase || input.passphrase;
         const safety = createEncryptedBackup({
@@ -268,19 +269,32 @@ export function restoreEncryptedBackup(input: {
       } catch (err) {
         safetyBackupError =
           err instanceof Error ? err.message : 'Pre-restore safety backup could not be created.';
+        throw new Error(
+          `Restore aborted because pre-restore safety backup failed: ${safetyBackupError}`
+        );
       }
     }
 
+    const previousKeys = mode === 'full' && payload.keys ? getMasterKeyBundle() : null;
     resetAllStoreCachesAfterRestore();
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-    if (fs.existsSync(liveDbPath)) {
+    const rawFallbackPath = `${liveDbPath}.pre-restore.${stamp}.bak`;
+    if (liveDbExisted) {
+      fs.copyFileSync(liveDbPath, rawFallbackPath);
       try {
-        fs.copyFileSync(liveDbPath, `${liveDbPath}.pre-restore.${stamp}.bak`);
-        fs.chmodSync(`${liveDbPath}.pre-restore.${stamp}.bak`, 0o600);
+        fs.chmodSync(rawFallbackPath, 0o600);
       } catch {
-        // Best-effort raw fallback copy
+        // Windows filesystems ignore POSIX chmod
       }
       pruneOldPreRestoreCopies(dataDir, 3);
+    }
+
+    let keysRestored = false;
+    let reauthRecommended = false;
+    if (mode === 'full' && payload.keys) {
+      const keyResult = restoreMasterKeyBundle(payload.keys);
+      keysRestored = true;
+      reauthRecommended = keyResult.sessionSecretChanged;
     }
 
     const stashedSidecars: Array<{ orig: string; stash: string }> = [];
@@ -308,6 +322,15 @@ export function restoreEncryptedBackup(input: {
           // Best-effort sidecar rollback
         }
       }
+      if (keysRestored && previousKeys) {
+        try {
+          restoreMasterKeyBundle(previousKeys);
+        } catch {
+          // Best-effort key bundle rollback
+        }
+      }
+      resetAllStoreCachesAfterRestore();
+      reloadVaultFromStorage();
       throw renameErr;
     }
     for (const item of stashedSidecars) {
@@ -317,14 +340,6 @@ export function restoreEncryptedBackup(input: {
       fs.chmodSync(liveDbPath, 0o600);
     } catch {
       // Windows ignores POSIX chmod
-    }
-
-    let keysRestored = false;
-    let reauthRecommended = false;
-    if (mode === 'full' && payload.keys) {
-      const keyResult = restoreMasterKeyBundle(payload.keys);
-      keysRestored = true;
-      reauthRecommended = keyResult.sessionSecretChanged;
     }
 
     resetAllStoreCachesAfterRestore();

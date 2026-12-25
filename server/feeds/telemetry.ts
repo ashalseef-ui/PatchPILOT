@@ -6,7 +6,7 @@ import type {
   PatchPilotDatabase,
   SoftwareSourceCategory,
 } from '../../shared/types.ts';
-import { collectLocalHostInventory } from '../inventory/index.ts';
+import { collectLocalHostInventory } from '../inventory/localHost.ts';
 
 export interface HostTelemetryPayload {
   hostname: string;

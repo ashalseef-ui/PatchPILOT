@@ -26,6 +26,9 @@ import {
   saveTenantToSqlite,
 } from './sqliteDb.ts';
 import { getVaultDiagnostics, hashOpaqueToken } from '../security/vault.ts';
+import type { PlatformState, UserCredentialRecord } from './types.ts';
+
+export type { PlatformState, UserCredentialRecord };
 
 export const DEFAULT_TENANT_ID = 'tenant-default';
 
@@ -34,28 +37,6 @@ const LEGACY_DB_FILE = path.join(DATA_DIR, 'patchpilot-db.json');
 const LEGACY_BAK_FILE = path.join(DATA_DIR, 'patchpilot-db.legacy.bak');
 const PLATFORM_FILE = path.join(DATA_DIR, 'platform.json');
 const TENANTS_DIR = path.join(DATA_DIR, 'tenants');
-
-export interface UserCredentialRecord {
-  userId: string;
-  tenantId: string;
-  email: string;
-  passwordHash: string;
-  tokenVersion: number;
-  updatedAt: string;
-  lastLoginAt: string | null;
-  resetTokenHash?: string | null;
-  resetTokenExpiresAt?: string | null;
-}
-
-export interface PlatformState {
-  schemaVersion: number;
-  bootstrapClaimed: boolean;
-  tenants: TenantRecord[];
-  userCredentials: Record<string, UserCredentialRecord>; // key = `${tenantId}:${userId}`
-  emailIndex: Record<string, { tenantId: string; userId: string }>; // lowercase email -> binding
-  revokedSessionJtis: Record<string, number>; // jti -> expiryMs
-  connectorRegistry: Record<string, { tenantId: string; tokenVersion: number; site: string }>;
-}
 
 const tenantContext = new AsyncLocalStorage<string>();
 const tenantDbCache = new Map<string, PatchPilotDatabase>();

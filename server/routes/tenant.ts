@@ -114,14 +114,15 @@ export function createTenantRouter(): Router {
       enforceSso?: boolean;
       defaultRole?: UserRole;
     };
-    if (typeof body.enabled === 'boolean') tenant.ssoConfig.enabled = body.enabled;
+    let nextProvider = tenant.ssoConfig.provider;
     if (typeof body.provider !== 'undefined') {
       if (!VALID_SSO_PROVIDERS.includes(body.provider)) {
         res.status(400).json({ error: 'Invalid SSO provider value.' });
         return;
       }
-      tenant.ssoConfig.provider = body.provider;
+      nextProvider = body.provider;
     }
+    let nextIssuerUrl = tenant.ssoConfig.issuerUrl;
     if (typeof body.issuerUrl === 'string') {
       const trimmedIssuer = body.issuerUrl.trim();
       if (trimmedIssuer) {
@@ -134,20 +135,25 @@ export function createTenantRouter(): Router {
           return;
         }
       }
-      tenant.ssoConfig.issuerUrl = trimmedIssuer;
+      nextIssuerUrl = trimmedIssuer;
     }
-    if (typeof body.clientId === 'string') tenant.ssoConfig.clientId = body.clientId.trim();
-    if (typeof body.domainHint === 'string') {
-      tenant.ssoConfig.domainHint = body.domainHint.trim().toLowerCase();
-    }
-    if (typeof body.enforceSso === 'boolean') tenant.ssoConfig.enforceSso = body.enforceSso;
+    let nextDefaultRole = tenant.ssoConfig.defaultRole;
     if (typeof body.defaultRole !== 'undefined') {
       if (!VALID_USER_ROLES.includes(body.defaultRole)) {
         res.status(400).json({ error: 'Invalid default SSO role.' });
         return;
       }
-      tenant.ssoConfig.defaultRole = body.defaultRole;
+      nextDefaultRole = body.defaultRole;
     }
+    if (typeof body.enabled === 'boolean') tenant.ssoConfig.enabled = body.enabled;
+    tenant.ssoConfig.provider = nextProvider;
+    tenant.ssoConfig.issuerUrl = nextIssuerUrl;
+    if (typeof body.clientId === 'string') tenant.ssoConfig.clientId = body.clientId.trim();
+    if (typeof body.domainHint === 'string') {
+      tenant.ssoConfig.domainHint = body.domainHint.trim().toLowerCase();
+    }
+    if (typeof body.enforceSso === 'boolean') tenant.ssoConfig.enforceSso = body.enforceSso;
+    tenant.ssoConfig.defaultRole = nextDefaultRole;
     if (typeof body.clientSecret === 'string' && body.clientSecret.trim()) {
       storeVaultSecret(`sso:${tenant.id}`, body.clientSecret.trim(), tenant.id);
       tenant.ssoConfig.hasClientSecret = true;
@@ -207,7 +213,7 @@ export function createTenantRouter(): Router {
     res.json({ wizardProgress: db.wizardProgress ?? null });
   });
 
-  router.put('/tenant/wizard-progress', (req: AuthedRequest, res) => {
+  router.put('/tenant/wizard-progress', requireRole(['Administrator', 'Operator']), (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
     const body = (req.body || {}) as Partial<SetupWizardProgress>;

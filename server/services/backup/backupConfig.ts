@@ -153,8 +153,28 @@ export function readBackupConfig(): BackupConfigDisk {
       lastError: typeof parsed.lastError === 'string' ? parsed.lastError : null,
       lastBackupId: typeof parsed.lastBackupId === 'string' ? parsed.lastBackupId : null,
     };
-  } catch {
-    return defaultBackupConfig();
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unreadable backup config JSON.';
+    let backupNote = '';
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      const backupPath = `${file}.corrupt.${stamp}.bak`;
+      fs.copyFileSync(file, backupPath);
+      try {
+        fs.chmodSync(backupPath, 0o600);
+      } catch {
+        // Windows ignores POSIX chmod
+      }
+      backupNote = ` Corrupt file preserved at ${path.basename(backupPath)}.`;
+    } catch {
+      // Best-effort preservation copy
+    }
+    console.error(`[backup] Backup config file is corrupt and could not be parsed: ${message}.${backupNote}`);
+    return {
+      ...defaultBackupConfig(),
+      lastStatus: 'failed',
+      lastError: `Backup configuration file was corrupt (${message}).${backupNote} Reconfigure automatic backups.`,
+    };
   }
 }
 

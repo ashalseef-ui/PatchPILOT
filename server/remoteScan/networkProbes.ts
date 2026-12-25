@@ -4,7 +4,7 @@ import https from 'node:https';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { probeTcpPort } from '../adapters.ts';
+import { probeTcpPort } from '../adapters/probes.ts';
 import { type CollectedSoftwareItem, dedupeSoftware, parseJsonSafe } from '../inventory/helpers.ts';
 export {
   buildSnmpV2cSysDescrPacket,

@@ -176,3 +176,20 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 - `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
 - `npm test`: **66/66** tests passed across **8 suites** (`8` domain test files)
 - `compile_applet` & `lint_applet`: Passed
+
+# Architecture Hardening, Modularization & Scorecard Verification Update (2026-12-25)
+
+## Changes Completed
+| Area | Change |
+| --- | --- |
+| **Vault Key Hardening & Atomic Master-Key Rotation** (`server/security/vault.ts`, `server/routes/admin.ts`, `.env.example`) | Added `rotateVaultMasterKey()` and primary-workspace Administrator endpoint `POST /api/admin/vault/rotate-key` (`VAULT_MASTER_KEY_ROTATED` audit) with phase-1 decrypt validation, `0600` pre-rotation key backup, batch SQLite `vault_entries` re-encryption, and full rollback on failure (blocked when keys are env-pinned). Added `NODE_ENV=production` fail-fast check requiring `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY` (`>= 32` chars) unless `PATCHPILOT_ALLOW_DISK_KEYS=true` is set, enforced `0600` permissions on `.patchpilot-keys.json`, and replaced verbose `console.log` calls with `console.info`. |
+| **Oversized Route, Engine & Codec Modularization** (`server/routes/deployments/`, `server/storage/codecs/`, `server/engine/rollback/`, `server/engine/deployments/`) | Split `server/routes/deployments.ts` into `preflightRoutes.ts`, `windowRoutes.ts`, `lifecycleRoutes.ts`, and `actionRoutes.ts`; split `server/storage/sqliteCollectionsCodec.ts` into `codecs/{types,deploymentCodec,discoveryCodec,patchCodec,opsCodec}.ts`; split `server/engine/rollback.ts` into `rollback/{helpers,recordRollback,connectorResult}.ts`; extracted `deployments/{types,stateAndRetry}.ts` from `server/engine/deployments.ts`. |
+| **SQLite Schema & Composite Indexes** (`server/storage/sqliteSchema.ts`) | Added 6 composite tenant-scoped indexes (`idx_jobs_tenant_deployment`, `idx_jobs_tenant_state`, `idx_connectors_tenant_status`, `idx_exclusions_tenant_status`, `idx_domain_scan_jobs_tenant_status`, `idx_uninstall_jobs_tenant_status`), bringing the relational schema to `71` tables and `42` indexes. |
+| **Windows Installer Upgrade** (`install.bat`) | Targeted **Node.js 26 LTS** (`latest-v26.x/SHASUMS256.txt`) with CRLF-safe SHA-256 verification before silent installation. |
+| **Extended Test Coverage & Codebase Hygiene** (`tests/audit_regressions.test.ts`, `tests/extended_coverage.test.ts`) | Removed dead `src/components/drawers/index.ts`; added coverage for atomic vault master-key rotation, env-pinning blocks, `NODE_ENV=production` secret enforcement & `PATCHPILOT_ALLOW_DISK_KEYS=true`, composite SQLite indexes, IPv4/AD parsing, fixed-version matching, uninstall helpers, retry timers, Wake-on-LAN, reporting/CSV exports, and governance gates (`75/75` tests across `10` suites). |
+
+## Current Verification Status
+- `npx tsc --noEmit` (`strict: true`, `--noUnusedLocals`, `--noUnusedParameters`): Passed (0 errors, 0 `as any`, 0 `@ts-ignore`, 0 circular imports across `237` files)
+- `npm test`: **75/75** tests passed across **10 suites** (`10` domain test files)
+- `compile_applet` & `lint_applet`: Passed
+

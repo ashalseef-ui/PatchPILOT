@@ -32,20 +32,9 @@ import { WorkspaceModeBar } from '../layouts/LayoutVisuals.tsx';
 import { SplitInspectorLayout } from '../layouts/SplitInspectorLayout.tsx';
 import { SwissEditorialLayout } from '../layouts/SwissEditorialLayout.tsx';
 
-export type NavView =
-  | 'dashboard'
-  | 'assets'
-  | 'domain-scan'
-  | 'updates'
-  | 'update-sources'
-  | 'compliance'
-  | 'deployments'
-  | 'reports'
-  | 'audit'
-  | 'connectors'
-  | 'credentials'
-  | 'settings'
-  | 'tutorial';
+import type { NavView } from '../../types/nav.ts';
+
+export type { NavView };
 
 const PALETTE = ['#1d4ed8', '#0284c7', '#0d9488', '#4f46e5', '#d97706', '#64748b'];
 

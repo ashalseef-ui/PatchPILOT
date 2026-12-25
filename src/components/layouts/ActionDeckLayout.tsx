@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import type { Asset, Deployment } from '../../../shared/types.ts';
-import type { NavView } from '../dashboard/DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import { getDeviceStateMeta, type LiveFleetOverviewStats } from './layoutMetrics.ts';
 import { LiveBarSparkline, LiveComplianceRing } from './LayoutVisuals.tsx';
 

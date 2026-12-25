@@ -13,7 +13,7 @@ import { APP_VERSION, LAST_CODE_UPDATED } from '../../../shared/buildInfo.ts';
 import type { GovernanceSettings } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
-import type { NavView } from '../dashboard/DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import { RestoreBackupModal } from '../settings/RestoreBackupModal.tsx';
 import { WizardCredentialsStep } from './WizardCredentialsStep.tsx';
 import { WizardDiscoverStep } from './WizardDiscoverStep.tsx';

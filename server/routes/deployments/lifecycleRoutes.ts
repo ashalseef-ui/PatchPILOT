@@ -1,0 +1,365 @@
+import crypto from 'node:crypto';
+import type { Router } from 'express';
+import type { ApprovalRequest, DeploymentTarget } from '../../../shared/types.ts';
+import { isLocalHostAsset } from '../../adapters.ts';
+import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
+import { cancelDeferredInstallRetries } from '../../engine/deployments.ts';
+import {
+  applyApprovalDecision,
+  countActiveEligibleApprovers,
+  determineApprovalRequirement,
+  hasRecentVerifiedBackup,
+  validateMaintenanceWindowEligibility,
+} from '../../engine/gates.ts';
+import { findVerifiedStagedPatchForUpdate } from '../../patchRepo.ts';
+import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
+
+export function registerDeploymentLifecycleRoutes(router: Router): void {
+  const requireWritableOp = [requireRole(['Administrator', 'Operator'])];
+
+  // Approvals
+  router.post(
+    '/approvals/:id/decide',
+    requireRole(['Administrator', 'Approver']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const { decision, comment } = (req.body || {}) as {
+        decision?: 'Approved' | 'Rejected';
+        comment?: string;
+      };
+      if (decision !== 'Approved' && decision !== 'Rejected') {
+        res.status(400).json({ error: 'decision must be "Approved" or "Rejected".' });
+        return;
+      }
+      const approval = db.approvals.find((a) => a.id === req.params.id);
+      if (!approval) {
+        res.status(404).json({ error: 'Approval request not found.' });
+        return;
+      }
+      const outcome = applyApprovalDecision(db, approval, actor, decision, comment);
+      if (!outcome.ok) {
+        res.status(outcome.statusCode).json({ error: outcome.error });
+        return;
+      }
+      persistDatabase();
+
+      res.json({ approval: outcome.approval, deployment: outcome.deployment });
+    }
+  );
+
+  // Cancel queued deployment
+  router.post(
+    '/deployments/:id/cancel',
+    requireRole(['Administrator', 'Operator']),
+    (req: AuthedRequest, res) => {
+      const db = getDatabase();
+      const actor = req.user!;
+      const deployment = db.deployments.find((d) => d.id === req.params.id);
+      if (!deployment) {
+        res.status(404).json({ error: 'Deployment not found.' });
+        return;
+      }
+      const prevStatus = deployment.status;
+      const nowCancel = new Date().toISOString();
+      deployment.status = 'Cancelled';
+      deployment.completedAt = nowCancel;
+      deployment.pausedReason = `Cancelled by ${actor.name} without marking pending targets successful.`;
+      cancelDeferredInstallRetries(deployment.id);
+
+      for (const j of db.jobs) {
+        if (j.deploymentId === deployment.id && (j.state === 'Queued' || j.state === 'Running')) {
+          j.state = 'Cancelled';
+          j.updatedAt = nowCancel;
+        }
+      }
+      for (const t of db.deploymentTargets.filter((x) => x.deploymentId === deployment.id)) {
+        if (t.status === 'Queued' || t.status === 'Paused' || t.status === 'Installing') {
+          t.status = 'Cancelled';
+          t.lastError = 'Cancelled before verified completion';
+          const au = db.assetUpdates.find(
+            (x) => x.assetId === t.assetId && x.updateId === deployment.updateId
+          );
+          if (au && au.status === 'Scheduled') {
+            au.status = 'Pending';
+            au.updatedAt = nowCancel;
+          }
+        }
+      }
+
+      appendAudit(
+        db,
+        actor,
+        'DEPLOYMENT_CANCELLED',
+        'Deployment',
+        deployment.id,
+        deployment.name,
+        prevStatus,
+        'Cancelled',
+        'Pending jobs cancelled without marking targets compliant'
+      );
+      persistDatabase();
+      res.json({ deployment });
+    }
+  );
+
+  router.post('/deployments', ...requireWritableOp, (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const actor = req.user!;
+    const {
+      name,
+      updateId,
+      targetAssetIds,
+      maintenanceWindowId,
+      outsideWindowOverride,
+      overrideReason,
+      rollbackPlan,
+    } = (req.body || {}) as {
+      name?: string;
+      updateId?: string;
+      targetAssetIds?: string[];
+      maintenanceWindowId?: string | null;
+      outsideWindowOverride?: boolean;
+      overrideReason?: string;
+      rollbackPlan?: string;
+    };
+
+    const update = updateId ? db.updates.find((u) => u.id === updateId) : undefined;
+    if (!update) {
+      res.status(400).json({ error: 'Valid updateId is required.' });
+      return;
+    }
+
+    if (outsideWindowOverride && actor.role !== 'Administrator') {
+      res.status(403).json({
+        error: 'Outside-window override requires Administrator permission.',
+      });
+      return;
+    }
+    if (outsideWindowOverride && (!overrideReason?.trim() || overrideReason.trim().length < 5)) {
+      res.status(400).json({
+        error: 'Provide a clear justification (at least 5 characters) when using an outside-window override.',
+      });
+      return;
+    }
+    const effectiveOverrideReason = outsideWindowOverride ? overrideReason!.trim() : null;
+
+    const candidateAssets =
+      targetAssetIds && targetAssetIds.length > 0
+        ? db.assets.filter((a) => targetAssetIds.includes(a.id))
+        : db.assets.filter((a) => {
+            const au = db.assetUpdates.find((x) => x.assetId === a.id && x.updateId === updateId);
+            return Boolean(
+              au &&
+                au.status !== 'Not applicable' &&
+                au.status !== 'Excluded' &&
+                au.status !== 'Not assessed'
+            );
+          });
+
+    if (candidateAssets.length === 0) {
+      const reason =
+        db.assets.length === 0
+          ? 'No devices are enrolled yet. Add or scan devices before scheduling a deployment.'
+          : targetAssetIds && targetAssetIds.length > 0
+            ? 'None of the selected devices were found.'
+            : `No devices are currently eligible for ${update.externalId} (they are excluded, not applicable, or not yet scanned). Select specific devices manually or run a scan first.`;
+      res.status(400).json({ error: reason });
+      return;
+    }
+
+    const isFirmware = update.updateType === 'Firmware';
+    if (isFirmware && db.settings.requireBackupBeforeFirmware) {
+      const missingBackups = candidateAssets.filter(
+        (a) =>
+          ['Network Switch', 'Firewall', 'Router', 'Storage Array'].includes(a.assetType) &&
+          !hasRecentVerifiedBackup(db, a.id)
+      );
+      if (missingBackups.length > 0) {
+        res.status(400).json({
+          error: `Pre-change configuration backup required before scheduling firmware for: ${missingBackups
+            .map((a) => a.hostname)
+            .join(', ')}. Capture backups first.`,
+        });
+        return;
+      }
+    }
+
+    if (update.prerequisites.length > 0) {
+      for (const asset of candidateAssets) {
+        for (const preExtId of update.prerequisites) {
+          const preUpd = db.updates.find((u) => u.externalId === preExtId);
+          const preAu = preUpd
+            ? db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === preUpd.id)
+            : null;
+          if (preAu && preAu.status !== 'Compliant') {
+            res.status(400).json({
+              error: `Prerequisite blocked: ${asset.hostname} must install ${preExtId} before ${update.externalId}.`,
+            });
+            return;
+          }
+        }
+      }
+    }
+
+    if (
+      db.settings.requireCentralRepoOnly &&
+      !findVerifiedStagedPatchForUpdate(db, update.id, req.tenantId!)
+    ) {
+      res.status(400).json({
+        error: `Central repository enforcement is enabled, but no SHA-256 verified artifact for ${update.externalId} was found in "${db.settings.localPatchRepoPath}". Stage or collect the package before scheduling.`,
+      });
+      return;
+    }
+
+    const mw = maintenanceWindowId
+      ? db.maintenanceWindows.find((m) => m.id === maintenanceWindowId)
+      : null;
+    if (maintenanceWindowId && !outsideWindowOverride && !mw) {
+      res.status(404).json({ error: 'Selected maintenance window not found.' });
+      return;
+    }
+    const winCheck = validateMaintenanceWindowEligibility(
+      mw,
+      Boolean(outsideWindowOverride),
+      undefined,
+      { checkTimeWindow: false }
+    );
+    if (!winCheck.valid) {
+      res.status(400).json({ error: winCheck.reason });
+      return;
+    }
+
+    const { riskLevel, requiredApprovals } = determineApprovalRequirement(
+      db,
+      update.id,
+      candidateAssets
+    );
+    const eligibleApproverCount = countActiveEligibleApprovers(db);
+    const dualControlPending = eligibleApproverCount >= 2 && requiredApprovals === 2;
+    const effectiveRequiredApprovals: 1 | 2 = dualControlPending ? 2 : 1;
+    const dualControlNote = dualControlPending
+      ? `Requires ${effectiveRequiredApprovals} independent approval(s) before execution`
+      : eligibleApproverCount >= 2
+        ? `Requires ${requiredApprovals} approval(s)`
+        : 'Single active approver configured';
+    const slotNote = winCheck.slotNotice ? ` · ${winCheck.slotNotice}` : '';
+
+    const depId = `dep-${crypto.randomUUID().slice(0, 8)}`;
+
+    const allLocal = candidateAssets.every((a) => isLocalHostAsset(a));
+    const hasOnlineConn = candidateAssets.some((a) =>
+      db.connectors.some((c) => c.id === a.connectorId && c.status === 'Online')
+    );
+    const adapterMode: 'Local Host Agent' | 'On-Premises Connector' | 'Direct Network Probe' = allLocal
+      ? 'Local Host Agent'
+      : hasOnlineConn
+        ? 'On-Premises Connector'
+        : 'Direct Network Probe';
+
+    const nowIso = new Date().toISOString();
+    const depName = name?.trim() || `${update.externalId} → ${candidateAssets.length} device(s)`;
+    const deployment = {
+      id: depId,
+      name: depName,
+      updateId: update.id,
+      maintenanceWindowId: mw?.id ?? null,
+      status: dualControlPending ? ('Paused' as const) : ('Queued' as const),
+      requestedByUserId: actor.id,
+      requestedByName: actor.name,
+      outsideWindowOverride: Boolean(outsideWindowOverride),
+      overrideReason: effectiveOverrideReason,
+      requirePreBackup: isFirmware,
+      adapterMode,
+      createdAt: nowIso,
+      startedAt: null,
+      completedAt: null,
+      failureCount: 0,
+      successCount: 0,
+      pausedReason: dualControlPending
+        ? `Awaiting independent second sign-off (${dualControlNote}).`
+        : null,
+      rollbackPlan:
+        rollbackPlan?.trim() ||
+        (isFirmware
+          ? 'Revert bootvar to prior firmware image and restore verified running-config backup.'
+          : 'Revert package version via OS package manager or restore VM snapshot.'),
+      validationSummary: `${candidateAssets.length} target device(s) via ${adapterMode} · ${dualControlNote}.${slotNote}`,
+    };
+
+    db.deployments.unshift(deployment);
+
+    for (const asset of candidateAssets) {
+      const latestBak = db.configurationBackups.find(
+        (b) => b.assetId === asset.id && b.status === 'Verified'
+      );
+      const target: DeploymentTarget = {
+        id: `dt-${crypto.randomUUID().slice(0, 8)}`,
+        deploymentId: depId,
+        assetId: asset.id,
+        status: 'Queued',
+        progressPercent: 0,
+        preBackupId: latestBak?.id ?? null,
+        attempts: 0,
+        lastError: null,
+        verifiedByScanAt: null,
+      };
+      db.deploymentTargets.push(target);
+
+      const au = db.assetUpdates.find((x) => x.assetId === asset.id && x.updateId === update.id);
+      if (au && au.status === 'Pending') {
+        au.status = 'Scheduled';
+        au.updatedAt = nowIso;
+      }
+    }
+
+    const approval: ApprovalRequest = {
+      id: `apr-${crypto.randomUUID().slice(0, 8)}`,
+      deploymentId: depId,
+      updateId: update.id,
+      targetCount: candidateAssets.length,
+      riskLevel,
+      requiredApprovals: effectiveRequiredApprovals,
+      status: dualControlPending ? 'Pending' : 'Approved',
+      requestedByUserId: actor.id,
+      requestedByName: actor.name,
+      requestedAt: nowIso,
+      proposedTargetsSummary: candidateAssets.map((a) => a.hostname).join(', '),
+      maintenanceWindowSummary: mw
+        ? `${mw.name} (${mw.dayOfWeek} ${mw.startTime}-${mw.endTime})`
+        : 'Direct rollout (immediate)',
+      rollbackPlan: deployment.rollbackPlan,
+      validationResults: `Risk: ${riskLevel} · ${dualControlNote} · Unreachable targets in batch: ${
+        candidateAssets.filter((a) => a.connectorHealth !== 'Healthy').length
+      }`,
+      decisions: dualControlPending
+        ? []
+        : [
+            {
+              approverUserId: actor.id,
+              approverName: actor.name,
+              approverRole: actor.role,
+              decision: 'Approved',
+              comment: 'Direct rollout queued',
+              decidedAt: nowIso,
+            },
+          ],
+    };
+    db.approvals.unshift(approval);
+
+    appendAudit(
+      db,
+      actor,
+      outsideWindowOverride ? 'DEPLOYMENT_CREATED_OVERRIDE' : 'DEPLOYMENT_CREATED',
+      'Deployment',
+      depId,
+      depName,
+      'None',
+      `${deployment.status} (${riskLevel})`,
+      outsideWindowOverride ? effectiveOverrideReason! : `Scheduled for ${candidateAssets.length} device(s)`
+    );
+    persistDatabase();
+
+    res.status(201).json({ deployment, approval });
+  });
+}

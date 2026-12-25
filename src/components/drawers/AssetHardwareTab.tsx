@@ -208,7 +208,7 @@ export function AssetHardwareTab({
             <span>Partial Scan Notice</span>
           </div>
           {warnings.map((w, i) => (
-            <p key={i} className="text-[11px]">
+            <p key={`${w}-${i}`} className="text-[11px]">
               {w}
             </p>
           ))}

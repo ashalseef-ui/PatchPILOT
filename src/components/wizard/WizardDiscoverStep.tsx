@@ -21,7 +21,7 @@ import {
   publishActivitySnapshot,
 } from '../../utils/activityStore.ts';
 import { buildAutoGroupPreview, type AutoGroupStrategy } from '../../utils/assetManagement.ts';
-import type { NavView } from '../dashboard/DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import {
   inferConnectionMethod,
   MANUAL_DEVICE_TYPES,

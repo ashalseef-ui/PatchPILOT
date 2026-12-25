@@ -1,6 +1,6 @@
 import type { Asset } from '../../../shared/types.ts';
 import type { DashboardScopeFilters } from '../../utils/dashboardAnalytics.ts';
-import type { NavView } from './DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import {
   type AreaPoint,
   type ChartDatum,

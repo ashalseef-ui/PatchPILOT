@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import type { Asset } from '../../../shared/types.ts';
 import type { FleetMatrixRow } from '../../utils/dashboardAnalytics.ts';
-import type { NavView } from './DashboardView.tsx';
+import type { NavView } from '../../types/nav.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 import { MicroMeter } from '../ui/DashboardCharts.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';

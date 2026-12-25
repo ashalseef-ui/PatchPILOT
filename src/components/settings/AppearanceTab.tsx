@@ -76,9 +76,13 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
 
         <div className="flex-1 flex flex-col gap-1.5 min-w-0">
           <div className="grid grid-cols-3 gap-1">
-            {[accent, secondary, null].map((barColor, idx) => (
+            {([
+              { id: 'accent', color: accent, width: 'w-3/4' },
+              { id: 'secondary', color: secondary, width: 'w-2/3' },
+              { id: 'neutral', color: null, width: 'w-1/2 opacity-40' },
+            ] as const).map((bar) => (
               <div
-                key={idx}
+                key={bar.id}
                 className={`h-5 ${cardRadiusClass} border p-1 flex items-end`}
                 style={{
                   backgroundColor: surface,
@@ -89,8 +93,8 @@ function ThemeMiniPreview({ preset }: { preset: ThemePreset }) {
                 }}
               >
                 <span
-                  className={`h-1 ${idx === 0 ? 'w-3/4' : idx === 1 ? 'w-2/3' : 'w-1/2 opacity-40'} rounded-full`}
-                  style={{ backgroundColor: barColor ?? text }}
+                  className={`h-1 ${bar.width} rounded-full`}
+                  style={{ backgroundColor: bar.color ?? text }}
                 />
               </div>
             ))}

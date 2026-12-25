@@ -50,7 +50,14 @@ function jsonErrorHandler(err: unknown, _req: Request, res: Response, _next: Nex
 export function createApiApp(): express.Express {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', 1);
+  const rawTrustProxy = (process.env.PATCHPILOT_TRUST_PROXY || '').trim().toLowerCase();
+  if (rawTrustProxy === 'true') {
+    app.set('trust proxy', true);
+  } else if (/^\d+$/.test(rawTrustProxy)) {
+    app.set('trust proxy', Number(rawTrustProxy));
+  } else {
+    app.set('trust proxy', false);
+  }
 
   // Safe HTTP security headers (intentionally omits X-Frame-Options so embedded previews keep working)
   app.use((req, res, next) => {

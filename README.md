@@ -11,7 +11,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 - **Threat-Intelligence Feed Synchronization & Dark-Room NOC Wallboard**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`), plus a full-screen dark-slate **NOC Wallboard** display mode (`NocWallboardView.tsx`) with live clock, configurable auto-refresh (`30s`/`60s`/`Off`), site compliance, and hardware/warranty alerts.
 - **Pre-Deploy Impact Estimator, Pre-Patch Safeguards & Post-Patch Reboot Orchestration**: Calculates fleet transfer size, reboot waves, duration, low-disk/prereq warnings, and approval tier prior to scheduling (`shared/patchImpact.ts`), supports Windows System Restore checkpoints (`Checkpoint-Computer`) and 1-reboot BitLocker suspension before OS/driver/firmware updates (`server/engine/preInstallChecks.ts`), and orchestrates `Staggered`, `Immediate`, or `VerifyOnly` post-patch reboots (`server/engine/rebootOrchestration.ts`) alongside maintenance windows, dual-approver controls, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
 - **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
-- **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `data/patchpilot.sqlite`) storing all runtime application data—including encrypted Credential Vault entries (`vault_entries`)—with SHA-256 per-collection incremental persistence for 500+ endpoints, passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backupService.ts`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
+- **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file normalized relational SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `server/storage/sqliteTenantCodec.ts`, `server/storage/sqliteCollectionsCodec.ts`, `server/storage/codecs/`, `data/patchpilot.sqlite`) storing all runtime application data across 71 typed relational tables and 42 indexes (including 6 composite tenant indexes) with foreign keys and zero JSON blob columns—including encrypted Credential Vault entries (`vault_entries`) and automatic migration from legacy v1 blob databases—plus passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backupService.ts`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
 
@@ -22,15 +22,15 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 ├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners (thin barrels at root)
 │   ├── adapters/          Local host probes, version matching, network reachability
 │   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
-│   ├── engine/            Tenant context, pre-install restore-point/safety checks, deployments, post-patch reboot orchestration, uninstalls, reporting
-│   ├── feeds/             External threat feed sync, host telemetry scoring & vulnerability assessor
+│   ├── engine/            Tenant context, pre-install restore-point/safety checks, modularized deployments (`deployments/`), post-patch reboot orchestration, rollback (`rollback/`), uninstalls, reporting
+│   ├── feeds/             External threat feed sync, host telemetry scoring, fixed-version resolution & vulnerability assessor
 │   ├── inventory/         OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
 │   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
 │   ├── remoteScan/        WinRM/SSH/SNMP inventory, pending update & uninstall runners
-│   ├── routes/            REST API routers (admin, assets, credentials, deployments, updates, etc.)
-│   ├── security/          Auth/RBAC middleware, AES-256-GCM credential vault, SSRF-hardened HTTPS/OIDC validator
+│   ├── routes/            REST API routers (admin, assets, credentials, modular deployments, updates, etc.)
+│   ├── security/          Auth/RBAC middleware, AES-256-GCM credential vault & key rotation, SSRF-hardened HTTPS/OIDC validator
 │   ├── services/          Live activity tracker, modular `.ppbackup` engine (`backup/`), webhook alerts, Excel workbook exporter, standalone agent script builder
-│   └── storage/           Central SQLite store, schema & migrations (incl. encrypted `vault_entries`), live database factory
+│   └── storage/           Central SQLite store, schema & migrations (incl. `vault_entries` & composite tenant indexes), collection codecs (`codecs/`), live database factory
 ```
 ├── src/                   React + Tailwind CSS frontend
 │   ├── hooks/             Shared React hooks (`useDialogA11y`, `usePatchDownloadProgress`)
@@ -54,14 +54,14 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 ├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 8 domain test files (8 suites, 66 tests) covering discovery, hardware lifecycle, risk, credentials, deployments/reboots, patch repo, SQLite vault/backups, uninstall/rollback, and API security
+└── tests/                 10 domain test files (10 suites, 75 tests) covering discovery, hardware lifecycle, risk, credentials, deployments/reboots, patch repo, SQLite vault/backups, uninstall/rollback, audit regressions, and API security
 ```
 
 ## Security Architecture
 
-- **Production Authentication Enforcement**: In `NODE_ENV=production`, session authentication is **always** enforced (`isAuthBypassed()` returns `false` unconditionally). In non-production dev/test mode, the console opens directly to the dashboard unless `PATCHPILOT_REQUIRE_AUTH=true`.
+- **Production Authentication & Secret Enforcement**: In `NODE_ENV=production`, session authentication is **always** enforced (`isAuthBypassed()` returns `false` unconditionally), and `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY` (`>= 32` characters) must be configured via environment variables unless `PATCHPILOT_ALLOW_DISK_KEYS=true` is explicitly enabled for single-node disk-key persistence. In non-production dev/test mode, the console opens directly to the dashboard unless `PATCHPILOT_REQUIRE_AUTH=true`.
 - **Dual-Control & Governance Enforcement**: Critical Production rollouts require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
-- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM inside SQLite `vault_entries` (`server/security/vault.ts`; legacy `vault-store.json` migrates once and is archived), master encryption keys remain stored separately (`data/.patchpilot-keys.json` or env vars), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
+- **Encrypted Credential Vault, Key Separation & Atomic Rotation**: Secrets are encrypted at rest with AES-256-GCM inside SQLite `vault_entries` (`server/security/vault.ts`; legacy `vault-store.json` migrates once and is archived), master encryption keys remain stored separately (`data/.patchpilot-keys.json` enforced with `0600` POSIX permissions or env vars), Administrators on the primary workspace can rotate keys atomically with pre-rotation backups via `POST /api/admin/vault/rotate-key`, password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
 - **SSRF, Path & Command Hardening**: Outbound HTTPS fetches (OIDC discovery, alert webhooks, Microsoft Catalog downloads) pin resolved public DNS addresses and block redirects and private/loopback/metadata IPs. Uploaded `.msi` filenames are sanitized via basename + `os.tmpdir()` containment checks, and remote/local scripts receive user values exclusively via environment variables (`PATCHPILOT_CHECK_PATTERN`, `extraEnv`).
 - **HTTP Headers, Rate Limits & Resource Guardrails**: Disables `x-powered-by`, sends iframe-safe headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and conditional HTTPS `Strict-Transport-Security`), enforces a 300 req/min per-IP `/api` rate limiter (excluding connector heartbeats), scopes upload body parsers (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap, max 2 concurrent uploads returning `429`), caps CIDR/AD scans at `64` parallel workers, applies abortable `Retry-After` backoff and inter-request pacing on EPSS/NVD feed calls, and supports non-mutating `{ dryRun: true }` pre-flight checks on `POST /api/deployments/:id/execute`.
 - **Tenant Confinement**: Non-default tenants are isolated by `tenant_id` in SQLite (`data/patchpilot.sqlite`) and confined to per-tenant patch repository directories.
@@ -88,11 +88,11 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Environment Variables
 
-See `.env.example` for supported configuration variables. All runtime application data—including encrypted Credential Vault entries (`vault_entries`)—persists in `data/patchpilot.sqlite` (override path with `PATCHPILOT_SQLITE_FILE`; legacy JSON shards and `vault-store.json` migrate automatically once on first startup and are archived). Optional `PATCHPILOT_BACKUP_DIR` and `PATCHPILOT_BACKUP_PASSPHRASE` configure automated encrypted `.ppbackup` mirroring and passphrase defaults. In production, configure strong random values for `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY`, and optionally store generated key bundles outside the data directory via `PATCHPILOT_KEYS_FILE`.
+See `.env.example` for supported configuration variables. All runtime application data—including encrypted Credential Vault entries (`vault_entries`)—persists in `data/patchpilot.sqlite` (override path with `PATCHPILOT_SQLITE_FILE`; legacy JSON shards and `vault-store.json` migrate automatically once on first startup and are archived). Optional `PATCHPILOT_BACKUP_DIR` and `PATCHPILOT_BACKUP_PASSPHRASE` configure automated encrypted `.ppbackup` mirroring and passphrase defaults, and `PATCHPILOT_TRUST_PROXY` configures Express proxy trust when deployed behind a reverse proxy. In production, configure strong random (`>= 32` character) values for `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY` (or explicitly opt into `PATCHPILOT_ALLOW_DISK_KEYS=true` for single-node hosts storing generated key bundles via `PATCHPILOT_KEYS_FILE`).
 
 ## Verification & Testing
 
-- Run all 8 domain test files (8 suites, 66 unit, theme, SQLite vault, backup/restore, real-payload, and HTTP security integration tests):
+- Run all 10 domain test files (10 suites, 75 unit, theme, SQLite vault/rotation, backup/restore, real-payload, and HTTP security integration tests):
   ```bash
   npm test
   ```

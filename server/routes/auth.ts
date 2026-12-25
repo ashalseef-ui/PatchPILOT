@@ -394,9 +394,9 @@ export function createAuthRouter(): Router {
     }
     runInTenantContext(mapping.tenantId, () => {
       const db = getTenantDatabase(mapping.tenantId);
-      const user = db.users.find((u) => u.id === mapping.userId);
+      const user = db.users.find((u) => u.id === mapping.userId && u.active);
       if (!user) {
-        res.status(404).json({ error: 'Account not found.' });
+        res.status(400).json({ error: 'Invalid or expired password reset token.' });
         return;
       }
       setUserCredential(mapping.tenantId, user, hashPassword(newPassword), true);
