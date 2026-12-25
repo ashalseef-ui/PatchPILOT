@@ -87,6 +87,18 @@ export function registerAssetCrudRoutes(router: Router): void {
       res.status(400).json({ error: 'hostname, ipAddresses, and assetType are required.' });
       return;
     }
+    if (!VALID_ASSET_TYPES.includes(body.assetType)) {
+      res.status(400).json({ error: 'Invalid assetType value.' });
+      return;
+    }
+    if (body.environment !== undefined && !VALID_ENVIRONMENTS.includes(body.environment)) {
+      res.status(400).json({ error: 'Invalid environment value.' });
+      return;
+    }
+    if (body.criticality !== undefined && !VALID_CRITICALITIES.includes(body.criticality)) {
+      res.status(400).json({ error: 'Invalid criticality value.' });
+      return;
+    }
 
     const isLoopbackTarget =
       body.connectionMethod === 'Local Host Agent' ||
@@ -174,6 +186,10 @@ export function registerAssetCrudRoutes(router: Router): void {
       };
       if (!Array.isArray(rows) || rows.length === 0) {
         res.status(400).json({ error: 'Provide at least one asset row to import.' });
+        return;
+      }
+      if (rows.length > 5000) {
+        res.status(400).json({ error: 'CSV import is limited to 5,000 devices per batch.' });
         return;
       }
       const validRows = rows.filter(

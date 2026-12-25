@@ -2,6 +2,14 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UserRole } from '../../shared/types.ts';
+import {
+  deleteVaultEntryInSqlite,
+  hasVaultEntriesInSqlite,
+  loadVaultEntriesFromSqlite,
+  upsertVaultEntriesBatchInSqlite,
+  upsertVaultEntryInSqlite,
+  type VaultEntryRecord,
+} from '../storage/sqliteDb.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), process.env.PATCHPILOT_DATA_DIR?.trim() || 'data');
 const KEYS_FILE = process.env.PATCHPILOT_KEYS_FILE?.trim()
@@ -58,6 +66,15 @@ function hasNonEmptyVaultFile(): boolean {
   } catch {
     return false;
   }
+}
+
+function hasExistingEncryptedVault(): boolean {
+  try {
+    if (hasVaultEntriesInSqlite(DATA_DIR)) return true;
+  } catch {
+    // If SQLite cannot be read right now, fall back to checking legacy file safely
+  }
+  return hasNonEmptyVaultFile();
 }
 
 function atomicWriteJsonRestricted(filePath: string, payload: unknown): void {
@@ -178,12 +195,12 @@ function loadOrCreatePersistedKeys(): {
           })();
 
   // Refuse to silently overwrite a corrupt key file when an existing vault store depends on it.
-  const refuseOverwriteForExistingVault = keysCorrupt && !vaultFromEnv && hasNonEmptyVaultFile();
+  const refuseOverwriteForExistingVault = keysCorrupt && !vaultFromEnv && hasExistingEncryptedVault();
   let persistentKeysActive = !refuseOverwriteForExistingVault;
   if (refuseOverwriteForExistingVault) {
     keyLoadError =
       'Persisted key file was unreadable while an existing encrypted vault is present. Restore the key file backup instead of rotating keys.';
-    console.error('[vault] Refusing to overwrite corrupt key file because vault-store.json exists.');
+    console.error('[vault] Refusing to overwrite corrupt key file because encrypted vault data exists.');
   } else if (changed && (!sessionFromEnv || !connectorFromEnv || !vaultFromEnv)) {
     try {
       atomicWriteJsonRestricted(KEYS_FILE, {
@@ -201,26 +218,226 @@ function loadOrCreatePersistedKeys(): {
   return { sessionSecret, connectorSecret, vaultKey, persistentKeysActive };
 }
 
-const resolvedKeys = loadOrCreatePersistedKeys();
-const SESSION_SECRET = resolvedKeys.sessionSecret;
-const CONNECTOR_SIGNING_SECRET = resolvedKeys.connectorSecret;
-const vaultMasterKey = crypto.createHash('sha256').update(resolvedKeys.vaultKey).digest();
+let resolvedKeys = loadOrCreatePersistedKeys();
+let SESSION_SECRET = resolvedKeys.sessionSecret;
+let CONNECTOR_SIGNING_SECRET = resolvedKeys.connectorSecret;
+let vaultMasterKey = crypto.createHash('sha256').update(resolvedKeys.vaultKey).digest();
+
+export interface MasterKeyBundle {
+  sessionSecret: string;
+  connectorSecret: string;
+  vaultKey: string;
+  createdAt: string;
+}
+
+export function getMasterKeyBundle(): MasterKeyBundle {
+  let createdAt = new Date().toISOString();
+  try {
+    if (fs.existsSync(KEYS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(KEYS_FILE, 'utf8')) as Partial<PersistedKeyBundle>;
+      if (typeof parsed.createdAt === 'string' && parsed.createdAt) {
+        createdAt = parsed.createdAt;
+      }
+    }
+  } catch {
+    // Fall back to current timestamp
+  }
+  return {
+    sessionSecret: SESSION_SECRET,
+    connectorSecret: CONNECTOR_SIGNING_SECRET,
+    vaultKey: resolvedKeys.vaultKey,
+    createdAt,
+  };
+}
+
+export function restoreMasterKeyBundle(bundle: MasterKeyBundle): {
+  sessionSecretChanged: boolean;
+  keysBackupPath: string | null;
+} {
+  if (
+    !bundle ||
+    typeof bundle.sessionSecret !== 'string' ||
+    bundle.sessionSecret.length < 16 ||
+    typeof bundle.connectorSecret !== 'string' ||
+    bundle.connectorSecret.length < 16 ||
+    typeof bundle.vaultKey !== 'string' ||
+    bundle.vaultKey.length < 16
+  ) {
+    throw new Error('Backup key bundle is missing valid master key material.');
+  }
+  const sessionSecretChanged = bundle.sessionSecret !== SESSION_SECRET;
+  let keysBackupPath: string | null = null;
+  if (fs.existsSync(KEYS_FILE)) {
+    try {
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+      keysBackupPath = `${KEYS_FILE}.pre-restore.${stamp}.bak`;
+      fs.copyFileSync(KEYS_FILE, keysBackupPath);
+      try {
+        fs.chmodSync(keysBackupPath, 0o600);
+      } catch {
+        // Windows filesystems ignore POSIX chmod
+      }
+    } catch {
+      keysBackupPath = null;
+    }
+  }
+
+  atomicWriteJsonRestricted(KEYS_FILE, {
+    sessionSecret: bundle.sessionSecret,
+    connectorSecret: bundle.connectorSecret,
+    vaultKey: bundle.vaultKey,
+    createdAt:
+      typeof bundle.createdAt === 'string' && bundle.createdAt
+        ? bundle.createdAt
+        : new Date().toISOString(),
+  });
+
+  resolvedKeys = {
+    sessionSecret: bundle.sessionSecret,
+    connectorSecret: bundle.connectorSecret,
+    vaultKey: bundle.vaultKey,
+    persistentKeysActive: true,
+  };
+  SESSION_SECRET = bundle.sessionSecret;
+  CONNECTOR_SIGNING_SECRET = bundle.connectorSecret;
+  vaultMasterKey = crypto.createHash('sha256').update(bundle.vaultKey).digest();
+  keyLoadError = null;
+  return { sessionSecretChanged, keysBackupPath };
+}
+
+export function encryptAutoBackupPassphrase(passphrase: string): {
+  encrypted: string;
+  iv: string;
+  tag: string;
+} {
+  const iv = crypto.randomBytes(12);
+  const key = crypto
+    .createHmac('sha256', vaultMasterKey)
+    .update('patchpilot-auto-backup-passphrase')
+    .digest();
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(Buffer.from('patchpilot:backup-passphrase:v1', 'utf8'));
+  const encrypted = Buffer.concat([cipher.update(passphrase, 'utf8'), cipher.final()]);
+  return {
+    encrypted: encrypted.toString('base64'),
+    iv: iv.toString('base64'),
+    tag: cipher.getAuthTag().toString('base64'),
+  };
+}
+
+export function decryptAutoBackupPassphrase(blob: {
+  encrypted: string;
+  iv: string;
+  tag: string;
+}): string | null {
+  try {
+    const key = crypto
+      .createHmac('sha256', vaultMasterKey)
+      .update('patchpilot-auto-backup-passphrase')
+      .digest();
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(blob.iv, 'base64'));
+    decipher.setAAD(Buffer.from('patchpilot:backup-passphrase:v1', 'utf8'));
+    decipher.setAuthTag(Buffer.from(blob.tag, 'base64'));
+    const decrypted = Buffer.concat([
+      decipher.update(Buffer.from(blob.encrypted, 'base64')),
+      decipher.final(),
+    ]);
+    return decrypted.toString('utf8');
+  } catch {
+    return null;
+  }
+}
 
 // Persistent encrypted secret vault map (never serialized to client responses).
 const serverVault = new Map<string, VaultEntry>();
 
-function loadVaultFromDisk(): void {
+function archiveMigratedLegacyVaultFile(): void {
+  try {
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const migratedPath = `${VAULT_FILE}.migrated.${stamp}.bak`;
+    try {
+      fs.renameSync(VAULT_FILE, migratedPath);
+    } catch {
+      fs.copyFileSync(VAULT_FILE, migratedPath);
+      fs.rmSync(VAULT_FILE, { force: true });
+    }
+    try {
+      fs.chmodSync(migratedPath, 0o600);
+    } catch {
+      // Windows filesystems ignore POSIX chmod
+    }
+  } catch (err) {
+    console.error(
+      '[vault] Migrated legacy vault-store.json into SQLite, but could not archive old file:',
+      err instanceof Error ? err.message : err
+    );
+  }
+}
+
+export function reloadVaultFromStorage(): void {
+  serverVault.clear();
+  try {
+    const rows = loadVaultEntriesFromSqlite(DATA_DIR);
+    for (const row of rows) {
+      serverVault.set(row.vaultKeyId, {
+        encryptedPayload: row.encryptedPayload,
+        iv: row.iv,
+        tag: row.tag,
+        tenantId: row.tenantId,
+        keyVersion: row.keyVersion,
+        updatedAt: row.updatedAt,
+      });
+    }
+    vaultLoadError = null;
+  } catch (err) {
+    vaultLoadError = 'Encrypted vault table in SQLite could not be loaded.';
+    console.error(
+      '[vault] Unable to load vault entries from SQLite:',
+      err instanceof Error ? err.message : err
+    );
+    return;
+  }
+
+  // One-time automatic migration of legacy data/vault-store.json into SQLite vault_entries
   if (!fs.existsSync(VAULT_FILE)) return;
   try {
     const raw = JSON.parse(fs.readFileSync(VAULT_FILE, 'utf8')) as Record<string, VaultEntry>;
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Error('Vault file root is not an object.');
     }
+    const toMigrate: VaultEntryRecord[] = [];
     for (const [k, v] of Object.entries(raw)) {
-      if (v && typeof v.encryptedPayload === 'string' && v.iv && v.tag) {
-        serverVault.set(k, v);
+      if (v && typeof v.encryptedPayload === 'string' && v.iv && v.tag && !serverVault.has(k)) {
+        const record: VaultEntryRecord = {
+          vaultKeyId: k,
+          tenantId: typeof v.tenantId === 'string' && v.tenantId ? v.tenantId : 'tenant-default',
+          encryptedPayload: v.encryptedPayload,
+          iv: v.iv,
+          tag: v.tag,
+          keyVersion: Number(v.keyVersion) > 0 ? Math.trunc(Number(v.keyVersion)) : 1,
+          updatedAt:
+            typeof v.updatedAt === 'string' && v.updatedAt
+              ? v.updatedAt
+              : new Date().toISOString(),
+        };
+        toMigrate.push(record);
       }
     }
+    if (toMigrate.length > 0) {
+      upsertVaultEntriesBatchInSqlite(DATA_DIR, toMigrate);
+      for (const rec of toMigrate) {
+        serverVault.set(rec.vaultKeyId, {
+          encryptedPayload: rec.encryptedPayload,
+          iv: rec.iv,
+          tag: rec.tag,
+          tenantId: rec.tenantId,
+          keyVersion: rec.keyVersion,
+          updatedAt: rec.updatedAt,
+        });
+      }
+      console.log(`[vault] Migrated ${toMigrate.length} encrypted vault secret(s) into SQLite.`);
+    }
+    archiveMigratedLegacyVaultFile();
     vaultLoadError = null;
   } catch (err) {
     const backupPath = backupCorruptFile(VAULT_FILE);
@@ -231,18 +448,12 @@ function loadVaultFromDisk(): void {
   }
 }
 
-function flushVaultToDisk(): void {
-  const serialized: Record<string, VaultEntry> = {};
-  for (const [k, v] of serverVault.entries()) {
-    serialized[k] = v;
-  }
-  atomicWriteJsonRestricted(VAULT_FILE, serialized);
-}
-
-loadVaultFromDisk();
+reloadVaultFromStorage();
 
 export function getVaultDiagnostics(): {
   vaultEntries: number;
+  storageBackend: 'sqlite';
+  legacyVaultFilePresent: boolean;
   persistentKeysActive: boolean;
   vaultLoadError: string | null;
   keyLoadError: string | null;
@@ -255,6 +466,8 @@ export function getVaultDiagnostics(): {
 } {
   return {
     vaultEntries: serverVault.size,
+    storageBackend: 'sqlite',
+    legacyVaultFilePresent: fs.existsSync(VAULT_FILE),
     persistentKeysActive: resolvedKeys.persistentKeysActive,
     vaultLoadError,
     keyLoadError,
@@ -292,16 +505,21 @@ export function storeVaultSecret(
   const encrypted = Buffer.concat([cipher.update(secretMaterial, 'utf8'), cipher.final()]);
   const tag = cipher.getAuthTag();
 
-  serverVault.set(vaultKeyId, {
+  const nextEntry: VaultEntry = {
     encryptedPayload: encrypted.toString('base64'),
     iv: iv.toString('base64'),
     tag: tag.toString('base64'),
     tenantId,
     keyVersion,
     updatedAt: new Date().toISOString(),
-  });
+  };
+
+  serverVault.set(vaultKeyId, nextEntry);
   try {
-    flushVaultToDisk();
+    upsertVaultEntryInSqlite(DATA_DIR, {
+      vaultKeyId,
+      ...nextEntry,
+    });
   } catch (err) {
     if (existing) serverVault.set(vaultKeyId, existing);
     else serverVault.delete(vaultKeyId);
@@ -339,7 +557,7 @@ export function deleteVaultSecret(vaultKeyId: string, tenantId: string): boolean
   if (!entry || entry.tenantId !== tenantId) return false;
   serverVault.delete(vaultKeyId);
   try {
-    flushVaultToDisk();
+    deleteVaultEntryInSqlite(DATA_DIR, vaultKeyId, tenantId);
   } catch (err) {
     serverVault.set(vaultKeyId, entry);
     throw err;

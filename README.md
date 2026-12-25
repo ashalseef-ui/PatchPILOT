@@ -6,12 +6,12 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Core Capabilities
 
-- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`). Skipping credentials in Setup Wizard Step 2 marks the workspace **Credentials Pending** (`CREDENTIALS_REQUIRED` banner with **Add Credential** that clears the flag and returns you to your scan view once saved), an empty Overview shows a **Discover assets** button, and all endpoint scans require explicit device selection.
+- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`). Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
 - **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
-- **Safe Install Sequence, Governance & Explicit Failure Separation**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments and exclusions (sole-admin auto-approve + expiry sweep back to `Pending`), pre-execution exclusion re-checks (`Skipped (Excluded)` audited), explicit **Auth Failed**, **Safety Failed**, **Exec Failed**, and **Failed: Wake timeout** outcomes (no auto-retry after auth/safety failures; **Retry**/**Rollback** restricted to **Exec Failed**), configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
-- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), quarantine handling on hash mismatch, and SHA-256 verification (`server/patchRepo.ts`).
-- **Multi-Tenant Control Plane & Outbound Connectors**: Portable single-file SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `data/patchpilot.sqlite`) with SHA-256 per-collection incremental persistence for 500+ endpoints, AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
+- **Safe Install Sequence & Governance Rollouts**: Phased rollout ordering (`Servicing Stack → BIOS/Firmware → Hardware Drivers → Windows OS → Third-Party Apps`), maintenance windows, deployment readiness checks, dual-approver controls on critical or override deployments, configuration backups, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
+- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
+- **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `data/patchpilot.sqlite`) storing all runtime application data—including encrypted Credential Vault entries (`vault_entries`)—with SHA-256 per-collection incremental persistence for 500+ endpoints, passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backupService.ts`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
 
@@ -22,15 +22,15 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 ├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners (thin barrels at root)
 │   ├── adapters/          Local host probes, version matching, network reachability
 │   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
-│   ├── engine/            Tenant context, readiness checks, exclusions, deployments, uninstall lifecycle & execution, reporting
+│   ├── engine/            Tenant context, readiness checks, deployments, uninstall lifecycle & execution, reporting
 │   ├── feeds/             External threat feed sync, host telemetry scoring & vulnerability assessor
 │   ├── inventory/         OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
 │   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
 │   ├── remoteScan/        WinRM/SSH/SNMP inventory, pending update & uninstall runners
 │   ├── routes/            REST API routers (admin, assets, credentials, deployments, updates, etc.)
 │   ├── security/          Auth/RBAC middleware, AES-256-GCM credential vault, SSRF-hardened HTTPS/OIDC validator
-│   ├── services/          Live activity tracker, webhook alerts, Excel workbook exporter, standalone agent script builder
-│   └── storage/           Tenant JSON/SQLite store, SQLite schema & migrations, live database factory
+│   ├── services/          Live activity tracker, modular `.ppbackup` engine (`backup/`), webhook alerts, Excel workbook exporter, standalone agent script builder
+│   └── storage/           Central SQLite store, schema & migrations (incl. encrypted `vault_entries`), live database factory
 ```
 ├── src/                   React + Tailwind CSS frontend
 │   ├── hooks/             Shared React hooks (`useDialogA11y`, `usePatchDownloadProgress`)
@@ -54,14 +54,14 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 ├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 19 modular Node.js test files (27 suites, 170 tests) covering unit logic, workflow safeguards, themes, SQLite, and API security
+└── tests/                 19 modular Node.js test files (27 suites, 160 tests) covering unit logic, themes, SQLite vault, backups, real payloads, and API security
 ```
 
 ## Security Architecture
 
 - **Production Authentication Enforcement**: In `NODE_ENV=production`, session authentication is **always** enforced (`isAuthBypassed()` returns `false` unconditionally). In non-production dev/test mode, the console opens directly to the dashboard unless `PATCHPILOT_REQUIRE_AUTH=true`.
 - **Dual-Control & Governance Enforcement**: Critical Production rollouts require two independent approvals when multiple active approvers exist, outside-window overrides validate explicit justification, and `requireCentralRepoOnly` / firmware backup / prerequisite gates block unverified rollouts server-side.
-- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM (`server/security/vault.ts`), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
+- **Encrypted Credential Vault & Key Separation**: Secrets are encrypted at rest with AES-256-GCM inside SQLite `vault_entries` (`server/security/vault.ts`; legacy `vault-store.json` migrates once and is archived), master encryption keys remain stored separately (`data/.patchpilot-keys.json` or env vars), password hashes use per-user `scrypt` salts, MSI/uninstall credentials are stripped/masked from logs and audit records, and connector results require a dedicated derived HMAC key separate from the bearer transport token.
 - **SSRF, Path & Command Hardening**: Outbound HTTPS fetches (OIDC discovery, alert webhooks, Microsoft Catalog downloads) pin resolved public DNS addresses and block redirects and private/loopback/metadata IPs. Uploaded `.msi` filenames are sanitized via basename + `os.tmpdir()` containment checks, and remote/local scripts receive user values exclusively via environment variables (`PATCHPILOT_CHECK_PATTERN`, `extraEnv`).
 - **HTTP Headers, Rate Limits & Resource Guardrails**: Disables `x-powered-by`, sends iframe-safe headers (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, and conditional HTTPS `Strict-Transport-Security`), enforces a 300 req/min per-IP `/api` rate limiter (excluding connector heartbeats), scopes upload body parsers (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap, max 2 concurrent uploads returning `429`), caps CIDR/AD scans at `64` parallel workers, applies abortable `Retry-After` backoff and inter-request pacing on EPSS/NVD feed calls, and supports non-mutating `{ dryRun: true }` pre-flight checks on `POST /api/deployments/:id/execute`.
 - **Tenant Confinement**: Non-default tenants are isolated by `tenant_id` in SQLite (`data/patchpilot.sqlite`) and confined to per-tenant patch repository directories.
@@ -88,11 +88,11 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Environment Variables
 
-See `.env.example` for supported configuration variables. Data persists in `data/patchpilot.sqlite` (override path with `PATCHPILOT_SQLITE_FILE`; legacy JSON shards migrate automatically once on first startup). In production, configure strong random values for `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY`, and optionally store generated key bundles outside the data directory via `PATCHPILOT_KEYS_FILE`.
+See `.env.example` for supported configuration variables. All runtime application data—including encrypted Credential Vault entries (`vault_entries`)—persists in `data/patchpilot.sqlite` (override path with `PATCHPILOT_SQLITE_FILE`; legacy JSON shards and `vault-store.json` migrate automatically once on first startup and are archived). Optional `PATCHPILOT_BACKUP_DIR` and `PATCHPILOT_BACKUP_PASSPHRASE` configure automated encrypted `.ppbackup` mirroring and passphrase defaults. In production, configure strong random values for `PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, and `PATCHPILOT_VAULT_KEY`, and optionally store generated key bundles outside the data directory via `PATCHPILOT_KEYS_FILE`.
 
 ## Verification & Testing
 
-- Run all 19 test files (27 suites, 170 unit, workflow, theme, SQLite, and HTTP security integration tests):
+- Run all 19 test files (27 suites, 160 unit, theme, SQLite vault, backup/restore, real-payload, and HTTP security integration tests):
   ```bash
   npm test
   ```
@@ -105,4 +105,3 @@ See `.env.example` for supported configuration variables. Data persists in `data
   npm run build
   ```
 - See [`connector/README.md`](./connector/README.md) for On-Premises Connector registration, derived HMAC result signing, and standalone agent usage.
-- End-to-end 4-page workflow flowchart reference: `public/assets/PatchPilot-v1.0.0-Flowchart-Updated.pdf` (last updated `2026-12-24`).

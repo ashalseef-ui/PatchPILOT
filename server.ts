@@ -13,6 +13,7 @@ import { triggerAlertWebhookAsync } from './server/security/middleware.ts';
 import { createAdminRouter } from './server/routes/admin.ts';
 import { createAssetsRouter } from './server/routes/assets.ts';
 import { createAuthRouter } from './server/routes/auth.ts';
+import { createBackupsRouter } from './server/routes/backups.ts';
 import { createConnectorRouter } from './server/routes/connector.ts';
 import { createCredentialsRouter } from './server/routes/credentials.ts';
 import { createDeploymentsRouter } from './server/routes/deployments.ts';
@@ -22,6 +23,7 @@ import { createUninstallsRouter } from './server/routes/uninstalls.ts';
 import { createUpdatesRouter } from './server/routes/updates.ts';
 import { createUpdateSourcesRouter } from './server/routes/updateSources.ts';
 import { createWorkspaceRouter } from './server/routes/workspace.ts';
+import { startBackupScheduler } from './server/services/backupService.ts';
 import { closeStorage, getPlatformState, runInTenantContext } from './server/storage.ts';
 
 dotenv.config();
@@ -92,6 +94,7 @@ export function createApiApp(): express.Express {
 
   const standardJson = express.json({ limit: '2mb' });
   const stageJson = express.json({ limit: '40mb' });
+  const backupJson = express.json({ limit: '50mb' });
   const msiUploadJson = express.json({ limit: '150mb' });
   const heartbeatJson = express.json({ limit: '10mb' });
 
@@ -124,11 +127,16 @@ export function createApiApp(): express.Express {
     });
   };
   const guardedStageJson = guardUpload(stageJson);
+  const guardedBackupJson = guardUpload(backupJson);
   const guardedMsiJson = guardUpload(msiUploadJson);
 
   app.use((req, res, next) => {
     if (req.path === '/api/patch-repo/stage-file') {
       guardedStageJson(req, res, next);
+      return;
+    }
+    if (req.path === '/api/admin/backups/preview' || req.path === '/api/admin/backups/restore') {
+      guardedBackupJson(req, res, next);
       return;
     }
     if (req.path.endsWith('/install-msi') || req.path.includes('/install-msi')) {
@@ -157,6 +165,7 @@ export function createApiApp(): express.Express {
   app.use('/api', createUpdateSourcesRouter());
   app.use('/api', createDeploymentsRouter());
   app.use('/api', createCredentialsRouter());
+  app.use('/api', createBackupsRouter());
   app.use('/api', createAdminRouter());
 
   // Return structured JSON 404 for unknown API endpoints instead of falling through to SPA HTML
@@ -317,6 +326,7 @@ async function createServer(): Promise<void> {
 
   startFeedSyncScheduler();
   startDiscoveryScheduler();
+  startBackupScheduler();
 }
 
 const isMainEntry =

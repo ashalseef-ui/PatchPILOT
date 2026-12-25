@@ -9,6 +9,38 @@ const FORBIDDEN_EXACT_ROOTS = new Set(['/', '/var']);
 const FORBIDDEN_PREFIX_ROOTS = ['/bin', '/boot', '/dev', '/etc', '/lib', '/lib64', '/proc', '/root', '/sbin', '/sys', '/usr'];
 const DEFAULT_TENANT_ID = 'tenant-default';
 const MAX_REPO_DEPTH = 5;
+
+export function assertNotProtectedSystemPath(resolved: string, label: string): void {
+  if (process.platform === 'win32') {
+    const winRoot = path.parse(resolved).root.toLowerCase();
+    const sysDrive = (process.env.SystemDrive || 'C:').toLowerCase();
+    if (resolved.toLowerCase() === winRoot) {
+      throw new Error(`Choose a dedicated ${label} subfolder rather than a drive root directory.`);
+    }
+    const winForbidden = [
+      `${sysDrive}\\windows`,
+      `${sysDrive}\\program files`,
+      `${sysDrive}\\program files (x86)`,
+      `${sysDrive}\\programdata\\microsoft`,
+      `${sysDrive}\\system volume information`,
+      `${sysDrive}\\$recycle.bin`,
+    ];
+    for (const prefix of winForbidden) {
+      if (isPathWithinDir(prefix, resolved, true)) {
+        throw new Error(`${label} cannot point inside a protected Windows system directory.`);
+      }
+    }
+    return;
+  }
+  if (FORBIDDEN_EXACT_ROOTS.has(resolved)) {
+    throw new Error(`Choose a dedicated ${label} subfolder rather than a system root directory.`);
+  }
+  for (const prefix of FORBIDDEN_PREFIX_ROOTS) {
+    if (isPathWithinDir(prefix, resolved, true)) {
+      throw new Error(`${label} cannot point inside a protected system directory ("${prefix}").`);
+    }
+  }
+}
 const METADATA_FILENAMES = new Set(['README_PATCH_INFO.txt', 'PATCH_INFO.txt', 'SHA256SUMS.txt', 'Thumbs.db', '.DS_Store']);
 
 const UPDATE_TYPE_FOLDER_MAP: Record<UpdateItem['updateType'], string> = {
@@ -122,14 +154,7 @@ export function resolvePatchRepoDir(configuredPath?: string, tenantId?: string):
     resolved = path.resolve(cwd, raw);
   }
 
-  if (FORBIDDEN_EXACT_ROOTS.has(resolved)) {
-    throw new Error(`Unsafe patch repository path "${resolved}" is not permitted.`);
-  }
-  for (const prefix of FORBIDDEN_PREFIX_ROOTS) {
-    if (isPathWithinDir(prefix, resolved, true)) {
-      throw new Error(`Unsafe patch repository path "${resolved}" inside system directory "${prefix}" is not permitted.`);
-    }
-  }
+  assertNotProtectedSystemPath(resolved, 'Patch repository');
   for (const internalDir of getBlockedWorkspaceDirs()) {
     if (isPathWithinDir(internalDir, resolved, true)) {
       throw new Error(`Unsafe patch repository path "${resolved}" inside protected internal directory is not permitted.`);

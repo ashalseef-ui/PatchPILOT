@@ -44,6 +44,8 @@ export function initSqliteSchema(db: DatabaseSync): void {
     PRAGMA foreign_keys = ON;
     PRAGMA wal_autocheckpoint = 1000;
     PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -32000;
+    PRAGMA mmap_size = 134217728;
 
     CREATE TABLE IF NOT EXISTS platform_meta (
       key TEXT PRIMARY KEY,
@@ -136,6 +138,8 @@ export function initSqliteSchema(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_assets_tenant_site ON assets (tenant_id, site);
     CREATE INDEX IF NOT EXISTS idx_assets_tenant_group ON assets (tenant_id, group_tag);
     CREATE INDEX IF NOT EXISTS idx_assets_tenant_health ON assets (tenant_id, connector_health);
+    CREATE INDEX IF NOT EXISTS idx_assets_tenant_cred ON assets (tenant_id, credential_ref_id);
+    CREATE INDEX IF NOT EXISTS idx_assets_tenant_last_scan ON assets (tenant_id, last_scan_at);
 
     CREATE TABLE IF NOT EXISTS installed_software (
       tenant_id TEXT NOT NULL,
@@ -195,6 +199,7 @@ export function initSqliteSchema(db: DatabaseSync): void {
       PRIMARY KEY (tenant_id, id)
     );
     CREATE INDEX IF NOT EXISTS idx_audit_tenant_ts ON audit_log (tenant_id, timestamp);
+    CREATE INDEX IF NOT EXISTS idx_audit_tenant_ts_desc ON audit_log (tenant_id, timestamp DESC);
     CREATE INDEX IF NOT EXISTS idx_audit_tenant_action ON audit_log (tenant_id, action);
 
     CREATE TABLE IF NOT EXISTS tenant_documents (
@@ -206,6 +211,17 @@ export function initSqliteSchema(db: DatabaseSync): void {
       PRIMARY KEY (tenant_id, doc_type, item_id)
     );
     CREATE INDEX IF NOT EXISTS idx_tenant_docs_lookup ON tenant_documents (tenant_id, doc_type, sort_order);
+
+    CREATE TABLE IF NOT EXISTS vault_entries (
+      vault_key_id TEXT PRIMARY KEY,
+      tenant_id TEXT NOT NULL,
+      encrypted_payload TEXT NOT NULL,
+      iv TEXT NOT NULL,
+      tag TEXT NOT NULL,
+      key_version INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_vault_entries_tenant ON vault_entries (tenant_id);
   `);
 
   migrateLegacyAssetsTable(db);
@@ -265,6 +281,8 @@ function migrateLegacyAssetsTable(db: DatabaseSync): void {
       CREATE INDEX IF NOT EXISTS idx_assets_tenant_site ON assets (tenant_id, site);
       CREATE INDEX IF NOT EXISTS idx_assets_tenant_group ON assets (tenant_id, group_tag);
       CREATE INDEX IF NOT EXISTS idx_assets_tenant_health ON assets (tenant_id, connector_health);
+      CREATE INDEX IF NOT EXISTS idx_assets_tenant_cred ON assets (tenant_id, credential_ref_id);
+      CREATE INDEX IF NOT EXISTS idx_assets_tenant_last_scan ON assets (tenant_id, last_scan_at);
     `);
   });
 }

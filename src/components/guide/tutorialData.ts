@@ -114,6 +114,12 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     summary: 'Customize colors, dark mode, layout shell, and density under Settings → Appearance.',
     details: 'Choose from 5 built-in theme presets, 4 navigation layouts (including a floating dock), 8 accent options, and compact/comfortable spacing. Preferences save locally in your browser without affecting fleet data.',
   },
+  {
+    term: 'Encrypted Backup & Restore (.ppbackup)',
+    category: 'Deployment & Governance',
+    summary: 'Lightweight passphrase-encrypted disaster recovery snapshots under Settings → Backup & Restore (and Restore from backup in the Startup Setup Wizard).',
+    details: 'Backs up your central SQLite database, devices, updates, settings, audit logs, and encrypted Credential Vault secrets—excluding downloaded patch installer binaries so backups stay small. Supports scheduled auto-backups with retention rotation, optional mirroring to an external folder or network share, preview-before-restore integrity checks, automatic pre-restore/pre-clear safety snapshots, and missing-patch re-download alerts.',
+  },
 ];
 
 export function buildTutorialSteps(
@@ -128,7 +134,7 @@ export function buildTutorialSteps(
       title: 'Create & Bind Credentials',
       shortTitle: 'Credentials',
       Icon: KeyRound,
-      definition: 'A Credential Profile stores encrypted access details (such as Domain User / Password, WinRM, SSH keys, or SNMPv3) inside PatchPilot’s server-side AES-256-GCM vault so scans can query devices securely.',
+      definition: 'A Credential Profile stores encrypted access details (such as Domain User / Password, WinRM, SSH keys, or SNMPv3) inside PatchPilot’s central SQLite database using AES-256-GCM encryption (with master encryption keys stored separately) so scans can query devices securely.',
       whyItMatters: 'Without a credential bound to an asset or AD scan, PatchPilot can only check basic TCP port reachability. Credentials let it authenticate to read OS build numbers, installed applications, and patch history.',
       steps: [
         { action: 'Open Settings → Credentials → New Credential Profile (or skip for now)', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. If you skip Step 2 in the Setup Wizard, the workspace is marked Credentials Pending and scans stay blocked (CREDENTIALS_REQUIRED) with an "Add Credential" banner that returns you to your scan view once saved.' },

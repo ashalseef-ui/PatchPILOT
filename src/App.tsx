@@ -783,6 +783,7 @@ export default function App() {
                   initialAuditSubTab={reportsTab === 'exports' ? 'reports' : 'log'}
                   onNotify={notify}
                   onRefreshWorkspace={refreshWorkspace}
+                  onGoToPatchStorage={() => setActiveView('updates')}
                   onRegisterConnector={async (payload) => {
                     const res = await api.registerConnector(payload);
                     await refreshWorkspace();

@@ -5,15 +5,16 @@
 > **MANDATORY RULE — Update Last Code Timestamp After Every Change:**
 > Whenever you modify, add, or remove ANY code in this repository, you **MUST** update `LAST_CODE_UPDATED_ISO` in `shared/buildInfo.ts` to the current UTC ISO timestamp (`date -u '+%Y-%m-%dT%H:%M:%SZ'`) as your final code edit before running verification. The Startup Setup Wizard (`src/components/wizard/SetupWizardModal.tsx`) reads `APP_VERSION` and `LAST_CODE_UPDATED` from `shared/buildInfo.ts`, formatting the timestamp in the viewer's local timezone as `DD-Mmm-yy / hh:mm am/pm` right next to `v1.0.0`. Do **not** skip this step.
 
+> **MANDATORY RULE — Keep Code Clean, Precise & Confined (No Bloat, No Monoliths, No God Modules):**
+> Every change MUST stay surgical, minimal, and strictly scoped to the task. Do not add speculative abstractions, duplicate existing helpers, leave dead exports/code, or grow single files into monolithic "god modules." Reuse shared helpers (e.g., `assertNotProtectedSystemPath` in `server/patchRepo/paths.ts`), keep each module focused on one clear domain responsibility (split into a domain subfolder behind a thin barrel facade once a file starts growing past ~500–600 lines), and leave unrelated working code untouched.
+
 ## 1. User-Friendly First (Core Rule)
 - **Make every feature intuitive for non-engineers:** Use clear, plain-language labels, helpful empty states, inline validation, and step-by-step workflows rather than raw technical codes or cryptic system errors.
 - **Avoid clutter and unnecessary steps:** Keep common actions (scanning, checking missing updates, downloading Windows patches, deploying) one click away, and guide first-time users through the Startup Setup Wizard (`src/components/wizard/SetupWizardModal.tsx`).
 - **Keep explanations & documentation synchronized:** Whenever you change setup, scanning, credentials, or deployment workflows, update the interactive **Workflow Guide** (`src/components/guide/TutorialView.tsx`) and **Setup Flowchart** (`src/components/guide/WorkflowFlowchartDiagram.tsx`) so the user's reference stays accurate.
 
 ## 2. Established Product & UX Decisions (Do Not Break)
-- **On-Demand Credentials Only (No Read-Only Mode Locks):** As of **v1.0.0**, global Read-Only Mode locks are removed. Do NOT re-add Read-Only Mode switches or permanent login bars to device or drawer views. Browsing, Threat Check, and feed sync work without login prompts. Skipping credentials in Setup Wizard Step 2 persists `credentialsPending: true` (`CREDENTIALS_REQUIRED` banner with **Add Credential** that auto-returns to the previous view on save). Credentials popup (`src/components/credentials/ActionCredentialModal.tsx`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
-- **Empty State Discovery Shortcut:** When `assets.length === 0`, Overview (`DashboardView.tsx`) must show a **Discover assets** button leading directly to discovery / Setup Wizard Step 3.
-- **Separated Failure Types & Exclusion Re-Checks:** Keep `Auth Failed` (login attempt limit reached), `Safety Failed` (pre-check retry exhaustion or non-deferrable safety/disk block), `Exec Failed` (install, rollback, or verification failure), and `Wake Timeout` (`Failed: Wake timeout`) distinct across saved target results, summaries, alerts, and UI badges. Never auto-retry after `Auth Failed` or `Safety Failed`, and restrict **Retry** and **Rollback** strictly to `Exec Failed` outcomes. Always re-check approved unexpired exclusions immediately before execution (`Skipped (Excluded)` audited) and let expired exclusions revert to `Pending`.
+- **On-Demand Credentials Only (No Read-Only Mode Locks):** As of **v1.0.0**, global Read-Only Mode locks are removed. Do NOT re-add Read-Only Mode switches or permanent login bars to device or drawer views. Browsing, scanning, and AD/CIDR discovery must work without login prompts. Credentials popup (`src/components/credentials/ActionCredentialModal.tsx`) **only** when executing changes (install software, uninstall software/patch, execute deployment, or rollback).
 - **Credential Vault Auto-Reflection:** Saving a credential in the Startup Wizard or Settings must reflect immediately on matching devices and allow testing against an IP/PC name + port as well as one-click binding. Admin one-time logins in the popup should offer the optional "Save to Credential Vault & bind to target" checkbox.
 - **Persist Verified Changes to Disk:** Any verified install, uninstall, deployment execution, rollback, deletion, or credential binding must call `persistDatabase()` so changes survive restarts.
 - **Windows-Focused Patch Collection:** Automatic repository collection (`collectRequiredPatchesToRepo`) targets **Windows KBs, drivers, firmware, and third-party Windows installers** (skipping Linux `apt-get` downloads). Use Microsoft Update Catalog allowlisted HTTPS downloads for KBs/drivers, `winget download` on Windows hosts, and saved verified vendor HTTPS URLs for firmware/vendor installers.
@@ -28,7 +29,7 @@
 
 ## 3. Quality & Verification Before Finishing
 - **MANDATORY:** Update `LAST_CODE_UPDATED_ISO` in `shared/buildInfo.ts` to the current UTC ISO timestamp (`date -u '+%Y-%m-%dT%H:%M:%SZ'`) after every code change so the Startup Setup Wizard always shows when the codebase was last updated.
-- Keep code clean, TypeScript-strict (`npm run lint`), zero unused variables/exports (`tsc --noEmit --noUnusedLocals --noUnusedParameters`), and passing all tests (`npm test`).
+- Keep code clean, confined, modular, TypeScript-strict (`npm run lint`), zero unused variables/exports (`tsc --noEmit --noUnusedLocals --noUnusedParameters`), zero duplicated helpers, and passing all tests (`npm test`).
 - Never expose internal error stacks, secrets, or `window.alert` / `window.open` dialogs in the UI.
 - Keep `NODE_ENV=production` authentication, multi-approver governance gates, scoped upload limits (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap, max 2 concurrent uploads), `64`-worker CIDR/AD scan ceiling, API rate limiter (`300 req/min`), and threat-feed `Retry-After` backoff intact.
 
@@ -48,20 +49,19 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - `shared/patchRepoUtils.ts` — Staged patch lookup and file-size formatting
 - `shared/scanScopes.ts` — Selective endpoint scan scope definitions & labels (`all`, `reachability`, `hardware`, `software`, `pending_updates`, `compliance`)
 - `shared/utils.ts` — Pure cross-tier IPv4 validation/conversion, CSV escaping, and safe error-message extraction
-- `shared/workflowLimits.ts` — Centralized retry/timeout constants (3 download retries, 2 login attempts, 3 min WoL wait)
 - `shared/errorHints.ts` — Plain-English error translator (`translateErrorMessage`, `formatFriendlyError`) for UI notifications, failed rollout targets, and credential tests
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
 All loose backend modules live inside domain folders; `server/*.ts` contains only thin domain barrels:
 - **App Entry**: `server.ts`
-- **Security (`server/security/`)**: `middleware.ts`, `vault.ts`, `sso.ts`
-- **Storage (`server/storage.ts` barrel)**: `server/storage/store.ts`, `sqliteSchema.ts`, `sqliteDb.ts`, `seed.ts`
-- **Shared Services (`server/services/`)**: `activityTracker.ts`, `alerts.ts`, `exportExcel.ts`, `xlsxWriter.ts`, `agentScript.ts`, `wol.ts`
-- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `gates.ts`, `exclusions.ts`, `deployments.ts`, `retryTimers.ts`, `preInstallChecks.ts`, `rollback.ts`, `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
+- **Security (`server/security/`)**: `middleware.ts`, `vault.ts` (AES-256-GCM vault backed by SQLite `vault_entries`, keys kept separate), `sso.ts`
+- **Storage (`server/storage.ts` barrel)**: `server/storage/store.ts`, `sqliteSchema.ts` (incl. `vault_entries`), `sqliteDb.ts`, `seed.ts`
+- **Shared Services (`server/services/`)**: `activityTracker.ts`, `backupService.ts` (thin barrel) → `server/services/backup/` (`backupConfig.ts`, `backupCrypto.ts`, `backupArchives.ts`, `backupOperations.ts`), `alerts.ts`, `exportExcel.ts`, `xlsxWriter.ts`, `agentScript.ts`, `wol.ts`
+- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `gates.ts`, `deployments.ts`, `retryTimers.ts`, `preInstallChecks.ts`, `rollback.ts`, `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
 - **Adapters & Threat Feeds**:
   - `server/adapters.ts` (barrel) → `server/adapters/types.ts`, `versions.ts`, `localHost.ts`, `networkProbe.ts`
   - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`, `assessor.ts`
-- **Patch Repository & Windows Downloads (`server/patchRepo.ts` barrel)**: `server/patchRepo/paths.ts`, `manifest.ts`, `collector.ts`, `windowsDownloader.ts`
+- **Patch Repository & Windows Downloads (`server/patchRepo.ts` barrel)**: `server/patchRepo/paths.ts` (incl. shared `assertNotProtectedSystemPath`), `manifest.ts`, `collector.ts`, `windowsDownloader.ts`
 - **Discovery & Remote Scanning**:
   - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`, `scheduler.ts`, `groupRules.ts`
   - `server/remoteScan.ts` (barrel) → `server/remoteScan/context.ts`, `networkProbes.ts`, `snmpProbe.ts`, `windowsInventory.ts`, `windowsDeploy.ts`, `windowsUninstall.ts`, `windowsPending.ts`
@@ -71,7 +71,7 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `server/routes/assets.ts` (composer) → `server/routes/assets/helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`
   - `server/routes/admin.ts` (composer) → `server/routes/admin/reportExport.ts`, `settingsHelpers.ts` (incl. `diffGovernanceSettings`), `userRoutes.ts`
   - `server/routes/credentials.ts` (composer) → `server/routes/credentials/helpers.ts`, `actionRoutes.ts`
-  - `server/routes/auth.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
+  - `server/routes/auth.ts`, `backups.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `deployments.ts`, `uninstalls.ts`, `connector.ts`
 
 ### 4.3 `src/` — Frontend Client, Utilities & Modular Domain Folders
 - **API, Theme, Hooks & Utils**: `src/api.ts`, `src/theme/themeConfig.ts`, `src/theme/ThemeContext.tsx`, `src/hooks/useDialogA11y.ts`, `src/hooks/usePatchDownloadProgress.ts`, `src/utils/activityProgress.ts`, `src/utils/activityStore.ts`, `src/utils/appActions.ts`, `src/utils/download.ts`, `src/utils/dashboardAnalytics.ts` (`dashboardAnalyticsHelpers.ts`), `src/utils/dashboardNetworkOps.ts`, `src/utils/assetManagement.ts`, `src/utils/assetGrouping.ts`
@@ -90,10 +90,10 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `src/components/credentials/`: `CredentialsView.tsx`, `ActionCredentialModal.tsx`, `CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
   - `src/components/deployments/`: `DeploymentsView.tsx`, `DeploymentReadinessPanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
   - `src/components/reports/`: `ReportsView.tsx`, `AuditLogView.tsx`, `reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
-  - `src/components/settings/`: `SettingsView.tsx`, `AppearanceTab.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
+  - `src/components/settings/`: `SettingsView.tsx`, `AppearanceTab.tsx`, `BackupRestoreTab.tsx`, `RestoreBackupModal.tsx`, `ConnectorsView.tsx`, `GovernancePolicyTab.tsx`, `AlertingTab.tsx`, `SettingsSafetyModals.tsx`
   - `src/components/wizard/`: `SetupWizardModal.tsx`, `wizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`, `WizardScanProgressCard.tsx`, `wizardDiscoverUtils.ts`
   - `src/components/guide/`: `TutorialView.tsx`, `tutorialData.ts`, `WorkflowFlowchartDiagram.tsx`
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
 - Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites (19 files / 27 suites / 170 tests): `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/install_sequence.test.ts`, `tests/install_reliability.test.ts`, `tests/rollback.test.ts`, `tests/update_sources.test.ts`, `tests/windows_patch_downloader.test.ts`, `tests/sqlite_storage.test.ts`, `tests/persistence_stress.test.ts`, `tests/security_and_api.test.ts`, `tests/theme_system.test.ts`, `tests/xlsx_export.test.ts`, `tests/edge_cases_business_logic.test.ts`, `tests/fixed_version_resolution.test.ts`, `tests/real_payload_audit.test.ts`, `tests/workflow_fixes.test.ts`
+- Test suites (19 files / 27 suites / 160 tests): `tests/compliance_and_risk.test.ts`, `tests/assets_and_discovery.test.ts`, `tests/patch_repo.test.ts`, `tests/deployments_and_uninstall.test.ts`, `tests/inventory_and_credentials.test.ts`, `tests/install_sequence.test.ts`, `tests/install_reliability.test.ts`, `tests/rollback.test.ts`, `tests/update_sources.test.ts`, `tests/windows_patch_downloader.test.ts`, `tests/fixed_version_resolution.test.ts`, `tests/real_payload_audit.test.ts`, `tests/sqlite_storage.test.ts`, `tests/backup_and_restore.test.ts`, `tests/persistence_stress.test.ts`, `tests/security_and_api.test.ts`, `tests/theme_system.test.ts`, `tests/xlsx_export.test.ts`, `tests/edge_cases_business_logic.test.ts`

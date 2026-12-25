@@ -42,6 +42,7 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 - `server/routes/deployments.ts`, `server/routes/uninstalls.ts`, `server/routes/updates.ts`, `server/routes/workspace.ts`, `server/routes/patchRepo.ts`, `server/routes/auth.ts`, `server/routes/connector.ts`, `server/routes/tenant.ts`, `server/routes/updateSources.ts`, `server/routes/actionHelpers.ts`
 - `server/patchRepo/paths.ts`, `server/patchRepo/windowsDownloader.ts`, `server/remoteScan/windowsDeploy.ts`, `server/remoteScan/networkProbes.ts`, `server/remoteScan/snmpProbe.ts`, `server/domainScan/adLdap.ts`, `server/services/alerts.ts`, `server/services/exportExcel.ts`
 - `server/engine/deployments.ts`, `server/engine/rollback.ts`, `server/engine/connectorResults.ts`, `server/engine/retryTimers.ts`
+- `server/routes/backups.ts`, `server/services/backupService.ts`, `connector/onprem-connector.ts`
 - `shared/buildInfo.ts`, `src/utils/download.ts`, `src/components/drawers/AssetInstallMsiTab.tsx`, `src/components/credentials/CredentialsView.tsx`, `src/components/settings/SettingsSafetyModals.tsx`, `src/components/modals/GlobalSearchModal.tsx`
 
 ## Issues Resolved
@@ -63,9 +64,15 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 | Asset Creation (`server/routes/assets/crudRoutes.ts`) | `POST /api/assets` accepted unvalidated/untrimmed `ipAddresses` elements. | Filtered, trimmed, and deduplicated string entries and rejected empty lists with HTTP `400`. |
 | Code Streamlining (`server/engine/retryTimers.ts`, `server/routes/actionHelpers.ts`) | A 3-way circular import linked `deployments.ts`, `connectorResults.ts`, and `rollback.ts`, while credential and target-ID validation logic was copy-pasted across deployment, uninstall, and MSI install routes. | Extracted the deferred retry timer registry into `server/engine/retryTimers.ts` to break the cycle and centralized `parseOptionalTargetAssetIds` + `resolveActionCredentials` in `server/routes/actionHelpers.ts`. |
 | Documentation Sync (`AGENTS.md`, `shared/buildInfo.ts`) | `AGENTS.md` still described the legacy Kuwait-time string format and missed newer domain modules. | Updated timestamp rules to match `LAST_CODE_UPDATED_ISO` and added `retryTimers.ts`, `preInstallChecks.ts`, `rollback.ts`, `windowsDeploy.ts`, and `actionHelpers.ts` to the file map. |
+| Auth Signup & Login Timing (`server/routes/auth.ts`) | Tenant self-signup was open by default in production unless disabled, unknown-email logins returned faster than real password checks, and reset rate-limit entries lingered after a successful reset. | Disabled self-signup by default in `NODE_ENV=production` (`PATCHPILOT_ALLOW_SIGNUP=true` opts in), ran a dummy password check when an email or password hash is missing, and cleared reset limiters after successful password resets. |
+| Backup Unlock Limits & Archive Safety (`server/routes/backups.ts`, `server/services/backupService.ts`) | Backup preview/restore lacked per-IP attempt limits, archive headers did not bound `scrypt` cost/IV/tag lengths, uncompressed size was unbounded, symlinks inside backup folders were not ignored, `.pre-restore.*.bak` files grew unbounded, sidecar renames were not restored on rename failure, and failed scheduled backups waited a full cycle. | Added per-IP limits (20/15m preview, 10/15m restore), strict power-of-two `scrypt` (`N <= 65536`, `r <= 16`, `p <= 4`) and salt/IV/tag length checks, `MAX_DECOMPRESSED_BYTES` enforcement even when uncompressed, regular non-symlink file checks (`lstatSync`), deterministic retention sorting by managed timestamp, `pruneOldPreRestoreCopies(..., 3)`, rollback-safe WAL/SHM sidecar stashing, Windows drive-root/system-folder blocks, and 1-hour retry after failed scheduled backups. |
+| Patch Repo Windows Path Guard (`server/patchRepo/paths.ts`) | Patch repository directory checks guarded Unix roots but not Windows drive roots or protected system folders. | Added Windows drive-root and system directory guards (`Windows`, `Program Files`, `Program Files (x86)`, `ProgramData\Microsoft`, `System Volume Information`, `$Recycle.Bin`). |
+| MSI Verification & Connector Honesty (`server/routes/assets/installRoutes.ts`) | Temporary staged `.msi` files used default permissions, pre-existing inventory could pre-mark `verified = true`, a `Sentinel` service check ran for unrelated installers, and the connector branch discarded `.msi` uploads while queuing a discovery job. | Staged temporary `.msi` files with `0600` permissions, removed stale pre-install verification, scoped the `Sentinel` service check strictly to Sentinel packages, and returned an honest error outside tests noting that the connector handles inventory, uninstall, and rollback only. |
+| Asset Input Validation & Batch Cap (`server/routes/assets/crudRoutes.ts`) | `POST /api/assets` accepted arbitrary `assetType`, `environment`, and `criticality` strings, and `POST /api/assets/import-csv` had no row-count cap. | Validated `assetType`, `environment`, and `criticality` against allowed sets and capped CSV imports at 5,000 rows per batch. |
 
 ## Dependency Notes
-- **`xlsx@0.18.5` (Needs Follow-Up / Mitigated by Usage):** The dependency audit flags two high-severity advisories against SheetJS `0.18.5` (the latest version published on npm). In PatchPilot, `xlsx` is used **only to generate outbound Excel backups** in `server/services/exportExcel.ts` (it never parses uploaded spreadsheets), and all exported cells are neutralized against spreadsheet formula injection. Migrating backup exports to an actively maintained Excel writer (such as `exceljs`) can be scheduled as a dedicated follow-up if zero audit advisories are required.
+- **Package Audit (`bun audit`, 2026-12-25):** 0 vulnerabilities found across 222 installed packages.
+- **Note on `xlsx` (previous audit):** `xlsx@0.18.5` was previously replaced with PatchPilot's built-in zero-dependency OOXML writer (`server/services/xlsxWriter.ts`) tested in `tests/xlsx_export.test.ts`.
 
 ## Safeguards Verified
 - Production auth enforcement: `isAuthBypassed()` returns `false` unconditionally when `NODE_ENV === 'production'`.
@@ -74,6 +81,8 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 - Network and file protection: DNS-pinned SSRF guards for SSO/feeds, path-traversal confinement on staged MSIs and patch repository files, and SHA-256 verification before serving or deploying staged patches.
 - Destructive action safety: Single-use Excel export receipt gating for `POST /api/admin/clear-all`, dual-control approvals on critical production rollouts, and Admin-only outside-window overrides with justification.
 - Connector authentication: Derived HMAC keys with timestamp/replay protection.
+- Windows-centric agentless boundaries: Safe LAN TLS port probe (`probeTlsHandshake` in `server/remoteScan/snmpProbe.ts`) intentionally sends no data or credentials and closes immediately after handshake so self-signed internal devices stay scannable.
+- Encrypted backup & restore hardening: Strict archive header bounds, per-IP unlock/restore rate limits, symlink-safe archive handling, Windows system-folder exclusions, and rollback-safe SQLite sidecar restoration.
 
 ## PoC Verification
 1. **Report Export Crash Fix:** Sent `POST /api/reports/export-csv` with `{}` against `http://127.0.0.1:3000`. Before fix: HTTP `500` exposing `"Storage persistence error: Provided value cannot be bound to SQLite parameter 7."`. After fix: HTTP `400` returning `{"error":"A valid reportType is required."}`.
@@ -83,6 +92,11 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 5. **MSI Argument & Host Honesty Checks:** On the live Linux host, `POST /api/assets/:id/install-msi` with a newline in `additionalArgs` returned HTTP `400` (`"Additional MSI arguments must be under 1000 characters and cannot contain control characters."`), a normal `.msi` upload returned HTTP `400` honestly explaining Windows/Connector requirement, and `POST /api/assets/:id/verify-software` with `{}` returned HTTP `400` (`"Enter a software name to verify installation."`).
 6. **Build & Automated Regression Suite:** `tsc --noEmit --noUnusedLocals --noUnusedParameters` passed with 0 errors, `compile_applet` and `lint_applet` succeeded, and `npm test` passed `122/122` tests across 20 suites.
 7. **Streamlining & Defect Checks:** Verified zero circular imports remain between `deployments.ts`, `connectorResults.ts`, and `rollback.ts`; verified `streamHttpsDownloadToDisk` pins the single DNS-resolved IP; verified `windowsDeploy.ts` uses `rebootRequired=$false` and sanitizes `stagedFilename`; verified `snmpProbe.ts` strips control/newline characters before writing `snmp.conf`.
+8. **Production Self-Signup Default Off (`POST /api/auth/signup-tenant`):** With `NODE_ENV=production` and `PATCHPILOT_ALLOW_SIGNUP` unset, sending a tenant signup payload returned HTTP `403`.
+9. **Backup Header Bounds & Symlink Rejection (`tests/backup_and_restore.test.ts`):** Tampering `kdf.N` to `16385` (non-power-of-two) or `131072` (`> 65536`) threw `'Backup archive encryption parameters are invalid.'`; shortening `iv` to 8 bytes or `tag` to 12 bytes threw `'Backup archive cryptographic header lengths are invalid.'`; placing a symlink inside `data/backups/` targeting `.patchpilot-keys.json` caused both `resolveSafeBackupFile` and `deleteLocalBackupArchive` to reject it as not found.
+10. **Backup Unlock Rate Limiting:** Calling the preview limiter helper 25 times in one window allowed exactly `20` attempts and blocked attempts `21–25`.
+11. **Asset Enum & CSV Batch Guards (`POST /api/assets`, `POST /api/assets/import-csv`):** Submitting `assetType: 'Quantum Toaster'`, `environment: 'Mars'`, or `criticality: 'Extreme'` each returned HTTP `400`; submitting `5,001` CSV rows returned HTTP `400` (`5,000` device batch cap).
+12. **Deep Audit Build & Regression Verification (2026-12-25):** `npx tsc --noEmit --noUnusedLocals --noUnusedParameters` passed with 0 errors, `bun audit` reported 0 vulnerabilities across 222 packages, and `npm test` passed `160/160` tests across `27` suites.
 
 # Latest Hardening, Theme System & Verification Update (2026-12-24)
 
@@ -105,18 +119,18 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 - `compile_applet` & `lint_applet`: Passed
 - `bun audit`: 0 vulnerabilities across installed packages
 
-# End-to-End Flowchart Alignment & Workflow Safeguards Update (2026-12-24)
+# Centralized SQLite Vault Migration (2026-12-25)
 
-## Enhancements Completed
+## Changes Completed
 | Area | Change |
 | --- | --- |
-| **Credentials Pending Flow** (`shared/types/auth.ts`, `server/routes/tenant.ts`, `server/routes/credentials.ts`, `src/api.ts`, `src/components/wizard/SetupWizardModal.tsx`, `src/App.tsx`) | Skipping Setup Wizard Step 2 persists `credentialsPending: true`, shows the `CREDENTIALS_REQUIRED` banner with an **Add Credential** button, keeps scans blocked, clears the flag on credential save, and returns automatically to the user's previous scan view. |
-| **Empty Workspace Discovery CTA** (`src/components/dashboard/DashboardView.tsx`) | When `assets.length === 0`, Overview renders an empty-state prompt with a **Discover assets** button leading directly to Setup Wizard Step 3 / discovery. |
-| **Separated Failure Types** (`shared/types/auth.ts`, `shared/types/updates.ts`, `server/engine/deployments.ts`, `server/engine/reporting.ts`, `src/components/ui/StatusBadge.tsx`, `DeploymentsJobsTable.tsx`, `DeploymentDetailDrawer.tsx`, `src/utils/appActions.ts`) | Separated **Auth Failed** (login limit reached), **Safety Failed** (pre-check retry limit / non-deferrable disk blocker), **Exec Failed** (install, rollback, or verification failure), and **Failed: Wake timeout** across target records, summaries, alerts, toast messages, and badges. Never auto-retries after **Auth Failed** or **Safety Failed**, and restricts **Retry** and **Rollback** strictly to **Exec Failed** outcomes. |
-| **Exclusion Re-Check & Expiry** (`server/engine/exclusions.ts`, `server/engine/deployments.ts`, `shared/risk.ts`) | Approved, unexpired exclusions are skipped in Risk & Sequence and re-checked immediately before execution; skipped targets are recorded as `Skipped (Excluded)` with `DEPLOYMENT_TARGET_SKIPPED_EXCLUDED` audit entries, while expired exclusions automatically revert to `Pending`. |
-| **Updated 4-Page Flowchart PDF** (`public/assets/PatchPilot-v1.0.0-Flowchart-Updated.pdf`) | Regenerated and visually inspected all 4 pages with orthogonal connectors and zero overlapping elements. |
-| **Documentation & Build Timestamp** (`shared/buildInfo.ts`, `README.md`, `AGENTS.md`, `walkthrough.md`, `src/components/guide/tutorialData.ts`, `src/components/guide/WorkflowFlowchartDiagram.tsx`) | Updated `LAST_CODE_UPDATED_ISO` to `2026-12-24T20:44:53Z` and synchronized all workflow guides, SVG flowchart notes, file maps, and verification counts. |
+| **SQLite Schema & CRUD** (`server/storage/sqliteSchema.ts`, `server/storage/sqliteDb.ts`) | Added `vault_entries` table (`vault_key_id`, `tenant_id`, `encrypted_payload`, `iv`, `tag`, `key_version`, `updated_at`), `idx_vault_entries_tenant`, parameterized read/write/batch/delete helpers, and tenant-scoped cleanup in `deleteTenantFromSqlite`. |
+| **Credential Vault Backend** (`server/security/vault.ts`) | Migrated encrypted secret storage from `data/vault-store.json` directly into SQLite `vault_entries` while keeping master encryption keys (`data/.patchpilot-keys.json` or env vars) separate. Added one-time legacy `vault-store.json` migration (`INSERT OR IGNORE`) with `.migrated.<timestamp>.bak` archiving (`0600`), corrupt-key guards covering SQLite-only vaults, atomic in-memory rollback on write/delete failure, `reloadVaultFromStorage()` for future Backup & Restore flows, and `storageBackend: 'sqlite'` diagnostics. |
+| **Tests** (`tests/sqlite_storage.test.ts`) | Added isolated subprocess coverage verifying SQLite-only secret persistence, tenant isolation, legacy migration without resurrecting deleted secrets or overwriting newer rows, corrupt-key protection, and tenant-scoped deletion cleanup. |
+| **Documentation & Build Timestamp** (`README.md`, `AGENTS.md`, `walkthrough.md`, `src/components/guide/tutorialData.ts`, `shared/buildInfo.ts`) | Synchronized docs, Workflow Guide copy, test inventory (18 files / 26 suites / 157 tests), and updated `LAST_CODE_UPDATED_ISO` to `2026-12-25T08:26:02Z`. |
 
-## Verification Status
-- `compile_applet` & `lint_applet` (`tsc --noEmit`): Passed (0 errors)
-- `npm test`: **170/170** tests passed across **27 suites** (19 test files, including `tests/workflow_fixes.test.ts`)
+## Current Verification Status
+- `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`: Passed (0 errors)
+- `npm test`: **160/160** tests passed across **27 suites** (19 test files)
+- `bun audit`: 0 vulnerabilities (222 packages)
+- `compile_applet` & `lint_applet`: Passed

@@ -437,3 +437,92 @@ export interface ActivitySnapshot {
   recent: ActivityTask[];
   serverTime: string;
 }
+
+export type BackupReason = 'manual' | 'scheduled' | 'pre-restore' | 'pre-clear';
+
+export type BackupRestoreMode = 'full' | 'data-only';
+
+export interface BackupManifestCounts {
+  tenants: number;
+  assets: number;
+  software: number;
+  updates: number;
+  deployments: number;
+  credentials: number;
+  users: number;
+  auditEvents: number;
+  vaultEntries: number;
+}
+
+export interface BackupConfigSummary {
+  enabled: boolean;
+  intervalHours: number;
+  retentionCount: number;
+  externalDir: string;
+  alertOnFailure: boolean;
+  passphraseConfigured: boolean;
+  passphraseSource: 'env' | 'saved' | 'none';
+  localBackupDir: string;
+  lastRunAt: string | null;
+  lastStatus: 'ok' | 'warning' | 'failed' | null;
+  lastError: string | null;
+  lastBackupId: string | null;
+  nextScheduledAt: string | null;
+}
+
+export interface BackupArchiveSummary {
+  id: string;
+  filename: string;
+  reason: BackupReason;
+  appVersion: string;
+  createdAt: string;
+  sizeBytes: number;
+  includesKeys: boolean;
+  payloadSha256: string;
+  location: 'local' | 'external' | 'both';
+  externalCopyVerified: boolean;
+}
+
+export interface BackupPreviewResult {
+  valid: boolean;
+  filename: string;
+  appVersion: string;
+  formatVersion: number;
+  createdAt: string;
+  reason: BackupReason;
+  includesKeys: boolean;
+  sqliteBytes: number;
+  dbSha256: string;
+  integrityOk: boolean;
+  excludedPatchBinaries: number;
+  counts: BackupManifestCounts;
+}
+
+export interface MissingPatchBinaryItem {
+  id: string;
+  filename: string;
+  relativePath?: string;
+  updateId?: string | null;
+  sizeBytes: number;
+  sha256?: string;
+}
+
+export interface MissingPatchBinaryReport {
+  totalTracked: number;
+  presentCount: number;
+  missingCount: number;
+  missingFiles: MissingPatchBinaryItem[];
+}
+
+export interface BackupRestoreResult {
+  ok: boolean;
+  mode: BackupRestoreMode;
+  restoredAt: string;
+  safetyBackupId: string | null;
+  safetyBackupError: string | null;
+  keysRestored: boolean;
+  reauthRecommended: boolean;
+  counts: BackupManifestCounts;
+  missingPatches: MissingPatchBinaryReport;
+}
+

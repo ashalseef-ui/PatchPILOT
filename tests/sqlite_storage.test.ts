@@ -1,18 +1,43 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import {
   checkpointSqlite,
+  deleteTenantFromSqlite,
   getSqliteDatabasePath,
   getSqliteFileSizeBytes,
   loadPlatformFromSqlite,
   loadTenantFromSqlite,
+  loadVaultEntriesFromSqlite,
   saveTenantToSqlite,
+  upsertVaultEntryInSqlite,
 } from '../server/storage/sqliteDb.ts';
 import { createLiveDatabase } from '../server/storage/seed.ts';
 import { makeAsset, makeSoftware, makeUpdate, makeAssetUpdate } from './testFixtures.ts';
+
+function runIsolatedVaultScript(
+  script: string,
+  envOverrides: Record<string, string | undefined>
+): { status: number | null; stdout: string; stderr: string } {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const [k, v] of Object.entries(envOverrides)) {
+    if (v === undefined) delete env[k];
+    else env[k] = v;
+  }
+  const result = spawnSync(process.execPath, ['--import', 'tsx', '-e', script], {
+    cwd: process.cwd(),
+    env,
+    encoding: 'utf8',
+  });
+  return {
+    status: result.status,
+    stdout: result.stdout || '',
+    stderr: result.stderr || '',
+  };
+}
 
 const tmpDirs: string[] = [];
 
@@ -220,6 +245,251 @@ describe('Portable SQLite storage', () => {
       assert.ok(reloadedAgain);
       assert.equal(reloadedAgain.updates.some((u) => u.id === 'upd-inc-1'), true);
       assert.equal(reloadedAgain.assets.find((a) => a.id === 'dup-1')?.hostname, 'HOST-NEW');
+    } finally {
+      if (prevSqliteFile === undefined) delete process.env.PATCHPILOT_SQLITE_FILE;
+      else process.env.PATCHPILOT_SQLITE_FILE = prevSqliteFile;
+    }
+  });
+
+  it('stores encrypted vault secrets strictly inside SQLite vault_entries and archives legacy vault-store.json on migration', () => {
+    const dataDir = createTempDir('pp-vault-sqlite-');
+    const keysFile = path.join(dataDir, '.patchpilot-keys.json');
+    const legacyVaultFile = path.join(dataDir, 'vault-store.json');
+
+    // Step 1: Write secrets purely through vault API -> must live in SQLite, never create vault-store.json
+    const writeRes = runIsolatedVaultScript(
+      `
+        import assert from 'node:assert/strict';
+        import fs from 'node:fs';
+        import path from 'node:path';
+        import { getVaultDiagnostics, storeVaultSecret, getVaultSecret } from './server/security/vault.ts';
+        const diag = getVaultDiagnostics();
+        assert.equal(diag.storageBackend, 'sqlite');
+        storeVaultSecret('cred-sqlite-1', 'ultra-secret-password', 'tenant-a');
+        assert.equal(getVaultSecret('cred-sqlite-1', 'tenant-a'), 'ultra-secret-password');
+        assert.equal(getVaultSecret('cred-sqlite-1', 'tenant-b'), null);
+        assert.equal(fs.existsSync(path.join(process.env.PATCHPILOT_DATA_DIR, 'vault-store.json')), false);
+        console.log('OK_SQLITE_WRITE');
+      `,
+      {
+        PATCHPILOT_DATA_DIR: dataDir,
+        PATCHPILOT_KEYS_FILE: keysFile,
+        PATCHPILOT_SQLITE_FILE: undefined,
+        PATCHPILOT_VAULT_KEY: undefined,
+      }
+    );
+    assert.equal(writeRes.status, 0, writeRes.stderr || writeRes.stdout);
+    assert.ok(writeRes.stdout.includes('OK_SQLITE_WRITE'));
+    assert.equal(fs.existsSync(legacyVaultFile), false);
+
+    // Step 2: Verify persistence across restart + inject a legacy vault-store.json entry and verify one-time migration
+    const rows = loadVaultEntriesFromSqlite(dataDir);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.vaultKeyId, 'cred-sqlite-1');
+    assert.equal(rows[0]?.tenantId, 'tenant-a');
+
+    // Seed legacy JSON with an older copy of an existing key plus a new migrated key
+    fs.writeFileSync(
+      legacyVaultFile,
+      JSON.stringify({
+        'cred-sqlite-1': {
+          encryptedPayload: 'stale-legacy-payload',
+          iv: 'stale-iv',
+          tag: 'stale-tag',
+          tenantId: 'tenant-a',
+          keyVersion: 1,
+          updatedAt: '2020-01-01T00:00:00.000Z',
+        },
+        'cred-legacy-migrated': {
+          encryptedPayload: rows[0]!.encryptedPayload,
+          iv: rows[0]!.iv,
+          tag: rows[0]!.tag,
+          tenantId: rows[0]!.tenantId,
+          keyVersion: rows[0]!.keyVersion,
+          updatedAt: rows[0]!.updatedAt,
+        },
+      }),
+      'utf8'
+    );
+
+    const migrateRes = runIsolatedVaultScript(
+      `
+        import assert from 'node:assert/strict';
+        import fs from 'node:fs';
+        import path from 'node:path';
+        import { getVaultDiagnostics, getVaultSecret, deleteVaultSecret } from './server/security/vault.ts';
+        const diag = getVaultDiagnostics();
+        assert.equal(diag.storageBackend, 'sqlite');
+        assert.equal(diag.legacyVaultFilePresent, false);
+        assert.equal(diag.vaultEntries, 2);
+        // Existing SQLite row must NOT be overwritten by stale legacy JSON
+        assert.equal(getVaultSecret('cred-sqlite-1', 'tenant-a'), 'ultra-secret-password');
+        // Delete migrated entry so next restart proves it stays deleted
+        assert.equal(deleteVaultSecret('cred-legacy-migrated', 'tenant-a'), true);
+        assert.equal(fs.existsSync(path.join(process.env.PATCHPILOT_DATA_DIR, 'vault-store.json')), false);
+        console.log('OK_SQLITE_MIGRATED');
+      `,
+      {
+        PATCHPILOT_DATA_DIR: dataDir,
+        PATCHPILOT_KEYS_FILE: keysFile,
+        PATCHPILOT_SQLITE_FILE: undefined,
+        PATCHPILOT_VAULT_KEY: undefined,
+      }
+    );
+    assert.equal(migrateRes.status, 0, migrateRes.stderr || migrateRes.stdout);
+    assert.ok(migrateRes.stdout.includes('OK_SQLITE_MIGRATED'));
+    const migratedBaks = fs
+      .readdirSync(dataDir)
+      .filter((f) => f.startsWith('vault-store.json.migrated.'));
+    assert.equal(migratedBaks.length, 1);
+
+    // Deleted migrated secret must remain absent on subsequent boot
+    const remainingRows = loadVaultEntriesFromSqlite(dataDir);
+    assert.equal(remainingRows.length, 1);
+    assert.equal(remainingRows[0]?.vaultKeyId, 'cred-sqlite-1');
+
+    // Corrupt keys guard must also protect SQLite-only vault entries
+    fs.writeFileSync(keysFile, '{broken-key-bundle', 'utf8');
+    const guardRes = runIsolatedVaultScript(
+      `
+        import assert from 'node:assert/strict';
+        import fs from 'node:fs';
+        import { getVaultDiagnostics } from './server/security/vault.ts';
+        const diag = getVaultDiagnostics();
+        assert.equal(diag.persistentKeysActive, false);
+        assert.ok(diag.keyLoadError && diag.keyLoadError.length > 0);
+        assert.equal(fs.readFileSync(process.env.PATCHPILOT_KEYS_FILE, 'utf8'), '{broken-key-bundle');
+        console.log('OK_SQLITE_KEY_GUARD');
+      `,
+      {
+        PATCHPILOT_DATA_DIR: dataDir,
+        PATCHPILOT_KEYS_FILE: keysFile,
+        PATCHPILOT_SQLITE_FILE: undefined,
+        PATCHPILOT_VAULT_KEY: undefined,
+      }
+    );
+    assert.equal(guardRes.status, 0, guardRes.stderr || guardRes.stdout);
+    assert.ok(guardRes.stdout.includes('OK_SQLITE_KEY_GUARD'));
+  });
+
+  it('removes tenant vault_entries on deleteTenantFromSqlite without affecting other tenants', () => {
+    const dataDir = createTempDir('pp-vault-tenant-del-');
+    upsertVaultEntryInSqlite(dataDir, {
+      vaultKeyId: 'k-t1',
+      tenantId: 'tenant-1',
+      encryptedPayload: 'p1',
+      iv: 'i1',
+      tag: 'g1',
+      keyVersion: 1,
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    });
+    upsertVaultEntryInSqlite(dataDir, {
+      vaultKeyId: 'k-t2',
+      tenantId: 'tenant-2',
+      encryptedPayload: 'p2',
+      iv: 'i2',
+      tag: 'g2',
+      keyVersion: 1,
+      updatedAt: '2026-12-25T00:00:00.000Z',
+    });
+
+    deleteTenantFromSqlite(dataDir, 'tenant-1');
+    const rows = loadVaultEntriesFromSqlite(dataDir);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.tenantId, 'tenant-2');
+    assert.equal(rows[0]?.vaultKeyId, 'k-t2');
+  });
+
+  it('performs row-level incremental diffs on audit unshift/asset edits/deletes and creates optimization indexes', async () => {
+    const dataDir = createTempDir('pp-sqlite-opt-');
+    const prevSqliteFile = process.env.PATCHPILOT_SQLITE_FILE;
+    delete process.env.PATCHPILOT_SQLITE_FILE;
+
+    try {
+      const db = createLiveDatabase();
+      db.assets = [
+        makeAsset({ id: 'a-1', hostname: 'HOST-1' }),
+        makeAsset({ id: 'a-2', hostname: 'HOST-2' }),
+      ];
+      db.auditLog = [
+        {
+          id: 'aud-1',
+          timestamp: '2026-12-20T00:00:00.000Z',
+          actorUserId: 'u-1',
+          actorName: 'Admin',
+          actorRole: 'Administrator',
+          action: 'INIT',
+          targetType: 'System',
+          targetId: 'sys',
+          targetLabel: 'System',
+          previousValue: '',
+          newValue: '1',
+          reason: 'seed',
+          correlationId: 'c-1',
+        },
+      ];
+      saveTenantToSqlite(dataDir, 't-opt', db);
+
+      db.assets = [makeAsset({ id: 'a-1', hostname: 'HOST-1-UPDATED' })];
+      db.auditLog.unshift({
+        id: 'aud-2',
+        timestamp: '2026-12-21T00:00:00.000Z',
+        actorUserId: 'u-1',
+        actorName: 'Admin',
+        actorRole: 'Administrator',
+        action: 'EDIT',
+        targetType: 'Asset',
+        targetId: 'a-1',
+        targetLabel: 'HOST-1-UPDATED',
+        previousValue: 'HOST-1',
+        newValue: 'HOST-1-UPDATED',
+        reason: 'rename',
+        correlationId: 'c-2',
+      });
+      saveTenantToSqlite(dataDir, 't-opt', db);
+
+      db.auditLog.unshift({
+        id: 'aud-3',
+        timestamp: '2026-12-22T00:00:00.000Z',
+        actorUserId: 'u-1',
+        actorName: 'Admin',
+        actorRole: 'Administrator',
+        action: 'DELETE',
+        targetType: 'Asset',
+        targetId: 'a-2',
+        targetLabel: 'HOST-2',
+        previousValue: 'HOST-2',
+        newValue: 'removed',
+        reason: 'decommission',
+        correlationId: 'c-3',
+      });
+      saveTenantToSqlite(dataDir, 't-opt', db);
+      checkpointSqlite(dataDir);
+
+      const loaded = loadTenantFromSqlite(dataDir, 't-opt');
+      assert.ok(loaded);
+      assert.deepEqual(
+        loaded.assets.map((a) => `${a.id}:${a.hostname}`),
+        ['a-1:HOST-1-UPDATED']
+      );
+      assert.deepEqual(
+        loaded.auditLog.map((ev) => ev.id),
+        ['aud-3', 'aud-2', 'aud-1']
+      );
+
+      const { DatabaseSync } = await import('node:sqlite');
+      const probe = new DatabaseSync(getSqliteDatabasePath(dataDir), { readOnly: true });
+      try {
+        const indexes = probe
+          .prepare("SELECT name FROM sqlite_master WHERE type = 'index'")
+          .all() as Array<{ name: string }>;
+        const names = new Set(indexes.map((r) => r.name));
+        assert.ok(names.has('idx_assets_tenant_cred'));
+        assert.ok(names.has('idx_assets_tenant_last_scan'));
+        assert.ok(names.has('idx_audit_tenant_ts_desc'));
+      } finally {
+        probe.close();
+      }
     } finally {
       if (prevSqliteFile === undefined) delete process.env.PATCHPILOT_SQLITE_FILE;
       else process.env.PATCHPILOT_SQLITE_FILE = prevSqliteFile;

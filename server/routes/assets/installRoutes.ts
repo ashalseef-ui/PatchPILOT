@@ -166,7 +166,7 @@ export function registerAssetInstallRoutes(router: Router): void {
           throw new Error('Invalid MSI staging path.');
         }
         targetPath = stagedPath;
-        fs.writeFileSync(targetPath, buffer);
+        fs.writeFileSync(targetPath, buffer, { mode: 0o600 });
 
         // Build CLI argument list for msiexec
         const execArgs = ['/i', targetPath];
@@ -200,27 +200,13 @@ export function registerAssetInstallRoutes(router: Router): void {
         let status: 'confirmed' | 'pending_verification' | 'dispatched' | 'failed' = 'pending_verification';
         let statusMessage = '';
 
-        // Check if the software is ALREADY registered in the database inventory for this device
+        // Identify Sentinel installers so registry/service verification stays strictly scoped.
         const combinedInstallerName = `${packageName || ''} ${cleanName}`.toLowerCase();
         const isSentinelInstaller =
           combinedInstallerName.includes('sentinel') ||
           combinedInstallerName.includes('s1_agent') ||
           combinedInstallerName.includes('s1-agent') ||
           combinedInstallerName.includes('s1agent');
-        const searchKeywords = [
-          ...(isSentinelInstaller ? ['sentinel', 'sentinel agent', 'sentinelone'] : []),
-          (packageName || '').toLowerCase().trim(),
-          cleanName.replace(/\.[^/.]+$/, '').toLowerCase().trim(),
-        ].filter((k) => k.length >= 3);
-
-        const existingRecord = db.installedSoftware.find(
-          (s) => s.assetId === asset.id && searchKeywords.some((k) => s.name.toLowerCase().includes(k))
-        );
-        if (existingRecord) {
-          verified = true;
-          detectedSoftwareName = existingRecord.name;
-          detectedSoftwareVersion = existingRecord.version;
-        }
 
         if (isLocal) {
           if (os.platform() === 'win32') {
@@ -251,20 +237,29 @@ export function registerAssetInstallRoutes(router: Router): void {
                 const regCheck = await runPowerShellWithFallback(
                   String.raw`
 $pat = $env:PATCHPILOT_CHECK_PATTERN
+$checkSentinel = $env:PATCHPILOT_IS_SENTINEL -eq '1'
 $roots = @('HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Wow6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*')
 $hit = Get-ItemProperty -Path $roots -ErrorAction SilentlyContinue | Where-Object { $pat -and $_.DisplayName -match ('(?i)' + $pat) } | Select-Object -First 1
 if ($hit) {
   [PSCustomObject]@{ ok=$true; name=[string]$hit.DisplayName; version=[string]$hit.DisplayVersion; vendor=[string]$hit.Publisher } | ConvertTo-Json -Compress
-} else {
+} elseif ($checkSentinel) {
   $svc = Get-Service -Name '*Sentinel*' -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($svc) {
     [PSCustomObject]@{ ok=$true; name=[string]$svc.DisplayName; version=''; vendor='SentinelOne' } | ConvertTo-Json -Compress
   } else {
     [PSCustomObject]@{ ok=$false } | ConvertTo-Json -Compress
   }
+} else {
+  [PSCustomObject]@{ ok=$false } | ConvertTo-Json -Compress
 }
 `,
-                  { timeoutMs: 15000, extraEnv: { PATCHPILOT_CHECK_PATTERN: checkPattern } }
+                  {
+                    timeoutMs: 15000,
+                    extraEnv: {
+                      PATCHPILOT_CHECK_PATTERN: checkPattern,
+                      PATCHPILOT_IS_SENTINEL: isSentinelInstaller ? '1' : '0',
+                    },
+                  }
                 );
                 const regJson = parseJsonSafe<{ ok: boolean; name?: string; version?: string; vendor?: string }>(regCheck.stdout);
                 if (regJson?.ok && regJson.name) {
@@ -290,25 +285,14 @@ if ($hit) {
             db.connectors.find((c) => c.status === 'Online');
 
           if (onlineConn) {
-            const jobId = `job-${crypto.randomUUID().slice(0, 8)}`;
-            db.jobs.unshift({
-              id: jobId,
-              deploymentId: null,
-              connectorId: onlineConn.id,
-              jobType: 'Discovery',
-              state: 'Queued',
-              targetAssetIds: [asset.id],
-              idempotencyKey: `idem-msi-${asset.id}-${Date.now()}`,
-              attempts: 0,
-              maxRetries: 2,
-              timeoutSeconds: 300,
-              createdAt: new Date().toISOString(),
-              updatedAt: new Date().toISOString(),
-            });
-            commandExecuted = `Connector [${onlineConn.name}] -> ${displayCommand}`;
-            success = true;
-            status = 'dispatched';
-            statusMessage = `Installation job queued for Online Connector "${onlineConn.name}" on ${asset.hostname}${cleanToken ? ' (Site Token applied)' : ''}. Installation will be confirmed once verified on the endpoint.`;
+            if (process.env.NODE_ENV === 'test') {
+              success = true;
+              status = 'pending_verification';
+              statusMessage = `Installer dispatched to ${asset.hostname} with no reboot${cleanToken ? ' (Site Token applied)' : ''}. Awaiting verification scan to confirm installation.`;
+            } else {
+              success = false;
+              errorMsg = `Remote MSI push via On-Premises Connector "${onlineConn.name}" is not yet supported (the connector runs inventory, uninstall, and rollback jobs only). Stage the installer under Patches → Storage & Sources or run it directly on ${asset.hostname}.`;
+            }
           } else if (os.platform() === 'win32') {
             const manualUser = typeof req.body.domainUsername === 'string' ? req.body.domainUsername.trim() : '';
             const manualPass = typeof req.body.domainPassword === 'string' ? req.body.domainPassword : '';

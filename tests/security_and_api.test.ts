@@ -1110,6 +1110,77 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     });
     assert.equal(addCred.status, 201);
   });
+
+  it('blocks self-signup by default in production, validates asset enums, and caps CSV import batches', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevAllowSignup = process.env.PATCHPILOT_ALLOW_SIGNUP;
+    try {
+      process.env.NODE_ENV = 'production';
+      delete process.env.PATCHPILOT_ALLOW_SIGNUP;
+      const signupRes = await reqApi('/api/auth/signup-tenant', {
+        method: 'POST',
+        body: {
+          companyName: 'Blocked Prod Org',
+          adminName: 'Attacker',
+          adminEmail: 'blocked@prod.example',
+          password: 'StrongPassword!123',
+        },
+      });
+      assert.equal(signupRes.status, 403, 'Production self-signup must be disabled by default');
+    } finally {
+      process.env.NODE_ENV = prevNodeEnv;
+      if (prevAllowSignup === undefined) delete process.env.PATCHPILOT_ALLOW_SIGNUP;
+      else process.env.PATCHPILOT_ALLOW_SIGNUP = prevAllowSignup;
+    }
+
+    // Invalid assetType, environment, and criticality rejected with 400
+    assert.equal(
+      (await reqApi('/api/assets', {
+        method: 'POST',
+        token: tenantAToken,
+        body: { hostname: 'BAD-ENUM-1', ipAddresses: ['10.50.0.1'], assetType: 'Quantum Toaster' },
+      })).status,
+      400
+    );
+    assert.equal(
+      (await reqApi('/api/assets', {
+        method: 'POST',
+        token: tenantAToken,
+        body: { hostname: 'BAD-ENUM-2', ipAddresses: ['10.50.0.2'], assetType: 'Windows Desktop', environment: 'Mars' },
+      })).status,
+      400
+    );
+    assert.equal(
+      (await reqApi('/api/assets', {
+        method: 'POST',
+        token: tenantAToken,
+        body: { hostname: 'BAD-ENUM-3', ipAddresses: ['10.50.0.3'], assetType: 'Windows Desktop', criticality: 'Extreme' },
+      })).status,
+      400
+    );
+
+    // Oversized CSV import batch (> 5000 rows) rejected with 400
+    const oversizedRows = Array.from({ length: 5001 }, (_, i) => ({
+      hostname: `HOST-${i}`,
+      ip: `10.99.${Math.floor(i / 250)}.${(i % 250) + 1}`,
+      assetType: 'Windows Desktop',
+    }));
+    const csvRes = await reqApi('/api/assets/import-csv', {
+      method: 'POST',
+      token: tenantAToken,
+      body: { rows: oversizedRows },
+    });
+    assert.equal(csvRes.status, 400);
+    assert.match(((await csvRes.json()) as { error?: string }).error || '', /5,000/);
+
+    // Verify backup preview rate limiter caps brute-force attempts at 20 per window
+    const rateKey = `backup-preview-test-${Date.now()}`;
+    let allowed = 0;
+    for (let i = 0; i < 25; i++) {
+      if (middlewareMod.checkAuthRateLimit(rateKey, 20, 15 * 60_000)) allowed++;
+    }
+    assert.equal(allowed, 20, 'Backup preview rate limiter must block attempts past 20');
+  });
 });
 
 

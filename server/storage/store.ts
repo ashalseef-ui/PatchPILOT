@@ -332,6 +332,18 @@ export function closeStorage(): void {
   closeSqlite();
 }
 
+export function getDataDirPath(): string {
+  return DATA_DIR;
+}
+
+export function resetAllStoreCachesAfterRestore(): void {
+  tenantDbCache.clear();
+  platformState = null;
+  lastPersistAt = new Date().toISOString();
+  lastPersistError = null;
+  closeSqlite();
+}
+
 export function runInTenantContext<T>(tenantId: string, fn: () => T): T {
   return tenantContext.run(tenantId, fn);
 }
@@ -800,17 +812,22 @@ export function buildPaginatedAssetsResult(
 
   const dir = query.sortDir === 'desc' ? -1 : 1;
   const sortBy = query.sortBy || 'hostname';
-  filtered.sort((a, b) => {
-    if (sortBy === 'softwareCount') {
-      return ((softwareCounts[a.id] || 0) - (softwareCounts[b.id] || 0)) * dir;
+  if (sortBy === 'lastScanAt') {
+    const scanTimes = new Map<string, number>();
+    for (const a of filtered) {
+      scanTimes.set(a.id, a.lastScanAt ? Date.parse(a.lastScanAt) || 0 : 0);
     }
-    if (sortBy === 'lastScanAt') {
-      return (new Date(a.lastScanAt || 0).getTime() - new Date(b.lastScanAt || 0).getTime()) * dir;
-    }
-    if (sortBy === 'ip') return (a.ipAddresses[0] || '').localeCompare(b.ipAddresses[0] || '') * dir;
-    if (sortBy === 'health') return a.connectorHealth.localeCompare(b.connectorHealth) * dir;
-    return a.hostname.localeCompare(b.hostname) * dir;
-  });
+    filtered.sort((a, b) => ((scanTimes.get(a.id) ?? 0) - (scanTimes.get(b.id) ?? 0)) * dir);
+  } else {
+    filtered.sort((a, b) => {
+      if (sortBy === 'softwareCount') {
+        return ((softwareCounts[a.id] || 0) - (softwareCounts[b.id] || 0)) * dir;
+      }
+      if (sortBy === 'ip') return (a.ipAddresses[0] || '').localeCompare(b.ipAddresses[0] || '') * dir;
+      if (sortBy === 'health') return a.connectorHealth.localeCompare(b.connectorHealth) * dir;
+      return a.hostname.localeCompare(b.hostname) * dir;
+    });
+  }
 
   const pageSize = Math.min(200, Math.max(1, Number(query.pageSize) || 25));
   const total = filtered.length;

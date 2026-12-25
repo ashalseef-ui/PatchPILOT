@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Check,
   GitBranch,
+  HardDriveUpload,
   Loader2,
   ShieldCheck,
   X,
@@ -13,6 +14,7 @@ import type { GovernanceSettings } from '../../../shared/types.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
+import { RestoreBackupModal } from '../settings/RestoreBackupModal.tsx';
 import { WizardCredentialsStep } from './WizardCredentialsStep.tsx';
 import { WizardDiscoverStep } from './WizardDiscoverStep.tsx';
 import {
@@ -95,6 +97,7 @@ export function SetupWizardModal({
   const [savingPolicy, setSavingPolicy] = useState(false);
 
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [restoreOpen, setRestoreOpen] = useState(false);
   const [discoverScanState, setDiscoverScanState] = useState<{
     isScanning: boolean;
     hasCompletedScan: boolean;
@@ -303,6 +306,17 @@ export function SetupWizardModal({
             <p className="text-[11px] text-slate-500 leading-snug">
               Reopen anytime from Setup in the top bar.
             </p>
+            {isAdmin && (
+              <button
+                type="button"
+                disabled={navLocked}
+                onClick={() => setRestoreOpen(true)}
+                className="inline-flex items-center gap-1.5 text-[11px] font-medium text-blue-700 hover:text-blue-900 hover:underline disabled:opacity-40 pt-1"
+              >
+                <HardDriveUpload className="w-3.5 h-3.5 shrink-0" />
+                <span>Restore from backup</span>
+              </button>
+            )}
           </div>
         </aside>
 
@@ -665,6 +679,20 @@ export function SetupWizardModal({
           </div>
         </div>
       </div>
+
+      {restoreOpen && (
+        <RestoreBackupModal
+          onClose={() => setRestoreOpen(false)}
+          onNotify={onNotify}
+          onGoToPatchStorage={() => {
+            onClose();
+            onNavigate('updates');
+          }}
+          onRestored={async () => {
+            await onRefreshWorkspace();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -7,11 +7,12 @@ import { CredentialsView } from '../credentials/CredentialsView.tsx';
 import { ReportsView } from '../reports/ReportsView.tsx';
 import { AlertingTab } from './AlertingTab.tsx';
 import { AppearanceTab } from './AppearanceTab.tsx';
+import { BackupRestoreTab } from './BackupRestoreTab.tsx';
 import { GovernancePolicyTab } from './GovernancePolicyTab.tsx';
 import { ClearAllDatabaseModal } from './SettingsSafetyModals.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
 
-export type SettingsTab = 'general' | 'appearance' | 'alerts' | 'connectors' | 'credentials' | 'audit';
+export type SettingsTab = 'general' | 'appearance' | 'alerts' | 'connectors' | 'credentials' | 'backups' | 'audit';
 
 export function SettingsView({
   workspace,
@@ -28,6 +29,7 @@ export function SettingsView({
   onDeleteConnector,
   onCaptureBackups,
   onExportCsv,
+  onGoToPatchStorage,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
@@ -43,6 +45,7 @@ export function SettingsView({
   onDeleteConnector?: (connId: string) => Promise<void>;
   onCaptureBackups?: (assetIds: string[]) => Promise<void>;
   onExportCsv?: (reportType: string, filters: Record<string, string>) => Promise<void>;
+  onGoToPatchStorage?: () => void;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
   useEffect(() => {
@@ -73,11 +76,21 @@ export function SettingsView({
           { id: 'alerts', label: 'Webhooks & Alerts' },
           { id: 'connectors', label: 'Connectors', count: workspace.connectors.length },
           { id: 'credentials', label: 'Credentials', count: workspace.credentialRefs.length },
+          { id: 'backups', label: 'Backup & Restore' },
           { id: 'audit', label: 'Audit & Reports', count: workspace.totalAuditCount },
         ]}
       />
 
       {activeTab === 'appearance' && <AppearanceTab onNotify={onNotify} />}
+
+      {activeTab === 'backups' && (
+        <BackupRestoreTab
+          isAdmin={isAdmin}
+          onNotify={onNotify}
+          onRefreshWorkspace={onRefreshWorkspace}
+          onGoToPatchStorage={onGoToPatchStorage}
+        />
+      )}
 
       {activeTab === 'general' && (
         <GovernancePolicyTab

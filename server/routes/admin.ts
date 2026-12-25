@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { dispatchAlertWebhook, redactWebhookUrl, validateAlertWebhookUrl } from '../services/alerts.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { computeAlerts, resetDatabase, sanitizeForExport } from '../engine/reporting.ts';
+import { tryCreatePreClearSafetyBackup } from '../services/backupService.ts';
 import { buildFullDatabaseExcelBuffer } from '../services/exportExcel.ts';
 import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
@@ -297,6 +298,7 @@ export function createAdminRouter(): Router {
       // Ignore invalid legacy repo path while still completing database reset
     }
 
+    const safetyBackup = tryCreatePreClearSafetyBackup();
     const fresh = resetDatabase(actor);
     appendAudit(
       fresh,
@@ -307,7 +309,9 @@ export function createAdminRouter(): Router {
       'Local Patch Storage',
       `${(existingDb.stagedPatches ?? []).length} tracked file(s)`,
       `${cleanedPatchFiles} file(s) deleted from disk`,
-      `Export receipt consumed for ${receipt.filename}`
+      safetyBackup.backupId
+        ? `Export receipt consumed for ${receipt.filename}; pre-clear safety backup: ${safetyBackup.backupId}`
+        : `Export receipt consumed for ${receipt.filename}`
     );
     persistDatabase();
 
@@ -316,6 +320,7 @@ export function createAdminRouter(): Router {
       clearedAt: new Date().toISOString(),
       preservedAdminId: actor.id,
       cleanedPatchFiles,
+      safetyBackupId: safetyBackup.backupId,
     });
   });
 
