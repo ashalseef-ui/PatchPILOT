@@ -101,4 +101,4 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
 
 ### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
 - Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites (10 files / 10 suites / 75 tests): `tests/assets_and_discovery.test.ts`, `tests/audit_regressions.test.ts`, `tests/compliance_and_risk.test.ts`, `tests/credentials_and_sources.test.ts`, `tests/deployments_and_approvals.test.ts`, `tests/extended_coverage.test.ts`, `tests/patch_repo_and_windows_downloads.test.ts`, `tests/security_and_api.test.ts`, `tests/storage_and_backups.test.ts`, `tests/uninstall_and_rollback.test.ts`
+- Test suites (10 files / 10 suites / 76 tests): `tests/assets_and_discovery.test.ts`, `tests/audit_regressions.test.ts`, `tests/compliance_and_risk.test.ts`, `tests/credentials_and_sources.test.ts`, `tests/deployments_and_approvals.test.ts`, `tests/extended_coverage.test.ts`, `tests/patch_repo_and_windows_downloads.test.ts`, `tests/security_and_api.test.ts`, `tests/storage_and_backups.test.ts`, `tests/uninstall_and_rollback.test.ts`

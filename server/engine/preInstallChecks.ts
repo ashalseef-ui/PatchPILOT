@@ -157,7 +157,7 @@ $probeScript = {
   $reasons = @()
 
   try {
-    $shutProc = Get-CimInstance Win32_Process -Filter "Name='shutdown.exe'" -ErrorAction SilentlyContinue
+    $shutProc = try { Get-CimInstance Win32_Process -Filter "Name='shutdown.exe'" -ErrorAction Stop } catch { Get-WmiObject Win32_Process -Filter "Name='shutdown.exe'" -ErrorAction SilentlyContinue }
     if ($shutProc) {
       $pendingShutdown = $true
       $reasons += 'Pending shutdown process (shutdown.exe) detected'
@@ -200,7 +200,7 @@ $probeScript = {
   } catch {}
 
   try {
-    $busy = Get-CimInstance Win32_Process -Filter "Name='wusa.exe' OR Name='dism.exe' OR Name='TiWorker.exe' OR Name='msiexec.exe'" -ErrorAction SilentlyContinue
+    $busy = try { Get-CimInstance Win32_Process -Filter "Name='wusa.exe' OR Name='dism.exe' OR Name='TiWorker.exe' OR Name='msiexec.exe'" -ErrorAction Stop } catch { Get-WmiObject Win32_Process -Filter "Name='wusa.exe' OR Name='dism.exe' OR Name='TiWorker.exe' OR Name='msiexec.exe'" -ErrorAction SilentlyContinue }
     foreach ($proc in @($busy)) {
       $n = [string]$proc.Name
       $cmd = [string]$proc.CommandLine

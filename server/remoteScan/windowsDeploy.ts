@@ -247,7 +247,7 @@ try{
     Set-Content -LiteralPath $wrapFile -Value $wrapBody -Encoding UTF8
 
     $taskName='PatchPilotWUA_' + [guid]::NewGuid().ToString('N').Substring(0,10)
-    $quotedWrap=if($wrapFile -match '\s'){'\"' + $wrapFile + '\"'}else{$wrapFile}
+    $quotedWrap=if($wrapFile -match '\s'){'"' + $wrapFile + '"'}else{$wrapFile}
     $trCmd='powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ' + $quotedWrap
     try{
       $cOut=& schtasks.exe /Create /TN $taskName /TR $trCmd /SC ONCE /ST 00:00 /RU SYSTEM /F 2>&1
@@ -401,6 +401,16 @@ try{
         $pc=$LASTEXITCODE
         if($pc -eq 0 -or $pc -eq 3010 -or $pc -eq 259){
           return [PSCustomObject]@{ok=$true;rebootRequired=($pc -eq 3010);alreadyInstalled=$false;commandExecuted="pnputil.exe /add-driver *.inf /subdirs /install";details="Installed $($infs.Count) driver INF package(s) from $displayName.";error=$null}
+        }
+        $legacyRb=$false;$legacyOk=$false
+        foreach($inf in $infs){
+          $lo=& pnputil.exe -i -a $inf.FullName 2>&1
+          $lc=$LASTEXITCODE
+          if($lc -eq 0 -or $lc -eq 259){$legacyOk=$true}
+          elseif($lc -eq 3010){$legacyOk=$true;$legacyRb=$true}
+        }
+        if($legacyOk){
+          return [PSCustomObject]@{ok=$true;rebootRequired=$legacyRb;alreadyInstalled=$false;commandExecuted="pnputil.exe -i -a *.inf";details="Installed driver INF package(s) from $displayName via legacy pnputil.";error=$null}
         }
         return [PSCustomObject]@{ok=$false;rebootRequired=$false;alreadyInstalled=$false;commandExecuted='pnputil.exe /add-driver';error="pnputil exited with code $($pc): $($pnpOut -join ' ')"}
       }
@@ -662,7 +672,7 @@ $verifyBlock={
     return $false
   }
   $rb=Test-RbReg
-  $osCaption=(Get-CimInstance -ClassName 'Win32_OperatingSystem'|Select-Object -First 1)
+  $osCaption=try{Get-CimInstance -ClassName 'Win32_OperatingSystem' -ErrorAction Stop|Select-Object -First 1}catch{try{Get-WmiObject -Class 'Win32_OperatingSystem' -ErrorAction SilentlyContinue|Select-Object -First 1}catch{$null}}
   $osVer=if($osCaption){"$($osCaption.Caption) ($($osCaption.Version))"}else{'Windows'}
 
   if($kbId -match '^KB\d{4,8}$'){

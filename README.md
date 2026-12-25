@@ -54,7 +54,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 ├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 10 domain test files (10 suites, 75 tests) covering discovery, hardware lifecycle, risk, credentials, deployments/reboots, patch repo, SQLite vault/backups, uninstall/rollback, audit regressions, and API security
+└── tests/                 10 domain test files (10 suites, 76 tests) covering discovery, hardware lifecycle, risk, credentials, deployments/reboots, patch repo, SQLite vault/backups, uninstall/rollback, audit regressions, and API security
 ```
 
 ## Security Architecture
@@ -92,7 +92,7 @@ See `.env.example` for supported configuration variables. All runtime applicatio
 
 ## Verification & Testing
 
-- Run all 10 domain test files (10 suites, 75 unit, theme, SQLite vault/rotation, backup/restore, real-payload, and HTTP security integration tests):
+- Run all 10 domain test files (10 suites, 76 unit, theme, SQLite vault/rotation, backup/restore, real-payload, and HTTP security integration tests):
   ```bash
   npm test
   ```

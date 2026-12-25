@@ -221,4 +221,39 @@ describe('Extended Coverage: Vault Rotation, Parsers, Reporting, Gates & SQLite 
     }
     sqlite.close();
   });
+
+  it('validates generated Windows PowerShell and standalone agent scripts for escaping, quoting, and legacy Server fallbacks', async () => {
+    const { buildStandaloneAgentScript } = await import('../server/services/agentScript.ts');
+    const { buildRemoteWindowsDeployPsScript, buildRemoteWindowsVerifyPsScript } = await import(
+      '../server/remoteScan/windowsDeploy.ts'
+    );
+    const { buildRemoteUninstallPowerShellScript } = await import('../server/remoteScan/windowsUninstall.ts');
+
+    const agentSource = buildStandaloneAgentScript();
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-agent-syntax-'));
+    const agentFile = path.join(tmpDir, 'patchpilot-agent.mjs');
+    try {
+      fs.writeFileSync(agentFile, agentSource, 'utf8');
+      execFileSync(process.execPath, ['--check', agentFile], { stdio: 'pipe' });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    assert.ok(agentSource.includes('HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion'));
+    assert.ok(agentSource.includes('HKLM:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*'));
+    assert.ok(agentSource.includes('Get-WmiObject Win32_QuickFixEngineering'));
+
+    const deployPs = buildRemoteWindowsDeployPsScript();
+    assert.ok(deployPs.includes('\'"\' + $wrapFile + \'"\''));
+    assert.equal(deployPs.includes("'\\\"' + $wrapFile + '\\\"'"), false);
+    assert.ok(deployPs.includes('pnputil.exe -i -a'));
+
+    const verifyPs = buildRemoteWindowsVerifyPsScript();
+    assert.ok(verifyPs.includes("Get-WmiObject -Class 'Win32_OperatingSystem'"));
+
+    const uninstallPs = buildRemoteUninstallPowerShellScript();
+    assert.ok(uninstallPs.includes("Get-WmiObject -Class 'Win32_Process'"));
+    assert.ok(uninstallPs.includes('$proc=Start-Process @spArgs'));
+    assert.ok(uninstallPs.includes('$lastErr=Short-Err $_.Exception.Message'));
+  });
 });

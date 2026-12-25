@@ -269,7 +269,7 @@ function WinRm-Uninstall($name,$kbId){
   function Wait-MsiPatchProc($pat){
     if(-not $pat){return}
     for($w=0;$w -lt 8;$w++){
-      $alive=@(Get-CimInstance -ClassName 'Win32_Process' -Filter "Name='msiexec.exe'" -ErrorAction SilentlyContinue|Where-Object{$_.CommandLine -and $_.CommandLine -match [regex]::Escape($pat)})
+      $alive=@(try{Get-CimInstance -ClassName 'Win32_Process' -Filter "Name='msiexec.exe'" -ErrorAction Stop}catch{Get-WmiObject -Class 'Win32_Process' -Filter "Name='msiexec.exe'" -ErrorAction SilentlyContinue}|Where-Object{$_.CommandLine -and $_.CommandLine -match [regex]::Escape($pat)})
       if($alive.Count -eq 0){break}
       Start-Sleep -Seconds 2
     }
@@ -327,6 +327,7 @@ function WinRm-Uninstall($name,$kbId){
   $execLines=@()
   $anyReboot=$false
   $lastCode=0
+  $lastErr=''
   $lastLine=''
   $lastIsOffice=$false
   $permErr=$null
@@ -367,8 +368,13 @@ function WinRm-Uninstall($name,$kbId){
       $execLines+=$line
       $spArgs=@{FilePath=$exe;WindowStyle='Hidden';PassThru=$true}
       if($argStr){$spArgs['ArgumentList']=$argStr}
-      $proc=Start-Process @spArgs
-      $lastCode=Wait-ProcBounded $proc 120000
+      try{
+        $proc=Start-Process @spArgs
+        $lastCode=Wait-ProcBounded $proc 120000
+      }catch{
+        $lastCode=-1
+        $lastErr=Short-Err $_.Exception.Message
+      }
       if($lastCode -eq 3010 -or $lastCode -eq 1641){$anyReboot=$true}
       if($patchGuid){Wait-MsiPatchProc $patchGuid}
       for($w=0;$w -lt 3;$w++){
@@ -427,7 +433,8 @@ function WinRm-Uninstall($name,$kbId){
       elseif($lastCode -eq 1646){$hint=' Windows Installer returned 1646 (uninstallation of this patch is disallowed).'}
     }
     $remNote=if($stillName -and $stillName -ne $name){" ($stillName)"}else{''}
-    return [PSCustomObject]@{ok=$false;verifiedRemoved=$false;rebootRequired=$false;commandExecuted=$finalCmd;error="Uninstall exited with code $lastCode, but '$name'$remNote is still registered.$hint"}
+    $extraDetail=if($lastErr){" ($lastErr)"}else{''}
+    return [PSCustomObject]@{ok=$false;verifiedRemoved=$false;rebootRequired=$false;commandExecuted=$finalCmd;error="Uninstall exited with code $lastCode, but '$name'$remNote is still registered.$hint$extraDetail"}
   }
   return [PSCustomObject]@{ok=$true;verifiedRemoved=$true;rebootRequired=$anyReboot;commandExecuted=$finalCmd;error=$null}
 }

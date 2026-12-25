@@ -142,7 +142,7 @@ if($items.Count -eq 0){$a=Get-AppxPackage -ErrorAction SilentlyContinue|Where-Ob
 $prod=$env:PP_PROD;$pat=$env:PP_PAT;$psPath=$env:PP_PSPATH;$cn=$env:PP_CHILD;$u=$env:PP_UNINST
 function To-MsiC($g){if(-not $g){return ''};$h=([string]$g -replace '[\\\\{\\\\}-]','').ToUpperInvariant();if($h.Length -ne 32){return ''};$idx=@(7,6,5,4,3,2,1,0,11,10,9,8,15,14,13,12,17,16,19,18,21,20,23,22,25,24,27,26,29,28,31,30);$sb=New-Object System.Text.StringBuilder;foreach($i in $idx){[void]$sb.Append($h[$i])};return $sb.ToString()}
 function Test-LocalMsiPatch($p,$pt){$cp=To-MsiC $p;$cpat=To-MsiC $pt;if(-not $cp -or -not $cpat){return @{known=$false;applied=$true;uninstallable=$null}};$pk=@(Get-Item -Path ("HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Installer\\\\UserData\\\\*\\\\Products\\\\$cp") -ErrorAction SilentlyContinue);if($pk.Count -gt 0){$pp=@(Get-ItemProperty -Path ("HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Installer\\\\UserData\\\\*\\\\Products\\\\$cp\\\\Patches\\\\$cpat") -ErrorAction SilentlyContinue);foreach($x in $pp){if($null -eq $x.State -or [int]$x.State -eq 1){$uf=if($null -ne $x.Uninstallable){[int]$x.Uninstallable}else{$null};return @{known=$true;applied=$true;uninstallable=$uf}}};return @{known=$true;applied=$false;uninstallable=$null}};try{$wi=New-Object -ComObject WindowsInstaller.Installer;$pl=@($wi.Patches($p));$has=$false;foreach($it in $pl){if(([string]$it).ToLowerInvariant() -eq $pt.ToLowerInvariant()){$has=$true;break}};return @{known=$true;applied=$has;uninstallable=$null}}catch{};return @{known=$false;applied=$true;uninstallable=$null}}
-for($w=0;$w -lt 6;$w++){$alive=@(Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" -ErrorAction SilentlyContinue|Where-Object{$_.CommandLine -and $_.CommandLine -match [regex]::Escape($pat)});if($alive.Count -eq 0){break};Start-Sleep -Seconds 2}
+for($w=0;$w -lt 6;$w++){$alive=@(try{Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" -ErrorAction Stop}catch{Get-WmiObject Win32_Process -Filter "Name='msiexec.exe'" -ErrorAction SilentlyContinue}|Where-Object{$_.CommandLine -and $_.CommandLine -match [regex]::Escape($pat)});if($alive.Count -eq 0){break};Start-Sleep -Seconds 2}
 if($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)){
   $st=Test-LocalMsiPatch $prod $pat
   if($st.applied -and $st.uninstallable -ne 0){
@@ -396,7 +396,7 @@ async function collectWindows() {
 $ErrorActionPreference='SilentlyContinue';[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
 function SC($c,$f){try{if($f){@(Get-CimInstance $c -Filter $f -ErrorAction Stop)}else{@(Get-CimInstance $c -ErrorAction Stop)}}catch{try{if($f){@(Get-WmiObject $c -Filter $f -ErrorAction Stop)}else{@(Get-WmiObject $c -ErrorAction Stop)}}catch{@()}}}
 $os=SC 'Win32_OperatingSystem'|Select -First 1
-$cv=Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'
+$cv=Get-ItemProperty 'HKLM:\\\\SOFTWARE\\\\Microsoft\\\\Windows NT\\\\CurrentVersion'
 $cs=SC 'Win32_ComputerSystem'|Select -First 1
 $csp=SC 'Win32_ComputerSystemProduct'|Select -First 1
 $bios=SC 'Win32_BIOS'|Select -First 1
@@ -406,7 +406,7 @@ $mem=@(SC 'Win32_PhysicalMemory'|ForEach-Object{[PSCustomObject]@{slot=[string]$
 $pd=@();try{$pd=@(Get-PhysicalDisk|ForEach-Object{[PSCustomObject]@{model=[string]$_.FriendlyName;mediaType=[string]$_.MediaType;busType=[string]$_.BusType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.HealthStatus}})}catch{}
 if($pd.Count -eq 0){$pd=@(SC 'Win32_DiskDrive'|ForEach-Object{[PSCustomObject]@{model=[string]$_.Model;mediaType=[string]$_.MediaType;busType=[string]$_.InterfaceType;sizeGb=[math]::Round([double]$_.Size/1GB,2);serialNumber=[string]$_.SerialNumber;healthStatus=[string]$_.Status}})}
 $disks=@(SC 'Win32_LogicalDisk' 'DriveType=3'|Where-Object{$_.Size -gt 0}|ForEach-Object{$t=[math]::Round($_.Size/1GB,2);$f=[math]::Round($_.FreeSpace/1GB,2);[PSCustomObject]@{device=$_.DeviceID;mount=$_.DeviceID;label=[string]$_.VolumeName;filesystem=[string]$_.FileSystem;totalGb=$t;freeGb=$f;usedGb=[math]::Round($t-$f,2);usedPercent=[math]::Round((($t-$f)/$t)*100,1)}})
-$gMap=@{};try{Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0*'|ForEach-Object{$d=[string]$_.DriverDesc;$q=$_.'HardwareInformation.qwMemorySize';if($d -and $q){try{$gMap[$d]=[math]::Round([double]$q/1MB,0)}catch{}}}}catch{}
+$gMap=@{};try{Get-ItemProperty 'HKLM:\\\\SYSTEM\\\\CurrentControlSet\\\\Control\\\\Class\\\\{4d36e968-e325-11ce-bfc1-08002be10318}\\\\0*'|ForEach-Object{$d=[string]$_.DriverDesc;$q=$_.'HardwareInformation.qwMemorySize';if($d -and $q){try{$gMap[$d]=[math]::Round([double]$q/1MB,0)}catch{}}}}catch{}
 $gpus=@(SC 'Win32_VideoController'|ForEach-Object{$gn=[string]$_.Name;$vr=if($gMap.ContainsKey($gn)){$gMap[$gn]}elseif($_.AdapterRAM -gt 0){[math]::Round([double]$_.AdapterRAM/1MB,0)}else{$null};[PSCustomObject]@{name=$gn;vendor=[string]$_.AdapterCompatibility;vramMb=$vr;driverVersion=[string]$_.DriverVersion;driverDate=[string]$_.DriverDate}})
 $bat=SC 'Win32_Battery'|Select -First 1
 $fullBuild=if($os.BuildNumber -and $null -ne $cv.UBR){"$($os.BuildNumber).$($cv.UBR)"}else{[string]$os.BuildNumber}
@@ -417,11 +417,12 @@ $fullBuild=if($os.BuildNumber -and $null -ne $cv.UBR){"$($os.BuildNumber).$($cv.
   const psSw = \`
 $ErrorActionPreference='SilentlyContinue';[Console]::OutputEncoding=[System.Text.Encoding]::UTF8
 $items=New-Object System.Collections.Generic.List[object]
-foreach($rp in @(@{P='HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';L='Registry (HKLM 64-bit)'},@{P='HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';L='Registry (HKLM 32-bit)'},@{P='HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*';L='Registry (HKCU User)'})){
+foreach($rp in @(@{P='HKLM:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*';L='Registry (HKLM 64-bit)'},@{P='HKLM:\\\\Software\\\\WOW6432Node\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*';L='Registry (HKLM 32-bit)'},@{P='HKCU:\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\*';L='Registry (HKCU User)'})){
   Get-ItemProperty $rp.P|Where-Object{$_.DisplayName}|ForEach-Object{$items.Add([PSCustomObject]@{name=[string]$_.DisplayName;version=[string]$_.DisplayVersion;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;source=$rp.L;sourceCategory='Registry'})}
 }
 Get-AppxPackage|Select -First 250|ForEach-Object{$items.Add([PSCustomObject]@{name=[string]$_.Name;version=[string]$_.Version;vendor=[string]$_.Publisher;installPath=[string]$_.InstallLocation;architecture=[string]$_.Architecture;source='AppxPackage (On-Device)';sourceCategory='On-Device'})}
-Get-CimInstance Win32_QuickFixEngineering|Sort-Object -Property InstalledOn -Descending|Select -First 300|ForEach-Object{$items.Add([PSCustomObject]@{name='Windows Hotfix '+[string]$_.HotFixID;version=[string]$_.HotFixID;vendor='Microsoft Corporation';source='Win32_QuickFixEngineering';sourceCategory='On-Device'})}
+$qfe=@();try{$qfe=@(Get-CimInstance Win32_QuickFixEngineering -ErrorAction Stop)}catch{try{$qfe=@(Get-WmiObject Win32_QuickFixEngineering -ErrorAction Stop)}catch{}}
+$qfe|Sort-Object -Property InstalledOn -Descending|Select -First 300|ForEach-Object{$items.Add([PSCustomObject]@{name='Windows Hotfix '+[string]$_.HotFixID;version=[string]$_.HotFixID;vendor='Microsoft Corporation';source='Win32_QuickFixEngineering';sourceCategory='On-Device'})}
 $items|ConvertTo-Json -Compress -Depth 3
 \`;
   const rawSw = parseJsonSafe(await runPs(psSw, 25000));

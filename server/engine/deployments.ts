@@ -10,7 +10,6 @@ import type {
   MaintenanceWindow,
   PatchPilotDatabase,
   PreInstallSafetyCheck,
-  UpdateItem,
   UserAccount,
 } from '../../shared/types.ts';
 import {

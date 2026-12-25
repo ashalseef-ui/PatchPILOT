@@ -1,27 +1,16 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
 import type {
-  Asset,
-  Deployment,
-  DeploymentTarget,
   PatchPilotDatabase,
   RollbackSummary,
   RollbackTargetResult,
-  SoftwareSourceCategory,
-  UpdateItem,
   UserAccount,
 } from '../../shared/types.ts';
-import {
-  extractKbId,
-  getProtectedPackageReason,
-  isSafeUninstallPackageName,
-} from '../../shared/uninstall.ts';
 import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
 import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
 import {
   isWindowsAssetForAgentlessScan,
   runRemoteWindowsUninstall,
-  type VaultedCredentialContext,
 } from '../remoteScan.ts';
 import {
   addActivityStep,
@@ -41,7 +30,6 @@ import {
 } from './deploymentHelpers.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';
 import { cancelDeferredInstallRetries } from './retryTimers.ts';
-import { doesSoftwareMatchPackage } from './uninstallHelpers.ts';
 
 import {
   ROLLBACKABLE_TARGET_STATUSES,

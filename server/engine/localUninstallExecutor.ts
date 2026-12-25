@@ -118,7 +118,20 @@ async function uninstallOnWindows(
   const kbId = extractKbId(cleanName);
 
   if (kbId) {
-    const checkKbScript = `\n$kb = $env:PATCHPILOT_KB_ID\n$found = Get-CimInstance Win32_QuickFixEngineering -ErrorAction SilentlyContinue | Where-Object { $_.HotFixID -ieq $kb } | Select-Object -First 1 -ExpandProperty HotFixID\nif ($found) { Write-Output $found }\n`;
+    const checkKbScript = `
+$kb = $env:PATCHPILOT_KB_ID
+$found = try { Get-HotFix -Id $kb -ErrorAction Stop | Select-Object -First 1 -ExpandProperty HotFixID } catch { $null }
+if (-not $found) {
+  $found = try {
+    Get-CimInstance Win32_QuickFixEngineering -ErrorAction Stop | Where-Object { $_.HotFixID -ieq $kb } | Select-Object -First 1 -ExpandProperty HotFixID
+  } catch {
+    try {
+      Get-WmiObject Win32_QuickFixEngineering -ErrorAction Stop | Where-Object { $_.HotFixID -ieq $kb } | Select-Object -First 1 -ExpandProperty HotFixID
+    } catch { $null }
+  }
+}
+if ($found) { Write-Output $found }
+`;
     const kbDigits = kbId.slice(2);
     const cmd = `wusa.exe /uninstall /kb:${kbDigits} /quiet /norestart`;
     const beforeKb = await runPowerShellWithEnv(checkKbScript, { PATCHPILOT_KB_ID: kbId }, 20_000, signal);
