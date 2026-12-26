@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import type { UpdateItem } from '../../shared/types.ts';
+import type { UpdateItem } from '../../shared/types/index.ts';
 import {
   appendAudit,
   getDatabase,
@@ -14,7 +14,7 @@ import {
   sweepExpiredExclusions,
 } from '../engine/exclusions.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
-import { assessAllAssetsAgainstUpdates, syncLiveVulnerabilityFeeds } from '../feeds.ts';
+import { assessAllAssetsAgainstUpdates, syncLiveVulnerabilityFeeds } from '../feeds/index.ts';
 import {
   type AuthedRequest,
   asyncHandler,

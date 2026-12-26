@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import { promisify } from 'node:util';
-import type { Asset, SoftwareSourceCategory, UpdateItem } from '../../shared/types.ts';
+import type { Asset, SoftwareSourceCategory, UpdateItem } from '../../shared/types/index.ts';
 import { executeLocalOsUninstall } from '../engine/localUninstallExecutor.ts';
 import {
   failDeploy,

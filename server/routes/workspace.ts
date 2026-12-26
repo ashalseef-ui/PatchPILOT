@@ -12,16 +12,16 @@ import {
   getPatchRepoHealth,
   getRequiredPatchManifest,
   resolvePatchRepoDir,
-} from '../patchRepo.ts';
+} from '../patch-repo/index.ts';
 import {
   buildSoftwareCountsByAsset,
   computeTenantUsage,
   getCurrentTenant,
   getStorageHealth,
   sanitizeUserForClient,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import { getProtocolDefinition } from '../../shared/credentials.ts';
-import type { AuditEvent } from '../../shared/types.ts';
+import type { AuditEvent } from '../../shared/types/index.ts';
 import {
   getActivitySnapshot,
   requestStopActivity,

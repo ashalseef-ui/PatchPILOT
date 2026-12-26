@@ -1,4 +1,4 @@
-import type { Asset } from '../../../shared/types.ts';
+import type { Asset } from '../../../shared/types/index.ts';
 import type { DashboardScopeFilters } from '../../utils/dashboardAnalytics.ts';
 import type { NavView } from '../../types/nav.ts';
 import {
@@ -10,7 +10,7 @@ import {
   RadialGauge,
   SegmentedToggle,
   StackedSegmentBar,
-} from '../ui/DashboardCharts.tsx';
+} from './DashboardCharts.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
 import type { DashboardAnalyticsResult } from './DashboardKpiStrip.tsx';
 

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 

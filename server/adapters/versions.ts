@@ -1,4 +1,4 @@
-import type { Asset, UpdateItem } from '../../shared/types.ts';
+import type { Asset, UpdateItem } from '../../shared/types/index.ts';
 
 export const UNSPECIFIED_TARGET_VERSION = 'Unspecified (verify advisory)';
 

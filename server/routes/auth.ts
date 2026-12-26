@@ -22,7 +22,7 @@ import {
   runInTenantContext,
   sanitizeUserForClient,
   setUserCredential,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import {
   hashOpaqueToken,
   hashPassword,

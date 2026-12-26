@@ -178,8 +178,8 @@ export interface AuthStatusResponse {
 }
 
 export interface SetupWizardProgress {
-  lastStepId: 'policy' | 'credentials' | 'discover' | 'launch';
-  skippedStepIds: Array<'policy' | 'credentials' | 'discover' | 'launch'>;
+  lastStepId: 'policy' | 'credentials' | 'discover';
+  skippedStepIds: Array<'policy' | 'credentials' | 'discover'>;
   credentialsPending?: boolean;
   completedAt: string | null;
   savedAt: string | null;

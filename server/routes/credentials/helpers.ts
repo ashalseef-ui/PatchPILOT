@@ -4,8 +4,8 @@ import {
   getProtocolDefinition,
   type VaultedSecretPayload,
 } from '../../../shared/credentials.ts';
-import type { AssetType, CredentialRef } from '../../../shared/types.ts';
-import { probeSnmpV3Udp, probeTcpPort } from '../../adapters.ts';
+import type { AssetType, CredentialRef } from '../../../shared/types/index.ts';
+import { probeSnmpV3Udp, probeTcpPort } from '../../adapters/index.ts';
 import { VALID_ASSET_TYPES } from '../../security/middleware.ts';
 import { hasVaultSecret } from '../../security/vault.ts';
 

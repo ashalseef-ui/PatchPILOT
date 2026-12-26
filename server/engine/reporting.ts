@@ -3,7 +3,7 @@ import type {
   DashboardSummary,
   PatchPilotDatabase,
   UserAccount,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { computeCompliancePercent, isPairVerifiedCompliant } from '../../shared/compliance.ts';
 import { createLiveDatabase } from '../storage/seed.ts';
 import {
@@ -11,7 +11,7 @@ import {
   getCurrentTenantId,
   getTenantDatabase,
   replaceTenantDatabase,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import { appendAudit, isAssetReachableAndFresh } from './context.ts';
 
 export function computeDashboardSummary(db: PatchPilotDatabase): DashboardSummary {

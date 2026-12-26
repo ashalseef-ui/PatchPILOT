@@ -5,7 +5,7 @@ import {
   isDeploymentCredentialReentryRequired,
   isTransportSupportedForAsset,
   retrySaveDeployment,
-} from '../../engine/deployments.ts';
+} from '../../engine/deployments/index.ts';
 import { evaluateDeploymentReadiness } from '../../engine/gates.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 import { sendWakeOnLanPacket } from '../../services/wol.ts';

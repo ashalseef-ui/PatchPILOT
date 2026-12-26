@@ -1,6 +1,6 @@
-import type { Asset, MaintenanceWindow, PreInstallSafetyCheck, UpdateItem } from '../../../shared/types.ts';
-import type { DeploymentExecutionResult, VerificationResult } from '../../adapters.ts';
-import type { VaultedCredentialContext } from '../../remoteScan.ts';
+import type { Asset, MaintenanceWindow, PreInstallSafetyCheck, UpdateItem } from '../../../shared/types/index.ts';
+import type { DeploymentExecutionResult, VerificationResult } from '../../adapters/index.ts';
+import type { VaultedCredentialContext } from '../../remote-scan/index.ts';
 
 export interface UnsavedDeploymentRecord {
   tenantId: string;

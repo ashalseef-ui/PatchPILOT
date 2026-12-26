@@ -1,6 +1,6 @@
 import { Activity, KeyRound, Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import React, { useState } from 'react';
-import type { AuthStatusResponse, TenantRecord, UserAccount } from '../../../shared/types.ts';
+import type { AuthStatusResponse, TenantRecord, UserAccount } from '../../../shared/types/index.ts';
 import { api } from '../../api.ts';
 
 type AuthMode = 'login' | 'bootstrap' | 'signup' | 'reset';

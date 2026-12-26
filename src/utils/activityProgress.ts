@@ -1,4 +1,4 @@
-import type { ActivityTask } from '../../shared/types.ts';
+import type { ActivityTask } from '../../shared/types/index.ts';
 
 export function formatActivityElapsed(
   startedAt: string,

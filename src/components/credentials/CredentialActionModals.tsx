@@ -6,7 +6,7 @@ import {
   getProtocolDefinition,
 } from '../../../shared/credentials.ts';
 import { translateErrorMessage } from '../../../shared/errorHints.ts';
-import type { CredentialRef } from '../../../shared/types.ts';
+import type { CredentialRef } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { formatShortDate } from '../ui/StatusBadge.tsx';
 import { ModalShell } from '../ui/ModalShell.tsx';

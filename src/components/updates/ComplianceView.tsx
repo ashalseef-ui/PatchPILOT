@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Search, ShieldBan, Undo2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { Asset, AssetUpdateStatus, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, AssetUpdateStatus, UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 

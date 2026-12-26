@@ -5,10 +5,10 @@ import type {
   DeploymentReadinessReport,
   PatchPilotDatabase,
   UserAccount,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { validateMaintenanceWindowEligibility } from '../../shared/maintenance.ts';
-import { findVerifiedStagedPatchForUpdate } from '../patchRepo.ts';
-import { getCurrentTenantId } from '../storage.ts';
+import { findVerifiedStagedPatchForUpdate } from '../patch-repo/index.ts';
+import { getCurrentTenantId } from '../storage/index.ts';
 import { appendAudit } from './context.ts';
 
 export { validateMaintenanceWindowEligibility };

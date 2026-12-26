@@ -1,5 +1,5 @@
-import { PATCH_FEED_URLS } from '../../shared/updateSources.ts';
-import type { UpdateItem } from '../../shared/types.ts';
+import { PATCH_FEED_URLS } from '../../shared/update-sources/index.ts';
+import type { UpdateItem } from '../../shared/types/index.ts';
 import { compareComparableVersions, isComparableVersion } from '../adapters/versions.ts';
 
 export interface NvdCpeMatch {

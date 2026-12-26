@@ -7,11 +7,11 @@ import type {
   MaintenanceWindow,
   PatchPilotDatabase,
   UpdateItem,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import {
   type VaultedCredentialContext,
   resolveVaultedCredentialContext,
-} from '../remoteScan.ts';
+} from '../remote-scan/index.ts';
 
 export function resolveWindowsDeployCredentialContext(
   db: PatchPilotDatabase,

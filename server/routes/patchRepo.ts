@@ -15,7 +15,7 @@ import {
   persistDatabase,
   requireVaultCredentials,
 } from '../engine/context.ts';
-import { syncPendingUpdatesToCatalog } from '../feeds.ts';
+import { syncPendingUpdatesToCatalog } from '../feeds/index.ts';
 import { diffGovernanceSettings } from './admin/settingsHelpers.ts';
 import {
   type AuthedRequest,
@@ -40,13 +40,13 @@ import {
   scanLocalPatchRepository,
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
-} from '../patchRepo.ts';
+} from '../patch-repo/index.ts';
 import {
   getPlatformState,
   getTenantById,
   runInTenantContext,
   verifyConnectorRegistration,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import { verifyConnectorToken } from '../security/vault.ts';
 
 const MAX_STAGE_BYTES = 25 * 1024 * 1024;

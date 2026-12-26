@@ -1,5 +1,5 @@
 import type { Router } from 'express';
-import type { DomainScanRequest } from '../../../shared/types.ts';
+import type { DomainScanRequest } from '../../../shared/types/index.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -14,7 +14,7 @@ import {
   detectLocalDomainContext,
   parseIpv4TargetSpans,
   scanDomainAndNetwork,
-} from '../../domainScan.ts';
+} from '../../domain-scan/index.ts';
 import {
   appendAudit,
   getDatabase,
@@ -27,7 +27,7 @@ import {
   asyncHandler,
   requireRole,
 } from '../../security/middleware.ts';
-import { runInTenantContext } from '../../storage.ts';
+import { runInTenantContext } from '../../storage/index.ts';
 import {
   activeDomainJobActivityIds,
   buildAdAuthForDomainScan,

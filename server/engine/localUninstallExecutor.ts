@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { SoftwareSourceCategory } from '../../shared/types.ts';
+import type { SoftwareSourceCategory } from '../../shared/types/index.ts';
 import {
   buildWindowsSilentUninstallCommand,
   extractKbId,
@@ -281,7 +281,7 @@ for ($w = 0; $w -lt 6; $w++) {
 if ($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)) {
   $st = Test-LocalMsiPatch $prod $pat
   $retried = $false
-  if ($st.applied -and $st.uninstallable -ne 0) {
+  if ($st.known -and $st.applied -and $st.uninstallable -ne 0 -and $prod -and $pat) {
     $retried = $true
     $alt = Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i', $prod, "MSIPATCHREMOVE=$pat", '/qn', '/norestart', 'REBOOT=REALLYSUPPRESS') -WindowStyle Hidden -PassThru
     if ($alt -and -not $alt.WaitForExit(120000)) { try { $alt.Kill() } catch {} }

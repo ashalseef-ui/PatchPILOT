@@ -1,6 +1,6 @@
 import type { ActionCredentialChoice, ActionCredentialPromptRequest } from '../components/credentials/ActionCredentialModal.tsx';
 import { formatFriendlyError } from '../../shared/errorHints.ts';
-import type { ScanScope } from '../../shared/types.ts';
+import type { ScanScope } from '../../shared/types/index.ts';
 import type { FleetInstalledPatchGroup, UninstallBatchOutcome } from '../../shared/uninstall.ts';
 import { api, type WorkspacePayload } from '../api.ts';
 import { downloadBlob } from './download.ts';
@@ -509,12 +509,13 @@ export function buildAppHandlers(ctx: {
                 : scope === 'pending_updates'
                   ? 'Pending updates scan'
                   : 'Compliance check';
+      const detailNote = res.lastInventoryWarning || res.lastError || '';
       notify(
         res.stopped
           ? `${scopeLabel} stopped by user: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.`
           : scope === 'compliance'
             ? `Compliance check complete: evaluated ${res.discoveredCount} device(s), ${res.matchedPairs} update match(es) refreshed.`
-            : `${scopeLabel} complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${res.lastInventoryWarning ? ` ${res.lastInventoryWarning.slice(0, 140)}` : ''}`,
+            : `${scopeLabel} complete: ${res.discoveredCount} reachable, ${res.unreachableCount} unreachable${parts}.${detailNote ? ` ${detailNote.slice(0, 180)}` : ''}`,
         hasWarn
       );
       return !res.stopped;
@@ -708,12 +709,17 @@ export function buildAppHandlers(ctx: {
           return { msg: `Compliance check complete: ${res.matchedPairs} update match(es) refreshed.` };
         }
         if (res.queuedConnectorCount) return { msg: 'Direct probe unreachable; queued Discovery job for the asset’s Online connector.' };
-        if (res.authFailedCount) return { msg: 'Credentialed scan failed authentication — inspect error details or rotate secret.', err: true };
+        if (res.authFailedCount) {
+          return {
+            msg: res.lastInventoryWarning || res.lastError || 'Credentialed scan failed authentication — inspect error details or rotate secret.',
+            err: true,
+          };
+        }
         if (res.inventoryWarningCount) return { msg: res.lastInventoryWarning || 'Host is reachable, but no hardware/software inventory was collected.', err: true };
         return {
           msg: res.discoveredCount > 0
             ? res.credentialedCount ? 'Credentialed scan succeeded.' : scope === 'reachability' ? 'Device is online and reachable.' : 'Manual scan succeeded.'
-            : 'Manual scan confirmed asset unreachable.',
+            : res.lastError || 'Manual scan confirmed asset unreachable.',
           err: res.unreachableCount > 0,
         };
       }, 'Manual scan failed');
@@ -728,7 +734,7 @@ export function buildAppHandlers(ctx: {
       ctx.setPolicyConfirmed(false);
       ctx.setChecklistDismissed(false);
       try {
-        localStorage.removeItem(`patchpilot_setup_dismissed_${workspace.tenant.id}`);
+        localStorage.removeItem(`patchpilot_setup_startup_${workspace.tenant.id}`);
         localStorage.removeItem(`patchpilot_setup_policy_${workspace.tenant.id}`);
         localStorage.removeItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`);
       } catch { /* ignore */ }

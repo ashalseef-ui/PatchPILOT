@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { SCAN_SCOPES, type ScanScopeDefinition } from '../../../shared/scanScopes.ts';
-import type { CredentialRef, ScanScope } from '../../../shared/types.ts';
+import type { CredentialRef, ScanScope } from '../../../shared/types/index.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 function renderScopeIcon(id: ScanScope, className: string) {

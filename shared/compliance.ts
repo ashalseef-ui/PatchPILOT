@@ -1,4 +1,4 @@
-import type { Asset, AssetUpdate } from './types.ts';
+import type { Asset, AssetUpdate } from './types/index.ts';
 
 /**
  * Single source of truth for asset reachability, freshness, and verified compliance.

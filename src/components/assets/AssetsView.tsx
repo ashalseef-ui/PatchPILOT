@@ -27,7 +27,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { SCAN_SCOPES } from '../../../shared/scanScopes.ts';
-import type { Asset, AssetType, Criticality, EnvironmentType, ScanScope } from '../../../shared/types.ts';
+import type { Asset, AssetType, Criticality, EnvironmentType, ScanScope } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
 import {

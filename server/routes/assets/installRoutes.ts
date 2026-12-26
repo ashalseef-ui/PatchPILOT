@@ -8,8 +8,8 @@ import {
   runPowerShellWithFallback,
   safeExecFile,
 } from '../../inventory/helpers.ts';
-import { isLocalHostAsset } from '../../adapters.ts';
-import { isPathWithinDir } from '../../patchRepo.ts';
+import { isLocalHostAsset } from '../../adapters/index.ts';
+import { appendRemotePcLog, isPathWithinDir } from '../../patch-repo/index.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -23,7 +23,7 @@ import {
   requireVaultCredentials,
 } from '../../engine/context.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
-import { resolveVaultedCredentialContext } from '../../remoteScan.ts';
+import { resolveVaultedCredentialContext } from '../../remote-scan/index.ts';
 import { resolveActionCredentials } from '../actionHelpers.ts';
 
 export function registerAssetInstallRoutes(router: Router): void {
@@ -425,6 +425,17 @@ if ($hit) {
         );
         persistDatabase();
 
+        if (!isLocal) {
+          appendRemotePcLog({
+            db,
+            tenantId,
+            asset,
+            category: 'msi-install',
+            status: verified ? 'INFO' : 'WARN',
+            command: commandExecuted,
+            summary: statusMessage,
+          });
+        }
         res.status(201).json({
           ok: true,
           verified,
@@ -440,6 +451,18 @@ if ($hit) {
         });
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'MSI installation failed.';
+        if (!isLocalHostAsset(asset)) {
+          appendRemotePcLog({
+            db,
+            tenantId,
+            asset,
+            category: 'msi-install',
+            status: 'ERROR',
+            command: displayCommand,
+            summary: `MSI install failed for ${cleanName}`,
+            error: msg,
+          });
+        }
         updateActivityStep(tenantId, actId, stepId, {
           status: 'failed',
           detail: msg,

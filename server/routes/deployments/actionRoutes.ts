@@ -1,5 +1,5 @@
 import type { Router } from 'express';
-import { isLocalHostAsset, resolveAdapterForAsset } from '../../adapters.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from '../../adapters/index.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import {
   executeDeploymentRollback,
@@ -7,12 +7,12 @@ import {
   orchestratePostPatchReboots,
   runDeploymentExecution,
   verifyRebootedDeployment,
-} from '../../engine/deployments.ts';
+} from '../../engine/deployments/index.ts';
 import {
   evaluateDeploymentReadiness,
   validateMaintenanceWindowEligibility,
 } from '../../engine/gates.ts';
-import { findVerifiedStagedPatchForUpdate } from '../../patchRepo.ts';
+import { findVerifiedStagedPatchForUpdate } from '../../patch-repo/index.ts';
 import {
   type AuthedRequest,
   asyncHandler,

@@ -14,7 +14,7 @@ import type {
   BackupPreviewResult,
   BackupRestoreMode,
   BackupRestoreResult,
-} from '../../../shared/types.ts';
+} from '../../../shared/types/index.ts';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { formatFriendlyError } from '../../../shared/errorHints.ts';
 import { getErrorMessage } from '../../../shared/utils.ts';

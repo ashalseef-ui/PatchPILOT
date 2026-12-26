@@ -13,7 +13,7 @@ import type {
   Job,
   MaintenanceWindow,
   UpdateItem,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 
 export interface DashboardScopeFilters { site: string; groupTag: string; environment: string; assetType: string; criticality: string; }
 export interface DashboardFilterOptions { sites: string[]; groups: string[]; environments: string[]; assetTypes: string[]; criticalities: string[]; }

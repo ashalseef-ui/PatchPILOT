@@ -5,7 +5,7 @@ import type {
   InstalledSoftware,
   PatchPilotDatabase,
   SoftwareSourceCategory,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { collectLocalHostInventory } from '../inventory/localHost.ts';
 
 export interface HostTelemetryPayload {

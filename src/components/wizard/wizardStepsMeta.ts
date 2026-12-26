@@ -1,7 +1,7 @@
-import type { CredentialProtocol } from '../../../shared/types.ts';
+import type { CredentialProtocol } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 
-export type WizardStepId = 'policy' | 'credentials' | 'discover' | 'launch';
+export type WizardStepId = 'policy' | 'credentials' | 'discover';
 
 export interface SetupStepStatus {
   id: WizardStepId;
@@ -26,14 +26,13 @@ export function getSetupSteps(
   const hasPolicy = policyConfirmed || workspace.assets.length > 0 || workspace.updates.length > 0;
   const hasCredentials = workspace.credentialRefs.length > 0;
   const hasAssets = workspace.assets.length > 0;
-  const hasDeployments = workspace.deployments.length > 0;
 
   return [
     {
       id: 'policy',
       title: 'Organization & Scan Defaults',
       shortLabel: 'Organization',
-      description: 'Confirm your organization name and scan preferences. Credentials are requested only when making changes.',
+      description: 'Confirm your organization name and scan preferences.',
       complete: hasPolicy,
     },
     {
@@ -48,15 +47,9 @@ export function getSetupSteps(
       id: 'discover',
       title: 'Discover & Group Endpoints',
       shortLabel: 'Discovery',
-      description: 'Add devices manually by IP or name, sweep a subnet CIDR, or launch Active Directory discovery.',
+      description: 'Add devices manually, sweep a CIDR subnet, or skip and finish straight to Endpoints.',
+      optional: true,
       complete: hasAssets,
-    },
-    {
-      id: 'launch',
-      title: 'Ready to Patch',
-      shortLabel: 'Launch',
-      description: 'Review your readiness summary and jump straight into remediation.',
-      complete: hasDeployments || hasAssets,
     },
   ];
 }

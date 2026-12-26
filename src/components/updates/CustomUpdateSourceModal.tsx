@@ -4,7 +4,7 @@ import {
   type CustomUpdateSource,
   type UpdateSourceCategoryId,
   type UpdateSourceProtocol,
-} from '../../../shared/updateSources.ts';
+} from '../../../shared/update-sources/index.ts';
 import { ModalShell } from '../ui/ModalShell.tsx';
 
 export function CustomUpdateSourceModal({

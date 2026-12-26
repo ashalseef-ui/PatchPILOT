@@ -1,5 +1,5 @@
-import type { Job, PatchPilotDatabase, RollbackSummary } from '../../../shared/types.ts';
-import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
+import type { Job, PatchPilotDatabase, RollbackSummary } from '../../../shared/types/index.ts';
+import { assessAllAssetsAgainstUpdates } from '../../feeds/index.ts';
 import { appendAudit } from '../context.ts';
 import { doesSoftwareMatchPackage } from '../uninstallHelpers.ts';
 import {

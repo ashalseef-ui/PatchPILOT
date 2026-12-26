@@ -1,18 +1,18 @@
 import crypto from 'node:crypto';
 import type { Router } from 'express';
-import type { Asset, DomainDiscoveredHost } from '../../../shared/types.ts';
+import type { Asset, DomainDiscoveredHost } from '../../../shared/types/index.ts';
 import {
   resolveDiscoveryCredentialId,
   runAutoDiscoveryForCurrentTenant,
-} from '../../domainScan/scheduler.ts';
+} from '../../domain-scan/scheduler.ts';
 import {
   appendAudit,
   getDatabase,
   persistDatabase,
   requireVaultCredentials,
 } from '../../engine/context.ts';
-import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
-import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
+import { assessAllAssetsAgainstUpdates } from '../../feeds/index.ts';
+import { applySavedAutoGroupRules } from '../../domain-scan/groupRules.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
 
 const INFRA_ASSET_TYPES = new Set([

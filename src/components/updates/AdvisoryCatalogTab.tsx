@@ -1,6 +1,6 @@
 import { DownloadCloud, Plus, Search, Square } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';

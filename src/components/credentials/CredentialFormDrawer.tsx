@@ -11,7 +11,7 @@ import type {
   CredentialProtocol,
   PrivilegeEscalationMethod,
   SnmpV3Config,
-} from '../../../shared/types.ts';
+} from '../../../shared/types/index.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 import { ModalShell } from '../ui/ModalShell.tsx';
 

@@ -7,7 +7,7 @@ import {
   Search,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import type { Asset, InstalledSoftware, SoftwareSourceCategory } from '../../../shared/types.ts';
+import type { Asset, InstalledSoftware, SoftwareSourceCategory } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { downloadCsvRows } from '../../utils/download.ts';
 import {
@@ -16,7 +16,7 @@ import {
   type OsPlatformBucket,
 } from '../../utils/assetManagement.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
-import { SegmentedToggle } from '../ui/DashboardCharts.tsx';
+import { SegmentedToggle } from '../dashboard/DashboardCharts.tsx';
 
 type CatalogMode = 'platforms' | 'applications' | 'per-machine';
 

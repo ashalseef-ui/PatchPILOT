@@ -1,12 +1,12 @@
 import type { Router } from 'express';
-import type { Asset, AssetType } from '../../../shared/types.ts';
-import { isLocalHostAsset } from '../../adapters.ts';
-import { resolveDiscoveryCredentialId } from '../../domainScan/scheduler.ts';
+import type { Asset, AssetType } from '../../../shared/types/index.ts';
+import { isLocalHostAsset } from '../../adapters/index.ts';
+import { resolveDiscoveryCredentialId } from '../../domain-scan/scheduler.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { resolveWindowsDeployCredentialContext } from '../../engine/deploymentHelpers.ts';
 import { createPrePatchRestorePoint } from '../../engine/preInstallChecks.ts';
-import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
-import { applySavedAutoGroupRules } from '../../domainScan/groupRules.ts';
+import { assessAllAssetsAgainstUpdates } from '../../feeds/index.ts';
+import { applySavedAutoGroupRules } from '../../domain-scan/groupRules.ts';
 import {
   type AuthedRequest,
   VALID_ASSET_TYPES,
@@ -15,7 +15,7 @@ import {
   requireRole,
   asyncHandler,
 } from '../../security/middleware.ts';
-import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage.ts';
+import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage/index.ts';
 import { sendWakeOnLanPacket } from '../../services/wol.ts';
 import { resolveActionCredentials } from '../actionHelpers.ts';
 

@@ -1,6 +1,6 @@
 import { Trash2, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import type { AutoGroupRule } from '../../../shared/types.ts';
+import type { AutoGroupRule } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 

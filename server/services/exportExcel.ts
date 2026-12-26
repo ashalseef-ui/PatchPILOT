@@ -1,4 +1,4 @@
-import type { PatchPilotDatabase } from '../../shared/types.ts';
+import type { PatchPilotDatabase } from '../../shared/types/index.ts';
 import { buildXlsxBuffer, type XlsxSheetInput } from './xlsxWriter.ts';
 
 const MAX_CELL_LENGTH = 32000;

@@ -1,7 +1,7 @@
 import { Download, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { summarizeFleetHardwareLifecycle } from '../../../shared/hardwareLifecycle.ts';
-import type { Asset } from '../../../shared/types.ts';
+import type { Asset } from '../../../shared/types/index.ts';
 import { escapeCsvCell } from '../../../shared/utils.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { downloadBlob } from '../../utils/download.ts';

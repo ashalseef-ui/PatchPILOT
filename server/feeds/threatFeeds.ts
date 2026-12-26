@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
-import type { Asset, InstalledSoftware, PatchPilotDatabase, UpdateItem } from '../../shared/types.ts';
-import { PATCH_FEED_URLS } from '../../shared/updateSources.ts';
+import type { Asset, InstalledSoftware, PatchPilotDatabase, UpdateItem } from '../../shared/types/index.ts';
+import { PATCH_FEED_URLS } from '../../shared/update-sources/index.ts';
 import {
   doesAssetMatchAffectedProduct,
   extractFixedVersionFromText,
   isComparableVersion,
   UNSPECIFIED_TARGET_VERSION,
-} from '../adapters.ts';
+} from '../adapters/index.ts';
 import {
   extractFixedVersionFromNvdCve,
   extractMsrcCvrfDetails,

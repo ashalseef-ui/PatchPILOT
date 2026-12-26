@@ -9,7 +9,7 @@ import type {
   CredentialRotationHealth,
   PrivilegeEscalationMethod,
   SnmpV3Config,
-} from './types.ts';
+} from './types/index.ts';
 
 export type CredentialSecretFieldKey =
   | 'password'

@@ -1,4 +1,4 @@
-import type { Asset, Deployment, Exclusion, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, Deployment, Exclusion, UpdateItem } from '../../../shared/types/index.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 
 interface ReportSummaryData {

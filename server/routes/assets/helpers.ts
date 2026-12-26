@@ -1,13 +1,14 @@
-import type { Asset, DomainScanRequest } from '../../../shared/types.ts';
+import type { Asset, DomainScanRequest } from '../../../shared/types/index.ts';
 import { addActivityStep, updateActivityStep } from '../../services/activityTracker.ts';
-import type { EphemeralAdAuth } from '../../domainScan.ts';
+import type { EphemeralAdAuth } from '../../domain-scan/index.ts';
 import { getDatabase } from '../../engine/context.ts';
+import { appendRemotePcLog } from '../../patch-repo/index.ts';
 import {
   type VaultedCredentialContext,
   applyCredentialVerificationStatus,
   resolveVaultedCredentialContext,
   runWindowsPendingUpdatesScan,
-} from '../../remoteScan.ts';
+} from '../../remote-scan/index.ts';
 
 export const activeDomainJobActivityIds = new Map<string, string>();
 
@@ -159,6 +160,19 @@ export async function scanLivePendingUpdatesForAsset(
     }
     asset.pendingUpdatesScannedAt = livePending.scannedAt;
     asset.pendingUpdatesNote = livePending.note;
+    if (!useLocalFallback) {
+      appendRemotePcLog({
+        db: getDatabase(),
+        tenantId: activity?.tenantId,
+        asset,
+        category: 'pending-updates',
+        status: livePending.note ? 'WARN' : 'INFO',
+        command: activity?.command ?? null,
+        summary: `${livePending.items.length} missing ${unit}${livePending.rebootPending ? ' (reboot pending)' : ''}`,
+        error: livePending.note || null,
+        timestamp: livePending.scannedAt,
+      });
+    }
     if (activity && stepId) {
       updateActivityStep(activity.tenantId, activity.actId, stepId, {
         status: livePending.note ? 'warning' : 'completed',
@@ -172,6 +186,19 @@ export async function scanLivePendingUpdatesForAsset(
     asset.pendingUpdatesScannedAt = new Date().toISOString();
     asset.pendingUpdatesNote =
       err instanceof Error ? err.message : 'Live pending-updates check failed.';
+    if (!useLocalFallback) {
+      appendRemotePcLog({
+        db: getDatabase(),
+        tenantId: activity?.tenantId,
+        asset,
+        category: 'pending-updates',
+        status: 'ERROR',
+        command: activity?.command ?? null,
+        summary: 'Live pending-updates check failed',
+        error: asset.pendingUpdatesNote,
+        timestamp: asset.pendingUpdatesScannedAt,
+      });
+    }
     if (activity && stepId) {
       updateActivityStep(activity.tenantId, activity.actId, stepId, {
         status: 'warning',

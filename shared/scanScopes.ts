@@ -1,4 +1,4 @@
-import type { ScanScope } from './types.ts';
+import type { ScanScope } from './types/index.ts';
 
 export interface ScanScopeDefinition {
   id: ScanScope;

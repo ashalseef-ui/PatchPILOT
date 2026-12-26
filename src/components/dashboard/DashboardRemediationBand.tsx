@@ -1,10 +1,10 @@
 import { ArrowRight, RotateCw, Search } from 'lucide-react';
 import { useState } from 'react';
-import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, Deployment, UpdateItem } from '../../../shared/types/index.ts';
 import { formatCapacityGb } from '../../utils/dashboardAnalytics.ts';
 import type { NavView } from '../../types/nav.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
-import { StackedSegmentBar } from '../ui/DashboardCharts.tsx';
+import { StackedSegmentBar } from './DashboardCharts.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
 import type { DashboardAnalyticsResult } from './DashboardKpiStrip.tsx';
 

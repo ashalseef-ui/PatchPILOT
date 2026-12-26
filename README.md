@@ -6,55 +6,55 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Core Capabilities
 
-- **Asset Inventory, Hardware & Warranty Lifecycle & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remoteScan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domainScan.ts`, `server/domainScan/`) and a dedicated **Hardware & Warranty** lifecycle tracker (`shared/hardwareLifecycle.ts`, `src/components/assets/HardwareLifecycleTab.tsx`) scoring purchase/warranty expiry, OS EoL, BIOS age, and SMART disk health. Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
-- **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remoteScan/windowsUninstall.ts`).
-- **Threat-Intelligence Feed Synchronization & Dark-Room NOC Wallboard**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/updateSources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`), plus a full-screen dark-slate **NOC Wallboard** display mode (`NocWallboardView.tsx`) with live clock, configurable auto-refresh (`30s`/`60s`/`Off`), site compliance, and hardware/warranty alerts.
-- **Pre-Deploy Impact Estimator, Pre-Patch Safeguards & Post-Patch Reboot Orchestration**: Calculates fleet transfer size, reboot waves, duration, low-disk/prereq warnings, and approval tier prior to scheduling (`shared/patchImpact.ts`), supports Windows System Restore checkpoints (`Checkpoint-Computer`) and 1-reboot BitLocker suspension before OS/driver/firmware updates (`server/engine/preInstallChecks.ts`), and orchestrates `Staggered`, `Immediate`, or `VerifyOnly` post-patch reboots (`server/engine/rebootOrchestration.ts`) alongside maintenance windows, dual-approver controls, and rollback tracking (`server/engine/`, `server/routes/deployments.ts`).
-- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patchRepo/windowsDownloader.ts`), and SHA-256 verification (`server/patchRepo.ts`).
-- **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file normalized relational SQLite database (`server/storage/sqliteDb.ts`, `server/storage/sqliteSchema.ts`, `server/storage/sqliteTenantCodec.ts`, `server/storage/sqliteCollectionsCodec.ts`, `server/storage/codecs/`, `data/patchpilot.sqlite`) storing all runtime application data across 71 typed relational tables and 42 indexes (including 6 composite tenant indexes) with foreign keys and zero JSON blob columns—including encrypted Credential Vault entries (`vault_entries`) and automatic migration from legacy v1 blob databases—plus passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backupService.ts`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
+- **Asset Inventory, Hardware & Warranty Lifecycle & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remote-scan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domain-scan/`) and a dedicated **Hardware & Warranty** lifecycle tracker (`shared/hardwareLifecycle.ts`, `src/components/assets/HardwareLifecycleTab.tsx`) scoring purchase/warranty expiry, OS EoL, BIOS age, and SMART disk health. Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
+- **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remote-scan/windowsUninstall.ts`).
+- **Threat-Intelligence Feed Synchronization & Dark-Room NOC Wallboard**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/update-sources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`), plus a full-screen dark-slate **NOC Wallboard** display mode (`NocWallboardView.tsx`) with live clock, configurable auto-refresh (`30s`/`60s`/`Off`), site compliance, and hardware/warranty alerts.
+- **Pre-Deploy Impact Estimator, Pre-Patch Safeguards & Post-Patch Reboot Orchestration**: Calculates fleet transfer size, reboot waves, duration, low-disk/prereq warnings, and approval tier prior to scheduling (`shared/patchImpact.ts`), supports Windows System Restore checkpoints (`Checkpoint-Computer`) and 1-reboot BitLocker suspension before OS/driver/firmware updates (`server/engine/preInstallChecks.ts`), and orchestrates `Staggered`, `Immediate`, or `VerifyOnly` post-patch reboots (`server/engine/rebootOrchestration.ts`) alongside maintenance windows, dual-approver controls, and rollback tracking (`server/engine/`, `server/routes/deployments/`).
+- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patch-repo/windowsDownloader.ts`), and SHA-256 verification (`server/patch-repo/`).
+- **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file normalized relational SQLite database (`server/storage/sqlite/`, `data/patchpilot.sqlite`) storing all runtime application data across 71 typed relational tables and 42 indexes (including 6 composite tenant indexes) with foreign keys and zero JSON blob columns—including encrypted Credential Vault entries (`vault_entries`) and automatic migration from legacy v1 blob databases—plus passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backup/`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
 
 ```text
 ├── shared/                Cross-tier build stamp (`buildInfo.ts`), types, risk/compliance/lifecycle/impact math, install sequence, update source registry
-│   ├── types/             Domain contracts (auth, assets, updates, operations)
-│   └── updateSources/     Microsoft endpoint allowlists, feed URLs, hostname matchers
-├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners (thin barrels at root)
-│   ├── adapters/          Local host probes, version matching, network reachability
-│   ├── domainScan/        IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
-│   ├── engine/            Tenant context, pre-install restore-point/safety checks, modularized deployments (`deployments/`), post-patch reboot orchestration, rollback (`rollback/`), uninstalls, reporting
-│   ├── feeds/             External threat feed sync, host telemetry scoring, fixed-version resolution & vulnerability assessor
-│   ├── inventory/         OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
-│   ├── patchRepo/         Tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
-│   ├── remoteScan/        WinRM/SSH/SNMP inventory, pending update & uninstall runners
-│   ├── routes/            REST API routers (admin, assets, credentials, modular deployments, updates, etc.)
+│   ├── types/             `index.ts` barrel + domain contracts (auth, assets, updates, operations)
+│   └── update-sources/    `index.ts` barrel + Microsoft endpoint allowlists, feed URLs, hostname matchers
+├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners
+│   ├── adapters/          `index.ts` + local host probes, version matching, network reachability
+│   ├── domain-scan/       `index.ts` + IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
+│   ├── engine/            `index.ts` + tenant context, pre-install safety checks, `deployments/`, reboot orchestration, `rollback/`, uninstalls, reporting
+│   ├── feeds/             `index.ts` + external threat feed sync, host telemetry scoring, fixed-version resolution & vulnerability assessor
+│   ├── inventory/         `index.ts` + OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
+│   ├── patch-repo/        `index.ts` + tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
+│   ├── remote-scan/       `index.ts` + WinRM/SSH/SNMP inventory, pending update & uninstall runners
+│   ├── routes/            REST API routers (`admin/`, `assets/`, `credentials/`, `deployments/`, plus focused single-file routers)
 │   ├── security/          Auth/RBAC middleware, AES-256-GCM credential vault & key rotation, SSRF-hardened HTTPS/OIDC validator
 │   ├── services/          Live activity tracker, modular `.ppbackup` engine (`backup/`), webhook alerts, Excel workbook exporter, standalone agent script builder
-│   └── storage/           Central SQLite store, schema & migrations (incl. `vault_entries` & composite tenant indexes), collection codecs (`codecs/`), live database factory
-```
+│   └── storage/           `index.ts` + store/seed/types + `sqlite/` (`db.ts`, `schema.ts`, codecs)
 ├── src/                   React + Tailwind CSS frontend
 │   ├── hooks/             Shared React hooks (`useDialogA11y`, `usePatchDownloadProgress`)
-│   ├── theme/             16 visual design presets, 6 architectural design styles, layout shells, density/radius & preview tokens (`themeConfig.ts`, `conceptThemes.ts`, `ThemeContext.tsx`)
+│   ├── theme/             16 visual design presets, 6 architectural design styles, layout shells, density/radius & preview tokens
 │   ├── utils/             API actions, live activity polling/progress, dashboard analytics, Excel/PDF exports, asset grouping
 │   └── components/        Organized cleanly by domain:
 │       ├── assets/        Fleet table, hardware/warranty lifecycle tab, bulk actions, scan-scope picker, CSV import, MSI/software tabs
 │       ├── auth/          Authentication gate
 │       ├── credentials/   8-protocol vault table, drawers, on-demand action modal
-│       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity, NOC wallboard mode
+│       ├── dashboard/     Executive header, KPIs, charts, remediation queue, live activity, NOC wallboard mode, and `layouts/` overview variants
 │       ├── deployments/   Deployment readiness panel, jobs table, schedule modal
-│       ├── domain/        AD / CIDR network scanner UI & controller hook (max 64 parallel workers)
-│       ├── drawers/       Device, update, and deployment slide-over drawers + tabs
+│       ├── discovery/     AD / CIDR network scanner UI & controller hook (max 64 parallel workers)
+│       ├── drawers/       Device, update, and deployment slide-over drawers + `asset/` tab modules
 │       ├── guide/         Interactive workflow tutorial & setup flowchart diagram
 │       ├── layout/        Console sidebar, top command header, theme quick switcher & floating dock
 │       ├── modals/        Global search (`Ctrl/Cmd+K`), download confirmation, alerts drawer, exclusion modal
 │       ├── reports/       Compliance/audit exports & filter panels
 │       ├── settings/      Appearance, governance policy, alerting, connectors & SSO settings
-│       ├── ui/            Charts, badges, modal shell, tabs, error boundary
+│       ├── ui/            Shared UI primitives (badges, modal shell, tabs, error boundary)
 │       ├── updates/       Missing & priority queues, install sequence, patch storage, sources, compliance
-│       └── wizard/        4-step startup setup wizard (progress card & validation helpers)
+│       └── wizard/        3-step startup setup wizard (Organization → Credentials → Discovery)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
+├── docs/                  Extended project walkthrough & release notes (`walkthrough.md`)
 ├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 10 domain test files (10 suites, 76 tests) covering discovery, hardware lifecycle, risk, credentials, deployments/reboots, patch repo, SQLite vault/backups, uninstall/rollback, audit regressions, and API security
+└── tests/                 10 `kebab-case` domain test suites (76 tests) + `helpers/testFixtures.ts`
 ```
 
 ## Security Architecture

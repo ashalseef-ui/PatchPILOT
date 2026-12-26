@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Severity, UpdateItem, UpdateType } from '../../../shared/types.ts';
+import type { Severity, UpdateItem, UpdateType } from '../../../shared/types/index.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 export function ImportUpdateModal({

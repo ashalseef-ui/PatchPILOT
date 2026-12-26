@@ -1,6 +1,6 @@
 import { Send } from 'lucide-react';
 import { useState } from 'react';
-import type { GovernanceSettings } from '../../../shared/types.ts';
+import type { GovernanceSettings } from '../../../shared/types/index.ts';
 import { api } from '../../api.ts';
 import { formatShortDate } from '../ui/StatusBadge.tsx';
 

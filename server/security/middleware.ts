@@ -6,7 +6,7 @@ import type {
   TenantRecord,
   UserAccount,
   UserRole,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { dispatchAlertWebhook } from '../services/alerts.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { computeAlerts } from '../engine/reporting.ts';
@@ -18,7 +18,7 @@ import {
   isSessionJtiRevoked,
   runInTenantContext,
   verifyConnectorRegistration,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import { verifyConnectorToken, verifySessionToken } from './vault.ts';
 
 export function asyncHandler(

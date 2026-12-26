@@ -17,9 +17,9 @@ import {
   resolveSafeBackupFile,
   restoreEncryptedBackup,
   updateBackupConfig,
-} from '../services/backupService.ts';
+} from '../services/backup/index.ts';
 import { DEFAULT_TENANT_ID } from '../storage/store.ts';
-import type { BackupRestoreMode } from '../../shared/types.ts';
+import type { BackupRestoreMode } from '../../shared/types/index.ts';
 
 function ensurePrimaryTenantForInstanceBackup(req: AuthedRequest, res: express.Response): boolean {
   if (req.tenantId && req.tenantId !== DEFAULT_TENANT_ID) {

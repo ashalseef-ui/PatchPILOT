@@ -1,6 +1,6 @@
 import os from 'node:os';
 import type { Router } from 'express';
-import type { ScanScope } from '../../../shared/types.ts';
+import type { ScanScope } from '../../../shared/types/index.ts';
 import { getActivityTitleForScope } from '../../../shared/scanScopes.ts';
 import {
   addActivityStep,
@@ -19,10 +19,10 @@ import {
   requireVaultCredentials,
 } from '../../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../../engine/reporting.ts';
-import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../../feeds.ts';
+import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../../feeds/index.ts';
 import { runInventoryScanForTargets } from '../../inventory/batchScan.ts';
 import { type AuthedRequest, asyncHandler, requireRole } from '../../security/middleware.ts';
-import { buildEphemeralDomainCredentialContext } from '../../remoteScan.ts';
+import { buildEphemeralDomainCredentialContext } from '../../remote-scan/index.ts';
 import { scanLivePendingUpdatesForAsset } from './helpers.ts';
 
 export function registerAssetScanRoutes(router: Router): void {

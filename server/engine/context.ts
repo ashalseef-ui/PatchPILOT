@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import type { Response } from 'express';
-import type { AuditEvent, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
+import type { AuditEvent, PatchPilotDatabase, UserAccount } from '../../shared/types/index.ts';
 export { isAssetReachableAndFresh } from '../../shared/compliance.ts';
 import { hasVaultSecret } from '../security/vault.ts';
-import { getCurrentTenantId, getTenantDatabase, persistTenantDatabase } from '../storage.ts';
+import { getCurrentTenantId, getTenantDatabase, persistTenantDatabase } from '../storage/index.ts';
 
 export const CREDENTIALS_REQUIRED_ERROR =
   'No credentials are configured. Add at least one credential profile with a saved secret in Credentials before running scans or other tasks.';

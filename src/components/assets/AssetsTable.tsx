@@ -1,6 +1,6 @@
 import { ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Square } from 'lucide-react';
 import React from 'react';
-import type { Asset } from '../../../shared/types.ts';
+import type { Asset } from '../../../shared/types/index.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
 import type { AssetGroupBucket, AssetGroupByField, AssetSortField } from '../../utils/assetManagement.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';

@@ -18,7 +18,7 @@ import {
   formatByteSize,
   resolvePatchSizeBytes,
 } from '../../../shared/patchRepoUtils.ts';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
 import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';

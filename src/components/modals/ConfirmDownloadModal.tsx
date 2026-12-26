@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
-import type { PatchDownloadPreflight } from '../../../shared/types.ts';
+import type { PatchDownloadPreflight } from '../../../shared/types/index.ts';
 import { api } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 

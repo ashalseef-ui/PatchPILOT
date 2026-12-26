@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, Download, Radio, RefreshCw, Square, Tag, Trash2, Users } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { SCAN_SCOPES } from '../../../shared/scanScopes.ts';
-import type { CredentialRef, Criticality, EnvironmentType, ScanScope } from '../../../shared/types.ts';
+import type { CredentialRef, Criticality, EnvironmentType, ScanScope } from '../../../shared/types/index.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
 
 export function AssetBulkBar({

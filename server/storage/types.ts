@@ -1,4 +1,4 @@
-import type { TenantRecord } from '../../shared/types.ts';
+import type { TenantRecord } from '../../shared/types/index.ts';
 
 export interface UserCredentialRecord {
   userId: string;

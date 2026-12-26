@@ -1,4 +1,4 @@
-import type { Asset } from '../../shared/types.ts';
+import type { Asset } from '../../shared/types/index.ts';
 import { parseIpv4Octets } from '../../shared/utils.ts';
 
 export type AssetGroupByField =

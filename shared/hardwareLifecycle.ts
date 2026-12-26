@@ -1,4 +1,4 @@
-import type { Asset } from './types.ts';
+import type { Asset } from './types/index.ts';
 
 export type WarrantyHealthStatus = 'Active' | 'Expiring Soon' | 'Expired' | 'Unset';
 export type BiosHealthStatus = 'Current' | 'Aging' | 'Outdated' | 'Unknown';

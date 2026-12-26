@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import type { RequestHandler, Router } from 'express';
-import type { UserAccount, UserRole } from '../../../shared/types.ts';
+import type { UserAccount, UserRole } from '../../../shared/types/index.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { type AuthedRequest, EMAIL_PATTERN, VALID_USER_ROLES } from '../../security/middleware.ts';
 import {
@@ -9,7 +9,7 @@ import {
   persistPlatformState,
   sanitizeUserForClient,
   setUserCredential,
-} from '../../storage.ts';
+} from '../../storage/index.ts';
 import { hashPassword } from '../../security/vault.ts';
 
 export function registerAdminUserRoutes(router: Router, requireAdmin: RequestHandler): void {

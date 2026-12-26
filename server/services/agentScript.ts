@@ -145,7 +145,7 @@ function Test-LocalMsiPatch($p,$pt){$cp=To-MsiC $p;$cpat=To-MsiC $pt;if(-not $cp
 for($w=0;$w -lt 6;$w++){$alive=@(try{Get-CimInstance Win32_Process -Filter "Name='msiexec.exe'" -ErrorAction Stop}catch{Get-WmiObject Win32_Process -Filter "Name='msiexec.exe'" -ErrorAction SilentlyContinue}|Where-Object{$_.CommandLine -and $_.CommandLine -match [regex]::Escape($pat)});if($alive.Count -eq 0){break};Start-Sleep -Seconds 2}
 if($psPath -and (Test-Path -LiteralPath $psPath -ErrorAction SilentlyContinue)){
   $st=Test-LocalMsiPatch $prod $pat
-  if($st.applied -and $st.uninstallable -ne 0){
+  if($st.known -and $st.applied -and $st.uninstallable -ne 0 -and $prod -and $pat){
     $altP=Start-Process -FilePath 'msiexec.exe' -ArgumentList @('/i',$prod,"MSIPATCHREMOVE=$pat",'/qn','/norestart','REBOOT=REALLYSUPPRESS') -WindowStyle Hidden -PassThru
     if($altP -and -not $altP.WaitForExit(120000)){try{$altP.Kill()}catch{}}
     Start-Sleep -Seconds 2

@@ -22,7 +22,7 @@ import {
   type UpdateSourceCategoryId,
   type UpdateSourceCheckResult,
   type UpdateSourceProtocol,
-} from '../../../shared/updateSources.ts';
+} from '../../../shared/update-sources/index.ts';
 import { api } from '../../api.ts';
 import { downloadBlob } from '../../utils/download.ts';
 import { StatCard } from '../ui/ModalShell.tsx';

@@ -11,7 +11,7 @@ import type {
   TenantRecord,
   TenantUsageSummary,
   UserAccount,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { createLiveDatabase } from './seed.ts';
 import {
   checkpointSqlite,
@@ -24,7 +24,7 @@ import {
   loadTenantFromSqlite,
   savePlatformToSqlite,
   saveTenantToSqlite,
-} from './sqliteDb.ts';
+} from './sqlite/db.ts';
 import { getVaultDiagnostics, hashOpaqueToken } from '../security/vault.ts';
 import type { PlatformState, UserCredentialRecord } from './types.ts';
 

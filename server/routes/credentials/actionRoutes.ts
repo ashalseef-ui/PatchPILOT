@@ -6,7 +6,7 @@ import {
   hasRequiredSecretsForProtocol,
   type VaultedSecretPayload,
 } from '../../../shared/credentials.ts';
-import type { CredentialRef } from '../../../shared/types.ts';
+import type { CredentialRef } from '../../../shared/types/index.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { asyncHandler, type AuthedRequest } from '../../security/middleware.ts';
 import { getVaultSecret, storeVaultSecret } from '../../security/vault.ts';

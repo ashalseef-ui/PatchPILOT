@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ActivityTask } from '../../shared/types.ts';
+import type { ActivityTask } from '../../shared/types/index.ts';
 import { api } from '../api.ts';
 import { getActivityProgressPct } from '../utils/activityProgress.ts';
 

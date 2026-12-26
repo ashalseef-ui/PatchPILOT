@@ -1,7 +1,7 @@
 import os from 'node:os';
 import crypto from 'node:crypto';
-import type { Asset, InstalledSoftware, PatchPilotDatabase, ScanScope, UserAccount } from '../../shared/types.ts';
-import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
+import type { Asset, InstalledSoftware, PatchPilotDatabase, ScanScope, UserAccount } from '../../shared/types/index.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters/index.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -13,7 +13,7 @@ import {
 } from '../services/activityTracker.ts';
 import { appendAudit, persistDatabase } from '../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
-import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds.ts';
+import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds/index.ts';
 import {
   applyCredentialVerificationStatus,
   discoverRemoteAssetWithCredential,
@@ -21,7 +21,8 @@ import {
   isWindowsAssetForAgentlessScan,
   resolveVaultedCredentialContext,
   type VaultedCredentialContext,
-} from '../remoteScan.ts';
+} from '../remote-scan/index.ts';
+import { appendRemotePcLog } from '../patch-repo/index.ts';
 import { scanLivePendingUpdatesForAsset } from '../routes/assets/helpers.ts';
 
 interface InventoryScanBatchOptions {
@@ -49,6 +50,7 @@ interface InventoryScanBatchResult {
   authFailedCount: number;
   inventoryWarningCount: number;
   lastInventoryWarning: string | null;
+  lastError: string | null;
   softwareItemsCollected: number;
   matchedPairs: number;
   stopped: boolean;
@@ -81,6 +83,7 @@ export async function runInventoryScanForTargets(
   let authFailedCount = 0;
   let inventoryWarningCount = 0;
   let lastInventoryWarning: string | null = null;
+  let lastError: string | null = null;
   let softwareItemsCollected = 0;
   let stoppedByUser = false;
 
@@ -124,6 +127,7 @@ export async function runInventoryScanForTargets(
       authFailedCount: 0,
       inventoryWarningCount: 0,
       lastInventoryWarning: null,
+      lastError: null,
       softwareItemsCollected: 0,
       matchedPairs,
       stopped: false,
@@ -140,6 +144,7 @@ export async function runInventoryScanForTargets(
       authFailedCount: 0,
       inventoryWarningCount: 0,
       lastInventoryWarning: null,
+      lastError: null,
       softwareItemsCollected: 0,
       matchedPairs: assessAllAssetsAgainstUpdates(db),
       stopped: false,
@@ -329,6 +334,7 @@ export async function runInventoryScanForTargets(
           } else {
             asset.connectorHealth = 'Unreachable';
             asset.discoveryError = result.error || 'Host unreachable during network probe';
+            lastError = asset.discoveryError;
             unreachableCount++;
           }
           updateActivityStep(tenantId, actId, stepId, {
@@ -447,6 +453,22 @@ export async function runInventoryScanForTargets(
                 ? `${result.adapterName} · ready for pending updates check`
                 : `${result.adapterName}${swCount ? ` · ${swCount} apps/KBs` : ''}${drvCount ? ` · ${drvCount} drivers` : ''}`,
           });
+          appendRemotePcLog({
+            db,
+            tenantId,
+            asset,
+            category: 'scan',
+            status: asset.discoveryError ? 'WARN' : 'INFO',
+            transport: result.adapterName,
+            summary: asset.discoveryError
+              ? `Scan reachable with warning (${result.adapterName})`
+              : isPendingOnly
+                ? `${result.adapterName} reachable; ready for pending updates check`
+                : `${result.adapterName}${swCount ? ` · ${swCount} apps/KBs` : ''}${drvCount ? ` · ${drvCount} drivers` : ''}`,
+            details: outcome.credentialDetail ? [outcome.credentialDetail] : undefined,
+            error: asset.discoveryError || null,
+            timestamp: result.timestamp,
+          });
           processedCount++;
           if (ownActivity) {
             setActivityProgress(tenantId, actId, { completedCount: processedCount });
@@ -503,9 +525,26 @@ export async function runInventoryScanForTargets(
           asset.connectorHealth = 'Unreachable';
           asset.discoveryError =
             result.error ?? 'Device unreachable during live network probe';
+          lastError = asset.discoveryError;
           updateActivityStep(tenantId, actId, stepId, {
             status: scanSignal.aborted ? 'warning' : 'failed',
             detail: asset.discoveryError,
+          });
+          appendRemotePcLog({
+            db,
+            tenantId,
+            asset,
+            category: 'scan',
+            status: scanSignal.aborted ? 'WARN' : 'ERROR',
+            transport: result.adapterName,
+            summary: scanSignal.aborted
+              ? 'Scan stopped by user'
+              : outcome.credentialVerified === false
+                ? 'Authentication failed during remote scan'
+                : 'Device unreachable during remote scan',
+            details: outcome.credentialDetail ? [outcome.credentialDetail] : undefined,
+            error: asset.discoveryError,
+            timestamp: result.timestamp,
           });
           processedCount++;
           if (ownActivity) {
@@ -573,7 +612,8 @@ export async function runInventoryScanForTargets(
     recordDailyTrendSnapshot(db);
     persistDatabase();
 
-    const summary = `${stoppedByUser ? 'Stopped by user · ' : ''}${discoveredCount} reachable, ${unreachableCount} unreachable${inventoryWarningCount ? `, ${inventoryWarningCount} warning(s)` : ''}${queuedConnectorCount ? `, ${queuedConnectorCount} queued` : ''}`;
+    const summaryReason = lastError || lastInventoryWarning;
+    const summary = `${stoppedByUser ? 'Stopped by user · ' : ''}${discoveredCount} reachable, ${unreachableCount} unreachable${authFailedCount ? `, ${authFailedCount} auth failure(s)` : ''}${inventoryWarningCount ? `, ${inventoryWarningCount} warning(s)` : ''}${queuedConnectorCount ? `, ${queuedConnectorCount} queued` : ''}${summaryReason ? ` — ${summaryReason.slice(0, 140)}` : ''}`;
     if (ownActivity) {
       finishActivity(
         tenantId,
@@ -597,6 +637,7 @@ export async function runInventoryScanForTargets(
       authFailedCount,
       inventoryWarningCount,
       lastInventoryWarning,
+      lastError,
       softwareItemsCollected,
       matchedPairs,
       stopped: stoppedByUser,

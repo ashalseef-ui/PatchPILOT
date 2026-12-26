@@ -7,7 +7,7 @@ import {
   Square,
   XCircle,
 } from 'lucide-react';
-import type { ActivityStatus, ActivityTask } from '../../../shared/types.ts';
+import type { ActivityStatus, ActivityTask } from '../../../shared/types/index.ts';
 import { formatActivityElapsed } from '../../utils/activityProgress.ts';
 
 function ActivityStatusIcon({

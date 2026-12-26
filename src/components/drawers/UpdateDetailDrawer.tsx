@@ -3,7 +3,7 @@ import { isPairVerifiedCompliant } from '../../../shared/compliance.ts';
 import { estimateDeploymentImpact } from '../../../shared/patchImpact.ts';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { computeVulnerabilityRiskScore } from '../../../shared/risk.ts';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';

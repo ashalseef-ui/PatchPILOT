@@ -7,13 +7,13 @@ import type {
   RollbackSummary,
   SoftwareSourceCategory,
   UpdateItem,
-} from '../../../shared/types.ts';
+} from '../../../shared/types/index.ts';
 import {
   extractKbId,
   getProtectedPackageReason,
   isSafeUninstallPackageName,
 } from '../../../shared/uninstall.ts';
-import type { VaultedCredentialContext } from '../../remoteScan.ts';
+import type { VaultedCredentialContext } from '../../remote-scan/index.ts';
 import { doesSoftwareMatchPackage } from '../uninstallHelpers.ts';
 
 export const ROLLBACKABLE_TARGET_STATUSES = new Set<DeploymentTarget['status']>([

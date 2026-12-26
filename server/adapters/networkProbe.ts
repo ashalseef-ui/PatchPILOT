@@ -1,8 +1,8 @@
 import net from 'node:net';
 import os from 'node:os';
-import type { Asset, ConnectionMethod, UpdateItem } from '../../shared/types.ts';
+import type { Asset, ConnectionMethod, UpdateItem } from '../../shared/types/index.ts';
 import { getProtectedPackageReason, isSafeUninstallPackageName } from '../../shared/uninstall.ts';
-import { isWindowsAssetForAgentlessScan } from '../remoteScan.ts';
+import { isWindowsAssetForAgentlessScan } from '../remote-scan/index.ts';
 import { probeSnmpV3Udp, probeTcpPort } from './probes.ts';
 import {
   failDeploy,

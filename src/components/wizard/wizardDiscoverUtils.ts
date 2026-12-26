@@ -1,4 +1,4 @@
-import type { AssetType, ConnectionMethod } from '../../../shared/types.ts';
+import type { AssetType, ConnectionMethod } from '../../../shared/types/index.ts';
 import { isValidIpv4 } from '../../../shared/utils.ts';
 
 export const MANUAL_DEVICE_TYPES: AssetType[] = [

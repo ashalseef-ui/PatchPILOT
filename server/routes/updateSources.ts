@@ -11,7 +11,7 @@ import {
   type UpdateSourceCategoryId,
   type UpdateSourceCheckResult,
   type UpdateSourceProtocol,
-} from '../../shared/updateSources.ts';
+} from '../../shared/update-sources/index.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import { type AuthedRequest, asyncHandler, requireAuth, requireRole } from '../security/middleware.ts';
 import { validateAndResolveSafeHttpsUrl, validateSafeHttpsUrl } from '../security/sso.ts';

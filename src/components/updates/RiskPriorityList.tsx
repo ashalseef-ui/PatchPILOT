@@ -1,7 +1,7 @@
 import { Play, Square } from 'lucide-react';
 import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import type { RankedVulnerabilityRow, RiskTier } from '../../../shared/risk.ts';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 

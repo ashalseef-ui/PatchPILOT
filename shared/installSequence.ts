@@ -1,5 +1,5 @@
 import { rankVulnerabilitiesByRisk, type RankedVulnerabilityRow } from './risk.ts';
-import type { Asset, AssetUpdate, StagedPatchFile, UpdateItem } from './types.ts';
+import type { Asset, AssetUpdate, StagedPatchFile, UpdateItem } from './types/index.ts';
 
 export type FixSelectionMode = 'all' | 'urgent' | 'important' | 'risky';
 

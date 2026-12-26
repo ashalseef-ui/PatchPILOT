@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Asset, AssetType, ConnectionMethod } from '../../../shared/types.ts';
+import type { Asset, AssetType, ConnectionMethod } from '../../../shared/types/index.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 const ASSET_TYPES: AssetType[] = [

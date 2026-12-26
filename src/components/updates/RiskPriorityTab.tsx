@@ -10,7 +10,7 @@ import {
 import { useMemo, useState } from 'react';
 import { findMatchingStagedPatch, formatByteSize, resolvePatchSizeBytes } from '../../../shared/patchRepoUtils.ts';
 import { rankVulnerabilitiesByRisk, type RiskTier } from '../../../shared/risk.ts';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';

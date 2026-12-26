@@ -1,4 +1,4 @@
-import type { StagedPatchFile, UpdateItem } from './types.ts';
+import type { StagedPatchFile, UpdateItem } from './types/index.ts';
 
 export function formatByteSize(bytes?: number | null): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '—';

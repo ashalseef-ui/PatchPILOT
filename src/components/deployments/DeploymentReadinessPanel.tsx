@@ -9,7 +9,7 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useState } from 'react';
-import type { DeploymentReadinessReport } from '../../../shared/types.ts';
+import type { DeploymentReadinessReport } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 
 export function DeploymentReadinessPanel({

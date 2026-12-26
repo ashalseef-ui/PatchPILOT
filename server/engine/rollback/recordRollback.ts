@@ -5,8 +5,8 @@ import type {
   RollbackSummary,
   RollbackTargetResult,
   UserAccount,
-} from '../../../shared/types.ts';
-import { assessAllAssetsAgainstUpdates } from '../../feeds.ts';
+} from '../../../shared/types/index.ts';
+import { assessAllAssetsAgainstUpdates } from '../../feeds/index.ts';
 import { appendAudit, persistDatabase } from '../context.ts';
 import { pushJobEvent, resolveConnectorForTargets } from '../deploymentHelpers.ts';
 import { recordDailyTrendSnapshot } from '../reporting.ts';

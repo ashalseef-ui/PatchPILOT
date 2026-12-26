@@ -1,6 +1,6 @@
 import { Layers, Sparkles, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { Asset } from '../../../shared/types.ts';
+import type { Asset } from '../../../shared/types/index.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import {
   buildAutoGroupPreview,
@@ -8,7 +8,7 @@ import {
   type CustomRuleField,
   type CustomRuleOp,
 } from '../../utils/assetManagement.ts';
-import { SegmentedToggle } from '../ui/DashboardCharts.tsx';
+import { SegmentedToggle } from '../dashboard/DashboardCharts.tsx';
 
 const STRATEGY_LABELS: Record<AutoGroupStrategy, string> = {
   department: 'Department',

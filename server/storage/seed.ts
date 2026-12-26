@@ -1,7 +1,7 @@
 import type {
   PatchPilotDatabase,
   UserAccount,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 
 export function createLiveDatabase(): PatchPilotDatabase {
   const users: UserAccount[] = [

@@ -1,5 +1,5 @@
 import { type ComponentProps, useEffect, useState } from 'react';
-import type { GovernanceSettings } from '../../../shared/types.ts';
+import type { GovernanceSettings } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { AuditLogView } from '../reports/AuditLogView.tsx';
 import { ConnectorsView } from './ConnectorsView.tsx';

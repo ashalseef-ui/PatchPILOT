@@ -10,7 +10,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ActivitySnapshot, ActivityStatus, ActivityTask } from '../../../shared/types.ts';
+import type { ActivitySnapshot, ActivityStatus, ActivityTask } from '../../../shared/types/index.ts';
 import { api } from '../../api.ts';
 import {
   formatActivityElapsed,

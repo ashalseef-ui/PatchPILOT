@@ -1,5 +1,5 @@
 import { Play, RotateCw } from 'lucide-react';
-import type { Deployment, UpdateItem } from '../../../shared/types.ts';
+import type { Deployment, UpdateItem } from '../../../shared/types/index.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export function DeploymentsJobsTable({

@@ -1,4 +1,4 @@
-import type { Asset, PatchPilotDatabase } from '../../../shared/types.ts';
+import type { Asset, PatchPilotDatabase } from '../../../shared/types/index.ts';
 import { computeDashboardSummary } from '../../engine/reporting.ts';
 
 interface ReportCsvResult {

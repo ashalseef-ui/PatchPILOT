@@ -8,7 +8,7 @@ import type {
   PendingUpdateCategory,
   StagedPatchFile,
   UpdateItem,
-} from '../../../shared/types.ts';
+} from '../../../shared/types/index.ts';
 import type { PatchDownloadProgressState } from '../../hooks/usePatchDownloadProgress.ts';
 import { PatchDownloadProgressBar } from '../updates/PatchDownloadProgressBar.tsx';
 import { formatShortDate } from '../ui/StatusBadge.tsx';

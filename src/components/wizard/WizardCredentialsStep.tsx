@@ -1,7 +1,7 @@
 import { AlertCircle, CheckCircle2, KeyRound, Link2, PlugZap } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { doesAssetMatchCredential, getProtocolDefinition } from '../../../shared/credentials.ts';
-import type { CredentialProtocol } from '../../../shared/types.ts';
+import type { CredentialProtocol } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import type { NavView } from '../../types/nav.ts';
 import { WIZARD_PROTOCOLS } from './wizardStepsMeta.ts';
@@ -28,9 +28,7 @@ export function WizardCredentialsStep({
   const [credName, setCredName] = useState('');
   const [credProtocol, setCredProtocol] = useState<CredentialProtocol>('Domain User / Password');
   const [credUsername, setCredUsername] = useState('');
-  const [credDomain, setCredDomain] = useState('');
   const [credPassword, setCredPassword] = useState('');
-  const [credScope, setCredScope] = useState('All Managed Endpoints');
   const [autoBindMatching, setAutoBindMatching] = useState(true);
   const [savingCred, setSavingCred] = useState(false);
   const [credSavedMsg, setCredSavedMsg] = useState<string | null>(null);
@@ -83,9 +81,9 @@ export function WizardCredentialsStep({
       workspace.assets.filter(
         (a) =>
           !a.credentialRefId &&
-          doesAssetMatchCredential(a, { protocol: credProtocol, scope: credScope })
+          doesAssetMatchCredential(a, { protocol: credProtocol, scope: 'All Managed Endpoints' })
       ),
-    [workspace.assets, credProtocol, credScope]
+    [workspace.assets, credProtocol]
   );
 
   const matchedTestAsset = useMemo(() => {
@@ -130,8 +128,7 @@ export function WizardCredentialsStep({
         name: credName.trim(),
         protocol: credProtocol,
         username: credUsername.trim(),
-        domain: protocolDef.supportsDomain ? credDomain.trim() || undefined : undefined,
-        scope: credScope.trim() || 'All Managed Endpoints',
+        scope: 'All Managed Endpoints',
         rotationIntervalDays: 90,
         secrets: isSnmp
           ? { authPassphrase: credPassword, privPassphrase: credPassword }
@@ -144,7 +141,6 @@ export function WizardCredentialsStep({
       const boundCount = bindAssetIds?.length ?? 0;
       setCredName('');
       setCredUsername('');
-      setCredDomain('');
       setCredPassword('');
       setTestCredId(created.credentialRef.id);
       setCredTestResult(null);
@@ -313,7 +309,7 @@ export function WizardCredentialsStep({
             </span>
             <span className="text-[10px] text-slate-500">AES-256-GCM encrypted</span>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             <div>
               <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Label</label>
               <input
@@ -361,30 +357,6 @@ export function WizardCredentialsStep({
                 value={credPassword}
                 onChange={(e) => setCredPassword(e.target.value)}
                 placeholder="Vaulted secret"
-                className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              />
-            </div>
-            {protocolDef.supportsDomain && (
-              <div>
-                <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
-                  Domain (optional)
-                </label>
-                <input
-                  type="text"
-                  value={credDomain}
-                  onChange={(e) => setCredDomain(e.target.value)}
-                  placeholder="corp.example.com"
-                  className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono"
-                />
-              </div>
-            )}
-            <div className={protocolDef.supportsDomain ? '' : 'sm:col-span-2 lg:col-span-2'}>
-              <label className="block text-[10px] font-medium text-slate-600 mb-0.5">Scope</label>
-              <input
-                type="text"
-                value={credScope}
-                onChange={(e) => setCredScope(e.target.value)}
-                placeholder="All Managed Endpoints"
                 className="w-full rounded border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
               />
             </div>

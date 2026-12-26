@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { UninstallJob, UserAccount } from '../../shared/types.ts';
+import type { UninstallJob, UserAccount } from '../../shared/types/index.ts';
 import {
   getDatabase,
   persistDatabase,
@@ -16,8 +16,8 @@ import {
   requireAuth,
   requireRole,
 } from '../security/middleware.ts';
-import { type VaultedCredentialContext } from '../remoteScan.ts';
-import { DEFAULT_TENANT_ID, runInTenantContext } from '../storage.ts';
+import { type VaultedCredentialContext } from '../remote-scan/index.ts';
+import { DEFAULT_TENANT_ID, runInTenantContext } from '../storage/index.ts';
 import { resolveActionCredentials } from './actionHelpers.ts';
 
 const ASYNC_UNINSTALL_FAST_WINDOW_MS = 2_500;

@@ -1,4 +1,4 @@
-import type { Asset, InstalledSoftware } from '../../shared/types.ts';
+import type { Asset, InstalledSoftware } from '../../shared/types/index.ts';
 import {
   extractDomainName,
   extractHostnameSeries,

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Asset, AssetUpdate, InstalledSoftware, PatchPilotDatabase, UpdateItem } from '../../shared/types.ts';
+import type { Asset, AssetUpdate, InstalledSoftware, PatchPilotDatabase, UpdateItem } from '../../shared/types/index.ts';
 import { isAssetReachableAndFresh } from '../../shared/compliance.ts';
 import {
   compareComparableVersions,
@@ -8,7 +8,7 @@ import {
   extractVersionAfterProduct,
   findExactInstalledPackage,
   isComparableVersion,
-} from '../adapters.ts';
+} from '../adapters/index.ts';
 import { syncThreatIntelFeeds } from './threatFeeds.ts';
 
 const REASSESSABLE_STATUSES = new Set<AssetUpdate['status']>(['Pending', 'Not assessed', 'Compliant']);

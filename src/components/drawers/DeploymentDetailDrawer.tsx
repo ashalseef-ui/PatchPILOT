@@ -1,7 +1,7 @@
 import { CheckCircle2, Clock, Play, RefreshCw, RotateCcw, ShieldCheck, X, XCircle } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { analyzeRolloutFailures, translateErrorMessage } from '../../../shared/errorHints.ts';
-import type { Deployment } from '../../../shared/types.ts';
+import type { Deployment } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';

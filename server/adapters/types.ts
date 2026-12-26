@@ -4,7 +4,7 @@ import type {
   ConfigurationBackup,
   SoftwareSourceCategory,
   UpdateItem,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 
 export interface DiscoveryResult {
   reachable: boolean;

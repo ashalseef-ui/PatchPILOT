@@ -2,13 +2,13 @@ import crypto from 'node:crypto';
 import { Router } from 'express';
 import { buildStandaloneAgentScript } from '../services/agentScript.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
-import { applyConnectorJobResult } from '../engine/deployments.ts';
+import { applyConnectorJobResult } from '../engine/deployments/index.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
 import {
   assessAllAssetsAgainstUpdates,
   upsertConnectorHostAsset,
   type HostTelemetryPayload,
-} from '../feeds.ts';
+} from '../feeds/index.ts';
 import {
   type AuthedRequest,
   type ConnectorAuthedRequest,
@@ -23,7 +23,7 @@ import {
   registerConnectorInPlatform,
   removeConnectorFromPlatform,
   revokeConnectorInPlatform,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import { deriveConnectorHmacKey, issueConnectorToken } from '../security/vault.ts';
 
 export function createConnectorRouter(): Router {

@@ -143,10 +143,7 @@ export function ConsoleHeader({
         <button
           type="button"
           onClick={() => {
-            const next =
-              steps.find((s) => s.id === 'credentials' && !s.complete)?.id ||
-              steps.find((s) => s.id !== 'policy' && !s.optional && !s.complete)?.id ||
-              'credentials';
+            const next = steps.find((s) => !s.complete)?.id || 'policy';
             onOpenSetupWizard(next);
           }}
           aria-label="Open startup setup wizard"

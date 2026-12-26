@@ -8,7 +8,7 @@ import {
 import { useEffect, useMemo, useState } from 'react';
 import { isPairVerifiedCompliant } from '../../../shared/compliance.ts';
 import { summarizeFleetHardwareLifecycle } from '../../../shared/hardwareLifecycle.ts';
-import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, Deployment, UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { computeDashboardAnalytics } from '../../utils/dashboardAnalytics.ts';
 

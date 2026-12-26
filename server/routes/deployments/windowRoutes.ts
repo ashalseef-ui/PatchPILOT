@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import type { Router } from 'express';
 import { isValidIanaTimeZone } from '../../../shared/maintenance.ts';
-import { resolveAdapterForAsset } from '../../adapters.ts';
+import { resolveAdapterForAsset } from '../../adapters/index.ts';
 import {
   appendAudit,
   getDatabase,

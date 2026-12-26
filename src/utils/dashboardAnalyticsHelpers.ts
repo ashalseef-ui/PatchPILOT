@@ -4,7 +4,7 @@ import type {
   Asset,
   AssetUpdate,
   UpdateItem,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import {
   formatAgeFromHours,
   getEffectiveAssetHealth,
@@ -61,7 +61,7 @@ export function aggregateExposureMetrics(params: {
     if (au.status === 'Not assessed') unassessedPairs++;
     bucket.total++;
 
-    // Enforce the same single source of truth as server/engine.ts and ReportsView:
+    // Enforce the same single source of truth as server/engine/index.ts and ReportsView:
     // unreachable, stale, or unverified devices cannot be counted as compliant.
     if (isPairVerifiedCompliant(au, asset, staleHours, nowMs)) {
       compliantPairs++;

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { AlertTriangle, ArrowRight, ChevronDown, ChevronUp, ShieldCheck } from 'lucide-react';
-import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, Deployment, UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { getSetupSteps, type WizardStepId } from '../wizard/wizardStepsMeta.ts';
 import {
@@ -20,17 +20,17 @@ import {
   type MatrixSortField,
 } from './DashboardPostureMatrix.tsx';
 import { DashboardRemediationBand, type DeviceMissingRow } from './DashboardRemediationBand.tsx';
-import type { AreaPoint, ChartDatum } from '../ui/DashboardCharts.tsx';
-import { ActionDeckLayout } from '../layouts/ActionDeckLayout.tsx';
-import { BentoHubLayout } from '../layouts/BentoHubLayout.tsx';
-import { FleetMapLayout } from '../layouts/FleetMapLayout.tsx';
+import type { AreaPoint, ChartDatum } from './DashboardCharts.tsx';
+import { ActionDeckLayout } from './layouts/ActionDeckLayout.tsx';
+import { BentoHubLayout } from './layouts/BentoHubLayout.tsx';
+import { FleetMapLayout } from './layouts/FleetMapLayout.tsx';
 import {
   buildLiveFleetStats,
   type WorkspaceViewMode,
-} from '../layouts/layoutMetrics.ts';
-import { WorkspaceModeBar } from '../layouts/LayoutVisuals.tsx';
-import { SplitInspectorLayout } from '../layouts/SplitInspectorLayout.tsx';
-import { SwissEditorialLayout } from '../layouts/SwissEditorialLayout.tsx';
+} from './layouts/layoutMetrics.ts';
+import { WorkspaceModeBar } from './layouts/LayoutVisuals.tsx';
+import { SplitInspectorLayout } from './layouts/SplitInspectorLayout.tsx';
+import { SwissEditorialLayout } from './layouts/SwissEditorialLayout.tsx';
 
 import type { NavView } from '../../types/nav.ts';
 

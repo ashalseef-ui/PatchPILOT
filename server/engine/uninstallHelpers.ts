@@ -4,7 +4,7 @@ import type {
   PatchPilotDatabase,
   UninstallJob,
   UninstallTargetResult,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { extractKbId } from '../../shared/uninstall.ts';
 
 export function doesSoftwareMatchPackage(

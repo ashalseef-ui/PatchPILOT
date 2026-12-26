@@ -23,7 +23,7 @@ import type {
   ScanScope,
   StagedPatchFile,
   UpdateItem,
-} from '../../../shared/types.ts';
+} from '../../../shared/types/index.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
   type FleetInstalledPatchGroup,
@@ -37,15 +37,15 @@ import {
   AssetDriversTab,
   AssetHardwareTab,
   AssetSoftwareTab,
-} from './AssetDetailTabs.tsx';
-import { AssetInstalledPatchesTab } from './AssetInstalledPatchesTab.tsx';
+} from './asset/AssetDetailTabs.tsx';
+import { AssetInstalledPatchesTab } from './asset/AssetInstalledPatchesTab.tsx';
 import { getMissingCountsByCategory } from '../dashboard/MissingUpdatesBanner.tsx';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 import {
   AssetOverviewTabContent,
   AssetUpdatesTabContent,
-} from './AssetDrawerTabsContent.tsx';
-import { AssetInstallMsiTab } from './AssetInstallMsiTab.tsx';
+} from './asset/AssetDrawerTabsContent.tsx';
+import { AssetInstallMsiTab } from './asset/AssetInstallMsiTab.tsx';
 
 export function AssetDetailDrawer({
   asset,

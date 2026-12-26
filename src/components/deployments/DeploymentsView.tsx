@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { Deployment, DeploymentReadinessReport } from '../../../shared/types.ts';
+import type { Deployment, DeploymentReadinessReport } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { api } from '../../api.ts';
 import { DeploymentsJobsTable } from './DeploymentsJobsTable.tsx';

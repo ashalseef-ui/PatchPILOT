@@ -1,10 +1,10 @@
 import type { Response } from 'express';
-import type { PatchPilotDatabase } from '../../shared/types.ts';
+import type { PatchPilotDatabase } from '../../shared/types/index.ts';
 import { requireVaultCredentials } from '../engine/context.ts';
 import {
   buildEphemeralDomainCredentialContext,
   type VaultedCredentialContext,
-} from '../remoteScan.ts';
+} from '../remote-scan/index.ts';
 
 /**
  * Validates an optional `targetAssetIds` array from a request body.

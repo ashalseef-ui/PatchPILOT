@@ -1,9 +1,9 @@
 import crypto from 'node:crypto';
 import type { Router } from 'express';
-import type { ApprovalRequest, DeploymentTarget } from '../../../shared/types.ts';
-import { isLocalHostAsset } from '../../adapters.ts';
+import type { ApprovalRequest, DeploymentTarget } from '../../../shared/types/index.ts';
+import { isLocalHostAsset } from '../../adapters/index.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
-import { cancelDeferredInstallRetries } from '../../engine/deployments.ts';
+import { cancelDeferredInstallRetries } from '../../engine/deployments/index.ts';
 import {
   applyApprovalDecision,
   countActiveEligibleApprovers,
@@ -11,7 +11,7 @@ import {
   hasRecentVerifiedBackup,
   validateMaintenanceWindowEligibility,
 } from '../../engine/gates.ts';
-import { findVerifiedStagedPatchForUpdate } from '../../patchRepo.ts';
+import { findVerifiedStagedPatchForUpdate } from '../../patch-repo/index.ts';
 import { type AuthedRequest, requireRole } from '../../security/middleware.ts';
 
 export function registerDeploymentLifecycleRoutes(router: Router): void {

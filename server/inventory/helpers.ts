@@ -15,7 +15,7 @@ import type {
   AssetNetworkInterface,
   AssetPhysicalDisk,
   SoftwareSourceCategory,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 
 export const execFileAsync = promisify(execFile);
 

@@ -1,5 +1,5 @@
 import os from 'node:os';
-import type { Asset, AssetHardwareDetails } from '../../shared/types.ts';
+import type { Asset, AssetHardwareDetails } from '../../shared/types/index.ts';
 import {
   collectNetworkInterfacesBase,
   collectOnDeviceRuntimes,

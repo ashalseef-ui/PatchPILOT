@@ -5,7 +5,7 @@ import type {
   ActivityStatus,
   ActivityStep,
   ActivityTask,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 
 const MAX_RECENT_PER_TENANT = 12;
 const MAX_STEPS_PER_TASK = 80;

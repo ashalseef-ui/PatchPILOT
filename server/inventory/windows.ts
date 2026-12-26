@@ -8,7 +8,7 @@ import type {
   AssetMemoryModule,
   AssetNetworkInterface,
   AssetPhysicalDisk,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import {
   cleanStr,
   dedupeSoftware,

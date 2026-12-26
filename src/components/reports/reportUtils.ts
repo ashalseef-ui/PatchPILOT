@@ -3,7 +3,7 @@ import {
   isAssetReachableAndFresh,
   isPairVerifiedCompliant,
 } from '../../../shared/compliance.ts';
-import type { AssetUpdateStatus } from '../../../shared/types.ts';
+import type { AssetUpdateStatus } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 
 export const REPORT_TYPES = [

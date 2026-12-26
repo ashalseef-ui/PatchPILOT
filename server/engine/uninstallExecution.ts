@@ -4,15 +4,16 @@ import type {
   PatchPilotDatabase,
   UninstallJob,
   UserAccount,
-} from '../../shared/types.ts';
-import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
-import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
+} from '../../shared/types/index.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters/index.ts';
+import { assessAllAssetsAgainstUpdates } from '../feeds/index.ts';
+import { appendRemotePcLog } from '../patch-repo/index.ts';
 import {
   isWindowsAssetForAgentlessScan,
   resolveVaultedCredentialContext,
   runRemoteWindowsUninstall,
   type VaultedCredentialContext,
-} from '../remoteScan.ts';
+} from '../remote-scan/index.ts';
 import {
   addActivityStep,
   finishActivity,
@@ -279,6 +280,22 @@ export async function executeUninstallJob(
             res,
             'Remote Windows uninstall failed.'
           );
+          appendRemotePcLog({
+            db,
+            tenantId: options?.tenantId,
+            asset,
+            category: 'uninstall',
+            status: finalStatus === 'Succeeded' ? 'INFO' : 'ERROR',
+            transport: res.adapterName,
+            command: res.commandExecuted,
+            summary:
+              finalStatus === 'Succeeded'
+                ? res.rebootRequired
+                  ? `Uninstalled ${job.packageName} (reboot required)`
+                  : `Uninstalled and verified ${job.packageName}`
+                : `Failed to uninstall ${job.packageName}`,
+            error: finalStatus === 'Succeeded' ? null : (target.error || res.error || null),
+          });
           if (actTenantId && actId) {
             updateActivityStep(actTenantId, actId, activeStepId, {
               status: finalStatus === 'Succeeded' ? 'completed' : 'failed',

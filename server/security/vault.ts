@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { UserRole } from '../../shared/types.ts';
+import type { UserRole } from '../../shared/types/index.ts';
 import {
   deleteVaultEntryInSqlite,
   hasVaultEntriesInSqlite,
@@ -9,7 +9,7 @@ import {
   upsertVaultEntriesBatchInSqlite,
   upsertVaultEntryInSqlite,
   type VaultEntryRecord,
-} from '../storage/sqliteDb.ts';
+} from '../storage/sqlite/db.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), process.env.PATCHPILOT_DATA_DIR?.trim() || 'data');
 const KEYS_FILE = process.env.PATCHPILOT_KEYS_FILE?.trim()

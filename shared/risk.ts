@@ -5,7 +5,7 @@ import type {
   RiskSlaTargets,
   StagedPatchFile,
   UpdateItem,
-} from './types.ts';
+} from './types/index.ts';
 
 export type RiskTier = 'Critical' | 'High' | 'Medium' | 'Low';
 

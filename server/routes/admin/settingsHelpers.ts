@@ -1,5 +1,5 @@
 import { resolveRiskSlaTargets } from '../../../shared/risk.ts';
-import type { GovernanceSettings } from '../../../shared/types.ts';
+import type { GovernanceSettings } from '../../../shared/types/index.ts';
 import { redactWebhookUrl } from '../../services/alerts.ts';
 
 export function normalizeSettingsPatch(

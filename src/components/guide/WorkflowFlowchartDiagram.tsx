@@ -116,12 +116,12 @@ export function WorkflowFlowchartDiagram() {
         {/* === BAND 1: STARTUP SETUP WIZARD === */}
         <rect x="32" y="150" width="1056" height="104" rx="10" fill="#ffffff" stroke="#93c5fd" strokeWidth="1.4" strokeDasharray="5 3" />
         <text x="48" y="170" fontSize="11" fontWeight="700" fill="#1d4ed8" letterSpacing="0.4">
-          STARTUP SETUP WIZARD (4 GUIDED STEPS)
+          STARTUP SETUP WIZARD (3 GUIDED STEPS)
         </text>
 
         {/* Wizard arrow from top box into Step 1 */}
         <path
-          d="M 655 104 L 680 104 L 680 140 L 167 140 L 167 178"
+          d="M 655 104 L 680 104 L 680 140 L 210 140 L 210 178"
           fill="none"
           stroke="#1d4ed8"
           strokeWidth="1.6"
@@ -129,38 +129,30 @@ export function WorkflowFlowchartDiagram() {
         />
 
         {/* Step 1 */}
-        <rect x="48" y="182" width="238" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
+        <rect x="48" y="182" width="324" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
         <text x="62" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">1. Organization</text>
-        <text x="62" y="217" fontSize="9.8" fill="#334155">Org name · Manual scan defaults</text>
-        <text x="62" y="230" fontSize="9.8" fill="#334155">Credentials on changes only</text>
+        <text x="62" y="217" fontSize="9.8" fill="#334155">Org name · Manual scan only toggle</text>
+        <text x="62" y="230" fontSize="9.8" fill="#334155">Disables scheduled discovery sweeps</text>
 
-        <line x1="286" y1="211" x2="308" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
+        <line x1="372" y1="211" x2="396" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
 
         {/* Step 2 */}
-        <rect x="310" y="182" width="238" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
-        <text x="324" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">2. Vault Credentials</text>
-        <text x="324" y="217" fontSize="9.8" fill="#334155">Test IP/PC + port · Auto-bind</text>
-        <text x="324" y="230" fontSize="9.8" fill="#334155">Skip marks Credentials Pending</text>
+        <rect x="398" y="182" width="324" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
+        <text x="412" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">2. Vault Credentials</text>
+        <text x="412" y="217" fontSize="9.8" fill="#334155">Label · Protocol · User · Password</text>
+        <text x="412" y="230" fontSize="9.8" fill="#334155">Test IP/PC + port · Skip allowed</text>
 
-        <line x1="548" y1="211" x2="570" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
+        <line x1="722" y1="211" x2="746" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
 
         {/* Step 3 */}
-        <rect x="572" y="182" width="238" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
-        <text x="586" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">3. Discover &amp; Group</text>
-        <text x="586" y="217" fontSize="9.8" fill="#334155">Manual IP/name + CIDR + AD</text>
-        <text x="586" y="230" fontSize="9.8" fill="#334155">Live % + Stop · Continue gated</text>
+        <rect x="748" y="182" width="324" height="58" rx="7" fill="#dbeafe" stroke="#3b82f6" strokeWidth="1.3" />
+        <text x="762" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">3. Discover &amp; Group</text>
+        <text x="762" y="217" fontSize="9.8" fill="#334155">Manual IP/name + CIDR + AD (optional)</text>
+        <text x="762" y="230" fontSize="9.8" fill="#334155">Finish Setup → opens Endpoints</text>
 
-        <line x1="810" y1="211" x2="832" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
-
-        {/* Step 4 */}
-        <rect x="834" y="182" width="238" height="58" rx="7" fill="#dbeafe" stroke="#3b82f6" strokeWidth="1.3" />
-        <text x="848" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">4. Launch Summary</text>
-        <text x="848" y="217" fontSize="9.8" fill="#334155">Readiness KPIs &amp; shortcuts</text>
-        <text x="848" y="230" fontSize="9.8" fill="#334155">Sync feeds in Overview / Patches</text>
-
-        {/* Connector from Wizard Step 4 to Main Console */}
+        {/* Connector from Wizard Step 3 directly to Endpoints */}
         <path
-          d="M 953 240 L 953 265 L 560 265 L 560 278"
+          d="M 910 240 L 910 265 L 352 265 L 352 278"
           fill="none"
           stroke="#64748b"
           strokeWidth="1.8"

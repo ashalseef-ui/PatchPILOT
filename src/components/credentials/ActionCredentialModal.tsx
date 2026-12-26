@@ -1,6 +1,6 @@
 import { Eye, EyeOff, KeyRound, ShieldCheck, Terminal, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import type { CredentialRef } from '../../../shared/types.ts';
+import type { CredentialRef } from '../../../shared/types/index.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 type ActionCredentialMode = 'vault' | 'ephemeral' | 'default';

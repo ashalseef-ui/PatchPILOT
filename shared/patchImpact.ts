@@ -5,7 +5,7 @@ import type {
   MaintenanceWindow,
   StagedPatchFile,
   UpdateItem,
-} from './types.ts';
+} from './types/index.ts';
 
 export interface PatchImpactEstimateInput {
   update: UpdateItem;

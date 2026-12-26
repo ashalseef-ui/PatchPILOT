@@ -1,13 +1,13 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { buildInstallSequencePlan } from '../../../shared/installSequence.ts';
 import { rankVulnerabilitiesByRisk } from '../../../shared/risk.ts';
-import type { Asset, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, UpdateItem } from '../../../shared/types/index.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
   type FleetInstalledPatchGroup,
   type UninstallBatchOutcome,
 } from '../../../shared/uninstall.ts';
-import { UPDATE_SOURCE_ENTRIES } from '../../../shared/updateSources.ts';
+import { UPDATE_SOURCE_ENTRIES } from '../../../shared/update-sources/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { RiskPriorityTab } from './RiskPriorityTab.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';

@@ -15,11 +15,11 @@ import {
 } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Asset, Deployment, UpdateItem } from '../../../shared/types.ts';
+import type { Asset, Deployment, UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
-import type { WorkspaceViewMode } from '../layouts/layoutMetrics.ts';
-import { LiveComplianceRing } from '../layouts/LayoutVisuals.tsx';
+import type { WorkspaceViewMode } from '../dashboard/layouts/layoutMetrics.ts';
+import { LiveComplianceRing } from '../dashboard/layouts/LayoutVisuals.tsx';
 
 interface SearchResultItem {
   id: string;

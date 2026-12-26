@@ -13,7 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import type { Connector } from "../../../shared/types.ts";
+import type { Connector } from "../../../shared/types/index.ts";
 import { api, type WorkspacePayload } from "../../api.ts";
 import { formatShortDate, StatusBadge } from "../ui/StatusBadge.tsx";
 

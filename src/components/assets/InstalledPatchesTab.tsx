@@ -1,7 +1,7 @@
 import { ExternalLink, RotateCcw, Search, Trash2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { formatFriendlyError } from '../../../shared/errorHints.ts';
-import type { UpdateItem } from '../../../shared/types.ts';
+import type { UpdateItem } from '../../../shared/types/index.ts';
 import {
   aggregateInstalledPatchesAndUpdates,
   getUninstallCommandPreview,

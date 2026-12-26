@@ -5,10 +5,10 @@ import type {
   DeploymentExecutionSummary,
   PatchPilotDatabase,
   UserAccount,
-} from '../../../shared/types.ts';
-import { isLocalHostAsset } from '../../adapters.ts';
-import { isWindowsAssetForAgentlessScan } from '../../remoteScan.ts';
-import { getTenantDatabase, runInTenantContext } from '../../storage.ts';
+} from '../../../shared/types/index.ts';
+import { isLocalHostAsset } from '../../adapters/index.ts';
+import { isWindowsAssetForAgentlessScan } from '../../remote-scan/index.ts';
+import { getTenantDatabase, runInTenantContext } from '../../storage/index.ts';
 import { appendAudit, persistDatabase } from '../context.ts';
 import { pushJobEvent } from '../deploymentHelpers.ts';
 import { registerDeferredRetryTimer } from '../retryTimers.ts';

@@ -1,14 +1,14 @@
 import crypto from 'node:crypto';
 import os from 'node:os';
-import type { Deployment, PatchPilotDatabase, UserAccount } from '../../shared/types.ts';
-import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters.ts';
-import { assessAllAssetsAgainstUpdates } from '../feeds.ts';
+import type { Deployment, PatchPilotDatabase, UserAccount } from '../../shared/types/index.ts';
+import { isLocalHostAsset, resolveAdapterForAsset } from '../adapters/index.ts';
+import { assessAllAssetsAgainstUpdates } from '../feeds/index.ts';
 import {
   type VaultedCredentialContext,
   isWindowsAssetForAgentlessScan,
   verifyRemoteWindowsUpdate,
-} from '../remoteScan.ts';
-import { getCurrentTenantId } from '../storage.ts';
+} from '../remote-scan/index.ts';
+import { getCurrentTenantId } from '../storage/index.ts';
 import { appendAudit, persistDatabase } from './context.ts';
 import {
   applyTargetVerifiedSuccess,
@@ -21,8 +21,8 @@ import {
   markUninstalledUpdatesPending,
   recomputeUninstallJobSummary,
 } from './uninstalls.ts';
-import { applyConnectorRollbackResult } from './rollback.ts';
-export { executeDeploymentRollback, rollbackDeployment } from './rollback.ts';
+import { applyConnectorRollbackResult } from './rollback/index.ts';
+export { executeDeploymentRollback, rollbackDeployment } from './rollback/index.ts';
 
 export function applyConnectorJobResult(
   db: PatchPilotDatabase,

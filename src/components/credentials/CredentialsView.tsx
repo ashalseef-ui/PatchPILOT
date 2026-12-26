@@ -8,7 +8,7 @@ import {
   getProtocolDefinition,
   type VaultedSecretPayload,
 } from '../../../shared/credentials.ts';
-import type { CredentialCategory, CredentialProtocol, CredentialRef } from '../../../shared/types.ts';
+import type { CredentialCategory, CredentialProtocol, CredentialRef } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import {
   AssignAssetsModal,

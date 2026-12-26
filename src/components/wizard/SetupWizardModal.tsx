@@ -2,15 +2,13 @@ import {
   ArrowLeft,
   ArrowRight,
   Check,
-  GitBranch,
   HardDriveUpload,
   Loader2,
-  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { APP_VERSION, LAST_CODE_UPDATED } from '../../../shared/buildInfo.ts';
-import type { GovernanceSettings } from '../../../shared/types.ts';
+import type { GovernanceSettings } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import type { NavView } from '../../types/nav.ts';
@@ -29,7 +27,7 @@ export function SetupWizardModal({
   workspace,
   isAdmin,
   canOperate,
-  initialStep = 'credentials',
+  initialStep = 'policy',
   policyConfirmed,
   runOnStartup = true,
   onToggleRunOnStartup,
@@ -98,33 +96,17 @@ export function SetupWizardModal({
 
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [restoreOpen, setRestoreOpen] = useState(false);
-  const [discoverScanState, setDiscoverScanState] = useState<{
-    isScanning: boolean;
-    hasCompletedScan: boolean;
-  }>({
-    isScanning: false,
-    hasCompletedScan: workspace.assets.length > 0,
-  });
+  const [discoverScanning, setDiscoverScanning] = useState(false);
 
-  const handleScanStateChange = useCallback(
-    (next: { isScanning: boolean; hasCompletedScan: boolean }) => {
-      setDiscoverScanState((prev) =>
-        prev.isScanning === next.isScanning && prev.hasCompletedScan === next.hasCompletedScan
-          ? prev
-          : next
-      );
-    },
-    []
-  );
+  const handleScanStateChange = useCallback((next: { isScanning: boolean }) => {
+    setDiscoverScanning((prev) => (prev === next.isScanning ? prev : next.isScanning));
+  }, []);
 
   const isDiscoverStep = currentStep.id === 'discover';
-  const isDiscoverScanning = isDiscoverStep && discoverScanState.isScanning;
+  const isDiscoverScanning = isDiscoverStep && discoverScanning;
   const navLocked = isDiscoverScanning;
   useDialogA11y(true, onClose, { disabled: navLocked });
-  const continueDisabled =
-    isDiscoverStep && (discoverScanState.isScanning || !discoverScanState.hasCompletedScan);
 
-  const matchedPairsCount = workspace.summary.applicableNonExcludedPairs;
   const progressPct = Math.round((completedCount / steps.length) * 100);
 
   const contentScrollRef = useRef<HTMLDivElement | null>(null);
@@ -190,6 +172,12 @@ export function SetupWizardModal({
     }
   };
 
+  const handleFinishSetup = () => {
+    if (navLocked) return;
+    void persistProgress('discover', skippedStepIds, new Date().toISOString());
+    onFinish();
+  };
+
   return (
     <div
       role="dialog"
@@ -244,7 +232,7 @@ export function SetupWizardModal({
 
             <nav
               aria-label="Setup steps"
-              className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-1 gap-1"
+              className="grid grid-cols-3 md:grid-cols-1 gap-1"
             >
               {steps.map((s, idx) => {
                 const isActive = s.id === currentStep.id;
@@ -357,8 +345,8 @@ export function SetupWizardModal({
             )}
 
             {currentStep.id === 'policy' && (
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 items-start">
-                <div className="lg:col-span-7 rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
+              <div className="space-y-3 max-w-xl">
+                <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
                   <div className="p-3 space-y-1.5">
                     <label
                       htmlFor="wizard-org-name"
@@ -388,39 +376,15 @@ export function SetupWizardModal({
                     <span className="min-w-0">
                       <span className="block font-medium text-slate-900">Manual scan only</span>
                       <span className="block text-[11px] text-slate-500 mt-0.5 leading-snug">
-                        Run discovery and feed syncs only when you click them. Scheduled sweeps can
-                        be enabled anytime in Settings.
+                        Only run network discovery when you click Scan. Disables scheduled
+                        background discovery sweeps (can be changed anytime in Settings).
                       </span>
                     </span>
                   </label>
                 </div>
 
-                <div className="lg:col-span-5 rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-900">
-                    <ShieldCheck className="w-3.5 h-3.5 text-blue-700 shrink-0" />
-                    <span>Security &amp; Workspace Defaults</span>
-                  </div>
-                  <p className="text-[11px] text-slate-600 leading-relaxed">
-                    <strong>On-demand credentials:</strong> Browsing, discovery, and inventory scans
-                    run without login prompts. Credentials are requested only when installing
-                    software, uninstalling packages/patches, or executing deployments.
-                  </p>
-                  <dl className="pt-2 border-t border-slate-200/80 grid grid-cols-2 gap-x-3 gap-y-1.5 text-[11px]">
-                    <div>
-                      <dt className="text-slate-400">Workspace</dt>
-                      <dd className="font-medium text-slate-800 truncate">{workspace.tenant.name}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400">Your Role</dt>
-                      <dd className="font-medium text-slate-800 truncate">
-                        {workspace.currentUser.role}
-                      </dd>
-                    </div>
-                  </dl>
-                </div>
-
                 {!isAdmin && (
-                  <p className="lg:col-span-12 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+                  <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                     Only Administrators can change organization and safety policies. Click Continue
                     to move to the next step.
                   </p>
@@ -453,110 +417,6 @@ export function SetupWizardModal({
                 onScanStateChange={handleScanStateChange}
                 onPromptAddCredentials={onPromptAddCredentials}
               />
-            )}
-
-            {currentStep.id === 'launch' && (
-              <div className="space-y-3">
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-px bg-slate-200 border border-slate-200 rounded-lg overflow-hidden">
-                  <div className="bg-white px-3 py-2.5">
-                    <div className="text-[11px] text-slate-500">Endpoints</div>
-                    <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-0.5">
-                      {workspace.assets.length}
-                    </div>
-                  </div>
-                  <div className="bg-white px-3 py-2.5">
-                    <div className="text-[11px] text-slate-500">Software items</div>
-                    <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-0.5">
-                      {workspace.totalSoftwareCount}
-                    </div>
-                  </div>
-                  <div className="bg-white px-3 py-2.5">
-                    <div className="text-[11px] text-slate-500">Patch gaps</div>
-                    <div className="font-mono text-xl font-bold text-slate-900 tabular-nums mt-0.5">
-                      {matchedPairsCount}
-                    </div>
-                  </div>
-                  <div className="bg-white px-3 py-2.5">
-                    <div className="text-[11px] text-slate-500">Version</div>
-                    <div className="font-mono text-sm font-semibold text-slate-900 mt-1">
-                      {APP_VERSION}
-                    </div>
-                    <div className="font-mono text-[10px] text-slate-400">
-                      Updated {LAST_CODE_UPDATED}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-600">
-                  <span className="font-medium text-slate-800">Setup summary:</span>
-                  <span>
-                    Org: <strong className="font-medium text-slate-900">{workspace.settings.orgName || workspace.tenant.name}</strong>
-                  </span>
-                  <span className="tabular-nums">
-                    Credentials:{' '}
-                    {hasUsableCredentials ? (
-                      <strong className="font-medium text-slate-900">{workspace.credentialRefs.length} saved</strong>
-                    ) : (
-                      <strong className="font-semibold text-amber-800">Credentials Pending</strong>
-                    )}
-                  </span>
-                  <span className="tabular-nums">
-                    Scan mode: <strong className="font-medium text-slate-900">{workspace.settings.manualScanOnly ? 'Manual' : 'Scheduled'}</strong>
-                  </span>
-                  {skippedStepIds.length > 0 && (
-                    <span className="text-amber-800">
-                      Skipped:{' '}
-                      <strong className="font-medium">
-                        {skippedStepIds
-                          .map((id) => steps.find((s) => s.id === id)?.shortLabel || id)
-                          .join(', ')}
-                      </strong>
-                    </span>
-                  )}
-                </div>
-
-                <div className="space-y-2">
-                  <div className="text-xs font-semibold text-slate-800">Recommended next actions</div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onFinish();
-                        onNavigate('updates');
-                      }}
-                      className="p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition-colors group"
-                    >
-                      <div className="flex items-center justify-between gap-2 font-semibold text-slate-900">
-                        <span>Review Priority Vulnerabilities</span>
-                        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors shrink-0" />
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                        Inspect CISA KEV, ransomware-linked, and high-EPSS patches matched to your endpoints.
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onFinish();
-                        onNavigate('deployments');
-                      }}
-                      className="p-3 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left transition-colors group"
-                    >
-                      <div className="flex items-center justify-between gap-2 font-semibold text-slate-900">
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <GitBranch className="w-4 h-4 text-blue-700 shrink-0" />
-                          <span className="truncate">Open Deployments</span>
-                        </span>
-                        <ArrowRight className="w-4 h-4 text-slate-400 group-hover:text-blue-700 transition-colors shrink-0" />
-                      </div>
-                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">
-                        Deploy verified updates directly to all eligible devices or pick specific devices.
-                      </p>
-                    </button>
-                  </div>
-                </div>
-              </div>
             )}
           </div>
 
@@ -601,11 +461,6 @@ export function SetupWizardModal({
                   Scanning in progress…
                 </span>
               )}
-              {isDiscoverStep && !discoverScanState.isScanning && !discoverScanState.hasCompletedScan && (
-                <span className="hidden sm:inline text-[11px] text-slate-500">
-                  Zero endpoints found? Rescan, add manually, or skip
-                </span>
-              )}
 
               {currentStep.id === 'policy' && (
                 <>
@@ -631,48 +486,46 @@ export function SetupWizardModal({
                 </>
               )}
 
-              {currentStep.id !== 'policy' && currentStep.id !== 'launch' && (
+              {currentStep.id === 'credentials' && (
                 <>
                   <button
                     type="button"
                     disabled={navLocked}
-                    onClick={() => goToIndex(stepIndex + 1, currentStep.id)}
+                    onClick={() => goToIndex(stepIndex + 1, 'credentials')}
                     className="px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
                   >
                     Skip
                   </button>
                   <button
                     type="button"
-                    disabled={continueDisabled}
+                    disabled={navLocked}
                     onClick={() => goToIndex(stepIndex + 1)}
                     className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                   >
-                    {isDiscoverScanning ? (
-                      <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        <span>Scanning…</span>
-                      </>
-                    ) : (
-                      <>
-                        <span>Continue</span>
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </>
-                    )}
+                    <span>Continue</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
                   </button>
                 </>
               )}
 
-              {currentStep.id === 'launch' && (
+              {currentStep.id === 'discover' && (
                 <button
                   type="button"
-                  onClick={() => {
-                    void persistProgress('launch', skippedStepIds, new Date().toISOString());
-                    onFinish();
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 whitespace-nowrap"
+                  disabled={isDiscoverScanning}
+                  onClick={handleFinishSetup}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Finish Setup</span>
+                  {isDiscoverScanning ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Scanning…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Finish Setup</span>
+                    </>
+                  )}
                 </button>
               )}
             </div>

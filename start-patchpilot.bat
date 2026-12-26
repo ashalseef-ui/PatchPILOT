@@ -95,15 +95,19 @@ if !errorLevel! equ 0 (
   echo.
 )
 
-:: 8. Ensure production build exists (prevents slow dev-server cold start & ERR_CONNECTION_REFUSED)
+:: 8. Ensure production build exists and is up to date (prevents slow dev-server cold start & stale server bundles)
 set "USE_DEV_SERVER=0"
 set "NEED_BUILD=0"
 if not exist "dist-server\server.js" set "NEED_BUILD=1"
 if not exist "dist\index.html" set "NEED_BUILD=1"
+if not "!NEED_BUILD!"=="0" goto :after_stale_check
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$out1='dist-server\server.js'; $out2='dist\index.html'; $t=[datetime]([math]::Min((Get-Item -LiteralPath $out1).LastWriteTimeUtc.Ticks,(Get-Item -LiteralPath $out2).LastWriteTimeUtc.Ticks)); $files=@('server.ts','index.html','package.json'); foreach($f in $files){ if((Test-Path -LiteralPath $f) -and ((Get-Item -LiteralPath $f).LastWriteTimeUtc -gt $t)){ exit 42 } }; $dirs=@('server','shared','src'); foreach($d in $dirs){ if(Test-Path -LiteralPath $d){ $newer=Get-ChildItem -LiteralPath $d -Recurse -File -ErrorAction SilentlyContinue | Where-Object { ($_.Extension -in '.ts','.tsx','.css','.html') -and ($_.LastWriteTimeUtc -gt $t) } | Select-Object -First 1; if($newer){ exit 42 } } }; exit 0" >nul 2>&1
+if !errorLevel! equ 42 set "NEED_BUILD=1"
+:after_stale_check
 
 if "!NEED_BUILD!"=="1" (
-  echo [INFO] Production bundle not found. Building web console and server...
-  echo [INFO] This takes ~8-12 seconds and will only happen once.
+  echo [INFO] Production bundle is missing or outdated. Rebuilding web console and server...
+  echo [INFO] This takes ~8-12 seconds.
   call npm run build
   if errorlevel 1 (
     echo [WARN] Production build encountered an issue. Falling back to development server...

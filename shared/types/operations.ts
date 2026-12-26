@@ -393,7 +393,7 @@ export interface PatchPilotDatabase {
   discoveryProfiles?: DiscoveryProfile[];
   domainScanJobs?: DomainScanJobRecord[];
   uninstallJobs?: UninstallJob[];
-  customUpdateSources?: import('../updateSources.ts').CustomUpdateSource[];
+  customUpdateSources?: import('../update-sources/index.ts').CustomUpdateSource[];
   wizardProgress?: SetupWizardProgress | null;
 }
 

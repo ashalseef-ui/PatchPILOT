@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import type { AuthStatusResponse, TenantRecord, UserAccount } from '../shared/types.ts';
+import type { AuthStatusResponse, TenantRecord, UserAccount } from '../shared/types/index.ts';
 import { api, setMemorySessionToken, setOnUnauthorized, type WorkspacePayload } from './api.ts';
 import type { ActionCredentialChoice, ActionCredentialPromptRequest } from './components/credentials/ActionCredentialModal.tsx';
 import { AuthGate } from './components/auth/AuthGate.tsx';
@@ -17,7 +17,7 @@ import { useTheme } from './theme/ThemeContext.tsx';
 import {
   getRecommendedViewForPreset,
   type WorkspaceViewMode,
-} from './components/layouts/layoutMetrics.ts';
+} from './components/dashboard/layouts/layoutMetrics.ts';
 import { buildAppHandlers } from './utils/appActions.ts';
 import { downloadBlob } from './utils/download.ts';
 
@@ -37,7 +37,7 @@ const NocWallboardView = lazy(() =>
   import('./components/dashboard/NocWallboardView.tsx').then((m) => ({ default: m.NocWallboardView }))
 );
 const DomainScanView = lazy(() =>
-  import('./components/domain/DomainScanView.tsx').then((m) => ({ default: m.DomainScanView }))
+  import('./components/discovery/DomainScanView.tsx').then((m) => ({ default: m.DomainScanView }))
 );
 const UpdatesView = lazy(() =>
   import('./components/updates/UpdatesView.tsx').then((m) => ({ default: m.UpdatesView }))
@@ -106,7 +106,7 @@ export default function App() {
   const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
   const [nocWallboardOpen, setNocWallboardOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
-  const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('credentials');
+  const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('policy');
   const [wizardRunOnStartup, setWizardRunOnStartup] = useState(true);
   const [policyConfirmed, setPolicyConfirmed] = useState(false);
   const [checklistDismissed, setChecklistDismissed] = useState(false);
@@ -345,9 +345,15 @@ export default function App() {
       startupEnabled = true;
     }
     if (startupEnabled && !workspace.wizardProgress?.completedAt) {
-      const savedStep = workspace.wizardProgress?.lastStepId as WizardStepId | undefined;
-      const validSteps: WizardStepId[] = ['policy', 'credentials', 'discover', 'launch'];
-      setSetupWizardStep(savedStep && validSteps.includes(savedStep) ? savedStep : 'policy');
+      const savedStep = workspace.wizardProgress?.lastStepId as string | undefined;
+      const validSteps: WizardStepId[] = ['policy', 'credentials', 'discover'];
+      setSetupWizardStep(
+        savedStep && validSteps.includes(savedStep as WizardStepId)
+          ? (savedStep as WizardStepId)
+          : savedStep === 'launch'
+            ? 'discover'
+            : 'policy'
+      );
       setSetupWizardOpen(true);
     }
   }, [workspace, wizardAutoCheckedTenantId]);
@@ -630,7 +636,7 @@ export default function App() {
                   onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
                   policyConfirmed={policyConfirmed}
                   checklistDismissed={checklistDismissed}
-                  onOpenSetupWizard={(step) => { setSetupWizardStep(step || 'credentials'); setSetupWizardOpen(true); }}
+                  onOpenSetupWizard={(step) => { setSetupWizardStep(step || 'policy'); setSetupWizardOpen(true); }}
                   onDismissChecklist={() => {
                     setChecklistDismissed(true);
                     try { localStorage.setItem(`patchpilot_setup_checklist_hidden_${workspace.tenant.id}`, '1'); } catch { /* ignore */ }
@@ -1000,6 +1006,7 @@ export default function App() {
               try {
                 localStorage.setItem(`patchpilot_setup_policy_${workspace.tenant.id}`, '1');
               } catch { /* ignore */ }
+              navigateTo('assets');
               notify('Startup setup complete. Your workspace is ready for patch operations.');
             }}
             onRefreshWorkspace={refreshWorkspace}

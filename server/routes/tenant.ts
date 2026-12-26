@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import type { SetupWizardProgress, TenantRecord, UserRole } from '../../shared/types.ts';
+import type { SetupWizardProgress, TenantRecord, UserRole } from '../../shared/types/index.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
 import {
   type AuthedRequest,
@@ -16,7 +16,7 @@ import {
   getCurrentTenant,
   getStorageHealth,
   persistPlatformState,
-} from '../storage.ts';
+} from '../storage/index.ts';
 import { hasVaultSecret, storeVaultSecret } from '../security/vault.ts';
 
 export function createTenantRouter(): Router {
@@ -217,15 +217,18 @@ export function createTenantRouter(): Router {
     const db = getDatabase();
     const actor = req.user!;
     const body = (req.body || {}) as Partial<SetupWizardProgress>;
-    const allowedSteps: ReadonlyArray<SetupWizardProgress['lastStepId']> = ['policy', 'credentials', 'discover', 'launch'];
+    const allowedSteps: ReadonlyArray<SetupWizardProgress['lastStepId']> = ['policy', 'credentials', 'discover'];
     const isAllowedStep = (s: unknown): s is SetupWizardProgress['lastStepId'] =>
       typeof s === 'string' && (allowedSteps as readonly string[]).includes(s);
+    const prevStep = db.wizardProgress?.lastStepId;
     const lastStepId: SetupWizardProgress['lastStepId'] = isAllowedStep(body.lastStepId)
       ? body.lastStepId
-      : db.wizardProgress?.lastStepId || 'policy';
+      : isAllowedStep(prevStep)
+        ? prevStep
+        : 'policy';
     const skippedStepIds = Array.isArray(body.skippedStepIds)
       ? Array.from(new Set(body.skippedStepIds.filter(isAllowedStep)))
-      : db.wizardProgress?.skippedStepIds || [];
+      : (db.wizardProgress?.skippedStepIds || []).filter(isAllowedStep);
     const completedAt =
       body.completedAt === null
         ? null

@@ -5,7 +5,7 @@ import type {
   Exclusion,
   PatchPilotDatabase,
   UserAccount,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import { appendAudit } from './context.ts';
 
 export function countActiveEligibleApprovers(db: PatchPilotDatabase): number {

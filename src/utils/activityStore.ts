@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { ActivityKind, ActivitySnapshot, ActivityTask } from '../../shared/types.ts';
+import type { ActivityKind, ActivitySnapshot, ActivityTask } from '../../shared/types/index.ts';
 import { api } from '../api.ts';
 
 export const SCAN_ACTIVITY_KINDS: ReadonlySet<ActivityKind> = new Set([

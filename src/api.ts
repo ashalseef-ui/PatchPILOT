@@ -3,7 +3,7 @@ import type {
   UpdateSourceCategoryMeta,
   UpdateSourceCheckResult,
   UpdateSourceEntry,
-} from '../shared/updateSources.ts';
+} from '../shared/update-sources/index.ts';
 import type {
   ActivitySnapshot,
   AlertNotification,
@@ -59,7 +59,7 @@ import type {
   UninstallJob,
   UpdateItem,
   UserAccount,
-} from '../shared/types.ts';
+} from '../shared/types/index.ts';
 import type { VaultedSecretPayload } from '../shared/credentials.ts';
 import type { RankedVulnerabilityRow, RiskPrioritizationSummary } from '../shared/risk.ts';
 
@@ -210,6 +210,7 @@ export const api = {
       authFailedCount?: number;
       inventoryWarningCount?: number;
       lastInventoryWarning?: string | null;
+      lastError?: string | null;
       softwareItemsCollected?: number;
       stopped?: boolean;
       matchedPairs: number;

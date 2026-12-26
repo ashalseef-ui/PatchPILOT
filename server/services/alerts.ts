@@ -1,4 +1,4 @@
-import type { AlertNotification, PatchPilotDatabase } from '../../shared/types.ts';
+import type { AlertNotification, PatchPilotDatabase } from '../../shared/types/index.ts';
 import { pinnedHttpsFetch, validateSafeHttpsUrl } from '../security/sso.ts';
 
 interface WebhookDispatchResult {

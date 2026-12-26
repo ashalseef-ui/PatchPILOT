@@ -11,7 +11,7 @@ import {
   computeCredentialRotationHealth,
   getProtocolDefinition,
 } from '../../../shared/credentials.ts';
-import type { Asset, CredentialRef } from '../../../shared/types.ts';
+import type { Asset, CredentialRef } from '../../../shared/types/index.ts';
 import { formatShortDate, StatusBadge } from '../ui/StatusBadge.tsx';
 
 export interface EnrichedCredentialRow {

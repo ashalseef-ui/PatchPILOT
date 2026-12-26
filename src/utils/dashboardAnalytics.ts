@@ -4,7 +4,7 @@ import type {
   ApprovalRequest, Asset, AssetUpdate, ConfigurationBackup, Connector, Deployment,
   DeploymentTarget, DomainScanJobRecord, InstalledSoftware, Job,
   MaintenanceWindow, RiskSlaTargets, UpdateItem,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import {
   aggregateExposureMetrics,
   aggregateHardwareAndMatrix,

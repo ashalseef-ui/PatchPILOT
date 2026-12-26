@@ -16,7 +16,7 @@
  */
 
 import crypto from 'node:crypto';
-import type { SoftwareSourceCategory } from '../shared/types.ts';
+import type { SoftwareSourceCategory } from '../shared/types/index.ts';
 import { collectLocalHostInventory } from '../server/inventory/index.ts';
 import { executeLocalOsUninstall } from '../server/engine/localUninstallExecutor.ts';
 

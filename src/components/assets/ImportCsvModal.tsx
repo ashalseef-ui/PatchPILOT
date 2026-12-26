@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { AssetType } from '../../../shared/types.ts';
+import type { AssetType } from '../../../shared/types/index.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 
 interface CsvAssetRow {

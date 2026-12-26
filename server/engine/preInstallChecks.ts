@@ -4,7 +4,7 @@ import type {
   Asset,
   PreInstallSafetyCheck,
   UpdateItem,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import {
   execFileAsync,
   parseJsonSafe,
@@ -12,12 +12,14 @@ import {
 } from '../inventory/helpers.ts';
 import {
   buildWinRmConnectionConfig,
+  buildWinRmShortErrPs,
+  buildWinRmTlsOptionsPs,
   extractPrimaryTargetHost,
   isSafeRemoteHost,
   type VaultedCredentialContext,
   WINRM_PS_CONFIG_PRELUDE,
-} from '../remoteScan/context.ts';
-import { isWindowsAssetForAgentlessScan } from '../remoteScan/windowsInventory.ts';
+} from '../remote-scan/context.ts';
+import { isWindowsAssetForAgentlessScan } from '../remote-scan/windowsInventory.ts';
 import { checkAssetDiskPreHealth } from './deploymentHelpers.ts';
 
 export const DEVICE_INSTALL_TIMEOUT_MS = 5 * 60_000;
@@ -302,7 +304,8 @@ try {
     $res | ConvertTo-Json -Compress -Depth 4
     exit 0
   }
-  $winrmSessOpt = New-PSSessionOption -OpenTimeout 8000 -OperationTimeout 15000 -CancelTimeout 4000
+  ${buildWinRmShortErrPs(200)}
+  ${buildWinRmTlsOptionsPs(15000, 8000)}
   $lastErr = $null
   foreach ($tgt in $targets) {
     $isIp = $tgt -match '^(\\d{1,3}\\.){3}\\d{1,3}$'
@@ -321,11 +324,20 @@ try {
         }
         if ($ssl) { $icm.UseSSL = $true }
         if ($cred) { $icm.Credential = $cred }
-        $res = Invoke-Command @icm
+        $res = $null
+        try {
+          $res = Invoke-Command @icm
+        } catch {
+          $sm0 = Short-Err $_.Exception.Message
+          if ($ssl -and ($sm0 -match $winrmCertErrRx)) {
+            $icm.SessionOption = $winrmSessOptTlsFallback
+            $res = Invoke-Command @icm
+          } else { throw }
+        }
         $res | ConvertTo-Json -Compress -Depth 4
         exit 0
       } catch {
-        $lastErr = $_.Exception.Message
+        $lastErr = Short-Err $_.Exception.Message
         if ($lastErr -match 'cannot connect to the destination|WinRM service|connection.*refused|timed out') { break }
       }
     }

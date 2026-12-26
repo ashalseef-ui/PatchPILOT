@@ -6,7 +6,7 @@
 > Whenever you modify, add, or remove ANY code in this repository, you **MUST** update `LAST_CODE_UPDATED_ISO` in `shared/buildInfo.ts` to the current UTC ISO timestamp (`date -u '+%Y-%m-%dT%H:%M:%SZ'`) as your final code edit before running verification. The Startup Setup Wizard (`src/components/wizard/SetupWizardModal.tsx`) reads `APP_VERSION` and `LAST_CODE_UPDATED` from `shared/buildInfo.ts`, formatting the timestamp in the viewer's local timezone as `DD-Mmm-yy / hh:mm am/pm` right next to `v1.0.0`. Do **not** skip this step.
 
 > **MANDATORY RULE — Keep Code Clean, Precise & Confined (No Bloat, No Monoliths, No God Modules):**
-> Every change MUST stay surgical, minimal, and strictly scoped to the task. Do not add speculative abstractions, duplicate existing helpers, leave dead exports/code, or grow single files into monolithic "god modules." Reuse shared helpers (e.g., `assertNotProtectedSystemPath` in `server/patchRepo/paths.ts`), keep each module focused on one clear domain responsibility (split into a domain subfolder behind a thin barrel facade once a file starts growing past ~500–600 lines), and leave unrelated working code untouched.
+> Every change MUST stay surgical, minimal, and strictly scoped to the task. Do not add speculative abstractions, duplicate existing helpers, leave dead exports/code, or grow single files into monolithic "god modules." Reuse shared helpers (e.g., `assertNotProtectedSystemPath` in `server/patch-repo/paths.ts`), keep each module focused on one clear domain responsibility (split into a domain subfolder behind an `index.ts` barrel once a file starts growing past ~500–600 lines), and leave unrelated working code untouched.
 
 ## 1. User-Friendly First (Core Rule)
 - **Make every feature intuitive for non-engineers:** Use clear, plain-language labels, helpful empty states, inline validation, and step-by-step workflows rather than raw technical codes or cryptic system errors.
@@ -34,12 +34,13 @@
 - Keep `NODE_ENV=production` authentication, explicit production secret enforcement (`PATCHPILOT_SESSION_SECRET`, `PATCHPILOT_CONNECTOR_SECRET`, `PATCHPILOT_VAULT_KEY`, or single-node `PATCHPILOT_ALLOW_DISK_KEYS=true`), multi-approver governance gates, scoped upload limits (`40mb` patch stage, `150mb` JSON / `100 MB` MSI cap, max 2 concurrent uploads), `64`-worker CIDR/AD scan ceiling, API rate limiter (`300 req/min`), and threat-feed `Retry-After` backoff intact.
 
 ## 4. Code Sequence & Quick File Map (Read Before Searching)
+Conventions: directories use `kebab-case`, React components (`.tsx`) use `PascalCase`, TS modules/hooks/utils (`.ts`) use `camelCase`, every multi-file module exports from `<dir>/index.ts` (zero sibling `foo.ts` + `foo/` barrel pairs), and test suites use `kebab-case.test.ts`.
 Always follow the layered code sequence (`shared/` → `server/` → `src/` → `tests/`). Jump directly to the file below instead of scanning the codebase:
 
 ### 4.1 `shared/` — Cross-Tier Domain Contracts & Pure Helpers
 - `shared/buildInfo.ts` — Centralized `APP_VERSION` (`v1.0.0`) & **mandatory** `LAST_CODE_UPDATED` build stamp shown on Setup Wizard
-- `shared/types.ts` (barrel) → `shared/types/auth.ts`, `assets.ts`, `updates.ts`, `operations.ts` — Core entities & domain contracts
-- `shared/updateSources.ts` (barrel) → `shared/updateSources/types.ts`, `catalog.ts`, `matching.ts` — Allowlisted Microsoft/threat-feed endpoints & strict host matchers
+- `shared/types/` — `index.ts` barrel → `auth.ts`, `assets.ts`, `updates.ts`, `operations.ts`
+- `shared/update-sources/` — `index.ts` barrel → `types.ts`, `catalog.ts`, `matching.ts`
 - `shared/compliance.ts` — Pure compliance percentages & check-in freshness checks
 - `shared/risk.ts` — Vulnerability risk scoring (KEV, ransomware, EPSS, blast radius, SLA countdowns)
 - `shared/installSequence.ts` — Phased Windows install sequence & urgency modes (`All Missing`, `Urgent`, `Important`, `Risky Fix`)
@@ -55,26 +56,26 @@ Always follow the layered code sequence (`shared/` → `server/` → `src/` → 
 - `shared/workflowLimits.ts` — Shared workflow bounds, upload ceilings, and pagination/concurrency constants
 
 ### 4.2 `server/` — Core Services, Engine, Scanners & Route Handlers
-All loose backend modules live inside domain folders; `server/*.ts` contains only thin domain barrels:
+Every multi-file backend module lives inside a `kebab-case` domain folder exposing `index.ts`:
 - **App Entry**: `server.ts`
 - **Security (`server/security/`)**: `middleware.ts`, `vault.ts` (AES-256-GCM vault backed by SQLite `vault_entries`, atomic key rotation, separate keys), `sso.ts`
-- **Storage (`server/storage.ts` barrel)**: `server/storage/store.ts`, `types.ts`, `sqliteSchema.ts` (incl. `vault_entries` & composite tenant indexes), `sqliteDb.ts`, `sqliteTenantCodec.ts`, `sqliteCollectionsCodec.ts` (barrel) → `server/storage/codecs/` (`types.ts`, `deploymentCodec.ts`, `discoveryCodec.ts`, `opsCodec.ts`, `patchCodec.ts`), `sqliteLegacyMigrate.ts`, `seed.ts`
-- **Shared Services (`server/services/`)**: `activityTracker.ts`, `backupService.ts` (thin barrel) → `server/services/backup/` (`backupConfig.ts`, `backupCrypto.ts`, `backupArchives.ts`, `backupOperations.ts`), `alerts.ts`, `exportExcel.ts`, `xlsxWriter.ts`, `agentScript.ts`, `wol.ts`
-- **Engine (`server/engine.ts` barrel)**: `server/engine/context.ts`, `gates.ts`, `exclusions.ts`, `deployments.ts` (composer) → `server/engine/deployments/` (`types.ts`, `stateAndRetry.ts`), `retryTimers.ts`, `preInstallChecks.ts`, `rebootOrchestration.ts`, `rollback.ts` (composer) → `server/engine/rollback/` (`helpers.ts`, `recordRollback.ts`, `connectorResult.ts`), `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
+- **Storage (`server/storage/`)**: `index.ts` barrel, `store.ts`, `types.ts`, `seed.ts`, and `sqlite/` (`db.ts`, `schema.ts`, `tenantCodec.ts`, `collectionsCodec.ts`, `legacyMigrate.ts`, `codecs/` → `types.ts`, `deploymentCodec.ts`, `discoveryCodec.ts`, `opsCodec.ts`, `patchCodec.ts`)
+- **Shared Services (`server/services/`)**: `activityTracker.ts`, `alerts.ts`, `exportExcel.ts`, `xlsxWriter.ts`, `agentScript.ts`, `wol.ts`, and `backup/` (`index.ts` barrel, `config.ts`, `crypto.ts`, `archives.ts`, `operations.ts`)
+- **Engine (`server/engine/`)**: `index.ts` barrel, `context.ts`, `gates.ts`, `exclusions.ts`, `deployments/` (`index.ts`, `types.ts`, `stateAndRetry.ts`), `retryTimers.ts`, `preInstallChecks.ts`, `rebootOrchestration.ts`, `rollback/` (`index.ts`, `helpers.ts`, `recordRollback.ts`, `connectorResult.ts`), `connectorResults.ts`, `deploymentHelpers.ts`, `uninstalls.ts`, `uninstallHelpers.ts`, `uninstallExecution.ts`, `localUninstallExecutor.ts`, `reporting.ts`
 - **Adapters & Threat Feeds**:
-  - `server/adapters.ts` (barrel) → `server/adapters/types.ts`, `versions.ts`, `probes.ts`, `localHost.ts`, `networkProbe.ts`
-  - `server/feeds.ts` (barrel) → `server/feeds/telemetry.ts`, `threatFeeds.ts`, `fixedVersions.ts`, `assessor.ts`
-- **Patch Repository & Windows Downloads (`server/patchRepo.ts` barrel)**: `server/patchRepo/paths.ts` (incl. shared `assertNotProtectedSystemPath`), `manifest.ts`, `collector.ts`, `windowsDownloader.ts`
+  - `server/adapters/` — `index.ts`, `types.ts`, `versions.ts`, `probes.ts`, `localHost.ts`, `networkProbe.ts`
+  - `server/feeds/` — `index.ts`, `telemetry.ts`, `threatFeeds.ts`, `fixedVersions.ts`, `assessor.ts`
+- **Patch Repository & Windows Downloads (`server/patch-repo/`)**: `index.ts`, `paths.ts` (incl. shared `assertNotProtectedSystemPath`), `manifest.ts`, `collector.ts`, `windowsDownloader.ts`
 - **Discovery & Remote Scanning**:
-  - `server/domainScan.ts` (barrel) → `server/domainScan/ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`, `scheduler.ts`, `groupRules.ts`
-  - `server/remoteScan.ts` (barrel) → `server/remoteScan/context.ts`, `networkProbes.ts`, `snmpProbe.ts`, `windowsInventory.ts`, `windowsDeploy.ts`, `windowsUninstall.ts`, `windowsPending.ts`
-  - `server/inventory/` (`index.ts`, `helpers.ts`, `localHost.ts`, `windows.ts`, `windowsScripts.ts`, `posix.ts`, `batchScan.ts`)
+  - `server/domain-scan/` — `index.ts`, `ipv4.ts`, `adParser.ts`, `adLdap.ts`, `scanner.ts`, `scheduler.ts`, `groupRules.ts`
+  - `server/remote-scan/` — `index.ts`, `context.ts`, `networkProbes.ts`, `snmpProbe.ts`, `windowsInventory.ts`, `windowsDeploy.ts`, `windowsUninstall.ts`, `windowsPending.ts`
+  - `server/inventory/` — `index.ts`, `helpers.ts`, `localHost.ts`, `windows.ts`, `windowsScripts.ts`, `posix.ts`, `batchScan.ts`
 - **HTTP Routes (`server/routes/`)**:
   - Shared route helpers: `server/routes/actionHelpers.ts`
-  - `server/routes/assets.ts` (composer) → `server/routes/assets/helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`
-  - `server/routes/admin.ts` (composer) → `server/routes/admin/reportExport.ts`, `settingsHelpers.ts` (incl. `diffGovernanceSettings`), `userRoutes.ts`
-  - `server/routes/credentials.ts` (composer) → `server/routes/credentials/helpers.ts`, `actionRoutes.ts`
-  - `server/routes/deployments.ts` (composer) → `server/routes/deployments/preflightRoutes.ts`, `windowRoutes.ts`, `lifecycleRoutes.ts`, `actionRoutes.ts`
+  - `server/routes/assets/` (`index.ts`, `helpers.ts`, `scanRoutes.ts`, `domainDiscoveryRoutes.ts`, `domainImportRoutes.ts`, `crudRoutes.ts`, `groupRoutes.ts`, `installRoutes.ts`)
+  - `server/routes/admin/` (`index.ts`, `reportExport.ts`, `settingsHelpers.ts`, `userRoutes.ts`)
+  - `server/routes/credentials/` (`index.ts`, `helpers.ts`, `actionRoutes.ts`)
+  - `server/routes/deployments/` (`index.ts`, `preflightRoutes.ts`, `windowRoutes.ts`, `lifecycleRoutes.ts`, `actionRoutes.ts`)
   - `server/routes/auth.ts`, `backups.ts`, `tenant.ts`, `workspace.ts`, `updates.ts`, `updateSources.ts`, `patchRepo.ts`, `uninstalls.ts`, `connector.ts`
 
 ### 4.3 `src/` — Frontend Client, Utilities & Modular Domain Folders
@@ -82,16 +83,15 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
 - **App Shell & Modals**:
   - `src/App.tsx` (orchestrator)
   - `src/components/layout/`: `ConsoleSidebar.tsx`, `ConsoleHeader.tsx`, `ThemeQuickSwitcher.tsx`, `FloatingDock.tsx`
-  - `src/components/layouts/`: `ActionDeckLayout.tsx`, `BentoHubLayout.tsx`, `FleetMapLayout.tsx`, `SplitInspectorLayout.tsx`, `SwissEditorialLayout.tsx`, `LayoutVisuals.tsx`, `layoutMetrics.ts`
   - `src/components/modals/`: `AlertsDrawer.tsx`, `ConfirmDownloadModal.tsx`, `ExcludeAssetModal.tsx`, `GlobalSearchModal.tsx`
   - `src/components/auth/`: `AuthGate.tsx`
-  - `src/components/ui/`: `StatusBadge.tsx`, `ErrorBoundary.tsx`, `DashboardCharts.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
+  - `src/components/ui/`: `StatusBadge.tsx`, `ErrorBoundary.tsx`, `ModalShell.tsx`, `SectionTabs.tsx`
 - **Domain Component Modules (`src/components/<domain>/`)**:
-  - `src/components/dashboard/`: `DashboardView.tsx`, `DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`, `MissingUpdatesBanner.tsx`, `LiveActivityStrip.tsx`, `NocWallboardView.tsx`
+  - `src/components/dashboard/`: `DashboardView.tsx`, `DashboardCommandHeader.tsx`, `DashboardKpiStrip.tsx`, `DashboardAnalyticsBand.tsx`, `DashboardCharts.tsx`, `DashboardRemediationBand.tsx`, `DashboardPostureMatrix.tsx`, `MissingUpdatesBanner.tsx`, `LiveActivityStrip.tsx`, `NocWallboardView.tsx`, and `layouts/` (`ActionDeckLayout.tsx`, `BentoHubLayout.tsx`, `FleetMapLayout.tsx`, `SplitInspectorLayout.tsx`, `SwissEditorialLayout.tsx`, `LayoutVisuals.tsx`, `layoutMetrics.ts`)
   - `src/components/assets/`: `AssetsView.tsx`, `AssetsTable.tsx`, `HardwareLifecycleTab.tsx`, `RegisterAssetModal.tsx`, `ImportCsvModal.tsx`, `ManageGroupsModal.tsx`, `AssetAutoGroupModal.tsx`, `AssetBulkBar.tsx`, `ScanOptionsModal.tsx`, `SoftwareCatalogTab.tsx`, `InstalledPatchesTab.tsx`
   - `src/components/updates/`: `UpdatesView.tsx`, `AdvisoryCatalogTab.tsx`, `PatchStorageTab.tsx`, `PatchStorageTables.tsx`, `StagePatchModal.tsx`, `ImportUpdateModal.tsx`, `InstallSequenceTab.tsx`, `RiskPriorityTab.tsx`, `RiskPriorityList.tsx`, `PatchDownloadProgressBar.tsx`, `UpdateSourcesTab.tsx`, `CustomUpdateSourceModal.tsx`, `ComplianceView.tsx`
-  - `src/components/drawers/`: `AssetDetailDrawer.tsx`, `AssetDrawerTabsContent.tsx`, `AssetInstallMsiTab.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, `AssetDetailTabs.tsx`, `AssetHardwareTab.tsx`, `AssetDriversTab.tsx`, `AssetMetadataEditor.tsx`, `AssetInstalledPatchesTab.tsx`
-  - `src/components/domain/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `domainScanUtils.ts`, `DomainScanResultsTable.tsx`
+  - `src/components/drawers/`: `AssetDetailDrawer.tsx`, `UpdateDetailDrawer.tsx`, `DeploymentDetailDrawer.tsx`, and `asset/` (`AssetDetailTabs.tsx`, `AssetDrawerTabsContent.tsx`, `AssetDriversTab.tsx`, `AssetHardwareTab.tsx`, `AssetInstalledPatchesTab.tsx`, `AssetInstallMsiTab.tsx`, `AssetMetadataEditor.tsx`)
+  - `src/components/discovery/`: `DomainScanView.tsx`, `useDomainScanController.ts`, `DomainScanConfigPanel.tsx`, `domainScanUtils.ts`, `DomainScanResultsTable.tsx`
   - `src/components/credentials/`: `CredentialsView.tsx`, `ActionCredentialModal.tsx`, `CredentialsVaultTable.tsx`, `ProtocolsMatrixTable.tsx`, `CredentialFormDrawer.tsx`, `CredentialActionModals.tsx`
   - `src/components/deployments/`: `DeploymentsView.tsx`, `DeploymentReadinessPanel.tsx`, `DeploymentsJobsTable.tsx`, `ScheduleDeploymentModal.tsx`
   - `src/components/reports/`: `ReportsView.tsx`, `AuditLogView.tsx`, `reportUtils.ts`, `ReportsFilterPanel.tsx`, `ReportsTables.tsx`
@@ -99,6 +99,7 @@ All loose backend modules live inside domain folders; `server/*.ts` contains onl
   - `src/components/wizard/`: `SetupWizardModal.tsx`, `wizardStepsMeta.ts`, `WizardCredentialsStep.tsx`, `WizardDiscoverStep.tsx`, `WizardScanProgressCard.tsx`, `wizardDiscoverUtils.ts`
   - `src/components/guide/`: `TutorialView.tsx`, `tutorialData.ts`, `WorkflowFlowchartDiagram.tsx`
 
-### 4.4 `tests/` — Modular Unit & Integration Suites (`npm test`)
-- Shared fixture helper (do **not** name `*.test.ts`): `tests/testFixtures.ts`
-- Test suites (10 files / 10 suites / 76 tests): `tests/assets_and_discovery.test.ts`, `tests/audit_regressions.test.ts`, `tests/compliance_and_risk.test.ts`, `tests/credentials_and_sources.test.ts`, `tests/deployments_and_approvals.test.ts`, `tests/extended_coverage.test.ts`, `tests/patch_repo_and_windows_downloads.test.ts`, `tests/security_and_api.test.ts`, `tests/storage_and_backups.test.ts`, `tests/uninstall_and_rollback.test.ts`
+### 4.4 `tests/` & `docs/`
+- Shared fixture helper (do **not** name `*.test.ts`): `tests/helpers/testFixtures.ts`
+- Test suites (10 files / 10 suites / 76 tests, `kebab-case`): `tests/assets-and-discovery.test.ts`, `tests/audit-regressions.test.ts`, `tests/compliance-and-risk.test.ts`, `tests/credentials-and-sources.test.ts`, `tests/deployments-and-approvals.test.ts`, `tests/extended-coverage.test.ts`, `tests/patch-repo-and-windows-downloads.test.ts`, `tests/security-and-api.test.ts`, `tests/storage-and-backups.test.ts`, `tests/uninstall-and-rollback.test.ts`
+- Extended documentation: `docs/walkthrough.md`

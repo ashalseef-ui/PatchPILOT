@@ -6,13 +6,13 @@ import type {
   UninstallJob,
   UninstallTargetResult,
   UserAccount,
-} from '../../shared/types.ts';
+} from '../../shared/types/index.ts';
 import {
   getProtectedPackageReason,
   getUninstallCommandPreview,
   isSafeUninstallPackageName,
 } from '../../shared/uninstall.ts';
-import { resolveAdapterForAsset } from '../adapters.ts';
+import { resolveAdapterForAsset } from '../adapters/index.ts';
 import { appendAudit } from './context.ts';
 import { validateMaintenanceWindowEligibility } from './gates.ts';
 import {

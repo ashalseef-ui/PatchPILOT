@@ -7,7 +7,7 @@ import type {
   SoftwareSourceCategory,
   UpdateItem,
   UpdateType,
-} from './types.ts';
+} from './types/index.ts';
 
 export interface UninstallBatchOutcome {
   completedCount: number;

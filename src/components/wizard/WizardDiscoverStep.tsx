@@ -10,7 +10,7 @@ import type {
   ActivitySnapshot,
   ActivityTask,
   AssetType,
-} from '../../../shared/types.ts';
+} from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import {
   getActivityProgressLabel,
@@ -47,7 +47,7 @@ export function WizardDiscoverStep({
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
   onNotify: (message: string, isError?: boolean) => void;
   onInlineError: (err: string | null) => void;
-  onScanStateChange?: (state: { isScanning: boolean; hasCompletedScan: boolean }) => void;
+  onScanStateChange?: (state: { isScanning: boolean }) => void;
   onPromptAddCredentials?: (actionTitle?: string, targetLabel?: string) => Promise<boolean>;
 }) {
   const [cidrOverride, setCidrOverride] = useState(workspace.settings.autoDiscoveryCidrs || '');
@@ -135,11 +135,9 @@ export function WizardDiscoverStep({
     return () => window.clearInterval(t);
   }, [isScanning]);
 
-  const hasCompletedScan = completedScanInSession || workspace.assets.length > 0;
-
   useEffect(() => {
-    onScanStateChange?.({ isScanning, hasCompletedScan });
-  }, [isScanning, hasCompletedScan, onScanStateChange]);
+    onScanStateChange?.({ isScanning });
+  }, [isScanning, onScanStateChange]);
 
   const displayedTask = useMemo<ActivityTask | null>(() => {
     if (activeTask) return activeTask;
@@ -431,7 +429,7 @@ export function WizardDiscoverStep({
 
       {!isScanning && workspace.assets.length === 0 && completedScanInSession && (
         <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-950">
-          <strong>Zero endpoints found:</strong> You can adjust the range and click <strong>Run Subnet Sweep</strong> to rescan, add devices manually on the left, or click <strong>Skip</strong> to continue with none.
+          <strong>Zero endpoints found:</strong> You can adjust the range and click <strong>Run Subnet Sweep</strong> to rescan, add devices manually on the left, or click <strong>Finish Setup</strong> to go directly to Endpoints.
         </div>
       )}
 

@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, Download, Settings as SettingsIcon, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { DEFAULT_RISK_SLA_DAYS, type RiskTier } from '../../../shared/risk.ts';
-import type { GovernanceSettings } from '../../../shared/types.ts';
+import type { GovernanceSettings } from '../../../shared/types/index.ts';
 import { formatShortDate } from '../ui/StatusBadge.tsx';
 
 export function GovernancePolicyTab({

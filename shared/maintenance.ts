@@ -1,4 +1,4 @@
-import type { MaintenanceWindow } from './types.ts';
+import type { MaintenanceWindow } from './types/index.ts';
 
 const WEEKDAYS = [
   'Sunday',
