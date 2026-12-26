@@ -2,6 +2,11 @@ import crypto from 'node:crypto';
 import type { Asset, AssetUpdate, InstalledSoftware, PatchPilotDatabase, UpdateItem } from '../../shared/types/index.ts';
 import { isAssetReachableAndFresh } from '../../shared/compliance.ts';
 import {
+  findMatchingStagedPatch,
+  isSuspiciousWuaEstimateBytes,
+  sanitizeWuaDownloadSizeBytes,
+} from '../../shared/patchRepoUtils.ts';
+import {
   compareComparableVersions,
   doesAssetMatchAffectedProduct,
   extractComparableFirmwareOrBiosVersion,
@@ -113,7 +118,16 @@ export function syncPendingUpdatesToCatalog(
   const updateBySourceKey = new Map<string, UpdateItem>();
   const updateByKb = new Map<string, UpdateItem>();
   const updateByTitle = new Map<string, UpdateItem>();
+  const stagedPatches = db.stagedPatches ?? [];
   for (const u of db.updates) {
+    if (
+      u.downloadSizeMb > 0 &&
+      isSuspiciousWuaEstimateBytes(u.downloadSizeMb * 1024 * 1024) &&
+      !findMatchingStagedPatch(stagedPatches, u)
+    ) {
+      u.downloadSizeMb = 0;
+      changed++;
+    }
     updateById.set(u.id, u);
     const sk = canonicalSourceKey(u.sourceUpdateId, u.revisionNumber);
     if (sk && !updateBySourceKey.has(sk)) updateBySourceKey.set(sk, u);
@@ -156,12 +170,7 @@ export function syncPendingUpdatesToCatalog(
             ? 0
             : null;
       const sourceKey = canonicalSourceKey(sourceUpdateId, revisionNumber);
-      const sizeBytes =
-        typeof p.maxDownloadSizeBytes === 'number' &&
-        Number.isFinite(p.maxDownloadSizeBytes) &&
-        p.maxDownloadSizeBytes > 0
-          ? p.maxDownloadSizeBytes
-          : 0;
+      const sizeBytes = sanitizeWuaDownloadSizeBytes(p.maxDownloadSizeBytes) ?? 0;
       const sizeMb = sizeBytes > 0 ? Math.round((sizeBytes / (1024 * 1024)) * 100) / 100 : 0;
       const liveId = stableLiveUpdateId(kb, normTitle, sourceKey);
 
@@ -238,7 +247,12 @@ export function syncPendingUpdatesToCatalog(
           updateBySourceKey.set(sourceKey, upd);
           changed++;
         }
-        if ((upd.downloadSizeMb || 0) === 0 && sizeMb > 0) {
+        const currentBytes = (upd.downloadSizeMb || 0) * 1024 * 1024;
+        const hasVerifiedStaged = Boolean(findMatchingStagedPatch(db.stagedPatches ?? [], upd));
+        if (!hasVerifiedStaged && isSuspiciousWuaEstimateBytes(currentBytes)) {
+          upd.downloadSizeMb = sizeMb;
+          changed++;
+        } else if ((upd.downloadSizeMb || 0) === 0 && sizeMb > 0) {
           upd.downloadSizeMb = sizeMb;
           changed++;
         }

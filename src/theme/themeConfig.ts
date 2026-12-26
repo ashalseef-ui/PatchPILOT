@@ -58,26 +58,6 @@ export interface ThemeState {
 
 export const THEME_PRESETS: ThemePreset[] = [
   {
-    id: 'studio-obsidian',
-    name: 'Obsidian Classic',
-    colorMode: 'dark',
-    designStyle: 'workbench',
-    designLabel: 'Graphite Workbench',
-    tagline: 'High-contrast dark graphite workbench with precision emerald highlights.',
-    defaultLayout: 'sidebar',
-    defaultRadius: 'crisp',
-    defaultAccent: '#10b981',
-    defaultAccentLabel: 'Emerald',
-    swatches: {
-      canvas: '#0f1216',
-      surface: '#161b22',
-      border: '#27303c',
-      accent: '#10b981',
-      secondary: '#34d399',
-      text: '#f1f5f9',
-    },
-  },
-  {
     id: 'tactical-amber',
     name: 'Tactical NOC',
     colorMode: 'dark',
@@ -115,26 +95,6 @@ export const THEME_PRESETS: ThemePreset[] = [
       accent: '#2563eb',
       secondary: '#10b981',
       text: '#0f172a',
-    },
-  },
-  {
-    id: 'spatial-atlas',
-    name: 'Spatial Midnight',
-    colorMode: 'dark',
-    designStyle: 'frosted-glass',
-    designLabel: 'Midnight Glass',
-    tagline: 'Deep midnight indigo atmosphere with frosted glass panels and bioluminescent teal.',
-    defaultLayout: 'floating-dock',
-    defaultRadius: 'soft',
-    defaultAccent: '#14f1d9',
-    defaultAccentLabel: 'Bioluminescent',
-    swatches: {
-      canvas: '#070b1a',
-      surface: '#11182d',
-      border: '#253257',
-      accent: '#14f1d9',
-      secondary: '#60a5fa',
-      text: '#ecfeff',
     },
   },
   {
@@ -244,7 +204,7 @@ const VALID_RADIUS = new Set<string>(RADIUS_OPTIONS.map((r) => r.id));
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function getThemePreset(id: ThemePresetId): ThemePreset {
-  return THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[2];
+  return THEME_PRESETS.find((p) => p.id === id) ?? THEME_PRESETS[1];
 }
 
 export function getThemeMiniPreviewBackground(id: ThemePresetId): {
@@ -260,11 +220,6 @@ export function getThemeMiniPreviewBackground(id: ThemePresetId): {
         backgroundImage:
           'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)',
         backgroundSize: '12px 12px',
-      };
-    case 'spatial-atlas':
-      return {
-        backgroundImage:
-          'radial-gradient(circle at 18% 12%, rgba(20,241,217,0.22), transparent 60%), radial-gradient(circle at 86% 24%, rgba(79,70,229,0.28), transparent 65%)',
       };
     case 'prism-pulse':
       return {
@@ -357,7 +312,7 @@ export function loadThemeState(storage?: StorageLike | null): ThemeState {
     if (rawPreset && VALID_PRESET_IDS.has(rawPreset)) {
       presetId = rawPreset as ThemePresetId;
     } else if (rawColorMode === 'dark') {
-      presetId = 'studio-obsidian';
+      presetId = 'tactical-amber';
     } else if (rawColorMode === 'light') {
       presetId = 'nordic-daylight';
     }
@@ -392,16 +347,18 @@ export function loadThemeState(storage?: StorageLike | null): ThemeState {
 
 export function saveThemeState(state: ThemeState, storage?: StorageLike | null): void {
   if (!storage) return;
-  const preset = getThemePreset(state.presetId);
   try {
     storage.setItem(THEME_STORAGE_KEYS.preset, state.presetId);
-    storage.setItem(THEME_STORAGE_KEYS.colorMode, preset.colorMode);
+    storage.setItem(
+      THEME_STORAGE_KEYS.colorMode,
+      getThemePreset(state.presetId).colorMode
+    );
     storage.setItem(THEME_STORAGE_KEYS.layout, state.layout);
     storage.setItem(THEME_STORAGE_KEYS.accent, state.accent);
     storage.setItem(THEME_STORAGE_KEYS.density, state.density);
     storage.setItem(THEME_STORAGE_KEYS.radius, state.radius);
   } catch {
-    // Ignore storage write failures (private browsing / quota)
+    // Ignore storage errors
   }
 }
 
@@ -426,8 +383,18 @@ export function applyThemeToDocument(state: ThemeState, doc?: Document): void {
   root.style.setProperty('--nw-accent', accentHex);
   root.style.setProperty('--nw-accent-fg', accentFg);
   root.style.setProperty('--nw-accent-hover', accentHover);
-  root.style.setProperty('--nw-accent-soft', isDark ? `color-mix(in srgb, ${accentHex} 16%, transparent)` : `color-mix(in srgb, ${accentHex} 11%, transparent)`);
-  root.style.setProperty('--nw-accent-border', isDark ? `color-mix(in srgb, ${accentHex} 40%, transparent)` : `color-mix(in srgb, ${accentHex} 32%, transparent)`);
+  root.style.setProperty(
+    '--nw-accent-soft',
+    isDark
+      ? `color-mix(in srgb, ${accentHex} 16%, transparent)`
+      : `color-mix(in srgb, ${accentHex} 11%, transparent)`
+  );
+  root.style.setProperty(
+    '--nw-accent-border',
+    isDark
+      ? `color-mix(in srgb, ${accentHex} 40%, transparent)`
+      : `color-mix(in srgb, ${accentHex} 32%, transparent)`
+  );
   root.style.setProperty(
     '--nw-accent-text',
     isDark

@@ -130,10 +130,11 @@ export function ConfirmDownloadModal({
               <RefreshCw className="w-4 h-4 animate-spin text-blue-700 shrink-0" />
               <div>
                 <div className="font-medium text-slate-900">
-                  Checking storage path and free disk space…
+                  Checking storage path, free space &amp; real package sizes…
                 </div>
                 <div className="text-[11px] text-slate-500 mt-0.5">
-                  Verifying folder permissions and available space before starting transfer.
+                  Verifying folder permissions, available disk space, and actual file sizes before
+                  starting transfer.
                 </div>
               </div>
             </div>
@@ -285,7 +286,7 @@ export function ConfirmDownloadModal({
                   </span>
                   {preflight.alreadyStagedCount > 0 && (
                     <span className="text-emerald-700">
-                      · {preflight.alreadyStagedCount} already in folder (skipped)
+                      · {preflight.alreadyStagedCount} already in folder
                     </span>
                   )}
                   {preflight.skippedLinuxCount > 0 && (
@@ -295,12 +296,29 @@ export function ConfirmDownloadModal({
                   )}
                   {preflight.unknownSizeCount > 0 && preflight.pendingCount > 0 && (
                     <span className="text-amber-800">
-                      · {preflight.unknownSizeCount} size unknown (requires at least{' '}
-                      {formatByteSize(preflight.recommendedReserveBytes)} free; live server check
-                      enforces actual file size before saving)
+                      · {preflight.unknownSizeCount} size pending live verification (requires at
+                      least {formatByteSize(preflight.recommendedReserveBytes)} free; actual file
+                      size is enforced before saving)
                     </span>
                   )}
                 </div>
+
+                {preflight.largePackageAlert && (
+                  <div className="rounded-md border border-amber-400 bg-amber-100/90 px-3 py-2 text-[11px] text-amber-950 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div>
+                      <div className="font-semibold">Large Download Alert (&gt; 1 GB)</div>
+                      <p className="mt-0.5">{preflight.largePackageAlert}</p>
+                    </div>
+                  </div>
+                )}
+
+                {preflight.verificationWarning && (
+                  <div className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-950 flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>{preflight.verificationWarning}</span>
+                  </div>
+                )}
 
                 {preflight.warning && (
                   <div className="rounded-md border border-red-300 bg-red-100/80 px-3 py-2 text-[11px] text-red-950 flex items-start gap-2">
@@ -310,35 +328,90 @@ export function ConfirmDownloadModal({
                 )}
               </section>
 
-              {/* 3. Item preview */}
+              {/* 3. Full unfiltered package list */}
               {preflight.items.length > 0 && (
                 <div className="rounded-lg border border-slate-200 bg-slate-50/60 overflow-hidden">
-                  <div className="px-3 py-1.5 border-b border-slate-200 text-[11px] font-medium text-slate-600 flex items-center justify-between">
-                    <span>Packages to Download ({preflight.items.length})</span>
-                    <span>Est. Size</span>
+                  <div className="px-3 py-1.5 border-b border-slate-200 text-[11px] font-medium text-slate-600 flex items-center justify-between gap-2">
+                    <span>
+                      All Packages ({preflight.items.length})
+                      {preflight.sizeVerifiedAt ? ' · Sizes verified' : ''}
+                    </span>
+                    <span>Size</span>
                   </div>
-                  <ul className="divide-y divide-slate-200 max-h-32 overflow-y-auto bg-white">
-                    {preflight.items.slice(0, 6).map((item) => (
-                      <li
-                        key={item.updateId}
-                        className="px-3 py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                      >
-                        <div className="min-w-0 truncate">
-                          <span className="font-mono font-semibold text-slate-800">
-                            {item.externalId}
-                          </span>
-                          <span className="text-slate-500"> — {item.title}</span>
-                        </div>
-                        <span className="font-mono text-slate-700 shrink-0 tabular-nums">
-                          {item.estimatedBytes > 0 ? formatByteSize(item.estimatedBytes) : 'Unknown'}
-                        </span>
-                      </li>
-                    ))}
-                    {preflight.items.length > 6 && (
-                      <li className="px-3 py-1.5 text-[11px] text-slate-500 text-center">
-                        +{preflight.items.length - 6} more package(s)
-                      </li>
-                    )}
+                  <ul className="divide-y divide-slate-200 max-h-72 overflow-y-auto bg-white">
+                    {preflight.items.map((item) => {
+                      const status = item.status ?? 'pending';
+                      const isStaged = status === 'already-staged';
+                      const isLinux = status === 'skipped-linux';
+                      const sourceLabel =
+                        item.sizeSource === 'verified-http'
+                          ? 'Verified'
+                          : item.sizeSource === 'catalog'
+                            ? 'Catalog'
+                            : item.sizeSource === 'staged'
+                              ? 'On disk'
+                              : item.sizeSource === 'wua-estimate'
+                                ? 'Est.'
+                                : '';
+                      return (
+                        <li
+                          key={`${status}-${item.updateId}`}
+                          className={`px-3 py-2 flex items-start justify-between gap-2 text-[11px] ${
+                            item.isLargePackage && !isStaged && !isLinux
+                              ? 'bg-amber-50/70'
+                              : isStaged || isLinux
+                                ? 'bg-slate-50/70'
+                                : ''
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-semibold text-slate-900">
+                                {item.externalId}
+                              </span>
+                              {isStaged && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                  Already in folder
+                                </span>
+                              )}
+                              {isLinux && (
+                                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-slate-200 text-slate-700">
+                                  Linux (skipped)
+                                </span>
+                              )}
+                              {item.isLargePackage && !isStaged && !isLinux && (
+                                <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-amber-100 text-amber-900 border border-amber-300">
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  <span>&gt; 1 GB</span>
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-slate-600 mt-0.5 break-words">{item.title}</div>
+                            {item.suspiciousEstimate && item.rawEstimatedBytes ? (
+                              <div className="text-[10px] text-amber-800 mt-0.5">
+                                Windows Update reported {formatByteSize(item.rawEstimatedBytes)} (inflated metadata — ignored until verified)
+                              </div>
+                            ) : null}
+                          </div>
+                          <div className="text-right shrink-0">
+                            <div
+                              className={`font-mono tabular-nums font-medium ${
+                                item.isLargePackage && !isStaged && !isLinux
+                                  ? 'text-amber-900'
+                                  : 'text-slate-800'
+                              }`}
+                            >
+                              {item.estimatedBytes > 0
+                                ? formatByteSize(item.estimatedBytes)
+                                : 'Pending check'}
+                            </div>
+                            {sourceLabel && item.estimatedBytes > 0 && (
+                              <div className="text-[10px] text-slate-500">{sourceLabel}</div>
+                            )}
+                          </div>
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               )}

@@ -22,7 +22,10 @@ import {
   scanLocalPatchRepository,
   stagePatchBuffer,
   validateAndConfigurePatchRepoPath,
+  verifyPatchDownloadPreflight,
 } from '../server/patch-repo/index.ts';
+import { syncPendingUpdatesToCatalog } from '../server/feeds/assessor.ts';
+import { normalizeRawWindowsPendingUpdates } from '../server/remote-scan/windowsPending.ts';
 import { deleteQuarantinedPatchFile, quarantinePatchFile } from '../server/patch-repo/manifest.ts';
 import { walkRepoFiles } from '../server/patch-repo/paths.ts';
 import {
@@ -37,7 +40,14 @@ import {
 } from '../server/patch-repo/windowsDownloader.ts';
 import { createLiveDatabase } from '../server/storage/seed.ts';
 import { buildInstallSequencePlan } from '../shared/installSequence.ts';
-import { findMatchingStagedPatch, formatByteSize, resolvePatchSizeBytes } from '../shared/patchRepoUtils.ts';
+import {
+  findMatchingStagedPatch,
+  formatByteSize,
+  isLargePatchBytes,
+  parseCatalogSizeTextToBytes,
+  resolvePatchSizeBytes,
+  sanitizeWuaDownloadSizeBytes,
+} from '../shared/patchRepoUtils.ts';
 import {
   makeAsset,
   makeAssetUpdate,
@@ -408,6 +418,136 @@ describe('Patch Repository, Windows Downloads & Install Sequence', () => {
       assert.equal(walkRepoFiles(tmpDir).length, 0);
       assert.equal(getPatchRepoHealth(tmpDir).fileCount, 0);
       assert.equal(scanLocalPatchRepository(db).scannedCount, 0);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('sanitizes inflated WUA cumulative sizes (>1 GB), alerts on verified >1 GB packages, verifies catalog/HEAD sizes, and returns all preflight packages unfiltered', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-size-verify-'));
+    try {
+      const gb = 1024 * 1024 * 1024;
+      const bogus112Gb = 112 * gb;
+
+      // Helper sanity checks (strict 1 GB threshold)
+      assert.equal(sanitizeWuaDownloadSizeBytes(bogus112Gb), null);
+      assert.equal(sanitizeWuaDownloadSizeBytes(1.5 * gb), null);
+      assert.equal(sanitizeWuaDownloadSizeBytes(720 * 1024 * 1024), 720 * 1024 * 1024);
+      assert.equal(isLargePatchBytes(1.1 * gb), true);
+      assert.equal(isLargePatchBytes(720 * 1024 * 1024), false);
+      assert.equal(parseCatalogSizeTextToBytes('684.5 MB'), Math.round(684.5 * 1024 * 1024));
+      assert.equal(parseCatalogSizeTextToBytes('1.5 GB'), Math.round(1.5 * gb));
+
+      // WUA normalization prefers plausible MinDownloadSize over inflated 112 GB MaxDownloadSize
+      const normalized = normalizeRawWindowsPendingUpdates([
+        {
+          title: '2025-10 Cumulative Update for Windows 10 Version 22H2 for x64-based Systems (KB5066791)',
+          updateId: '99999999-1111-2222-3333-444444444444',
+          revisionNumber: 1,
+          maxDownloadSizeBytes: bogus112Gb,
+          minDownloadSizeBytes: 680 * 1024 * 1024,
+          kbIds: ['5066791'],
+          categories: ['Security Updates'],
+          rebootRequired: true,
+        },
+      ]);
+      assert.equal(normalized[0]?.maxDownloadSizeBytes, 680 * 1024 * 1024);
+
+      // resolvePatchSizeBytes ignores unverified >1 GB estimates but keeps verified HTTP/staged sizes
+      assert.equal(resolvePatchSizeBytes({ maxDownloadSizeBytes: bogus112Gb }), 0);
+      assert.equal(resolvePatchSizeBytes({ maxDownloadSizeBytes: 1.5 * gb }), 0);
+      assert.equal(resolvePatchSizeBytes({ verifiedSizeBytes: 1.5 * gb }), Math.round(1.5 * gb));
+
+      // Existing bloated DB record (KB5066791 stored at 112 GB) & unverified >1 GB entry flagged in preflight
+      const db = createLiveDatabase();
+      db.settings.localPatchRepoPath = tmpDir;
+      const winAsset = makeAsset({ id: 'a-kb', hostname: 'WIN10-01', osOrFirmwareVersion: 'Windows 10 22H2 x64' });
+      const kbBloated = makeUpdate({
+        id: 'u-kb5066791',
+        externalId: 'KB5066791',
+        bulletinId: 'KB5066791',
+        title: '2025-10 Cumulative Update for Windows 10 Version 22H2 for x64-based Systems (KB5066791)',
+        downloadSizeMb: 112 * 1024,
+      });
+      const bigVendor = makeUpdate({
+        id: 'u-big-fw',
+        externalId: 'FW-BIG-1.5GB',
+        title: 'Large Vendor Firmware Bundle',
+        updateType: 'Firmware',
+        downloadSizeMb: 1536, // 1.5 GB
+        downloadUrl: 'https://downloads.dell.com/fw/big.exe',
+      });
+      const stagedKb = makeUpdate({
+        id: 'u-staged',
+        externalId: 'KB5049000',
+        bulletinId: 'KB5049000',
+        downloadSizeMb: 120,
+      });
+      const linuxUpd = makeUpdate({
+        id: 'u-lnx-only',
+        externalId: 'USN-9000-1',
+        title: 'Ubuntu Kernel Update',
+        vendor: 'Canonical',
+        source: 'OS Package Repo',
+        affectedProducts: ['Ubuntu 24.04'],
+      });
+      const extraKbs = Array.from({ length: 5 }, (_, idx) =>
+        makeUpdate({
+          id: `u-extra-${idx}`,
+          externalId: `KB505100${idx}`,
+          bulletinId: `KB505100${idx}`,
+          downloadSizeMb: 45 + idx,
+        })
+      );
+
+      db.assets = [winAsset];
+      db.updates = [kbBloated, bigVendor, stagedKb, linuxUpd, ...extraKbs];
+      db.assetUpdates = db.updates.map((u, idx) =>
+        makeAssetUpdate({ id: `au-sv-${idx}`, assetId: winAsset.id, updateId: u.id })
+      );
+      stagePatchBuffer(db, 'windows10-kb5049000.msu', Buffer.from('staged-msu'), stagedKb.id, 'MS Update Catalog');
+
+      // Sync preflight returns ALL 9 packages (never sliced to 6 or hiding staged/Linux items)
+      const syncPre = preflightPatchDownload(db, {}, undefined, { getFreeBytes: () => 50 * gb });
+      assert.equal(syncPre.items.length, 9);
+      assert.equal(syncPre.alreadyStagedCount, 1);
+      assert.equal(syncPre.skippedLinuxCount, 1);
+      assert.equal(syncPre.pendingCount, 7);
+      assert.equal(syncPre.items.some((i) => i.externalId === 'KB5049000' && i.status === 'already-staged'), true);
+      assert.equal(syncPre.items.some((i) => i.externalId === 'USN-9000-1' && i.status === 'skipped-linux'), true);
+
+      const bloatedRow = syncPre.items.find((i) => i.externalId === 'KB5066791');
+      assert.equal(bloatedRow?.estimatedBytes, 0);
+      assert.equal(bloatedRow?.suspiciousEstimate, true);
+      const unverifiedBigRow = syncPre.items.find((i) => i.externalId === 'FW-BIG-1.5GB');
+      assert.equal(unverifiedBigRow?.estimatedBytes, 0);
+      assert.equal(unverifiedBigRow?.suspiciousEstimate, true);
+      assert.match(syncPre.verificationWarning || '', /KB5066791/);
+      assert.match(syncPre.verificationWarning || '', /FW-BIG-1\.5GB/);
+
+      // Async preflight verifies real catalog/HEAD sizes before download and alerts on verified >1 GB
+      const verifiedPre = await verifyPatchDownloadPreflight(db, {}, undefined, {
+        getFreeBytes: () => 50 * gb,
+        probeCatalogFn: async (q) =>
+          q === 'KB5066791'
+            ? { ok: true, sizeBytes: 684 * 1024 * 1024, sizeText: '684.0 MB' }
+            : { ok: false, sizeBytes: 0 },
+        probeUrlFn: async () => ({ ok: true, sizeBytes: Math.round(1.5 * gb) }),
+      });
+      const verifiedKb = verifiedPre.items.find((i) => i.externalId === 'KB5066791');
+      assert.equal(verifiedKb?.estimatedBytes, 684 * 1024 * 1024);
+      assert.equal(verifiedKb?.sizeSource, 'catalog');
+      assert.equal(verifiedKb?.suspiciousEstimate, false);
+      assert.equal(verifiedPre.largePackageCount, 1);
+      assert.match(verifiedPre.largePackageAlert || '', /1\.50 GB/);
+      assert.match(verifiedPre.largePackageAlert || '', /double-check/i);
+      assert.ok(verifiedPre.sizeVerifiedAt);
+
+      // syncPendingUpdatesToCatalog auto-heals bloated >1 GB entries in db.updates
+      const changed = syncPendingUpdatesToCatalog(db);
+      assert.ok(changed >= 2);
+      assert.equal(db.updates.find((u) => u.id === 'u-kb5066791')?.downloadSizeMb, 0);
+      assert.equal(db.updates.find((u) => u.id === 'u-big-fw')?.downloadSizeMb, 0);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

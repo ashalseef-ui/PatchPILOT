@@ -1,21 +1,14 @@
 export type ConceptThemePresetId =
-  | 'bento-aurora'
   | 'obsidian-emerald'
-  | 'action-daylight'
   | 'spatial-glass'
   | 'swiss-editorial'
-  | 'spotlight-console'
   | 'aurora-glass'
   | 'high-contrast'
-  | 'twilight-slate'
-  | 'monochrome-ink'
-  | 'blueprint-grid';
+  | 'twilight-slate';
 
 export type ThemePresetId =
-  | 'studio-obsidian'
   | 'tactical-amber'
   | 'nordic-daylight'
-  | 'spatial-atlas'
   | 'prism-pulse'
   | ConceptThemePresetId;
 

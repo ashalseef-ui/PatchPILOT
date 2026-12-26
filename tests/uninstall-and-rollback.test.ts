@@ -339,26 +339,35 @@ describe('Software/KB Uninstalling & Deployment Rollback', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-rb-api-'));
     const prevDataDir = process.env.PATCHPILOT_DATA_DIR;
     const prevSqlite = process.env.PATCHPILOT_SQLITE_FILE;
+    const prevReqAuth = process.env.PATCHPILOT_REQUIRE_AUTH;
     process.env.PATCHPILOT_DATA_DIR = tmpDir;
     process.env.PATCHPILOT_SQLITE_FILE = path.join(tmpDir, 'test.sqlite');
+    process.env.PATCHPILOT_REQUIRE_AUTH = '0';
 
-    const { createApiApp } = await import('../server.ts');
-    const { getDatabase } = await import('../server/engine/index.ts');
-    const app = createApiApp();
+    const { DEFAULT_TENANT_ID, getTenantDatabase, persistTenantDatabase, getPlatformState } = await import('../server/storage/index.ts');
+    const p = getPlatformState();
+    const tenantId = p.tenants[0]?.id || DEFAULT_TENANT_ID;
+    const apiDb = getTenantDatabase(tenantId);
+    const depId = `dep-api-${crypto.randomUUID().slice(0, 6)}`;
+    const upd = makeUpdate({ id: 'upd-api-rb', externalId: 'KB5099999', title: 'KB5099999' });
+    const ast = makeAsset({ id: 'ast-api-rb', hostname: 'REM-HOST-01', connectorId: 'direct-probe' });
+    apiDb.updates.push(upd);
+    apiDb.assets.push(ast);
+    apiDb.deployments.push(makeDeployment({ id: depId, updateId: upd.id, status: 'Completed', successCount: 1 }));
+    apiDb.deploymentTargets.push(makeDeploymentTarget({ id: `dt-${depId}`, deploymentId: depId, assetId: ast.id, status: 'Succeeded', progressPercent: 100 }));
+    persistTenantDatabase(tenantId);
+
+    const express = await import('express');
+    const { createDeploymentsRouter } = await import('../server/routes/deployments/index.ts');
+    const app = (express.default || express)();
+    app.use(express.json());
+    app.use('/api', createDeploymentsRouter());
     const server = app.listen(0, '127.0.0.1');
     await new Promise<void>((resolve, reject) => { server.once('listening', () => resolve()); server.once('error', reject); });
     const address = server.address() as { port: number };
     const baseUrl = `http://127.0.0.1:${address.port}`;
 
     try {
-      const apiDb = getDatabase();
-      const depId = `dep-api-${crypto.randomUUID().slice(0, 6)}`;
-      const upd = makeUpdate({ id: 'upd-api-rb', externalId: 'KB5099999', title: 'KB5099999' });
-      const ast = makeAsset({ id: 'ast-api-rb', hostname: 'REM-HOST-01', connectorId: 'direct-probe' });
-      apiDb.updates.push(upd);
-      apiDb.assets.push(ast);
-      apiDb.deployments.push(makeDeployment({ id: depId, updateId: upd.id, status: 'Completed', successCount: 1 }));
-      apiDb.deploymentTargets.push(makeDeploymentTarget({ id: `dt-${depId}`, deploymentId: depId, assetId: ast.id, status: 'Succeeded', progressPercent: 100 }));
 
       assert.equal((await fetch(`${baseUrl}/api/deployments/${depId}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credentialRefId: 'cred-does-not-exist' }) })).status, 400);
       assert.equal((await fetch(`${baseUrl}/api/deployments/${depId}/rollback`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ targetAssetIds: [] }) })).status, 400);
@@ -376,6 +385,8 @@ describe('Software/KB Uninstalling & Deployment Rollback', () => {
       else process.env.PATCHPILOT_DATA_DIR = prevDataDir;
       if (prevSqlite === undefined) delete process.env.PATCHPILOT_SQLITE_FILE;
       else process.env.PATCHPILOT_SQLITE_FILE = prevSqlite;
+      if (prevReqAuth === undefined) delete process.env.PATCHPILOT_REQUIRE_AUTH;
+      else process.env.PATCHPILOT_REQUIRE_AUTH = prevReqAuth;
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });

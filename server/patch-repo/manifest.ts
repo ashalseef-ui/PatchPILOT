@@ -7,7 +7,7 @@ import type {
   StagedPatchFile,
   UpdateItem,
 } from '../../shared/types/index.ts';
-import { findMatchingStagedPatch } from '../../shared/patchRepoUtils.ts';
+import { findMatchingStagedPatch, resolvePatchSizeBytes } from '../../shared/patchRepoUtils.ts';
 import { WORKFLOW_LIMITS } from '../../shared/workflowLimits.ts';
 import {
   computeFileSha256,
@@ -172,12 +172,10 @@ export function getRequiredPatchManifest(db: PatchPilotDatabase) {
     .filter((u) => (counts.get(u.id) ?? 0) > 0)
     .map((upd) => {
       const stagedFile = findMatchingStagedPatch(staged, upd);
-      const estimatedSizeBytes =
-        stagedFile?.sizeBytes && stagedFile.sizeBytes > 0
-          ? stagedFile.sizeBytes
-          : upd.downloadSizeMb > 0
-            ? Math.round(upd.downloadSizeMb * 1024 * 1024)
-            : 0;
+      const estimatedSizeBytes = resolvePatchSizeBytes({
+        stagedFile,
+        catalogUpdate: upd,
+      });
       return {
         updateId: upd.id,
         externalId: upd.externalId,

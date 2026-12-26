@@ -5,6 +5,7 @@ import https from 'node:https';
 import net from 'node:net';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { parseCatalogSizeTextToBytes } from '../../shared/patchRepoUtils.ts';
 import type { Asset, InstalledSoftware, UpdateItem } from '../../shared/types/index.ts';
 import {
   isAllowedMicrosoftDownloadHost,
@@ -22,7 +23,8 @@ export { isAllowedMicrosoftDownloadHost };
 
 const execFileAsync = promisify(execFile);
 
-const MAX_AUTO_DOWNLOAD_BYTES = 1024 * 1024 * 1024;
+// Alert at >1 GB (LARGE_PATCH_ALERT_BYTES), but do not block legitimate larger updates; 5 GB prevents runaway transfers.
+const MAX_AUTO_DOWNLOAD_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_REDIRECT_HOPS = 4;
 const ALLOWED_WINDOWS_INSTALLER_EXTS = new Set([
   '.msu', '.cab', '.msi', '.msp', '.exe', '.msix', '.msixbundle', '.zip', '.bin', '.rom', '.cap',
@@ -396,6 +398,161 @@ export async function streamHttpsDownloadToDisk(
   }
 
   throw new Error(`${label} download failed after redirect handling.`);
+}
+
+export interface RemoteSizeProbeResult {
+  ok: boolean;
+  sizeBytes: number;
+  contentType?: string;
+  finalUrl?: string;
+  error?: string;
+}
+
+/**
+ * Verify remote file size via HTTPS HEAD before downloading (SSRF-safe, pinned DNS, redirect-limited).
+ */
+export async function probeRemotePackageSize(
+  rawUrl: string,
+  opts: {
+    timeoutMs?: number;
+    allowedHostCheck?: (hostname: string) => boolean;
+    label?: string;
+  } = {}
+): Promise<RemoteSizeProbeResult> {
+  const timeoutMs = opts.timeoutMs ?? 5000;
+  const label = opts.label || 'Patch Vendor URL';
+  let currentUrl = rawUrl.trim();
+
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    try {
+      const { url: parsedUrl, address: pinnedAddress, family: pinnedFamily } =
+        await validateAndResolveSafeHttpsUrl(currentUrl, label);
+      if (opts.allowedHostCheck && !opts.allowedHostCheck(parsedUrl.hostname)) {
+        return { ok: false, sizeBytes: 0, error: `${label} host is not in allowed domains.` };
+      }
+      const address = parsedUrl.toString();
+      const hostname = stripIpv6Brackets(parsedUrl.hostname);
+
+      const hopResult = await new Promise<{ redirectUrl: string } | RemoteSizeProbeResult>((resolve) => {
+        let settled = false;
+        const done = (val: { redirectUrl: string } | RemoteSizeProbeResult) => {
+          if (settled) return;
+          settled = true;
+          resolve(val);
+        };
+
+        const req = https.request(
+          {
+            protocol: 'https:',
+            hostname,
+            port: parsedUrl.port ? Number(parsedUrl.port) : 443,
+            path: `${parsedUrl.pathname}${parsedUrl.search}`,
+            method: 'HEAD',
+            headers: { 'User-Agent': 'SeefPatchPulse-Windows-RepoCollector/1.0', Accept: '*/*' },
+            servername: net.isIP(hostname) ? undefined : hostname,
+            lookup: (_host, lOpts, cb) => {
+              if (typeof lOpts === 'object' && lOpts !== null && lOpts.all) {
+                cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
+              } else {
+                cb(null, pinnedAddress, pinnedFamily);
+              }
+            },
+          },
+          (res) => {
+            const status = res.statusCode || 0;
+            res.resume();
+            if (status >= 300 && status < 400 && res.headers.location) {
+              try {
+                done({ redirectUrl: new URL(res.headers.location, address).toString() });
+              } catch {
+                done({ ok: false, sizeBytes: 0, error: 'Invalid redirect URL.' });
+              }
+              return;
+            }
+            if (status < 200 || status >= 300) {
+              done({ ok: false, sizeBytes: 0, error: `HTTP ${status}` });
+              return;
+            }
+            const contentType = String(res.headers['content-type'] || '').toLowerCase();
+            if (contentType.includes('text/html')) {
+              done({ ok: false, sizeBytes: 0, contentType, error: 'Returned HTML page instead of installer file.' });
+              return;
+            }
+            const len = Number(res.headers['content-length'] || '0');
+            if (Number.isFinite(len) && len > 0) {
+              done({ ok: true, sizeBytes: Math.round(len), contentType, finalUrl: address });
+              return;
+            }
+            done({ ok: false, sizeBytes: 0, contentType, finalUrl: address, error: 'Server did not return Content-Length.' });
+          }
+        );
+
+        req.setTimeout(timeoutMs, () => {
+          req.destroy();
+          done({ ok: false, sizeBytes: 0, error: 'Size check timed out.' });
+        });
+        req.on('error', (err) => {
+          done({ ok: false, sizeBytes: 0, error: err instanceof Error ? err.message : 'Network error.' });
+        });
+        req.end();
+      });
+
+      if ('redirectUrl' in hopResult) {
+        if (hop === MAX_REDIRECT_HOPS) {
+          return { ok: false, sizeBytes: 0, error: 'Too many redirects during size check.' };
+        }
+        currentUrl = hopResult.redirectUrl;
+        continue;
+      }
+      return hopResult;
+    } catch (err) {
+      return { ok: false, sizeBytes: 0, error: err instanceof Error ? err.message : 'URL validation failed.' };
+    }
+  }
+  return { ok: false, sizeBytes: 0, error: 'Size verification failed.' };
+}
+
+/**
+ * Look up the standalone package size listed on Microsoft Update Catalog for a KB or driver query.
+ */
+export async function probeMsCatalogPackageSize(
+  query: string,
+  affectedAssets: Asset[] = [],
+  options?: {
+    requireKbMatch?: boolean;
+    timeoutMs?: number;
+    fetchFn?: typeof pinnedHttpsFetch;
+  }
+): Promise<{ ok: boolean; sizeBytes: number; matchedTitle?: string; sizeText?: string }> {
+  const trimmedQuery = query.trim();
+  if (!trimmedQuery || trimmedQuery.length < 3) return { ok: false, sizeBytes: 0 };
+  const fetchImpl = options?.fetchFn ?? pinnedHttpsFetch;
+  try {
+    const searchRes = await fetchImpl(
+      PATCH_FEED_URLS.msCatalogSearchUrl(trimmedQuery),
+      {
+        method: 'GET',
+        headers: { 'User-Agent': 'SeefPatchPulse-Windows-RepoCollector/1.0', Accept: 'text/html' },
+        timeoutMs: options?.timeoutMs ?? 6000,
+        maxBytes: 2 * 1024 * 1024,
+      },
+      'Microsoft Update Catalog'
+    );
+    if (searchRes.status < 200 || searchRes.status >= 300) return { ok: false, sizeBytes: 0 };
+    const candidates = parseCatalogSearchResults(searchRes.body.toString('utf8'), trimmedQuery, affectedAssets, {
+      requireKbMatch: options?.requireKbMatch,
+    });
+    const best = candidates.find((c) => parseCatalogSizeTextToBytes(c.sizeText) > 0);
+    if (!best) return { ok: false, sizeBytes: 0 };
+    return {
+      ok: true,
+      sizeBytes: parseCatalogSizeTextToBytes(best.sizeText),
+      matchedTitle: best.title,
+      sizeText: best.sizeText,
+    };
+  } catch {
+    return { ok: false, sizeBytes: 0 };
+  }
 }
 
 export async function resolveAndDownloadFromMsCatalog(

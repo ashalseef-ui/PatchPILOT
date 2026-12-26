@@ -1,4 +1,5 @@
 import os from 'node:os';
+import { sanitizeWuaDownloadSizeBytes } from '../../shared/patchRepoUtils.ts';
 import type {
   Asset,
   AssetPendingUpdate,
@@ -26,6 +27,7 @@ export interface RawWuaUpdateItem {
   updateId?: string | null;
   revisionNumber?: number | null;
   maxDownloadSizeBytes?: number | null;
+  minDownloadSizeBytes?: number | null;
   type?: number | null;
   kbIds?: string[] | null;
   severity?: string | null;
@@ -85,9 +87,14 @@ export function normalizeRawWindowsPendingUpdates(
     const rawRev = Number(item.revisionNumber);
     const revisionNumber =
       sourceUpdateId && Number.isFinite(rawRev) && rawRev >= 0 ? Math.trunc(rawRev) : null;
-    const rawSize = Number(item.maxDownloadSizeBytes);
+    // WUA IUpdate.MaxDownloadSize inflates Express/UUP cumulative updates to 100 GB+ (all optional
+    // languages/deltas combined). Prefer MinDownloadSize when MaxDownloadSize is implausible, and
+    // drop any unverified estimate above MAX_PLAUSIBLE_WUA_SIZE_BYTES (1 GB).
+    const rawMaxSize = Number(item.maxDownloadSizeBytes);
+    const rawMinSize = Number(item.minDownloadSizeBytes);
     const maxDownloadSizeBytes =
-      Number.isFinite(rawSize) && rawSize > 0 ? Math.round(rawSize) : null;
+      sanitizeWuaDownloadSizeBytes(rawMaxSize) ??
+      sanitizeWuaDownloadSizeBytes(rawMinSize);
 
     const id = sourceUpdateId
       ? revisionNumber !== null && revisionNumber > 0
@@ -280,9 +287,9 @@ foreach($u in $res.Updates){
 $kbs=@(foreach($k in $u.KBArticleIDs){[string]$k});$cats=@(foreach($c in $u.Categories){[string]$c.Name})
 $dD=$null;$dC=$null;$dM=$null
 if($u.Type -eq 2){try{if($u.DriverVerDate){$dD=$u.DriverVerDate.ToString('yyyy-MM-dd')}}catch{};try{$dC=[string]$u.DriverClass}catch{};try{$dM=[string]$u.DriverModel}catch{}}
-$uid=$null;$rev=$null;$maxSz=$null
-try{$uid=[string]$u.Identity.UpdateID}catch{};try{$rev=[int]$u.Identity.RevisionNumber}catch{};try{$maxSz=[double]$u.MaxDownloadSize}catch{}
-$w+=@{title=[string]$u.Title;updateId=$uid;revisionNumber=$rev;maxDownloadSizeBytes=$maxSz;type=[int]$u.Type;kbIds=$kbs;severity=[string]$u.MsrcSeverity;categories=$cats;rebootRequired=[bool]$u.RebootRequired;driverVerDate=$dD;driverClass=$dC;driverModel=$dM}
+$uid=$null;$rev=$null;$maxSz=$null;$minSz=$null
+try{$uid=[string]$u.Identity.UpdateID}catch{};try{$rev=[int]$u.Identity.RevisionNumber}catch{};try{$maxSz=[double]$u.MaxDownloadSize}catch{};try{$minSz=[double]$u.MinDownloadSize}catch{}
+$w+=@{title=[string]$u.Title;updateId=$uid;revisionNumber=$rev;maxDownloadSizeBytes=$maxSz;minDownloadSizeBytes=$minSz;type=[int]$u.Type;kbIds=$kbs;severity=[string]$u.MsrcSeverity;categories=$cats;rebootRequired=[bool]$u.RebootRequired;driverVerDate=$dD;driverClass=$dC;driverModel=$dM}
 }}
 return @{wua=$w;wuaError=$wErr;wuaCached=$cached}
 }

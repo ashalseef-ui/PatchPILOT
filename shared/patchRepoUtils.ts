@@ -1,5 +1,56 @@
 import type { StagedPatchFile, UpdateItem } from './types/index.ts';
 
+/** Alert threshold (warning only, does not block download): flag any single package larger than 1 GB. */
+export const LARGE_PATCH_ALERT_BYTES = 1024 * 1024 * 1024;
+
+/**
+ * Sanity ceiling for unverified Windows Update Agent (IUpdate.MaxDownloadSize) estimates.
+ * Real standalone updates are typically a few MB (occasionally a few hundred MB). For Express/UUP
+ * cumulative updates (e.g., Windows 10/11 KB5066791), WUA reports the worst-case sum across every
+ * optional language/FOD/delta payload (often 70-150+ GB). Any unverified estimate > 1 GB is cleared
+ * until verified directly from Microsoft Update Catalog or HTTPS Content-Length.
+ */
+export const MAX_PLAUSIBLE_WUA_SIZE_BYTES = 1024 * 1024 * 1024;
+export const MAX_PLAUSIBLE_WUA_SIZE_MB = MAX_PLAUSIBLE_WUA_SIZE_BYTES / (1024 * 1024);
+
+export function isLargePatchBytes(bytes?: number | null): boolean {
+  return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > LARGE_PATCH_ALERT_BYTES;
+}
+
+export function isSuspiciousWuaEstimateBytes(bytes?: number | null): boolean {
+  return typeof bytes === 'number' && Number.isFinite(bytes) && bytes > MAX_PLAUSIBLE_WUA_SIZE_BYTES;
+}
+
+export function sanitizeWuaDownloadSizeBytes(bytes?: number | null): number | null {
+  if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return null;
+  if (bytes > MAX_PLAUSIBLE_WUA_SIZE_BYTES) return null;
+  return Math.round(bytes);
+}
+
+/**
+ * Parse a human-readable size string from Microsoft Update Catalog (e.g., "642.5 MB", "1.2 GB").
+ * Returns 0 if unparseable or non-positive.
+ */
+export function parseCatalogSizeTextToBytes(sizeText?: string | null): number {
+  if (!sizeText || typeof sizeText !== 'string') return 0;
+  const match = sizeText.trim().match(/(\d+(?:[.,]\d+)?)\s*(B|KB|MB|GB|TB)\b/i);
+  if (!match) return 0;
+  const value = Number(match[1].replace(',', '.'));
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const unit = match[2].toUpperCase();
+  const multiplier =
+    unit === 'TB'
+      ? 1024 ** 4
+      : unit === 'GB'
+        ? 1024 ** 3
+        : unit === 'MB'
+          ? 1024 ** 2
+          : unit === 'KB'
+            ? 1024
+            : 1;
+  return Math.round(value * multiplier);
+}
+
 export function formatByteSize(bytes?: number | null): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes) || bytes <= 0) return '—';
   if (bytes < 1024) return `${Math.round(bytes)} B`;
@@ -66,26 +117,40 @@ export function findMatchingStagedPatch(
 
 export function resolvePatchSizeBytes(opts: {
   stagedFile?: Pick<StagedPatchFile, 'sizeBytes'> | null;
+  verifiedSizeBytes?: number | null;
   maxDownloadSizeBytes?: number | null;
   downloadSizeMb?: number | null;
   catalogUpdate?: Pick<UpdateItem, 'downloadSizeMb'> | null;
+  allowLargeEstimate?: boolean;
 }): number {
   if (opts.stagedFile?.sizeBytes && opts.stagedFile.sizeBytes > 0) {
     return opts.stagedFile.sizeBytes;
+  }
+  if (
+    typeof opts.verifiedSizeBytes === 'number' &&
+    Number.isFinite(opts.verifiedSizeBytes) &&
+    opts.verifiedSizeBytes > 0
+  ) {
+    return Math.round(opts.verifiedSizeBytes);
   }
   if (
     typeof opts.maxDownloadSizeBytes === 'number' &&
     Number.isFinite(opts.maxDownloadSizeBytes) &&
     opts.maxDownloadSizeBytes > 0
   ) {
-    return Math.round(opts.maxDownloadSizeBytes);
+    if (opts.allowLargeEstimate || !isSuspiciousWuaEstimateBytes(opts.maxDownloadSizeBytes)) {
+      return Math.round(opts.maxDownloadSizeBytes);
+    }
   }
   const mb =
     typeof opts.downloadSizeMb === 'number' && opts.downloadSizeMb > 0
       ? opts.downloadSizeMb
       : opts.catalogUpdate?.downloadSizeMb ?? 0;
   if (typeof mb === 'number' && Number.isFinite(mb) && mb > 0) {
-    return Math.round(mb * 1024 * 1024);
+    const bytes = Math.round(mb * 1024 * 1024);
+    if (opts.allowLargeEstimate || !isSuspiciousWuaEstimateBytes(bytes)) {
+      return bytes;
+    }
   }
   return 0;
 }

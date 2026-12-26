@@ -48,6 +48,9 @@ before(async () => {
     import('../server/logging-audit/index.ts'),
     import('../server/security/middleware.ts'),
   ]);
+  const chainFile = path.resolve(process.cwd(), 'patch-repository', 'logs', '_audit', 'audit-chain.jsonl');
+  if (fs.existsSync(chainFile)) fs.rmSync(chainFile, { force: true });
+
   const { createApiApp } = await import('../server.ts');
   const app = createApiApp();
   await new Promise<void>((resolve) => {

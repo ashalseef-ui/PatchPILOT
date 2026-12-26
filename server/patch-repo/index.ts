@@ -36,6 +36,7 @@ export {
   downloadPatchFromVerifiedUrl,
   preflightPatchDownload,
   stagePatchBuffer,
+  verifyPatchDownloadPreflight,
   type CollectProgressEvent,
   type CollectRequiredPatchesOptions,
 } from './collector.ts';

@@ -34,8 +34,8 @@ import {
   ensurePatchRepoDir,
   getPatchRepoHealth,
   getRequiredPatchManifest,
-  preflightPatchDownload,
   quarantinePatchFile,
+  verifyPatchDownloadPreflight,
   resolveSafeRepoRelativeFile,
   scanLocalPatchRepository,
   stagePatchBuffer,
@@ -194,7 +194,7 @@ export function createPatchRepoRouter(): Router {
     });
   });
 
-  router.post('/preflight', (req: AuthedRequest, res) => {
+  router.post('/preflight', asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();
     if (syncPendingUpdatesToCatalog(db) > 0) {
       persistDatabase();
@@ -207,9 +207,9 @@ export function createPatchRepoRouter(): Router {
       filename?: string;
       expectedSizeBytes?: number;
     };
-    const result = preflightPatchDownload(db, body, tenantId);
+    const result = await verifyPatchDownloadPreflight(db, body, tenantId);
     res.json(result);
-  });
+  }));
 
   router.get('/checksums', asyncHandler(async (req: AuthedRequest, res) => {
     const db = getDatabase();

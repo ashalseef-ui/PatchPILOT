@@ -118,13 +118,8 @@ export function getDeviceStateMeta(state: DeviceVisualState): {
 
 export function getRecommendedViewForPreset(presetId: string): WorkspaceViewMode {
   switch (presetId) {
-    case 'bento-aurora':
-    case 'spotlight-console':
-      return 'bento-hub';
     case 'obsidian-emerald':
       return 'split-inspector';
-    case 'action-daylight':
-      return 'action-deck';
     case 'spatial-glass':
       return 'fleet-map';
     case 'swiss-editorial':

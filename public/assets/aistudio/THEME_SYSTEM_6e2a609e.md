@@ -6,15 +6,19 @@ SeefScan features a modular, highly customizable theming and layout engine desig
 
 ## 1. Built-in Theme Presets
 
-SeefScan includes 5 professional theme presets tailored for different operational environments and lighting conditions:
+SeefScan includes 9 curated theme presets tailored for different operational environments and lighting conditions:
 
 | Theme ID | Name | Color Mode | Tagline & Description | Default Layout | Accent Color |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`studio-obsidian`** | **Obsidian Classic** | Dark | Balanced persistent sidebar workbench with high-contrast dark graphite surfaces and precision emerald highlights. | Full Sidebar | Emerald (`#10b981`) |
 | **`tactical-amber`** | **Tactical NOC** | Dark | Matte carbon canvas with fine architectural grid hairlines, warm amber & ice-cyan highlights, and sharp 2px geometry. | Slim Icon Rail | Amber (`#f59e0b`) |
-| **`nordic-daylight`** | **Nordic Daylight** | Light | Swiss editorial light-mode with alabaster studio paper, white hairline cards, and Cobalt Blue/Mint Emerald accents. | Top Ribbon | Cobalt (`#2563eb`) |
-| **`spatial-atlas`** | **Spatial Midnight** | Dark | Deep midnight indigo atmosphere with frosted glass panels, bioluminescent teal highlights, and a centered floating app dock. | Floating Dock | Bioluminescent (`#14f1d9`) |
+| **`nordic-daylight`** | **Nordic Daylight** | Light | Alabaster studio paper with white hairline cards and cobalt-blue precision. | Top Ribbon | Cobalt (`#2563eb`) |
 | **`prism-pulse`** | **Prism Pulse** | Light | Energized luminous canvas with crisp daylight white cards, vivid violet-cyan-coral accents, and breathing radial gauges. | Top Ribbon | Electric Violet (`#7c3aed`) |
+| **`aurora-glass`** | **Aurora Glass** | Light | Luminous frosted-glass cards over a mint, sky, and lavender wash with floating dock. | Floating Dock | Aurora Azure (`#0369a1`) |
+| **`high-contrast`** | **High-Contrast Studio** | Light | Zero-blur bright-room accessibility design with bold 2px frames and solid active tabs. | Full Sidebar | Bold Cobalt (`#1d4ed8`) |
+| **`twilight-slate`** | **Twilight Slate** | Dark | Soft mid-slate surfaces with inset rim highlights to cut glare during long NOC shifts. | Slim Icon Rail | Soft Sky (`#38bdf8`) |
+| **`obsidian-emerald`** | **Obsidian Emerald** | Dark | Graphite-carbon workbench with slim icon rail and crisp emerald highlights. | Slim Icon Rail | Emerald (`#10b981`) |
+| **`spatial-glass`** | **Spatial Glass** | Dark | Midnight dot-grid atmosphere with frosted glass panels and segmented glass tabs. | Top Ribbon | Sky Glass (`#38bdf8`) |
+| **`swiss-editorial`** | **Swiss Editorial** | Light | Gallery-crisp white canvas with zero drop shadows, razor hairlines, and sharp edges. | Top Ribbon | Swiss Cobalt (`#2563eb`) |
 
 ---
 
@@ -34,7 +38,7 @@ Users can switch between 4 distinct navigation shells depending on screen real e
 The theme engine dynamically configures CSS custom properties and DOM attributes on the root `<html>` element:
 
 * **Data Attributes**:
-  * `data-ui-theme`: Active theme ID (`studio-obsidian`, `tactical-amber`, etc.)
+  * `data-ui-theme`: Active theme ID (`nordic-daylight`, `tactical-amber`, etc.)
   * `data-layout`: Active shell mode (`sidebar`, `rail-dock`, `top-ribbon`, `floating-dock`)
   * `data-density`: Information spacing (`compact`, `balanced`, `spacious`)
   * `data-radius`: Corner geometry (`sharp` = 0px/2px, `crisp` = 6px/8px, `soft` = 12px/16px)

@@ -8,7 +8,7 @@
 }
 
 /* ==========================================================================
-   Semantic Theme Tokens (5 Built-In Presets)
+   Semantic Theme Tokens (3 Built-In Presets)
    ========================================================================== */
 :root,
 html[data-ui-theme="nordic-daylight"] {
@@ -99,39 +99,6 @@ html[data-ui-theme="prism-pulse"] {
   --pp-chart-dot-bg: #ffffff;
 }
 
-html[data-ui-theme="studio-obsidian"] {
-  color-scheme: dark;
-  --pp-canvas: #0f1216;
-  --pp-canvas-image: none;
-  --pp-canvas-size: auto;
-  --pp-surface: #161b22;
-  --pp-surface-elevated: #1c222b;
-  --pp-surface-muted: #12171d;
-  --pp-surface-subtle: #202731;
-  --pp-surface-hover: #212833;
-  --pp-header-bg: rgba(20, 25, 32, 0.9);
-  --pp-dock-bg: rgba(22, 27, 34, 0.86);
-  --pp-glass-blur: 14px;
-
-  --pp-border: #28313d;
-  --pp-border-subtle: #1f2630;
-  --pp-border-strong: #394657;
-
-  --pp-text: #f1f5f9;
-  --pp-text-secondary: #cbd5e1;
-  --pp-text-muted: #94a3b8;
-  --pp-text-subtle: #64748b;
-
-  --pp-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --pp-shadow-float: 0 18px 44px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.05);
-  --pp-backdrop: rgba(2, 6, 12, 0.68);
-
-  --pp-chart-grid: #252e3a;
-  --pp-chart-track: #252e3a;
-  --pp-chart-secondary: #34d399;
-  --pp-chart-dot-bg: #161b22;
-}
-
 html[data-ui-theme="tactical-amber"] {
   color-scheme: dark;
   --pp-canvas: #0d0f11;
@@ -167,80 +134,9 @@ html[data-ui-theme="tactical-amber"] {
   --pp-chart-dot-bg: #14171b;
 }
 
-html[data-ui-theme="spatial-atlas"] {
-  color-scheme: dark;
-  --pp-canvas: #070b1a;
-  --pp-canvas-image:
-    radial-gradient(ellipse 68% 50% at 12% 0%, rgba(20, 241, 217, 0.11), transparent 70%),
-    radial-gradient(ellipse 58% 48% at 88% 8%, rgba(79, 70, 229, 0.2), transparent 72%),
-    radial-gradient(ellipse 60% 45% at 50% 100%, rgba(14, 165, 233, 0.12), transparent 75%);
-  --pp-canvas-size: auto;
-  --pp-surface: rgba(16, 23, 44, 0.78);
-  --pp-surface-elevated: rgba(20, 29, 54, 0.9);
-  --pp-surface-muted: rgba(11, 16, 33, 0.72);
-  --pp-surface-subtle: rgba(28, 39, 71, 0.72);
-  --pp-surface-hover: rgba(34, 48, 84, 0.78);
-  --pp-header-bg: rgba(10, 15, 31, 0.74);
-  --pp-dock-bg: rgba(14, 21, 41, 0.76);
-  --pp-glass-blur: 16px;
-
-  --pp-border: rgba(125, 155, 224, 0.2);
-  --pp-border-subtle: rgba(125, 155, 224, 0.12);
-  --pp-border-strong: rgba(20, 241, 217, 0.34);
-
-  --pp-text: #eef6ff;
-  --pp-text-secondary: #c7d6ee;
-  --pp-text-muted: #8ea4ca;
-  --pp-text-subtle: #647ba5;
-
-  --pp-shadow-card: 0 4px 20px rgba(2, 6, 23, 0.35);
-  --pp-shadow-float: 0 22px 52px rgba(2, 6, 23, 0.65), 0 0 0 1px rgba(20, 241, 217, 0.2);
-  --pp-backdrop: rgba(3, 6, 18, 0.7);
-
-  --pp-chart-grid: rgba(125, 155, 224, 0.16);
-  --pp-chart-track: rgba(125, 155, 224, 0.14);
-  --pp-chart-secondary: #60a5fa;
-  --pp-chart-dot-bg: #10172c;
-}
-
 /* ==========================================================================
-   Concept Theme Pack (6 Curated Presets)
+   Concept Theme Pack (3 Curated Presets)
    ========================================================================== */
-html[data-ui-theme="bento-aurora"] {
-  color-scheme: dark;
-  --pp-canvas: #070b16;
-  --pp-canvas-image:
-    radial-gradient(ellipse 68% 48% at 10% 0%, rgba(59, 130, 246, 0.2), transparent 68%),
-    radial-gradient(ellipse 56% 45% at 92% 6%, rgba(16, 185, 129, 0.15), transparent 68%),
-    radial-gradient(ellipse 58% 42% at 50% 100%, rgba(99, 102, 241, 0.12), transparent 72%);
-  --pp-canvas-size: auto;
-  --pp-surface: rgba(15, 23, 42, 0.8);
-  --pp-surface-elevated: rgba(21, 31, 56, 0.94);
-  --pp-surface-muted: rgba(10, 16, 32, 0.74);
-  --pp-surface-subtle: rgba(30, 41, 68, 0.72);
-  --pp-surface-hover: rgba(34, 48, 80, 0.78);
-  --pp-header-bg: rgba(9, 14, 28, 0.84);
-  --pp-dock-bg: rgba(15, 23, 42, 0.84);
-  --pp-glass-blur: 16px;
-
-  --pp-border: rgba(148, 163, 184, 0.18);
-  --pp-border-subtle: rgba(148, 163, 184, 0.11);
-  --pp-border-strong: rgba(96, 165, 250, 0.34);
-
-  --pp-text: #f8fafc;
-  --pp-text-secondary: #cbd5e1;
-  --pp-text-muted: #94a3b8;
-  --pp-text-subtle: #64748b;
-
-  --pp-shadow-card: 0 4px 20px rgba(2, 6, 23, 0.35);
-  --pp-shadow-float: 0 20px 48px rgba(2, 6, 23, 0.65), 0 0 0 1px rgba(59, 130, 246, 0.2);
-  --pp-backdrop: rgba(3, 6, 18, 0.7);
-
-  --pp-chart-grid: rgba(148, 163, 184, 0.14);
-  --pp-chart-track: rgba(148, 163, 184, 0.16);
-  --pp-chart-secondary: #10b981;
-  --pp-chart-dot-bg: #0f172a;
-}
 
 html[data-ui-theme="obsidian-emerald"] {
   color-scheme: dark;
@@ -275,41 +171,6 @@ html[data-ui-theme="obsidian-emerald"] {
   --pp-chart-track: #222b36;
   --pp-chart-secondary: #38bdf8;
   --pp-chart-dot-bg: #12171e;
-}
-
-html[data-ui-theme="action-daylight"] {
-  color-scheme: light;
-  --pp-canvas: #f4f6fb;
-  --pp-canvas-image:
-    radial-gradient(ellipse 68% 48% at 8% 0%, rgba(37, 99, 235, 0.1), transparent 68%),
-    radial-gradient(ellipse 56% 42% at 92% 4%, rgba(16, 185, 129, 0.1), transparent 68%);
-  --pp-canvas-size: auto;
-  --pp-surface: #ffffff;
-  --pp-surface-elevated: #ffffff;
-  --pp-surface-muted: #f7f9fc;
-  --pp-surface-subtle: #eef2f8;
-  --pp-surface-hover: #f1f5fb;
-  --pp-header-bg: rgba(255, 255, 255, 0.88);
-  --pp-dock-bg: rgba(255, 255, 255, 0.9);
-  --pp-glass-blur: 14px;
-
-  --pp-border: #e2e8f0;
-  --pp-border-subtle: #edf2f7;
-  --pp-border-strong: #cbd5e1;
-
-  --pp-text: #0f172a;
-  --pp-text-secondary: #334155;
-  --pp-text-muted: #64748b;
-  --pp-text-subtle: #94a3b8;
-
-  --pp-shadow-card: 0 4px 16px -4px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --pp-shadow-float: 0 20px 44px -10px rgba(37, 99, 235, 0.16), 0 4px 10px rgba(15, 23, 42, 0.06);
-  --pp-backdrop: rgba(15, 23, 42, 0.34);
-
-  --pp-chart-grid: #e4eaf3;
-  --pp-chart-track: #e8eef6;
-  --pp-chart-secondary: #10b981;
-  --pp-chart-dot-bg: #ffffff;
 }
 
 html[data-ui-theme="spatial-glass"] {
@@ -381,43 +242,8 @@ html[data-ui-theme="swiss-editorial"] {
   --pp-chart-dot-bg: #ffffff;
 }
 
-html[data-ui-theme="spotlight-console"] {
-  color-scheme: dark;
-  --pp-canvas: #0d0f14;
-  --pp-canvas-image:
-    radial-gradient(ellipse 62% 46% at 50% 0%, rgba(99, 102, 241, 0.2), transparent 68%),
-    radial-gradient(ellipse 50% 42% at 88% 95%, rgba(16, 185, 129, 0.12), transparent 66%);
-  --pp-canvas-size: auto;
-  --pp-surface: rgba(21, 25, 34, 0.86);
-  --pp-surface-elevated: rgba(28, 33, 45, 0.96);
-  --pp-surface-muted: #11151d;
-  --pp-surface-subtle: #202634;
-  --pp-surface-hover: #242b3b;
-  --pp-header-bg: rgba(13, 15, 20, 0.86);
-  --pp-dock-bg: rgba(21, 25, 34, 0.84);
-  --pp-glass-blur: 18px;
-
-  --pp-border: #2b3140;
-  --pp-border-subtle: #202533;
-  --pp-border-strong: rgba(129, 140, 248, 0.4);
-
-  --pp-text: #f8fafc;
-  --pp-text-secondary: #cbd5e1;
-  --pp-text-muted: #94a3b8;
-  --pp-text-subtle: #64748b;
-
-  --pp-shadow-card: 0 4px 18px rgba(0, 0, 0, 0.34);
-  --pp-shadow-float: 0 24px 60px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(129, 140, 248, 0.24);
-  --pp-backdrop: rgba(4, 6, 10, 0.72);
-
-  --pp-chart-grid: #262c3a;
-  --pp-chart-track: #262c3a;
-  --pp-chart-secondary: #10b981;
-  --pp-chart-dot-bg: #151922;
-}
-
 /* ==========================================================================
-   Architectural Style Pack (5 Distinct Visual Design Styles)
+   Architectural Style Pack (3 Distinct Visual Design Styles)
    ========================================================================== */
 html[data-ui-theme="aurora-glass"] {
   color-scheme: light;
@@ -532,77 +358,6 @@ html[data-ui-theme="twilight-slate"] {
   --pp-chart-track: #2b374c;
   --pp-chart-secondary: #34d399;
   --pp-chart-dot-bg: #1f2736;
-}
-
-html[data-ui-theme="monochrome-ink"] {
-  color-scheme: light;
-  --pp-canvas: #f6f6f5;
-  --pp-canvas-image:
-    linear-gradient(to right, rgba(24, 24, 27, 0.03) 1px, transparent 1px);
-  --pp-canvas-size: 48px 48px;
-  --pp-surface: #ffffff;
-  --pp-surface-elevated: #ffffff;
-  --pp-surface-muted: #f4f4f2;
-  --pp-surface-subtle: #e9e9e6;
-  --pp-surface-hover: #efefec;
-  --pp-header-bg: rgba(255, 255, 255, 0.96);
-  --pp-dock-bg: rgba(255, 255, 255, 0.96);
-  --pp-glass-blur: 6px;
-
-  --pp-border: #d4d4d8;
-  --pp-border-subtle: #e4e4e7;
-  --pp-border-strong: #52525b;
-
-  --pp-text: #09090b;
-  --pp-text-secondary: #27272a;
-  --pp-text-muted: #52525b;
-  --pp-text-subtle: #71717a;
-
-  --pp-shadow-card: none;
-  --pp-shadow-float: 0 14px 30px rgba(9, 9, 11, 0.12), 0 0 0 1px #d4d4d8;
-  --pp-backdrop: rgba(9, 9, 11, 0.44);
-
-  --pp-chart-grid: #e4e4e7;
-  --pp-chart-track: #e4e4e7;
-  --pp-chart-secondary: #52525b;
-  --pp-chart-dot-bg: #ffffff;
-}
-
-html[data-ui-theme="blueprint-grid"] {
-  color-scheme: dark;
-  --pp-canvas: #081426;
-  --pp-canvas-image:
-    linear-gradient(to right, rgba(34, 211, 238, 0.085) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(34, 211, 238, 0.085) 1px, transparent 1px),
-    linear-gradient(to right, rgba(34, 211, 238, 0.032) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(34, 211, 238, 0.032) 1px, transparent 1px);
-  --pp-canvas-size: 96px 96px, 96px 96px, 24px 24px, 24px 24px;
-  --pp-surface: rgba(14, 30, 54, 0.9);
-  --pp-surface-elevated: rgba(18, 39, 70, 0.96);
-  --pp-surface-muted: #0b192e;
-  --pp-surface-subtle: #132847;
-  --pp-surface-hover: #18345c;
-  --pp-header-bg: rgba(10, 22, 40, 0.94);
-  --pp-dock-bg: rgba(14, 30, 54, 0.92);
-  --pp-glass-blur: 10px;
-
-  --pp-border: #244675;
-  --pp-border-subtle: #19345a;
-  --pp-border-strong: #38bdf8;
-
-  --pp-text: #ecfeff;
-  --pp-text-secondary: #bae6fd;
-  --pp-text-muted: #7dd3fc;
-  --pp-text-subtle: #38bdf8;
-
-  --pp-shadow-card: inset 0 1px 0 rgba(34, 211, 238, 0.14);
-  --pp-shadow-float: 0 20px 44px rgba(2, 8, 20, 0.72), 0 0 0 1px rgba(34, 211, 238, 0.28);
-  --pp-backdrop: rgba(3, 10, 22, 0.74);
-
-  --pp-chart-grid: #1b3860;
-  --pp-chart-track: #162e4f;
-  --pp-chart-secondary: #60a5fa;
-  --pp-chart-dot-bg: #0e1e36;
 }
 
 /* ==========================================================================
@@ -722,11 +477,7 @@ html[data-radius="soft"] {
 html[data-design-style="frosted-glass"] .pp-surface,
 html[data-design-style="frosted-glass"] [role="dialog"] > div,
 html[data-design-style="frosted-glass"] main section,
-html[data-design-style="frosted-glass"] main .bg-white,
-html[data-ui-theme="bento-aurora"] .pp-surface,
-html[data-ui-theme="bento-aurora"] [role="dialog"] > div,
-html[data-ui-theme="spotlight-console"] .pp-surface,
-html[data-ui-theme="spotlight-console"] [role="dialog"] > div {
+html[data-design-style="frosted-glass"] main .bg-white {
   backdrop-filter: blur(var(--pp-glass-blur)) saturate(160%);
   -webkit-backdrop-filter: blur(var(--pp-glass-blur)) saturate(160%);
 }
@@ -1029,17 +780,12 @@ html.dark svg .fill-slate-400 {
   fill: var(--pp-text-subtle);
 }
 
-/* Prism Pulse gentle luminous sheen on active accent highlights */
+/* Prism Pulse & Aurora Glass gentle luminous sheen on active accent highlights */
 html[data-ui-theme="prism-pulse"] .pp-accent-fill,
-html[data-ui-theme="action-daylight"] .pp-accent-fill,
 html[data-ui-theme="aurora-glass"] .pp-accent-fill {
   box-shadow: 0 4px 14px color-mix(in srgb, var(--nw-accent) 26%, transparent);
 }
-html[data-ui-theme="spatial-atlas"] .pp-accent-fill,
-html[data-ui-theme="bento-aurora"] .pp-accent-fill,
-html[data-ui-theme="spatial-glass"] .pp-accent-fill,
-html[data-ui-theme="spotlight-console"] .pp-accent-fill,
-html[data-ui-theme="blueprint-grid"] .pp-accent-fill {
+html[data-ui-theme="spatial-glass"] .pp-accent-fill {
   box-shadow: 0 0 18px color-mix(in srgb, var(--nw-accent) 28%, transparent);
 }
 
@@ -1138,7 +884,7 @@ html[data-design-style="layered-slate"] .pp-tab-indicator {
   display: none;
 }
 
-/* 2. Technical HUD (Tactical NOC & Blueprint Telemetry) -> Monospace HUD labels & boxed folder tabs */
+/* 2. Technical HUD (Tactical NOC) -> Monospace HUD labels & boxed folder tabs */
 html[data-design-style="technical-hud"] main h2,
 html[data-design-style="technical-hud"] main h3,
 html[data-design-style="technical-hud"] main table thead th {
@@ -1236,7 +982,7 @@ html[data-design-style="high-contrast"] .pp-tab-indicator {
   display: none;
 }
 
-/* 4. Editorial (Swiss Editorial & Monochrome Focus) -> Flat hairline surfaces & crisp type */
+/* 4. Editorial (Swiss Editorial) -> Flat hairline surfaces & crisp type */
 html[data-design-style="editorial"] main .rounded-lg.border,
 html[data-design-style="editorial"] main .rounded-xl.border,
 html[data-design-style="editorial"] .pp-surface {
@@ -1247,13 +993,6 @@ html[data-design-style="editorial"] main table thead th {
   letter-spacing: 0.055em;
   text-transform: uppercase;
   font-weight: 600;
-}
-html[data-ui-theme="monochrome-ink"] main .border-slate-200,
-html[data-ui-theme="monochrome-ink"] main .border-slate-300 {
-  border-color: var(--pp-border);
-}
-html[data-ui-theme="monochrome-ink"] main .bg-slate-50 {
-  background-color: var(--pp-surface-muted);
 }
 
 .tabular-nums {

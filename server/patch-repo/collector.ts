@@ -8,17 +8,25 @@ import type {
   StagedPatchFile,
   UpdateItem,
 } from '../../shared/types/index.ts';
-import { formatByteSize, resolvePatchSizeBytes } from '../../shared/patchRepoUtils.ts';
+import {
+  formatByteSize,
+  isLargePatchBytes,
+  isSuspiciousWuaEstimateBytes,
+  resolvePatchSizeBytes,
+} from '../../shared/patchRepoUtils.ts';
 import { PATCH_FEED_URLS } from '../../shared/update-sources/index.ts';
 import { WORKFLOW_LIMITS } from '../../shared/workflowLimits.ts';
 import {
   extractKbNumber,
   getDriverCatalogQueries,
   isLinuxOnlyUpdate,
+  probeMsCatalogPackageSize,
+  probeRemotePackageSize,
   resolveAndDownloadFromMsCatalog,
   streamHttpsDownloadToDisk,
   tryWingetDownload,
   type CatalogDownloadOutcome,
+  type RemoteSizeProbeResult,
   type StreamedDownloadResult,
 } from './windowsDownloader.ts';
 import {
@@ -284,6 +292,43 @@ export interface CollectRequiredPatchesOptions {
   }>;
 }
 
+function buildPreflightAlerts(items: PatchDownloadPreflight['items']) {
+  const pending = items.filter((i) => (i.status ?? 'pending') === 'pending');
+  const largeItems = pending.filter((i) => isLargePatchBytes(i.estimatedBytes));
+  const suspiciousItems = pending.filter((i) => i.suspiciousEstimate);
+
+  const largePackageAlert =
+    largeItems.length > 0
+      ? `Large package alert (> 1 GB): ${largeItems
+          .map((i) => `${i.externalId} (${formatByteSize(i.estimatedBytes)})`)
+          .join(', ')}. Most updates are only a few MB — double-check the size and disk space before proceeding.`
+      : null;
+
+  const verificationWarning =
+    suspiciousItems.length > 0
+      ? `Windows Update reported unrealistic sizes (> 1 GB) for ${suspiciousItems.length} update(s): ${suspiciousItems
+          .map(
+            (i) =>
+              `${i.externalId}${i.rawEstimatedBytes ? ` (${formatByteSize(i.rawEstimatedBytes)})` : ''}`
+          )
+          .join(', ')}. Most standalone updates are only a few MB; inflated Express/UUP estimates are ignored until verified before downloading.`
+      : null;
+
+  return {
+    largePackageCount: largeItems.length,
+    largePackageAlert,
+    unverifiedEstimateCount: suspiciousItems.length,
+    verificationWarning,
+  };
+}
+
+function rawCatalogBytesForUpdate(upd: UpdateItem | null | undefined): number {
+  if (!upd || typeof upd.downloadSizeMb !== 'number' || !Number.isFinite(upd.downloadSizeMb) || upd.downloadSizeMb <= 0) {
+    return 0;
+  }
+  return Math.round(upd.downloadSizeMb * 1024 * 1024);
+}
+
 export function preflightPatchDownload(
   db: PatchPilotDatabase,
   payload: {
@@ -304,12 +349,14 @@ export function preflightPatchDownload(
 
   if (payload.url?.trim()) {
     const linked = payload.updateId ? db.updates.find((u) => u.id === payload.updateId) ?? null : null;
+    const rawCatalogBytes = rawCatalogBytesForUpdate(linked);
     const est =
       typeof payload.expectedSizeBytes === 'number' && payload.expectedSizeBytes > 0
         ? Math.round(payload.expectedSizeBytes)
         : linked
           ? resolvePatchSizeBytes({ catalogUpdate: linked })
           : 0;
+    const suspicious = !payload.expectedSizeBytes && isSuspiciousWuaEstimateBytes(rawCatalogBytes);
     const reserve = computeRecommendedDiskReserve(est);
     const requiredWithReserveBytes = est > 0 ? est + reserve : reserve;
     const sufficientSpace =
@@ -329,6 +376,22 @@ export function preflightPatchDownload(
       payload.url.trim().split('/').pop()?.split('?')[0] ||
       'Remote package';
 
+    const urlItems: PatchDownloadPreflight['items'] = [
+      {
+        updateId: linked?.id || 'url-fetch',
+        externalId: linked?.externalId || displayName,
+        title: linked?.title || payload.url.trim(),
+        estimatedBytes: est,
+        targetFolder: folderRel,
+        status: 'pending',
+        sizeSource: payload.expectedSizeBytes && payload.expectedSizeBytes > 0 ? 'verified-http' : est > 0 ? 'wua-estimate' : 'unknown',
+        isLargePackage: isLargePatchBytes(est),
+        suspiciousEstimate: suspicious,
+        rawEstimatedBytes: suspicious ? rawCatalogBytes : null,
+      },
+    ];
+    const alerts = buildPreflightAlerts(urlItems);
+
     return {
       configuredPath: health.configuredPath,
       resolvedPath: health.resolvedPath,
@@ -346,17 +409,10 @@ export function preflightPatchDownload(
       alreadyStagedCount: 0,
       skippedLinuxCount: 0,
       unknownSizeCount: est > 0 ? 0 : 1,
+      ...alerts,
       sufficientSpace,
       warning,
-      items: [
-        {
-          updateId: linked?.id || 'url-fetch',
-          externalId: linked?.externalId || displayName,
-          title: linked?.title || payload.url.trim(),
-          estimatedBytes: est,
-          targetFolder: folderRel,
-        },
-      ],
+      items: urlItems,
     };
   }
 
@@ -372,6 +428,7 @@ export function preflightPatchDownload(
   const items: PatchDownloadPreflight['items'] = [];
   let alreadyStagedCount = 0;
   let skippedLinuxCount = 0;
+  let pendingCount = 0;
   let estimatedBytes = 0;
   let unknownSizeCount = 0;
 
@@ -380,25 +437,56 @@ export function preflightPatchDownload(
     const upd = db.updates.find((u) => u.id === uid);
     if (!upd && !manifestRow) continue;
 
+    const folderRel = useFolders ? getUpdateFolderRelativePath(upd) : '';
+    const updateId = upd?.id || manifestRow!.updateId;
+    const externalId = upd?.externalId || manifestRow?.externalId || uid;
+    const title = upd?.title || manifestRow?.title || uid;
+    const rawCatalogBytes = rawCatalogBytesForUpdate(upd);
+
     if (upd && isLinuxOnlyUpdate(upd)) {
       skippedLinuxCount++;
+      const lnxBytes = resolvePatchSizeBytes({ catalogUpdate: upd });
+      items.push({
+        updateId,
+        externalId,
+        title,
+        estimatedBytes: lnxBytes,
+        targetFolder: folderRel,
+        status: 'skipped-linux',
+        sizeSource: lnxBytes > 0 ? 'wua-estimate' : 'unknown',
+        isLargePackage: isLargePatchBytes(lnxBytes),
+        suspiciousEstimate: false,
+        rawEstimatedBytes: null,
+      });
       continue;
     }
 
-    const folderRel = useFolders ? getUpdateFolderRelativePath(upd) : '';
     const stagedAlready = Boolean(manifestRow?.stagedFile);
-    let preexistingOnDisk = false;
+    let preexistingFile: { sizeBytes: number } | null = null;
     if (!stagedAlready && upd && health.exists) {
       try {
         const sub = folderRel ? resolveSafeRepoSubdir(repoDir, folderRel) : repoDir;
-        preexistingOnDisk = Boolean(findPreexistingFileInDir(sub, folderRel, upd, db.stagedPatches ?? []));
+        preexistingFile = findPreexistingFileInDir(sub, folderRel, upd, db.stagedPatches ?? []);
       } catch {
-        preexistingOnDisk = false;
+        preexistingFile = null;
       }
     }
 
-    if (stagedAlready || preexistingOnDisk) {
+    if (stagedAlready || preexistingFile) {
       alreadyStagedCount++;
+      const stagedBytes = manifestRow?.stagedFile?.sizeBytes || preexistingFile?.sizeBytes || 0;
+      items.push({
+        updateId,
+        externalId,
+        title,
+        estimatedBytes: stagedBytes,
+        targetFolder: folderRel,
+        status: 'already-staged',
+        sizeSource: stagedBytes > 0 ? 'staged' : 'unknown',
+        isLargePackage: isLargePatchBytes(stagedBytes),
+        suspiciousEstimate: false,
+        rawEstimatedBytes: null,
+      });
       continue;
     }
 
@@ -406,19 +494,32 @@ export function preflightPatchDownload(
       maxDownloadSizeBytes: manifestRow?.estimatedSizeBytes,
       catalogUpdate: upd ?? null,
     });
+    const suspicious =
+      isSuspiciousWuaEstimateBytes(manifestRow?.estimatedSizeBytes) ||
+      isSuspiciousWuaEstimateBytes(rawCatalogBytes);
+    const rawBadBytes = suspicious
+      ? Math.max(manifestRow?.estimatedSizeBytes ?? 0, rawCatalogBytes)
+      : null;
+
+    pendingCount++;
     if (itemBytes > 0) estimatedBytes += itemBytes;
     else unknownSizeCount++;
 
     items.push({
-      updateId: upd?.id || manifestRow!.updateId,
-      externalId: upd?.externalId || manifestRow?.externalId || uid,
-      title: upd?.title || manifestRow?.title || uid,
+      updateId,
+      externalId,
+      title,
       estimatedBytes: itemBytes,
       targetFolder: folderRel,
+      status: 'pending',
+      sizeSource: itemBytes > 0 ? 'wua-estimate' : 'unknown',
+      isLargePackage: isLargePatchBytes(itemBytes),
+      suspiciousEstimate: suspicious,
+      rawEstimatedBytes: rawBadBytes,
     });
   }
 
-  const pendingCount = items.length;
+  const alerts = buildPreflightAlerts(items);
   const recommendedReserveBytes = pendingCount > 0 ? computeRecommendedDiskReserve(estimatedBytes) : 0;
   const requiredWithReserveBytes =
     pendingCount === 0
@@ -456,9 +557,151 @@ export function preflightPatchDownload(
     alreadyStagedCount,
     skippedLinuxCount,
     unknownSizeCount,
+    ...alerts,
     sufficientSpace,
     warning,
     items,
+  };
+}
+
+/**
+ * Async preflight wrapper that verifies real package sizes before download via HTTPS HEAD
+ * (for direct URLs) or Microsoft Update Catalog size listings (for Windows KBs/drivers).
+ */
+export async function verifyPatchDownloadPreflight(
+  db: PatchPilotDatabase,
+  payload: {
+    updateIds?: string[];
+    url?: string;
+    updateId?: string | null;
+    filename?: string;
+    expectedSizeBytes?: number;
+  },
+  tenantId?: string,
+  opts?: {
+    getFreeBytes?: (dir: string) => number | null;
+    probeUrlFn?: (rawUrl: string) => Promise<RemoteSizeProbeResult>;
+    probeCatalogFn?: (
+      query: string,
+      affectedAssets: Asset[]
+    ) => Promise<{ ok: boolean; sizeBytes: number; matchedTitle?: string; sizeText?: string }>;
+    maxProbes?: number;
+  }
+): Promise<PatchDownloadPreflight> {
+  const preflight = preflightPatchDownload(db, payload, tenantId, {
+    getFreeBytes: opts?.getFreeBytes,
+  });
+
+  const probeUrl = opts?.probeUrlFn ?? ((u: string) => probeRemotePackageSize(u, { timeoutMs: 4500 }));
+  const probeCatalog =
+    opts?.probeCatalogFn ??
+    ((q: string, assets: Asset[]) => probeMsCatalogPackageSize(q, assets, { timeoutMs: 4500 }));
+
+  const maxProbes = Math.min(opts?.maxProbes ?? 12, 24);
+  let verifiedAny = false;
+
+  if (payload.url?.trim()) {
+    const first = preflight.items[0];
+    if (first && (first.status ?? 'pending') === 'pending') {
+      const probed = await probeUrl(payload.url.trim());
+      if (probed.ok && probed.sizeBytes > 0) {
+        first.estimatedBytes = probed.sizeBytes;
+        first.sizeSource = 'verified-http';
+        first.isLargePackage = isLargePatchBytes(probed.sizeBytes);
+        first.suspiciousEstimate = false;
+        first.rawEstimatedBytes = null;
+        verifiedAny = true;
+      }
+    }
+  } else {
+    const toProbe = preflight.items
+      .filter((i) => (i.status ?? 'pending') === 'pending')
+      .slice(0, maxProbes);
+
+    const concurrency = 4;
+    for (let i = 0; i < toProbe.length; i += concurrency) {
+      const batch = toProbe.slice(i, i + concurrency);
+      await Promise.all(
+        batch.map(async (item) => {
+          const upd = db.updates.find((u) => u.id === item.updateId);
+          if (!upd) return;
+          if (upd.downloadUrl?.trim()) {
+            const probed = await probeUrl(upd.downloadUrl.trim());
+            if (probed.ok && probed.sizeBytes > 0) {
+              item.estimatedBytes = probed.sizeBytes;
+              item.sizeSource = 'verified-http';
+              item.isLargePackage = isLargePatchBytes(probed.sizeBytes);
+              item.suspiciousEstimate = false;
+              item.rawEstimatedBytes = null;
+              verifiedAny = true;
+              return;
+            }
+          }
+          const kb = extractKbNumber(upd);
+          if (kb) {
+            const affectedIds = new Set(
+              db.assetUpdates.filter((au) => au.updateId === upd.id).map((au) => au.assetId)
+            );
+            const affectedAssets = db.assets.filter((a) => affectedIds.has(a.id));
+            const cat = await probeCatalog(kb, affectedAssets);
+            if (cat.ok && cat.sizeBytes > 0) {
+              item.estimatedBytes = cat.sizeBytes;
+              item.sizeSource = 'catalog';
+              item.isLargePackage = isLargePatchBytes(cat.sizeBytes);
+              item.suspiciousEstimate = false;
+              item.rawEstimatedBytes = null;
+              verifiedAny = true;
+            }
+          }
+        })
+      );
+    }
+  }
+
+  // Recompute totals and alerts after live size verification
+  let estimatedBytes = 0;
+  let unknownSizeCount = 0;
+  for (const item of preflight.items) {
+    if ((item.status ?? 'pending') !== 'pending') continue;
+    item.isLargePackage = isLargePatchBytes(item.estimatedBytes);
+    if (item.estimatedBytes > 0) estimatedBytes += item.estimatedBytes;
+    else unknownSizeCount++;
+  }
+
+  const alerts = buildPreflightAlerts(preflight.items);
+  const recommendedReserveBytes =
+    preflight.pendingCount > 0 ? computeRecommendedDiskReserve(estimatedBytes) : 0;
+  const requiredWithReserveBytes =
+    preflight.pendingCount === 0
+      ? 0
+      : estimatedBytes > 0
+        ? estimatedBytes + recommendedReserveBytes
+        : recommendedReserveBytes;
+  const sufficientSpace =
+    preflight.pendingCount === 0
+      ? preflight.writable
+      : preflight.writable &&
+        (preflight.freeBytes === null || preflight.freeBytes >= requiredWithReserveBytes);
+
+  let warning = preflight.warning;
+  if (!preflight.writable) {
+    warning = `Download destination "${preflight.resolvedPath}" is not writable.`;
+  } else if (preflight.pendingCount > 0 && !sufficientSpace && preflight.freeBytes !== null) {
+    warning = `Not enough free disk space at "${preflight.resolvedPath}": needs at least ${formatByteSize(requiredWithReserveBytes)} (including safety buffer), but only ${preflight.freeBytes <= 0 ? '0 B' : formatByteSize(preflight.freeBytes)} is available.`;
+  } else if (sufficientSpace && warning?.startsWith('Not enough free disk space')) {
+    warning = null;
+  }
+
+  return {
+    ...preflight,
+    estimatedBytes,
+    recommendedReserveBytes,
+    requiredWithReserveBytes,
+    unknownSizeCount,
+    ...alerts,
+    sizeVerifiedAt: verifiedAny ? new Date().toISOString() : null,
+    sufficientSpace,
+    warning,
   };
 }
 
@@ -659,10 +902,20 @@ export async function collectRequiredPatchesToRepo(
       }
     }
 
+    const rawCatBytes = rawCatalogBytesForUpdate(upd);
     const itemEstimatedBytes = resolvePatchSizeBytes({
       maxDownloadSizeBytes: item.estimatedSizeBytes,
       catalogUpdate: upd,
     });
+    if (isSuspiciousWuaEstimateBytes(rawCatBytes)) {
+      notes.push(
+        `Ignored unrealistic WUA size (${formatByteSize(rawCatBytes)}) reported for ${upd.externalId}; verifying actual download size directly.`
+      );
+    } else if (isLargePatchBytes(itemEstimatedBytes)) {
+      notes.push(
+        `Large package alert (> 1 GB): ${upd.externalId} is estimated at ${formatByteSize(itemEstimatedBytes)}.`
+      );
+    }
     const willAttemptDownload =
       Boolean(upd.downloadUrl?.trim()) ||
       (!options?.skipNetworkLookups &&

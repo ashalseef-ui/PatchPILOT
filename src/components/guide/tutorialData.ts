@@ -111,8 +111,8 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
   {
     term: 'Appearance, Themes & Layout Shells',
     category: 'Deployment & Governance',
-    summary: 'Switch between 16 design styles (Frosted Glass, Technical HUD, Editorial, 2px High-Contrast, Layered Slate) under Settings → Appearance.',
-    details: 'Choose from 16 curated presets across distinct surface materials, borders, and tab styles — including Aurora Glass (light frosted glass), High-Contrast Studio (2px bold solid frames), Twilight Slate (low-glare layered dark), Monochrome Focus (zero-noise ink & paper), and Blueprint Telemetry (CAD grid HUD) — plus 4 navigation layouts, 8 accent colors, spacing density, and corner geometry. Preferences save locally in your browser without affecting fleet data.',
+    summary: 'Switch between 9 curated presets across distinct design styles (Frosted Glass, Technical HUD, Editorial, 2px High-Contrast, Layered Slate) under Settings → Appearance.',
+    details: 'Choose from 9 curated presets across distinct surface materials, borders, and tab styles — including Aurora Glass (light frosted glass), High-Contrast Studio (2px bold solid frames), Twilight Slate (low-glare layered dark), Obsidian Emerald (compact graphite workbench), Spatial Glass (midnight dot-grid frosted glass), and Swiss Editorial (flat hairline) — plus 4 navigation layouts, 8 accent colors, spacing density, and corner geometry. Preferences save locally in your browser without affecting fleet data.',
   },
   {
     term: 'Encrypted Backup & Restore (.ppbackup)',

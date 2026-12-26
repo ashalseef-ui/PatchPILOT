@@ -206,11 +206,11 @@ export function SetupWizardModal({
                     </h2>
                     <div
                       className="hidden sm:flex flex-wrap items-baseline gap-x-1.5 font-mono text-[10px] text-slate-500"
-                      title={`Last code updated: ${LAST_CODE_UPDATED}`}
+                      title={LAST_CODE_UPDATED}
                     >
                       <span className="font-semibold text-slate-600">{APP_VERSION}</span>
                       <span className="text-slate-300" aria-hidden="true">·</span>
-                      <span>Updated {LAST_CODE_UPDATED}</span>
+                      <span>{LAST_CODE_UPDATED}</span>
                     </div>
                   </div>
                 </div>

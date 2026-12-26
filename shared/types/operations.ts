@@ -369,6 +369,11 @@ export interface PatchDownloadPreflight {
   alreadyStagedCount: number;
   skippedLinuxCount: number;
   unknownSizeCount: number;
+  largePackageCount?: number;
+  largePackageAlert?: string | null;
+  unverifiedEstimateCount?: number;
+  verificationWarning?: string | null;
+  sizeVerifiedAt?: string | null;
   sufficientSpace: boolean;
   warning: string | null;
   items: Array<{
@@ -377,6 +382,11 @@ export interface PatchDownloadPreflight {
     title: string;
     estimatedBytes: number;
     targetFolder: string;
+    status?: 'pending' | 'already-staged' | 'skipped-linux';
+    sizeSource?: 'staged' | 'verified-http' | 'catalog' | 'wua-estimate' | 'unknown';
+    isLargePackage?: boolean;
+    suspiciousEstimate?: boolean;
+    rawEstimatedBytes?: number | null;
   }>;
 }
 
