@@ -488,7 +488,11 @@ export default function App() {
     });
     if (decision !== 'confirm') return;
     await h.runAndRefresh(async () => {
+      window.setTimeout(() => {
+        void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
+      }, 120);
       const res = await api.collectRequiredPatches(updateIds, categoryLabel);
+      void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
       const qCount = res.quarantinedIds?.length ?? 0;
       const failCount = res.downloadFailedIds?.length ?? 0;
       return {
@@ -516,7 +520,11 @@ export default function App() {
     });
     if (decision === 'change-location') return true;
     if (decision !== 'confirm') return false;
+    window.setTimeout(() => {
+      void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
+    }, 120);
     const res = await api.collectPatchFromUrl(payload);
+    void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
     await refreshWorkspace();
     notify(`Downloaded & verified ${res.staged.filename} (SHA-256 ${res.staged.sha256.slice(0, 12)}…).`);
     return true;
@@ -529,6 +537,19 @@ export default function App() {
     setActiveView('settings');
     setSettingsTab('appearance');
     setMobileNavOpen(false);
+  };
+
+  const showCredentialsPending =
+    (Boolean(workspace.wizardProgress?.credentialsPending) || !hasUsableCredentials) &&
+    !(activeView === 'settings' && settingsTab === 'credentials');
+
+  const openCredentialsFromReminder = () => {
+    credReturnTargetRef.current = {
+      view: activeView,
+      assetsTab,
+      updatesTab: updatesInitialTab,
+    };
+    navigateTo('credentials');
   };
 
   return (
@@ -549,6 +570,7 @@ export default function App() {
         policyConfirmed={policyConfirmed}
         unackedAlertsCount={unackedAlertsCount}
         authDisabled={Boolean(authStatus?.authDisabled)}
+        credentialsPending={showCredentialsPending}
         mobileNavOpen={mobileNavOpen}
         onNavigate={navigateTo}
         onOpenMobileNav={() => setMobileNavOpen(true)}
@@ -557,6 +579,7 @@ export default function App() {
         onOpenTutorial={() => setTutorialModalOpen(true)}
         onOpenAlerts={() => setAlertsOpen(true)}
         onOpenAppearance={openAppearanceSettings}
+        onOpenCredentials={openCredentialsFromReminder}
         onSignOut={handleSignOut}
       />
 
@@ -566,37 +589,15 @@ export default function App() {
           layout={theme.layout}
           failedDeploymentsCount={workspace.summary.failedDeployments.length}
           tenantName={workspace.tenant.name}
+          credentialsPending={showCredentialsPending}
           mobileNavOpen={mobileNavOpen}
           onCloseMobileNav={() => setMobileNavOpen(false)}
           onNavigate={navigateTo}
+          onOpenCredentials={openCredentialsFromReminder}
         />
 
         <div className="flex-1 min-w-0 flex flex-col">
           <LiveActivityStrip enabled={Boolean(workspace)} />
-
-        {(Boolean(workspace.wizardProgress?.credentialsPending) || !hasUsableCredentials) &&
-          !(activeView === 'settings' && settingsTab === 'credentials') && (
-            <div className="mx-2.5 sm:mx-3 lg:mx-4 mt-2.5 rounded-lg border border-amber-300 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-950 flex flex-wrap items-center justify-between gap-2 no-print">
-              <span>
-                <strong className="font-semibold">Credentials Pending:</strong> Scans stay blocked (
-                <span className="font-mono text-[11px]">CREDENTIALS_REQUIRED</span>) until a credential is saved.
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  credReturnTargetRef.current = {
-                    view: activeView,
-                    assetsTab,
-                    updatesTab: updatesInitialTab,
-                  };
-                  navigateTo('credentials');
-                }}
-                className="px-3 py-1 rounded-md bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 whitespace-nowrap shrink-0"
-              >
-                Add Credential
-              </button>
-            </div>
-          )}
 
         {toast && (
           <div className="fixed top-[4.5rem] right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
@@ -628,7 +629,14 @@ export default function App() {
                   onRefreshWorkspace={refreshWorkspace}
                   onRunAutoDiscovery={async () => {
                     if (!(await h.ensureCredentialsConfigured('Find Devices (Auto-Discovery)', 'Network Subnets'))) return;
-                    await h.runAndRefresh(async () => ({ msg: (await api.runAutoDiscovery()).result.summary }), 'Network discovery failed');
+                    await h.runAndRefresh(async () => {
+                      window.setTimeout(() => {
+                        void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
+                      }, 120);
+                      const out = await api.runAutoDiscovery();
+                      void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
+                      return { msg: out.result.summary };
+                    }, 'Network discovery failed');
                   }}
                   onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
                   onSyncFeeds={h.handleSyncFeeds}
@@ -657,10 +665,10 @@ export default function App() {
                     onChange={setAssetsTab}
                     tabs={[
                       { id: 'inventory', label: 'Inventory', count: workspace.assets.length },
-                      { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
-                      { id: 'lifecycle', label: 'Hardware & Warranty', count: workspace.assets.length },
                       { id: 'domain', label: 'Domain Scan' },
                       { id: 'cidr', label: 'CIDR Scan' },
+                      { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
+                      { id: 'lifecycle', label: 'Hardware & Warranty', count: workspace.assets.length },
                     ]}
                   />
                   {assetsTab === 'software' ? (

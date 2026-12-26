@@ -1,4 +1,4 @@
-import { Bell, BookOpen, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
+import { Bell, BookOpen, KeyRound, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
 import type { LayoutMode } from '../../theme/themeConfig.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
@@ -16,6 +16,7 @@ export function ConsoleHeader({
   policyConfirmed,
   unackedAlertsCount,
   authDisabled,
+  credentialsPending = false,
   mobileNavOpen = false,
   onNavigate,
   onOpenMobileNav,
@@ -24,6 +25,7 @@ export function ConsoleHeader({
   onOpenTutorial,
   onOpenAlerts,
   onOpenAppearance,
+  onOpenCredentials,
   onSignOut,
 }: {
   title: string;
@@ -34,6 +36,7 @@ export function ConsoleHeader({
   policyConfirmed: boolean;
   unackedAlertsCount: number;
   authDisabled: boolean;
+  credentialsPending?: boolean;
   mobileNavOpen?: boolean;
   onNavigate: (view: NavView) => void;
   onOpenMobileNav: () => void;
@@ -42,12 +45,14 @@ export function ConsoleHeader({
   onOpenTutorial: () => void;
   onOpenAlerts: () => void;
   onOpenAppearance: () => void;
+  onOpenCredentials?: () => void;
   onSignOut: () => void;
 }) {
   const steps = getSetupSteps(workspace, policyConfirmed);
   const done = steps.filter((s) => s.complete).length;
   const incomplete = steps.some((s) => !s.optional && !s.complete);
   const isTopRibbon = layout === 'top-ribbon';
+  const sidebarHiddenOnDesktop = isTopRibbon || layout === 'floating-dock';
 
   return (
     <header className="sticky top-0 z-30 h-16 border-b pp-header px-3 lg:px-5 flex items-center justify-between gap-3 shrink-0">
@@ -135,6 +140,21 @@ export function ConsoleHeader({
         </button>
 
         <ThemeQuickSwitcher onOpenAppearance={onOpenAppearance} />
+
+        {credentialsPending && onOpenCredentials && (
+          <button
+            type="button"
+            onClick={onOpenCredentials}
+            aria-label="Credentials pending — add credential"
+            title="Credentials pending: scans stay blocked until a credential is saved. Click to add."
+            className={`${
+              sidebarHiddenOnDesktop ? 'inline-flex' : 'inline-flex lg:hidden'
+            } items-center gap-1 px-2 py-1.5 text-[11px] font-medium rounded-md text-amber-600 dark:text-amber-300 hover:bg-[var(--pp-surface-hover)] whitespace-nowrap shrink-0 transition-colors`}
+          >
+            <KeyRound className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">Creds pending</span>
+          </button>
+        )}
 
         <button
           type="button"

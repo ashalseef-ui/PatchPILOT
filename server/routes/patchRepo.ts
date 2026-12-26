@@ -356,8 +356,22 @@ export function createPatchRepoRouter(): Router {
     const actor = req.user!;
     const tenantId = req.tenantId!;
     if (!requireVaultCredentials(db, tenantId, res)) return;
+    const actId = startActivity(tenantId, {
+      kind: 'manual-scan',
+      title: 'Scan Local Patch Storage',
+      targetLabel: 'Patch Repository',
+      currentStep: 'Scanning local patch folder and verifying SHA-256 hashes',
+      totalCount: 1,
+    });
+    const stepId = addActivityStep(tenantId, actId, {
+      label: 'Indexing staged installers and matching catalog updates',
+      status: 'running',
+    });
     try {
       const result = scanLocalPatchRepository(db, tenantId);
+      const summary = `${result.scannedCount} staged file(s), ${result.matchedCount} linked to updates`;
+      updateActivityStep(tenantId, actId, stepId, { status: 'completed', detail: summary });
+      finishActivity(tenantId, actId, 'completed', summary);
       appendAudit(
         db,
         actor,
@@ -366,7 +380,7 @@ export function createPatchRepoRouter(): Router {
         'local-repo',
         result.repoPath,
         'Prior index',
-        `${result.scannedCount} staged file(s), ${result.matchedCount} linked to updates`,
+        summary,
         'Operator scanned configured local patch storage directory'
       );
       persistDatabase();
@@ -375,9 +389,10 @@ export function createPatchRepoRouter(): Router {
         requiredPatchManifest: getRequiredPatchManifest(db),
       });
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to scan local patch repository.',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to scan local patch repository.';
+      updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
+      finishActivity(tenantId, actId, 'failed', msg);
+      res.status(400).json({ error: msg });
     }
   });
 
@@ -547,6 +562,19 @@ export function createPatchRepoRouter(): Router {
       res.status(400).json({ error: 'HTTPS vendor download url is required.' });
       return;
     }
+    const actId = startActivity(tenantId, {
+      kind: 'patch-collect',
+      title: 'Download Patch from URL',
+      targetLabel: filename?.trim() || url.slice(0, 64),
+      currentStep: 'Downloading and verifying SHA-256 checksum',
+      currentCommand: url,
+      totalCount: 1,
+    });
+    const stepId = addActivityStep(tenantId, actId, {
+      label: `Fetching ${filename?.trim() || url}`,
+      command: url,
+      status: 'running',
+    });
     try {
       const staged = await downloadPatchFromVerifiedUrl(
         db,
@@ -565,6 +593,9 @@ export function createPatchRepoRouter(): Router {
           }
         }
       }
+      const summary = `${staged.filename} (${staged.externalId} · SHA-256 ${staged.sha256.slice(0, 12)}...)`;
+      updateActivityStep(tenantId, actId, stepId, { status: 'completed', detail: summary });
+      finishActivity(tenantId, actId, 'completed', `Downloaded & verified ${staged.filename}`);
       appendAudit(
         db,
         actor,
@@ -579,9 +610,10 @@ export function createPatchRepoRouter(): Router {
       persistDatabase();
       res.status(201).json({ staged });
     } catch (err) {
-      res.status(400).json({
-        error: err instanceof Error ? err.message : 'Failed to download remote patch artifact.',
-      });
+      const msg = err instanceof Error ? err.message : 'Failed to download remote patch artifact.';
+      updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
+      finishActivity(tenantId, actId, 'failed', msg);
+      res.status(400).json({ error: msg });
     }
   }));
 

@@ -118,7 +118,7 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     term: 'Encrypted Backup & Restore (.ppbackup)',
     category: 'Deployment & Governance',
     summary: 'Lightweight passphrase-encrypted disaster recovery snapshots under Settings → Backup & Restore (and Restore from backup in the Startup Setup Wizard).',
-    details: 'Backs up your central SQLite database, devices, updates, settings, audit logs, and encrypted Credential Vault secrets—excluding downloaded patch installer binaries so backups stay small. Supports scheduled auto-backups with retention rotation, optional mirroring to an external folder or network share, preview-before-restore integrity checks, automatic pre-restore/pre-clear safety snapshots, and missing-patch re-download alerts.',
+    details: 'Backs up your central SQLite database, devices, updates, settings, audit logs, and encrypted Credential Vault secrets—excluding downloaded patch installer binaries so backups stay small. Runs on demand right on screen with retention rotation, optional mirroring to an external folder or network share, preview-before-restore integrity checks, automatic pre-restore/pre-clear safety snapshots, and missing-patch re-download alerts.',
   },
   {
     term: 'Patch Impact & Reboot Estimator',
@@ -167,7 +167,7 @@ export function buildTutorialSteps(
       definition: 'A Credential Profile stores encrypted access details (such as Domain User / Password, WinRM, SSH keys, or SNMPv3) inside SeefPatchPulse’s central SQLite database using AES-256-GCM encryption (with master encryption keys stored separately) so scans can query devices securely.',
       whyItMatters: 'Without a credential bound to an asset or AD scan, SeefPatchPulse can only check basic TCP port reachability. Credentials let it authenticate to read OS build numbers, installed applications, and patch history.',
       steps: [
-        { action: 'Open Settings → Credentials → New Credential Profile (or skip for now)', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. If you skip Step 2 in the Setup Wizard, the workspace is marked Credentials Pending and scans stay blocked (CREDENTIALS_REQUIRED) with an "Add Credential" banner that returns you to your scan view once saved.' },
+        { action: 'Open Settings → Credentials → New Credential Profile (or skip for now)', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. If you skip Step 2 in the Setup Wizard, scans stay blocked (CREDENTIALS_REQUIRED) with a compact "Creds pending" link tucked in the sidebar/header that returns you to your scan view once saved.' },
         { action: 'Enter identity details & secret', detail: 'Provide Username, Domain / Realm (if applicable), and Password or private key, then click "Encrypt & Store Profile".' },
         { action: 'Bind to compatible assets (or select in Domain Scan)', detail: 'Click "Bind" on the credential row (or enable "Auto-bind unassigned compatible fleet assets") to attach the profile to your Windows, Linux, or network assets.' },
       ],
@@ -189,8 +189,8 @@ export function buildTutorialSteps(
       whyItMatters: 'You cannot track missing patches or compliance until devices exist in Assets. Discovery automates onboarding entire subnets or AD organizational units instead of adding hosts one by one.',
       steps: [
         { action: 'Open Startup Wizard, Overview "Discover assets", or Assets → CIDR / Domain Scan', detail: 'When no endpoints exist yet, Overview shows a "Discover assets" button straight into discovery. In the 3-step Startup Wizard, add manual devices by IP or endpoint name (comma-separated supported), run a full-range CIDR sweep, or jump to AD Domain Scan—with live progress %, counts, and a Stop button. Discovery is optional: click Finish Setup anytime (even with zero devices found) to go straight to Endpoints.' },
-        { action: 'Run the scan (optionally auto-add new devices)', detail: 'Click "Run CIDR Scan" to preview discovered computers and choose which to import — or check "Auto-add new devices" to enroll newly found Windows hosts directly into Endpoints. Scheduled background sweeps live under Settings → Policy & Safety → Advanced.' },
-        { action: 'Import selected hosts to Endpoints (without background scan)', detail: 'In Domain/CIDR Scan, select endpoints and click "Import Selected" to enroll them with the selected credential and mark reachability/login status — without starting heavy automatic scans.' },
+        { action: 'Run the scan (optionally auto-add new devices)', detail: 'Click "Run CIDR Scan" to preview discovered computers with live progress on screen and choose which to import — or check "Auto-add new devices" to enroll newly found Windows hosts directly into Endpoints. Every scan runs only when triggered on screen.' },
+        { action: 'Import selected hosts to Endpoints (without extra scan)', detail: 'In Domain/CIDR Scan, select endpoints and click "Import Selected" to enroll them with the selected credential and mark reachability/login status — without starting extra automatic scans.' },
       ],
       keyOutputs: [
         'Devices appear in Endpoints with the selected or default vaulted credential bound',

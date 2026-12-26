@@ -1,6 +1,7 @@
 import {
   GitBranch,
   HardDrive,
+  KeyRound,
   LayoutDashboard,
   PackageCheck,
   Settings,
@@ -37,17 +38,21 @@ export function ConsoleSidebar({
   layout = 'sidebar',
   failedDeploymentsCount,
   tenantName,
+  credentialsPending = false,
   mobileNavOpen,
   onCloseMobileNav,
   onNavigate,
+  onOpenCredentials,
 }: {
   activeView: PrimaryView;
   layout?: LayoutMode;
   failedDeploymentsCount: number;
   tenantName: string;
+  credentialsPending?: boolean;
   mobileNavOpen: boolean;
   onCloseMobileNav: () => void;
   onNavigate: (view: NavView) => void;
+  onOpenCredentials?: () => void;
 }) {
   const coreNav = PRIMARY_NAV.filter((n) => n.group === 'core');
   const systemNav = PRIMARY_NAV.filter((n) => n.group === 'system');
@@ -184,6 +189,28 @@ export function ConsoleSidebar({
             ))}
           </div>
         </nav>
+
+        {credentialsPending && onOpenCredentials && (
+          <div className={`px-3 pb-2 ${isRail ? 'lg:px-2' : ''}`}>
+            <button
+              type="button"
+              onClick={onOpenCredentials}
+              aria-label="Credentials pending — add credential"
+              title="Credentials pending: scans stay blocked until a credential is saved. Click to add."
+              className={`w-full flex items-center rounded-md border border-amber-500/30 bg-amber-500/10 text-amber-600 dark:text-amber-300 hover:bg-amber-500/15 text-[11px] font-medium transition-colors ${
+                isRail ? 'justify-center p-2 lg:px-0' : 'justify-between gap-2 px-2.5 py-1.5'
+              }`}
+            >
+              <span className="flex items-center gap-1.5 min-w-0">
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span className={`truncate ${isRail ? 'lg:hidden' : ''}`}>Creds pending</span>
+              </span>
+              <span className={`text-[10px] font-semibold shrink-0 ${isRail ? 'lg:hidden' : ''}`}>
+                Add
+              </span>
+            </button>
+          </div>
+        )}
 
         <div
           className={`px-3.5 py-2.5 border-t border-[var(--pp-border-subtle)] text-xs text-[var(--pp-text-muted)] ${

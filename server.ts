@@ -3,13 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
-import type { UserAccount } from './shared/types/index.ts';
 import { getErrorMessage } from './shared/utils.ts';
-import { startDiscoveryScheduler } from './server/domain-scan/scheduler.ts';
-import { appendAudit, getDatabase, persistDatabase } from './server/engine/context.ts';
-import { recordDailyTrendSnapshot } from './server/engine/reporting.ts';
-import { syncLiveVulnerabilityFeeds } from './server/feeds/index.ts';
-import { triggerAlertWebhookAsync } from './server/security/middleware.ts';
 import { createAdminRouter } from './server/routes/admin/index.ts';
 import { createAssetsRouter } from './server/routes/assets/index.ts';
 import { createAuthRouter } from './server/routes/auth.ts';
@@ -23,8 +17,7 @@ import { createUninstallsRouter } from './server/routes/uninstalls.ts';
 import { createUpdatesRouter } from './server/routes/updates.ts';
 import { createUpdateSourcesRouter } from './server/routes/updateSources.ts';
 import { createWorkspaceRouter } from './server/routes/workspace.ts';
-import { startBackupScheduler } from './server/services/backup/index.ts';
-import { closeStorage, getPlatformState, runInTenantContext } from './server/storage/index.ts';
+import { closeStorage } from './server/storage/index.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -184,78 +177,6 @@ export function createApiApp(): express.Express {
   return app;
 }
 
-function startFeedSyncScheduler(): void {
-  const syncingTenants = new Set<string>();
-  const runScheduledFeedSyncCheck = async () => {
-    const tenants = getPlatformState().tenants;
-    for (const tenant of tenants) {
-      if (syncingTenants.has(tenant.id)) continue;
-      try {
-        await runInTenantContext(tenant.id, async () => {
-          const db = getDatabase();
-          const intervalHours = db.settings.autoSyncFeedsHours || 0;
-          if (db.settings.manualScanOnly || intervalHours <= 0) return;
-
-          const lastMs = db.settings.lastFeedSyncAt ? Date.parse(db.settings.lastFeedSyncAt) : NaN;
-          const due =
-            !Number.isFinite(lastMs) || Date.now() - lastMs >= intervalHours * 3_600_000;
-          if (!due) return;
-
-          syncingTenants.add(tenant.id);
-          try {
-            const result = await syncLiveVulnerabilityFeeds(db);
-            db.settings.lastFeedSyncAt = new Date().toISOString();
-            const sysActor: UserAccount = db.users.find((u) => u.role === 'Administrator') || {
-              id: 'usr-scheduler',
-              name: 'Scheduled Feed Sync',
-              email: 'scheduler@seefpatchpulse.local',
-              role: 'Administrator',
-              department: 'System',
-              active: true,
-            };
-            appendAudit(
-              db,
-              sysActor,
-              'SCHEDULED_FEEDS_SYNCED',
-              'UpdateCatalog',
-              'cisa-msrc-epss',
-              'Scheduled Threat Intel Feed Sync',
-              'Prior catalog',
-              `+${result.importedCount} updates imported (${result.matchedPairs} asset assessments, ${result.epssEnrichedCount} EPSS-scored, ${result.nvdEnrichedCount} NVD CVSS-scored)`,
-              result.errors.length > 0
-                ? `Scheduled sync warnings: ${result.errors.join('; ')}`
-                : `Automatic ${intervalHours}h schedule completed cleanly`
-            );
-            recordDailyTrendSnapshot(db);
-            persistDatabase();
-            if (result.importedCount > 0 || result.matchedPairs > 0) {
-              triggerAlertWebhookAsync(
-                tenant.id,
-                'KEV / Vulnerability Feed Match',
-                'Vulnerability',
-                sysActor
-              );
-            }
-          } catch (err) {
-            console.error(`[feeds] Scheduled sync failed for tenant ${tenant.id}:`, err);
-          } finally {
-            syncingTenants.delete(tenant.id);
-          }
-        });
-      } catch (err) {
-        syncingTenants.delete(tenant.id);
-        console.error(`[feeds] Tenant feed sync context error for ${tenant.id}:`, err);
-      }
-    }
-  };
-
-  setInterval(() => {
-    void runScheduledFeedSyncCheck().catch((err) => {
-      console.error('[feeds] Scheduled feed check error:', err);
-    });
-  }, 15 * 60_000).unref();
-}
-
 async function createServer(): Promise<void> {
   const app = createApiApp();
 
@@ -328,10 +249,6 @@ async function createServer(): Promise<void> {
   };
   process.once('SIGTERM', () => handleShutdown('SIGTERM'));
   process.once('SIGINT', () => handleShutdown('SIGINT'));
-
-  startFeedSyncScheduler();
-  startDiscoveryScheduler();
-  startBackupScheduler();
 }
 
 const isMainEntry =

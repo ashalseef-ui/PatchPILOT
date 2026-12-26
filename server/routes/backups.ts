@@ -18,6 +18,7 @@ import {
   restoreEncryptedBackup,
   updateBackupConfig,
 } from '../services/backup/index.ts';
+import { addActivityStep, finishActivity, startActivity, updateActivityStep } from '../services/activityTracker.ts';
 import { DEFAULT_TENANT_ID } from '../storage/store.ts';
 import type { BackupRestoreMode } from '../../shared/types/index.ts';
 
@@ -58,7 +59,7 @@ export function createBackupsRouter(): express.Router {
       clearSavedPassphrase?: boolean;
     };
     const config = updateBackupConfig({
-      enabled: body.enabled,
+      enabled: false,
       intervalHours: body.intervalHours,
       retentionCount: body.retentionCount,
       externalDir: body.externalDir,
@@ -97,12 +98,44 @@ export function createBackupsRouter(): express.Router {
           ? body.passphrase.trim()
           : undefined;
 
-      const result = createEncryptedBackup({
-        reason: 'manual',
-        passphraseOverride,
-        includeKeys: true,
-        persistToDisk: body.persistToDisk !== false,
+      const tenantId = req.tenantId || DEFAULT_TENANT_ID;
+      const actId = startActivity(tenantId, {
+        kind: 'deployment',
+        title: 'Encrypted Backup',
+        targetLabel: 'SQLite & Credential Vault',
+        currentStep: 'Creating encrypted .ppbackup archive',
+        totalCount: 1,
       });
+      const stepId = addActivityStep(tenantId, actId, {
+        label: 'Snapshotting SQLite database & encrypting archive',
+        status: 'running',
+      });
+      let result: ReturnType<typeof createEncryptedBackup>;
+      try {
+        result = createEncryptedBackup({
+          reason: 'manual',
+          passphraseOverride,
+          includeKeys: true,
+          persistToDisk: body.persistToDisk !== false,
+        });
+        updateActivityStep(tenantId, actId, stepId, {
+          status: result.externalCopyError ? 'warning' : 'completed',
+          detail: result.externalCopyError
+            ? `Created ${result.archive.filename} (external copy warning: ${result.externalCopyError})`
+            : `Created ${result.archive.filename} (${result.archive.sizeBytes} bytes)`,
+        });
+        finishActivity(
+          tenantId,
+          actId,
+          result.externalCopyError ? 'warning' : 'completed',
+          `Backup saved: ${result.archive.filename}`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Backup creation failed.';
+        updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
+        finishActivity(tenantId, actId, 'failed', msg);
+        throw err;
+      }
 
       const db = getDatabase();
       appendAudit(
@@ -238,15 +271,39 @@ export function createBackupsRouter(): express.Router {
         return;
       }
       const mode: BackupRestoreMode = body.mode === 'data-only' ? 'data-only' : 'full';
-      const result = restoreEncryptedBackup({
-        backupId: typeof body.backupId === 'string' ? body.backupId : undefined,
-        archiveContent: typeof body.archiveContent === 'string' ? body.archiveContent : undefined,
-        filename: typeof body.filename === 'string' ? body.filename : undefined,
-        passphrase: body.passphrase,
-        mode,
-        actor: req.user!,
+      const tenantId = req.tenantId || DEFAULT_TENANT_ID;
+      const actId = startActivity(tenantId, {
+        kind: 'deployment',
+        title: 'Backup Restore',
+        targetLabel: body.filename || body.backupId || 'Uploaded Archive',
+        currentStep: 'Verifying and restoring encrypted archive',
+        totalCount: 1,
       });
-      res.json({ result });
+      const stepId = addActivityStep(tenantId, actId, {
+        label: `Restoring ${mode} archive`,
+        status: 'running',
+      });
+      try {
+        const result = restoreEncryptedBackup({
+          backupId: typeof body.backupId === 'string' ? body.backupId : undefined,
+          archiveContent: typeof body.archiveContent === 'string' ? body.archiveContent : undefined,
+          filename: typeof body.filename === 'string' ? body.filename : undefined,
+          passphrase: body.passphrase,
+          mode,
+          actor: req.user!,
+        });
+        updateActivityStep(tenantId, actId, stepId, {
+          status: 'completed',
+          detail: 'Restore completed and verified',
+        });
+        finishActivity(tenantId, actId, 'completed', 'Backup restore complete');
+        res.json({ result });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Backup restore failed.';
+        updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
+        finishActivity(tenantId, actId, 'failed', msg);
+        throw err;
+      }
     })
   );
 

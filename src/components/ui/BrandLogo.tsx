@@ -67,54 +67,29 @@ export function BrandMark({
 }
 
 /**
- * Full horizontal SeefPatchPulse brand lockup cropped cleanly from the official asset
- * for white/light hero cards such as the AuthGate header.
+ * Horizontal SeefPatchPulse brand lockup for light hero cards such as the AuthGate header,
+ * pairing the official clipped shield badge with crisp wordmark & subtitle typography.
  */
 export function BrandFullLockup({ className = '' }: { className?: string }) {
-  const [imgError, setImgError] = useState(false);
-
-  if (imgError) {
-    return (
-      <div className={`flex items-center gap-3 ${className}`}>
-        <BrandMark size="lg" />
-        <div className="min-w-0">
-          <div className="font-display text-xl tracking-tight text-slate-900">
-            <span className="font-bold">Seef</span>
-            <span className="font-medium">Patch</span>
-            <span className="font-bold text-sky-500">Pulse</span>
-          </div>
-          <div className="text-[10px] tracking-[0.07em] uppercase text-slate-500 font-semibold">
-            Al Seef Hospital • Internal Patch Management
-          </div>
+  return (
+    <div className={`flex items-center justify-center gap-3.5 py-1.5 select-none ${className}`}>
+      <BrandMark size="lg" />
+      <div className="min-w-0 text-left">
+        <div className="font-display text-2xl tracking-tight text-slate-900 leading-none">
+          <span className="font-bold">Seef</span>
+          <span className="font-medium">Patch</span>
+          <span className="font-bold text-sky-500">Pulse</span>
+        </div>
+        <div className="text-[10.5px] tracking-[0.07em] uppercase text-slate-500 font-semibold mt-1.5">
+          Al Seef • Internal Patch Management
         </div>
       </div>
-    );
-  }
-
-  return (
-    <div
-      className={`relative w-full aspect-[866/258] overflow-hidden bg-white select-none ${className}`}
-    >
-      <img
-        src={BRAND_LOGO_SRC}
-        alt="SeefPatchPulse — Al Seef Hospital Internal Patch Management"
-        referrerPolicy="no-referrer"
-        draggable={false}
-        onError={() => setImgError(true)}
-        className="absolute max-w-none max-h-none pointer-events-none select-none"
-        style={{
-          width: '118.24%',
-          height: '396.9%',
-          left: '-9.12%',
-          top: '-148.45%',
-        }}
-      />
     </div>
   );
 }
 
 /**
- * Main SeefPatchPulse navigation & header brand lockup with optional hospital subtitle.
+ * Main SeefPatchPulse navigation & header brand lockup with optional subtitle.
  */
 export function BrandLogo({
   size = 'md',
@@ -145,7 +120,7 @@ export function BrandLogo({
             <span
               className={`hidden sm:block font-sans font-semibold tracking-[0.06em] uppercase text-[var(--pp-text-muted)] mt-0.5 leading-tight ${SUBTITLE_SIZE_CLASS[size]}`}
             >
-              Al Seef Hospital • Internal Patch Management
+              Al Seef • Internal Patch Management
             </span>
           )}
         </span>

@@ -2,7 +2,6 @@ import { ChevronDown, ChevronUp, Download, Settings as SettingsIcon, Trash2 } fr
 import { useState } from 'react';
 import { DEFAULT_RISK_SLA_DAYS, type RiskTier } from '../../../shared/risk.ts';
 import type { GovernanceSettings } from '../../../shared/types/index.ts';
-import { formatShortDate } from '../ui/StatusBadge.tsx';
 
 export function GovernancePolicyTab({
   settings,
@@ -59,22 +58,13 @@ export function GovernancePolicyTab({
             />
           </div>
 
-          {/* Core Scan Mode Toggle */}
-          <label className="flex items-start gap-2.5 p-3 rounded-lg border border-slate-200 bg-slate-50/50 cursor-pointer">
-            <input
-              type="checkbox"
-              className="mt-0.5"
-              disabled={!isAdmin}
-              checked={settings.manualScanOnly}
-              onChange={(e) => onSettingsChange({ ...settings, manualScanOnly: e.target.checked })}
-            />
-            <span>
-              <span className="font-semibold text-slate-900 block">Manual Scan Only</span>
-              <span className="text-[11px] text-slate-600 block mt-0.5">
-                Disables automatic background sweeps; scans run only when you trigger them.
-              </span>
-            </span>
-          </label>
+          {/* Core Scan Mode Notice */}
+          <div className="p-3 rounded-lg border border-slate-200 bg-slate-50/70 space-y-0.5">
+            <div className="font-semibold text-slate-900">On-Screen Manual Execution Only</div>
+            <p className="text-[11px] text-slate-600">
+              All endpoint scans, threat checks, and network sweeps run only when triggered directly on screen with live visible progress. Background schedulers and silent sweeps are disabled.
+            </p>
+          </div>
 
           <label className="flex items-center gap-2.5 p-3 rounded-lg border border-slate-200 cursor-pointer">
             <input
@@ -130,90 +120,6 @@ export function GovernancePolicyTab({
                       />
                     </div>
                   ))}
-                </div>
-
-                {/* Auto Vulnerability Feed Sync */}
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
-                  <div>
-                    <div className="text-xs font-medium text-slate-800">
-                      Auto Vulnerability Feed Sync (hrs)
-                    </div>
-                    <div className="text-[11px] text-slate-500">
-                      0 = manual only
-                      {settings.lastFeedSyncAt ? ` · Last sync ${formatShortDate(settings.lastFeedSyncAt)}` : ''}
-                    </div>
-                  </div>
-                  <input
-                    type="number"
-                    min={0}
-                    max={168}
-                    disabled={!isAdmin}
-                    value={settings.autoSyncFeedsHours ?? 0}
-                    onChange={(e) =>
-                      onSettingsChange({ ...settings, autoSyncFeedsHours: Number(e.target.value) })
-                    }
-                    className="w-24 font-mono text-xs border border-slate-300 rounded-md px-2 py-1.5 bg-white text-right disabled:bg-slate-50"
-                  />
-                </div>
-
-                {/* Auto Network Discovery */}
-                <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <div>
-                    <div className="text-xs font-medium text-slate-800">
-                      Scheduled Network Discovery
-                    </div>
-                    {settings.lastAutoDiscoveryAt && (
-                      <div className="text-[11px] text-slate-500">
-                        Last sweep {formatShortDate(settings.lastAutoDiscoveryAt)}
-                        {settings.lastAutoDiscoverySummary ? ` · ${settings.lastAutoDiscoverySummary}` : ''}
-                      </div>
-                    )}
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                    <div className="sm:col-span-4 flex items-center gap-2">
-                      <span className="text-[11px] text-slate-600 whitespace-nowrap">Every (hrs)</span>
-                      <input
-                        type="number"
-                        min={0}
-                        max={168}
-                        disabled={!isAdmin}
-                        value={settings.autoDiscoveryIntervalHours ?? 0}
-                        onChange={(e) =>
-                          onSettingsChange({
-                            ...settings,
-                            autoDiscoveryIntervalHours: Number(e.target.value),
-                          })
-                        }
-                        className="w-full font-mono text-xs border border-slate-300 rounded-md px-2 py-1.5 text-right bg-white disabled:bg-slate-50"
-                      />
-                    </div>
-                    <div className="sm:col-span-8">
-                      <input
-                        type="text"
-                        disabled={!isAdmin}
-                        placeholder="Target CIDRs e.g. 192.168.1.0/24, 10.20.0.0/24"
-                        value={settings.autoDiscoveryCidrs ?? ''}
-                        onChange={(e) =>
-                          onSettingsChange({ ...settings, autoDiscoveryCidrs: e.target.value })
-                        }
-                        className="w-full font-mono text-xs border border-slate-300 rounded-md px-2.5 py-1.5 bg-white disabled:bg-slate-50"
-                      />
-                    </div>
-                  </div>
-                  <label className="inline-flex items-center gap-2 text-[11px] text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={!isAdmin}
-                      checked={Boolean(settings.autoImportDiscoveredHosts)}
-                      onChange={(e) =>
-                        onSettingsChange({
-                          ...settings,
-                          autoImportDiscoveredHosts: e.target.checked,
-                        })
-                      }
-                    />
-                    <span>Automatically add discovered hosts to Endpoints</span>
-                  </label>
                 </div>
 
                 {/* Rollout Protection & Signature Policy */}

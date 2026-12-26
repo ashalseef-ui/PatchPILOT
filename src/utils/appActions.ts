@@ -145,6 +145,12 @@ export function buildAppHandlers(ctx: {
     return { message: `Uninstall job for "${job.packageName}" is ${job.status}.`, isError: false };
   };
 
+  const triggerImmediateActivityPoll = () => {
+    window.setTimeout(() => {
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
+    }, 120);
+  };
+
   const runUninstallBatch = async (opts: {
     kind: 'patch' | 'software';
     title: string;
@@ -208,6 +214,7 @@ export function buildAppHandlers(ctx: {
       };
 
       for (const item of opts.items) {
+        triggerImmediateActivityPoll();
         const res = await api.createUninstallJob({
           packageName: item.packageName,
           targetAssetIds: item.targetAssetIds,
@@ -229,6 +236,7 @@ export function buildAppHandlers(ctx: {
         }
       }
 
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       await refreshWorkspace();
       if (opts.items.length === 1 && lastJob) {
         const outcome = describeUninstallJobOutcome(lastJob);
@@ -351,10 +359,12 @@ export function buildAppHandlers(ctx: {
       return;
     }
     await runAndRefresh(async () => {
+      triggerImmediateActivityPoll();
       const res = await api.executeDeployment(deploymentId, {
         ...credsPayload,
         ...(options?.targetAssetIds?.length ? { targetAssetIds: options.targetAssetIds } : {}),
       });
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       const sum = res.executionSummary ?? res.deployment.executionSummary;
       const details: string[] = [
         `${res.deployment.successCount} ok`,
@@ -393,12 +403,14 @@ export function buildAppHandlers(ctx: {
     const credsPayload = await authorizeDeploymentAction(deploymentId, 'rollback', options);
     if (!credsPayload) return;
     await runAndRefresh(async () => {
+      triggerImmediateActivityPoll();
       const res = await api.rollbackDeployment(deploymentId, {
         reason,
         ...(options?.targetAssetIds?.length ? { targetAssetIds: options.targetAssetIds } : {}),
         ...(options?.recordOnly ? { recordOnly: true } : {}),
         ...credsPayload,
       });
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       const parts: string[] = [];
       if (res.rolledBackCount > 0) parts.push(`${res.rolledBackCount} reverted`);
       if (res.rebootRequiredCount > 0) parts.push(`${res.rebootRequiredCount} awaiting reboot`);
@@ -416,12 +428,6 @@ export function buildAppHandlers(ctx: {
         err: res.failedCount > 0 && res.rolledBackCount === 0 && res.queuedCount === 0,
       };
     }, 'Rollback failed');
-  };
-
-  const triggerImmediateActivityPoll = () => {
-    window.setTimeout(() => {
-      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
-    }, 120);
   };
 
   const handleDiscoverLocal = async (verb: 'Discovered' | 'Scan complete'): Promise<boolean> => {
@@ -577,10 +583,12 @@ export function buildAppHandlers(ctx: {
 
     try {
       await runAndRefresh(async () => {
+        triggerImmediateActivityPoll();
         const res = await api.orchestrateDeploymentReboots(deploymentId, {
           ...options,
           ...credsPayload,
         });
+        void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
         const s = res.summary;
         return {
           msg:
@@ -614,11 +622,13 @@ export function buildAppHandlers(ctx: {
         });
         if (approvalChoice) {
           await runAndRefresh(async () => {
+            triggerImmediateActivityPoll();
             const res = await api.orchestrateDeploymentReboots(deploymentId, {
               ...options,
               ...credsPayload,
               approvedReboot: true,
             });
+            void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
             const s = res.summary;
             return {
               msg: `Reboot orchestration approved & executed (${s.strategy}): ${s.rebootedAndVerifiedCount} verified, ${s.triggeredCount} rebooting.`,

@@ -50,7 +50,8 @@ function barTone(status: ActivityStatus): string {
 
 export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
   const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [userExpandedIds, setUserExpandedIds] = useState<Set<string>>(() => new Set());
+  const [userCollapsedIds, setUserCollapsedIds] = useState<Set<string>>(() => new Set());
   const [showTechLog, setShowTechLog] = useState(false);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(() => new Set());
@@ -166,6 +167,32 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
   if (!enabled || !primaryTask) return null;
 
+  const expanded =
+    primaryTask.status === 'running'
+      ? !userCollapsedIds.has(primaryTask.id)
+      : userExpandedIds.has(primaryTask.id);
+
+  const toggleExpanded = () => {
+    const tid = primaryTask.id;
+    if (expanded) {
+      setUserCollapsedIds((prev) => new Set(prev).add(tid));
+      setUserExpandedIds((prev) => {
+        if (!prev.has(tid)) return prev;
+        const next = new Set(prev);
+        next.delete(tid);
+        return next;
+      });
+    } else {
+      setUserExpandedIds((prev) => new Set(prev).add(tid));
+      setUserCollapsedIds((prev) => {
+        if (!prev.has(tid)) return prev;
+        const next = new Set(prev);
+        next.delete(tid);
+        return next;
+      });
+    }
+  };
+
   const progressText = getActivityProgressLabel(primaryTask);
   const progressPct = getActivityProgressPct(primaryTask);
 
@@ -181,30 +208,30 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
   return (
     <div
-      className={`sticky top-12 z-20 border-b backdrop-blur-sm no-print ${barTone(primaryTask.status)}`}
+      className={`sticky top-16 z-20 border-b backdrop-blur-sm no-print ${barTone(primaryTask.status)}`}
       role="status"
       aria-live="polite"
     >
-      {/* Compact collapsed bar */}
+      {/* Live activity summary bar */}
       <div className="px-3 lg:px-4 py-1.5 flex items-center justify-between gap-2.5 w-full text-xs">
         <button
           type="button"
-          onClick={() => setExpanded((v) => !v)}
+          onClick={toggleExpanded}
           className="flex items-center gap-2.5 min-w-0 flex-1 text-left"
         >
           <StatusIcon status={primaryTask.status} className="w-4 h-4 shrink-0" />
-          <span className="font-semibold text-slate-900 whitespace-nowrap shrink-0">
+          <span className="font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0">
             {primaryTask.title}
           </span>
-          <span className="font-mono text-[11px] text-slate-700 truncate max-w-[200px] shrink-0">
+          <span className="font-mono text-[11px] text-slate-700 dark:text-slate-300 truncate max-w-[200px] shrink-0">
             {primaryTask.targetLabel}
           </span>
-          <span className="hidden sm:inline text-slate-400">·</span>
-          <span className="hidden sm:inline text-slate-700 truncate flex-1 min-w-0">
+          <span className="hidden sm:inline text-slate-400 dark:text-slate-500">·</span>
+          <span className="hidden sm:inline text-slate-700 dark:text-slate-200 truncate flex-1 min-w-0">
             {primaryTask.currentStep}
           </span>
           {(snapshot?.active.length ?? 0) > 1 && (
-            <span className="rounded border border-blue-200 bg-white/80 px-1.5 py-0.5 text-[10px] font-medium text-blue-800 whitespace-nowrap shrink-0">
+            <span className="rounded border border-blue-200 dark:border-blue-700 bg-white/80 dark:bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-medium text-blue-800 dark:text-blue-200 whitespace-nowrap shrink-0">
               +{(snapshot?.active.length ?? 1) - 1} more
             </span>
           )}
@@ -212,19 +239,19 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
 
         <div className="flex items-center gap-2.5 shrink-0">
           {(progressPct !== null || progressText) && (
-            <span className="font-mono text-[11px] font-semibold text-slate-800 tabular-nums whitespace-nowrap">
+            <span className="font-mono text-[11px] font-semibold text-slate-800 dark:text-slate-100 tabular-nums whitespace-nowrap">
               {progressPct !== null ? `${progressPct}%` : ''}
               {progressPct !== null && progressText ? ' · ' : ''}
               {progressText ?? ''}
             </span>
           )}
-          <span className="font-mono text-[11px] text-slate-600 tabular-nums">{elapsed}</span>
+          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">{elapsed}</span>
           {primaryTask.status === 'running' && (
             <button
               type="button"
               disabled={stoppingIds.has(primaryTask.id) || stoppingAll}
               onClick={() => void handleStopTask(primaryTask.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-300 bg-white text-[11px] font-semibold text-red-700 hover:bg-red-50 disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-300 dark:border-red-700 bg-white dark:bg-slate-900 text-[11px] font-semibold text-red-700 dark:text-red-300 hover:bg-red-50 dark:hover:bg-red-950/60 disabled:opacity-60 disabled:cursor-not-allowed whitespace-nowrap"
             >
               <Square className="w-2.5 h-2.5 fill-current" />
               <span>
@@ -245,8 +272,8 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
           <button
             type="button"
             aria-expanded={expanded}
-            onClick={() => setExpanded((v) => !v)}
-            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300/80 bg-white/90 text-[11px] font-medium text-slate-700 hover:bg-white hover:text-slate-900 whitespace-nowrap"
+            onClick={toggleExpanded}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded border border-slate-300/80 dark:border-slate-700 bg-white/90 dark:bg-slate-900/90 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-white dark:hover:bg-slate-800 whitespace-nowrap"
           >
             <Terminal className="w-3 h-3" />
             <span>{expanded ? 'Hide' : 'Details'}</span>
@@ -257,14 +284,14 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
               type="button"
               aria-label="Dismiss activity bar"
               onClick={() => {
-                setExpanded(false);
+                setUserExpandedIds(new Set());
                 setDismissedIds((prev) => {
                   const next = new Set(prev);
                   for (const t of snapshot?.recent ?? []) next.add(t.id);
                   return next;
                 });
               }}
-              className="p-1 rounded text-slate-500 hover:text-slate-900 hover:bg-white/70"
+              className="p-1 rounded text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/70 dark:hover:bg-slate-800"
             >
               <X className="w-3.5 h-3.5" />
             </button>

@@ -1,7 +1,6 @@
 import {
   AlertTriangle,
   Archive,
-  CheckCircle2,
   Download,
   Eye,
   EyeOff,
@@ -54,8 +53,6 @@ export function BackupRestoreTab({
   const [archives, setArchives] = useState<BackupArchiveSummary[]>([]);
   const [missingPatches, setMissingPatches] = useState<MissingPatchBinaryReport | null>(null);
 
-  const [enabled, setEnabled] = useState(false);
-  const [intervalHours, setIntervalHours] = useState(24);
   const [retentionCount, setRetentionCount] = useState(14);
   const [externalDir, setExternalDir] = useState('');
   const [alertOnFailure, setAlertOnFailure] = useState(true);
@@ -79,8 +76,6 @@ export function BackupRestoreTab({
       setConfig(data.config);
       setArchives(data.archives);
       setMissingPatches(data.missingPatches);
-      setEnabled(data.config.enabled);
-      setIntervalHours(data.config.intervalHours);
       setRetentionCount(data.config.retentionCount);
       setExternalDir(data.config.externalDir);
       setAlertOnFailure(data.config.alertOnFailure);
@@ -107,8 +102,7 @@ export function BackupRestoreTab({
     setSavingConfig(true);
     try {
       const res = await api.updateBackupConfig({
-        enabled,
-        intervalHours,
+        enabled: false,
         retentionCount,
         externalDir,
         alertOnFailure,
@@ -116,7 +110,7 @@ export function BackupRestoreTab({
       });
       setConfig(res.config);
       setNewPassphrase('');
-      onNotify('Backup schedule & encryption settings saved.');
+      onNotify('Backup retention & encryption settings saved.');
       await loadBackups();
     } catch (err) {
       onNotify(formatFriendlyError(getErrorMessage(err), 'Could not save backup settings.'), true);
@@ -133,6 +127,7 @@ export function BackupRestoreTab({
       );
       setConfig(res.config);
       setArchives(res.archives);
+      void import('../../utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
       if (res.externalCopyError) {
         onNotify(`Backup saved locally, but external copy failed: ${res.externalCopyError}`, true);
       } else {
@@ -152,6 +147,7 @@ export function BackupRestoreTab({
         newPassphrase.trim() ? { passphrase: newPassphrase.trim() } : undefined
       );
       downloadBlob(res.blob, res.filename);
+      void import('../../utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
       if (res.warning) {
         onNotify(`Downloaded backup (external copy warning: ${res.warning})`, true);
       } else {
@@ -190,16 +186,9 @@ export function BackupRestoreTab({
       {/* Compact Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
-          <div className="text-[11px] text-slate-500">Auto-Backup</div>
+          <div className="text-[11px] text-slate-500">Backup Mode</div>
           <div className="mt-1 flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-            {config?.enabled ? (
-              <>
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>Every {config.intervalHours}h</span>
-              </>
-            ) : (
-              <span className="text-slate-600">Off</span>
-            )}
+            <span className="text-slate-700">Manual On-Screen</span>
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white px-4 py-3">
@@ -296,27 +285,18 @@ export function BackupRestoreTab({
         </div>
       </div>
 
-      {/* Automatic Backup Schedule & Settings */}
+      {/* Backup Retention, Encryption & External Copy */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-semibold text-slate-900 flex items-center gap-2">
               <FolderSync className="w-4 h-4 text-slate-700" />
-              <span>Automatic Schedule &amp; External Copy</span>
+              <span>Encryption, Retention &amp; External Copy</span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Automatic backups run in the background, rotate old files automatically, and optionally mirror every snapshot to another drive or NAS share.
+              Backups run only when triggered on screen, rotate older archives by your retention count, and optionally mirror snapshots to another drive or NAS share.
             </p>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => setEnabled(e.target.checked)}
-              className="rounded border-slate-300 text-blue-700 focus:ring-blue-600"
-            />
-            <span>Enable Auto-Backup</span>
-          </label>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -356,37 +336,19 @@ export function BackupRestoreTab({
             </p>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <label htmlFor="backup-interval" className="block font-medium text-slate-700">
-                Frequency
-              </label>
-              <select
-                id="backup-interval"
-                value={intervalHours}
-                onChange={(e) => setIntervalHours(Number(e.target.value))}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 bg-white"
-              >
-                <option value={6}>Every 6 hours</option>
-                <option value={12}>Every 12 hours</option>
-                <option value={24}>Daily (24 hours)</option>
-                <option value={168}>Weekly (7 days)</option>
-              </select>
-            </div>
-            <div className="space-y-1.5">
-              <label htmlFor="backup-retention" className="block font-medium text-slate-700">
-                Keep Latest
-              </label>
-              <input
-                id="backup-retention"
-                type="number"
-                min={3}
-                max={100}
-                value={retentionCount}
-                onChange={(e) => setRetentionCount(Number(e.target.value) || 14)}
-                className="w-full rounded-md border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 tabular-nums"
-              />
-            </div>
+          <div className="space-y-1.5">
+            <label htmlFor="backup-retention" className="block font-medium text-slate-700">
+              Keep Latest Archives
+            </label>
+            <input
+              id="backup-retention"
+              type="number"
+              min={3}
+              max={100}
+              value={retentionCount}
+              onChange={(e) => setRetentionCount(Number(e.target.value) || 14)}
+              className="w-full max-w-[160px] rounded-md border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 tabular-nums"
+            />
           </div>
 
           <div className="md:col-span-2 space-y-1.5">
