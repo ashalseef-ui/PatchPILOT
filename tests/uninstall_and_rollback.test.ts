@@ -214,6 +214,11 @@ describe('Software/KB Uninstalling & Deployment Rollback', () => {
     assert.match(psScript, /Test-LocalMsiPatch/);
     assert.match(psScript, /Test-RemoteMsiPatch/);
     assert.match(psScript, /Find-RemoteApps/);
+    assert.match(psScript, /Invoke-WusaSystemTask/);
+    assert.match(psScript, /SkipCACheck/);
+    assert.match(psScript, /\$ca\['Port'\]=\$tPort/);
+    assert.match(psScript, /\$cimWsManOptSsl/);
+    assert.match(psScript, /function WinRm-Uninstall\(\$name,\$kbId\)\{\s*\$ErrorActionPreference='Stop'\s*function Short-Err/);
 
     const shortPrep = preparePowerShellExecution('Write-Output "ok"');
     assert.equal(shortPrep.mode, 'command');

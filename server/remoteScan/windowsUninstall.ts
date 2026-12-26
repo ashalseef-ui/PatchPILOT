@@ -9,7 +9,9 @@ import { parseJsonSafe, runPowerShellPlain } from '../inventory/helpers.ts';
 import {
   buildWinRmConnectionConfig,
   buildWinRmShortErrPs,
+  buildWinRmTlsOptionsPs,
   extractPrimaryTargetHost,
+  formatFriendlyWindowsScanError,
   isSafeRemoteHost,
   type VaultedCredentialContext,
   WINRM_PS_CONFIG_PRELUDE,
@@ -121,11 +123,20 @@ export async function runRemoteWindowsUninstall(
     };
   }
 
-  const errMsg =
+  const rawErrMsg =
     parsed?.error ||
     psRes.errorMessage ||
     psRes.stderr?.trim() ||
     `Remote uninstall failed on ${host} (no WinRM/CIM/DCOM response).`;
+  const finalErr =
+    parsed?.transport && parsed.error
+      ? rawErrMsg
+      : formatFriendlyWindowsScanError(rawErrMsg, {
+          host,
+          hasCredentials: Boolean(ctx?.hasSecret),
+          port: winRmCfg.port,
+          purpose: 'uninstall',
+        });
   return {
     attempted: true,
     success: false,
@@ -133,7 +144,7 @@ export async function runRemoteWindowsUninstall(
     rebootRequired: Boolean(parsed?.rebootRequired),
     adapterName: parsed?.transport ? `Remote ${parsed.transport}` : 'Remote Windows Uninstall',
     commandExecuted: parsed?.commandExecuted || 'WinRM/CIM remote uninstall',
-    error: errMsg.slice(0, 900),
+    error: finalErr.slice(0, 900),
   };
 }
 
@@ -228,6 +239,12 @@ function Match-DisplayName($dn,$name,$kbId){
 }
 function WinRm-Uninstall($name,$kbId){
   $ErrorActionPreference='Stop'
+  function Short-Err($m){
+    if(-not $m){return 'unknown error'}
+    $x=([string]$m -replace '[\r\n]+',' ' -replace '\s*For more information, see the about_Remote_Troubleshooting.*$','').Trim()
+    if($x.Length -gt 200){return $x.Substring(0,200)}
+    return $x
+  }
   function Split-C($raw){
     $s=([string]$raw).Trim();if(-not $s){return $null}
     if($s.StartsWith('"')){$e=$s.IndexOf('"',1);if($e -gt 1){return @{exe=$s.Substring(1,$e-1).Trim();args=$s.Substring($e+1).Trim()}}}
@@ -288,6 +305,35 @@ function WinRm-Uninstall($name,$kbId){
     if(-not $p.WaitForExit($ms)){try{$p.Kill()}catch{};return 1460}
     return [int]$p.ExitCode
   }
+  function Invoke-WusaSystemTask($digArg){
+    $td=Join-Path (Join-Path $env:SystemRoot 'Temp') ('pp-un-' + [guid]::NewGuid().ToString('N').Substring(0,8))
+    $cf=Join-Path $td 'code.txt'
+    $cfDone=Join-Path $td 'done.flag'
+    $psCmd=Join-Path $td 'run.cmd'
+    $tn='PatchPilotUninst_' + [guid]::NewGuid().ToString('N').Substring(0,10)
+    try{
+      New-Item -ItemType Directory -Path $td -Force -ErrorAction Stop|Out-Null
+      Set-Content -LiteralPath $psCmd -Value ((@('@echo off',"wusa.exe /uninstall /kb:$digArg /quiet /norestart","echo %ERRORLEVEL%>""$cf""","echo 1>""$cfDone""") -join [Environment]::NewLine)) -Encoding ASCII
+      $co=& schtasks.exe /Create /TN $tn /TR ('cmd.exe /c "' + $psCmd + '"') /SC ONCE /ST 00:00 /RU SYSTEM /F 2>&1
+      if($LASTEXITCODE -ne 0){return -5}
+      $ro=& schtasks.exe /Run /TN $tn 2>&1
+      if($LASTEXITCODE -ne 0){return -6}
+      for($wi=0;$wi -lt 75;$wi++){
+        if(Test-Path -LiteralPath $cfDone){break}
+        Start-Sleep -Seconds 2
+      }
+      if(Test-Path -LiteralPath $cf){
+        $rawCode=((Get-Content -LiteralPath $cf -Raw -ErrorAction SilentlyContinue) -as [string]).Trim()
+        if($rawCode -match '^-?\d+$'){return [int]$rawCode}
+      }
+      return 1460
+    }catch{
+      return -1
+    }finally{
+      try{& schtasks.exe /Delete /TN $tn /F 2>$null|Out-Null}catch{}
+      if(Test-Path -LiteralPath $td){try{Remove-Item -LiteralPath $td -Recurse -Force -ErrorAction SilentlyContinue}catch{}}
+    }
+  }
   if($kbId -match '^KB(\d{5,8})$'){
     $dig=$Matches[1]
     $osKb=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
@@ -297,6 +343,7 @@ function WinRm-Uninstall($name,$kbId){
       Start-Sleep -Seconds 2
       $still=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
       if(-not $still -or $code -eq 3010){return [PSCustomObject]@{ok=$true;verifiedRemoved=$true;rebootRequired=($code -eq 3010);commandExecuted="wusa.exe /uninstall /kb:$dig /quiet /norestart";error=$null}}
+      $dcode=$null;$pkgHit=$null
       try{
         $pkgHit=Get-WindowsPackage -Online -ErrorAction SilentlyContinue|Where-Object{$_.PackageName -match ('(?i)'+[regex]::Escape($kbId)) -and $_.PackageState -eq 'Installed'}|Select-Object -First 1 -ExpandProperty PackageName
         if(-not $pkgHit){
@@ -309,9 +356,20 @@ function WinRm-Uninstall($name,$kbId){
           Start-Sleep -Seconds 2
           $still2=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
           if(-not $still2 -or $dcode -eq 3010){return [PSCustomObject]@{ok=$true;verifiedRemoved=$true;rebootRequired=($dcode -eq 3010);commandExecuted="dism.exe /online /remove-package /packagename:$pkgHit /quiet /norestart";error=$null}}
-          return [PSCustomObject]@{ok=$false;verifiedRemoved=$false;rebootRequired=($dcode -eq 3010);commandExecuted="dism.exe /online /remove-package /packagename:$pkgHit /quiet /norestart";error="wusa.exe exited $code and dism.exe exited $dcode; $kbId is still present (reboot may be required or update is permanent)."}
         }
       }catch{}
+      if($code -eq 5 -or -not $pkgHit){
+        $tcode=Invoke-WusaSystemTask $dig
+        Start-Sleep -Seconds 2
+        $still3=Get-HotFix -Id $kbId -ErrorAction SilentlyContinue
+        if(-not $still3 -or $tcode -eq 3010){
+          return [PSCustomObject]@{ok=$true;verifiedRemoved=$true;rebootRequired=($tcode -eq 3010);commandExecuted="schtasks /RU SYSTEM -> wusa.exe /uninstall /kb:$dig /quiet /norestart";error=$null}
+        }
+        $code=$tcode
+      }
+      if($pkgHit){
+        return [PSCustomObject]@{ok=$false;verifiedRemoved=$false;rebootRequired=($dcode -eq 3010);commandExecuted="dism.exe /online /remove-package /packagename:$pkgHit /quiet /norestart";error="wusa.exe exited $code and dism.exe exited $dcode; $kbId is still present (reboot may be required or update is permanent)."}
+      }
       return [PSCustomObject]@{ok=$false;verifiedRemoved=$false;rebootRequired=($code -eq 3010);commandExecuted="wusa.exe /uninstall /kb:$dig /quiet /norestart";error="wusa.exe exited with code $code and $kbId is still present (reboot may be required or update is not removable)."}
     }
   }
@@ -565,9 +623,15 @@ function Remove-RemoteArpKey($cim,$targetName,$entry){
   }catch{}
   return $false
 }
-$winrmSessOpt=New-PSSessionOption -OpenTimeout 10000 -OperationTimeout 180000 -CancelTimeout 5000
+` +
+    buildWinRmTlsOptionsPs(180000) +
+    String.raw`
 $cimWsManOpt=New-CimSessionOption -Protocol Wsman
 $cimWsManOpt.Timeout=New-TimeSpan -Seconds 15
+$cimWsManOptSsl=New-CimSessionOption -Protocol Wsman -UseSsl
+$cimWsManOptSsl.Timeout=New-TimeSpan -Seconds 15
+$cimWsManOptSslFallback=New-CimSessionOption -Protocol Wsman -UseSsl -SkipCACheck -SkipCNCheck -SkipRevocationCheck
+$cimWsManOptSslFallback.Timeout=New-TimeSpan -Seconds 15
 $cimDcomOpt=New-CimSessionOption -Protocol Dcom
 $errs=@()
 foreach($t in $targets){
@@ -580,7 +644,16 @@ foreach($t in $targets){
       $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=(Get-Command WinRm-Uninstall).ScriptBlock;ArgumentList=@($pkg,$kb)}
       if($cred){$ia['Credential']=$cred}
       if($ssl){$ia['UseSSL']=$true}
-      $r=Invoke-Command @ia
+      $r=$null
+      try{
+        $r=Invoke-Command @ia
+      }catch{
+        $sm0=Short-Err $_.Exception.Message
+        if($ssl -and ($sm0 -match $winrmCertErrRx)){
+          $ia['SessionOption']=$winrmSessOptTlsFallback
+          $r=Invoke-Command @ia
+        }else{throw}
+      }
       if($r){
         [PSCustomObject]@{ok=[bool]$r.ok;transport='WinRM';commandExecuted=[string]$r.commandExecuted;verifiedRemoved=[bool]$r.verifiedRemoved;rebootRequired=[bool]$r.rebootRequired;error=$r.error}|ConvertTo-Json -Compress
         exit 0
@@ -601,8 +674,22 @@ foreach($t in $targets){
     try{
       $ca=@{ComputerName=$t;ErrorAction='Stop'}
       if($cred){$ca['Credential']=$cred}
-      $ca['SessionOption']=if($proto -eq 'Dcom'){$cimDcomOpt}else{$cimWsManOpt}
-      $cim=New-CimSession @ca
+      if($proto -eq 'Dcom'){
+        $ca['SessionOption']=$cimDcomOpt
+        $cim=New-CimSession @ca
+      }else{
+        $ca['Port']=$tPort
+        $ca['SessionOption']=if($ssl){$cimWsManOptSsl}else{$cimWsManOpt}
+        try{
+          $cim=New-CimSession @ca
+        }catch{
+          $cm0=Short-Err $_.Exception.Message
+          if($ssl -and ($cm0 -match $winrmCertErrRx)){
+            $ca['SessionOption']=$cimWsManOptSslFallback
+            $cim=New-CimSession @ca
+          }else{throw}
+        }
+      }
       $isOsKb=$false
       $cmdLine=$null
       if($kb -match '^KB(\d{5,8})$'){
@@ -628,7 +715,7 @@ foreach($t in $targets){
         Start-Sleep -Seconds 3
         $stillKb=Get-CimInstance -CimSession $cim -ClassName 'Win32_QuickFixEngineering' -Filter "HotFixID='$kb'" -ErrorAction SilentlyContinue
         if($stillKb){
-          $dismCode='$p=Get-WindowsPackage -Online -ErrorAction SilentlyContinue|Where-Object{$_.PackageName -match ''(?i)'+[regex]::Escape($kb)+''' -and $_.PackageState -eq ''Installed''}|Select-Object -First 1 -ExpandProperty PackageName;if(-not $p){$dl=& dism.exe /online /get-packages /format:list 2>$null;foreach($l in $dl){if($l -match ''(?i)Package Identity\s*:\s*(.*'+[regex]::Escape($kb)+'.*)$''){$p=$Matches[1].Trim();break}}};if($p){$dp=Start-Process dism.exe -ArgumentList @(''/online'',''/remove-package'',(''/packagename:''+$p),''/quiet'',''/norestart'') -WindowStyle Hidden -PassThru;if($dp -and -not $dp.WaitForExit(150000)){try{$dp.Kill()}catch{}}}'
+          $dismCode='$p=Get-WindowsPackage -Online -ErrorAction SilentlyContinue|Where-Object{$_.PackageName -match ''(?i)'+[regex]::Escape($kb)+''' -and $_.PackageState -eq ''Installed''}|Select-Object -First 1 -ExpandProperty PackageName;if(-not $p){$dl=& dism.exe /online /get-packages /format:list 2>$null;foreach($l in $dl){if($l -match ''(?i)Package Identity\s*:\s*(.*'+[regex]::Escape($kb)+'.*)$''){$p=$Matches[1].Trim();break}}};if($p){$dp=Start-Process dism.exe -ArgumentList @(''/online'',''/remove-package'',(''/packagename:''+$p),''/quiet'',''/norestart'') -WindowStyle Hidden -PassThru;if($dp -and -not $dp.WaitForExit(150000)){try{$dp.Kill()}catch{}}}else{$tn=''PatchPilotCimUn_'';$tn=$tn+[guid]::NewGuid().ToString(''N'').Substring(0,8);try{& schtasks.exe /Create /TN $tn /TR ''wusa.exe /uninstall /kb:'+($kb -replace '^KB','')+' /quiet /norestart'' /SC ONCE /ST 00:00 /RU SYSTEM /F 2>$null|Out-Null;& schtasks.exe /Run /TN $tn 2>$null|Out-Null;for($w=0;$w -lt 60;$w++){Start-Sleep -Seconds 2;$q=(& schtasks.exe /Query /TN $tn /FO CSV /NH 2>$null) -join '''';if($q -notmatch ''Running''){break}}}finally{try{& schtasks.exe /Delete /TN $tn /F 2>$null|Out-Null}catch{}}}'
           $dismB64=[Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($dismCode))
           $dismPs="powershell.exe -NoProfile -NonInteractive -EncodedCommand $dismB64"
           $dcr=Invoke-CimMethod -CimSession $cim -ClassName 'Win32_Process' -MethodName 'Create' -Arguments @{CommandLine=$dismPs} -ErrorAction SilentlyContinue

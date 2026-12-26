@@ -163,6 +163,18 @@ describe('Credentials Vault, Remote Safety & Update Sources', () => {
     const domainMsg = formatFriendlyWindowsScanError("WinRM/Default(mis-041.alseef-hospital.local): 0x80090311 We can't sign you in with this credential because your domain isn't available.", { host: 'mis-041.alseef-hospital.local', hasCredentials: true, purpose: 'inventory' });
     assert.ok(domainMsg.includes('domain controller') && domainMsg.includes('DOMAIN\\user') && !domainMsg.includes('0x80090311'));
 
+    const uninstSslMsg = formatFriendlyWindowsScanError('WinRM/Kerberos(WKS-01): The server certificate on the destination computer has invalid CN | CIM/Dcom(WKS-01): The RPC server is unavailable.', { host: 'WKS-01', hasCredentials: true, port: 5986, purpose: 'uninstall' });
+    assert.match(uninstSslMsg, /TLS certificate validation failed.*WKS-01:5986/i);
+    assert.equal(formatFriendlyError(uninstSslMsg), uninstSslMsg);
+
+    const uninst5986Refused = formatFriendlyWindowsScanError('WinRM/Kerberos(WKS-01): Connecting to remote server WKS-01 failed: The client cannot connect to the destination specified in the request.', { host: 'WKS-01', hasCredentials: true, port: 5986, purpose: 'uninstall' });
+    assert.match(uninst5986Refused, /WinRM HTTPS port 5986.*WKS-01/i);
+    assert.equal(formatFriendlyError(uninst5986Refused), uninst5986Refused);
+
+    // Raw WinRM/ prefix errors that are SSL or RPC unavailable must not be masked by generic TrustedHosts hint
+    assert.match(formatFriendlyError('WinRM/Kerberos(WKS-01): The server certificate is not valid | CIM/Dcom(WKS-01): RPC server is unavailable'), /certificate/i);
+    assert.match(formatFriendlyError('WinRM/Default(WKS-01): The client cannot connect to the destination | CIM/Dcom(WKS-01): The RPC server is unavailable'), /WinRM service appears stopped|port 5985\/5986/i);
+
     assert.match(formatFriendlyError('Failed to fetch'), /Lost connection to the PatchPilot server/i);
     assert.match(formatFriendlyError('spawn ENAMETOOLONG'), /length limit/i);
   });

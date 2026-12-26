@@ -13,6 +13,7 @@ import {
 } from '../inventory/helpers.ts';
 import {
   buildWinRmConnectionConfig,
+  buildWinRmTlsOptionsPs,
   extractPrimaryTargetHost,
   formatFriendlyWindowsScanError,
   isSafeRemoteHost,
@@ -364,7 +365,10 @@ if($cred){return $false}
 try{$rk=[Microsoft.Win32.RegistryKey]::OpenRemoteBaseKey('LocalMachine',$h);try{foreach($p in @('SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending','SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\PackagesPending','SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')){$sk=$rk.OpenSubKey($p);if($sk){$sk.Close();return $true}}}finally{$rk.Close()}}catch{}
 return $false
 }
-$winrmSessOpt=New-PSSessionOption -OpenTimeout 10000 -OperationTimeout 90000 -CancelTimeout 5000;$errs=@()
+` +
+    buildWinRmTlsOptionsPs(90000) +
+    String.raw`
+$errs=@()
 foreach($t in $targets){
 $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
 $authList=if($isIp){@('Negotiate','Default')}elseif([string]$in.authMode -eq 'Kerberos'){@('Kerberos','Default')}elseif([string]$in.authMode -eq 'Negotiate'){@('Negotiate','Default')}else{@('Kerberos','Negotiate','Default')}
@@ -374,7 +378,8 @@ if($am -eq 'Kerberos' -and $isIp){continue}
 try{
 $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=(Get-Command Get-LocalPending).ScriptBlock;ArgumentList=@($wuaFn)}
 if($cred){$ia['Credential']=$cred};if($ssl){$ia['UseSSL']=$true}
-$r=Invoke-Command @ia
+$r=$null
+try{$r=Invoke-Command @ia}catch{$sm0=Short-Err $_.Exception.Message;if($ssl -and ($sm0 -match $winrmCertErrRx)){$ia['SessionOption']=$winrmSessOptTlsFallback;$r=Invoke-Command @ia}else{throw}}
 if($r){$winrmRes=$r;if(-not $r.wuaError -or ($r.wua -and @($r.wua).Count -gt 0)){@{ok=$true;transport='WinRM';wua=$r.wua;wuaError=$r.wuaError;wuaCached=[bool]$r.wuaCached;rebootPending=[bool]$r.rebootPending;wingetText=$r.wingetText;wingetError=$r.wingetError;error=$null}|ConvertTo-Json -Depth 6 -Compress;exit 0};break}
 $errs+="WinRM/$am($t): empty result"
 }catch{$sm=Short-Err $_.Exception.Message;$errs+="WinRM/$am($t): $sm";if($sm -match 'cannot connect to the destination|WinRM service|connection.*refused|timed out'){break}}

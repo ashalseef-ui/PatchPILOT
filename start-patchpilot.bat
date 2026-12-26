@@ -121,7 +121,7 @@ echo.
 
 :: 9. Background port watcher: opens the browser the EXACT millisecond the TCP port is listening
 :: (Avoids premature ERR_CONNECTION_REFUSED caused by hardcoded timeouts)
-start "" /b powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$port=[int]!PORT!; $t=(Get-Date).AddSeconds(45); while((Get-Date) -lt $t){ try{ $c=New-Object System.Net.Sockets.TcpClient('127.0.0.1',$port); $c.Close(); Start-Process \"http://localhost:$port\"; break }catch{ Start-Sleep -Milliseconds 350 } }" >nul 2>&1
+start "" /b powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "$port=[int]!PORT!; $t=(Get-Date).AddSeconds(45); while((Get-Date) -lt $t){ try{ $c=New-Object System.Net.Sockets.TcpClient('127.0.0.1',$port); $c.Close(); Start-Process ('http://localhost:' + $port); break }catch{ Start-Sleep -Milliseconds 350 } }" >nul 2>&1
 
 :: 10. Run the server
 if "!USE_DEV_SERVER!"=="1" (
@@ -129,19 +129,31 @@ if "!USE_DEV_SERVER!"=="1" (
   call npm run dev
 ) else (
   if not defined NODE_ENV set "NODE_ENV=production"
+  set "HAS_ENV_SECRETS=0"
+  set "HAS_DISK_FLAG_IN_ENV=0"
+  if defined PATCHPILOT_SESSION_SECRET if defined PATCHPILOT_CONNECTOR_SECRET if defined PATCHPILOT_VAULT_KEY set "HAS_ENV_SECRETS=1"
+  if exist ".env" (
+    findstr /r /c:"^PATCHPILOT_SESSION_SECRET=..*" ".env" >nul && findstr /r /c:"^PATCHPILOT_CONNECTOR_SECRET=..*" ".env" >nul && findstr /r /c:"^PATCHPILOT_VAULT_KEY=..*" ".env" >nul && set "HAS_ENV_SECRETS=1"
+    findstr /r /c:"^PATCHPILOT_ALLOW_DISK_KEYS=..*" ".env" >nul && set "HAS_DISK_FLAG_IN_ENV=1"
+  )
+  if "!HAS_ENV_SECRETS!"=="0" if not defined PATCHPILOT_ALLOW_DISK_KEYS if "!HAS_DISK_FLAG_IN_ENV!"=="0" (
+    set "PATCHPILOT_ALLOW_DISK_KEYS=true"
+    echo [INFO] Single-node mode: persisting generated keys in data\.patchpilot-keys.json.
+  )
   echo [INFO] Running in production mode ^(NODE_ENV=!NODE_ENV!^)...
-  call node dist-server\server.js
+  node dist-server\server.js
 )
 
 if errorlevel 1 (
   echo.
   echo ==================================================
-  echo [ERROR] PatchPilot stopped unexpectedly (code: !errorLevel!).
+  echo [ERROR] PatchPilot stopped unexpectedly ^(code: !errorLevel!^).
   echo ==================================================
   echo [HINT] Common causes:
   echo   1. Port !PORT! is already in use by another app or another PatchPilot window.
   echo   2. Missing dependencies: Run install.bat to repair.
   echo   3. Node.js version conflict: Node.js 22.5+ ^(26 LTS recommended^) is required.
+  echo   4. Stale build output: Run install.bat or npm run build to rebuild dist and dist-server.
   echo.
   pause
 )

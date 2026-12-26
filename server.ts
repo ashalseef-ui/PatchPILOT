@@ -1,6 +1,6 @@
+import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
-import dotenv from 'dotenv';
 import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import type { UserAccount } from './shared/types.ts';
@@ -25,8 +25,6 @@ import { createUpdateSourcesRouter } from './server/routes/updateSources.ts';
 import { createWorkspaceRouter } from './server/routes/workspace.ts';
 import { startBackupScheduler } from './server/services/backupService.ts';
 import { closeStorage, getPlatformState, runInTenantContext } from './server/storage.ts';
-
-dotenv.config();
 
 const PORT = Number(process.env.PORT || 3000);
 

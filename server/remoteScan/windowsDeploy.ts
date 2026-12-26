@@ -18,6 +18,7 @@ import {
   type VaultedCredentialContext,
   buildWinRmConnectionConfig,
   buildWinRmShortErrPs,
+  buildWinRmTlsOptionsPs,
   extractPrimaryTargetHost,
   formatFriendlyWindowsScanError,
   isSafeRemoteHost,
@@ -589,7 +590,9 @@ if($isLocal){
   exit 0
 }
 
-$winrmSessOpt=New-PSSessionOption -OpenTimeout 15000 -OperationTimeout 300000 -CancelTimeout 5000
+` +
+    buildWinRmTlsOptionsPs(300000, 15000) +
+    String.raw`
 $errs=@()
 foreach($t in $targets){
   $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
@@ -602,7 +605,15 @@ foreach($t in $targets){
       $so=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ErrorAction='Stop'}
       if($cred){$so['Credential']=$cred}
       if($ssl){$so['UseSSL']=$true}
-      $sess=New-PSSession @so
+      try{
+        $sess=New-PSSession @so
+      }catch{
+        $sm0=Short-Err $_.Exception.Message
+        if($ssl -and ($sm0 -match $winrmCertErrRx)){
+          $so['SessionOption']=$winrmSessOptTlsFallback
+          $sess=New-PSSession @so
+        }else{throw}
+      }
       $rFile=''
       if($stagedLocal -and (Test-Path -LiteralPath $stagedLocal)){
         $rDir=Invoke-Command -Session $sess -ScriptBlock {
@@ -778,7 +789,9 @@ if($isLocal){
   exit 0
 }
 
-$winrmSessOpt=New-PSSessionOption -OpenTimeout 12000 -OperationTimeout 60000 -CancelTimeout 5000
+` +
+    buildWinRmTlsOptionsPs(60000, 12000) +
+    String.raw`
 $errs=@()
 foreach($t in $targets){
   $isIp=$t -match '^(\d{1,3}\.){3}\d{1,3}$'
@@ -789,7 +802,16 @@ foreach($t in $targets){
       $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=$verifyBlock;ArgumentList=@($kb,$extId,$uTitle,$uType,$srcUid,$hintsJoined)}
       if($cred){$ia['Credential']=$cred}
       if($ssl){$ia['UseSSL']=$true}
-      $r=Invoke-Command @ia
+      $r=$null
+      try{
+        $r=Invoke-Command @ia
+      }catch{
+        $sm0=Short-Err $_.Exception.Message
+        if($ssl -and ($sm0 -match $winrmCertErrRx)){
+          $ia['SessionOption']=$winrmSessOptTlsFallback
+          $r=Invoke-Command @ia
+        }else{throw}
+      }
       if($r){
         [PSCustomObject]@{
           ok=[bool]$r.ok;verified=[bool]$r.verified;transport='WinRM'
@@ -987,6 +1009,7 @@ export async function runRemoteWindowsDeploy(
     : formatFriendlyWindowsScanError(rawErr, {
         host,
         hasCredentials: Boolean(ctx?.hasSecret),
+        port: winRmCfg.port,
         purpose: 'deploy',
       });
   return failDeploy(adapterName, logs, formattedErr.slice(0, 900));
@@ -1093,6 +1116,7 @@ export async function verifyRemoteWindowsUpdate(
       : formatFriendlyWindowsScanError(parsed.error, {
           host,
           hasCredentials: Boolean(ctx?.hasSecret),
+          port: winRmCfg.port,
           purpose: 'verify',
         });
     return {

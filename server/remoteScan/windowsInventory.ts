@@ -18,6 +18,7 @@ import {
 import {
   buildWinRmConnectionConfig,
   buildWinRmShortErrPs,
+  buildWinRmTlsOptionsPs,
   extractPrimaryTargetHost,
   formatFriendlyWindowsScanError,
   isSafeRemoteHost,
@@ -295,10 +296,16 @@ function Collect-Win($s,$targetName){
 }
 ` +
       buildWinRmShortErrPs(180) +
+      `
+` +
+      buildWinRmTlsOptionsPs(60000) +
       String.raw`
-$winrmSessOpt=New-PSSessionOption -OpenTimeout 10000 -OperationTimeout 60000 -CancelTimeout 5000
 $cimWsManOpt=New-CimSessionOption -Protocol Wsman
 $cimWsManOpt.Timeout=New-TimeSpan -Seconds 20
+$cimWsManOptSsl=New-CimSessionOption -Protocol Wsman -UseSsl
+$cimWsManOptSsl.Timeout=New-TimeSpan -Seconds 20
+$cimWsManOptSslFallback=New-CimSessionOption -Protocol Wsman -UseSsl -SkipCACheck -SkipCNCheck -SkipRevocationCheck
+$cimWsManOptSslFallback.Timeout=New-TimeSpan -Seconds 20
 $cimDcomOpt=New-CimSessionOption -Protocol Dcom
 $errs=@()
 foreach($t in $targets){
@@ -311,7 +318,16 @@ foreach($t in $targets){
       $ia=@{ComputerName=$t;Port=$tPort;Authentication=$am;SessionOption=$winrmSessOpt;ScriptBlock=(Get-Command Collect-Win).ScriptBlock}
       if($cred){$ia['Credential']=$cred}
       if($ssl){$ia['UseSSL']=$true}
-      $r=Invoke-Command @ia
+      $r=$null
+      try{
+        $r=Invoke-Command @ia
+      }catch{
+        $sm0=Short-Err $_.Exception.Message
+        if($ssl -and ($sm0 -match $winrmCertErrRx)){
+          $ia['SessionOption']=$winrmSessOptTlsFallback
+          $r=Invoke-Command @ia
+        }else{throw}
+      }
       if($r -and $r.hardware){
         [PSCustomObject]@{ok=$true;transport='WinRM';os=[string]$r.os;hostname=[string]$r.hostname;hardware=$r.hardware;software=$r.software;error=$null}|ConvertTo-Json -Depth 6 -Compress
         exit 0
@@ -332,8 +348,22 @@ foreach($t in $targets){
     try{
       $ca=@{ComputerName=$t;ErrorAction='Stop'}
       if($cred){$ca['Credential']=$cred}
-      $ca['SessionOption']=if($proto -eq 'Dcom'){$cimDcomOpt}else{$cimWsManOpt}
-      $cim=New-CimSession @ca
+      if($proto -eq 'Dcom'){
+        $ca['SessionOption']=$cimDcomOpt
+        $cim=New-CimSession @ca
+      }else{
+        $ca['Port']=$tPort
+        $ca['SessionOption']=if($ssl){$cimWsManOptSsl}else{$cimWsManOpt}
+        try{
+          $cim=New-CimSession @ca
+        }catch{
+          $cm0=Short-Err $_.Exception.Message
+          if($ssl -and ($cm0 -match $winrmCertErrRx)){
+            $ca['SessionOption']=$cimWsManOptSslFallback
+            $cim=New-CimSession @ca
+          }else{throw}
+        }
+      }
       $r=Collect-Win $cim $t
       if($r -and $r.hardware){
         $tr=if($proto -eq 'Dcom'){'WMI / CIM (DCOM)'}else{'CIM / WSMan'}
@@ -391,6 +421,7 @@ foreach($t in $targets){
     const friendlyErr = formatFriendlyWindowsScanError(errMsg, {
       host,
       hasCredentials: Boolean(cred),
+      port: winRmCfg.port,
       purpose: 'inventory',
     });
     return {

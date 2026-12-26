@@ -17,7 +17,7 @@ if %errorLevel% neq 0 (
     echo [*] Administrator privileges required for Node.js setup and firewall rules.
     echo [*] Requesting Administrator elevation...
     set "SELF_FILE=%~f0"
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$d=$env:SCRIPT_DIR; $f=$env:SELF_FILE; Start-Process cmd.exe -ArgumentList ('/k cd /d \"' + $d + '\" && \"' + $f + '\"') -Verb RunAs" >nul 2>&1
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "$q=[char]34; $d=$env:SCRIPT_DIR; $f=$env:SELF_FILE; Start-Process cmd.exe -ArgumentList ('/k cd /d '+$q+$d+$q+' && '+$q+$f+$q) -Verb RunAs" >nul 2>&1
     if !errorLevel! equ 0 exit /b 0
     echo [!] ERROR: Please run this installer as Administrator ^(Right click -^> Run as administrator^).
     pause

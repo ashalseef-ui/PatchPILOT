@@ -281,6 +281,12 @@ export function buildWinRmShortErrPs(maxLen = 200): string {
 }`;
 }
 
+export function buildWinRmTlsOptionsPs(operationTimeoutMs = 180000, openTimeoutMs = 10000): string {
+  return String.raw`$winrmSessOpt=New-PSSessionOption -OpenTimeout ${openTimeoutMs} -OperationTimeout ${operationTimeoutMs} -CancelTimeout 5000
+$winrmSessOptTlsFallback=New-PSSessionOption -OpenTimeout ${openTimeoutMs} -OperationTimeout ${operationTimeoutMs} -CancelTimeout 5000 -SkipCACheck -SkipCNCheck -SkipRevocationCheck
+$winrmCertErrRx='certificate|SSL|\bCA\b|\bCN\b|revocation|0x80090325|0x800b0109|0x800b010f'`;
+}
+
 export function spawnWithEnv(
   cmd: string,
   args: string[],
@@ -361,10 +367,11 @@ export function formatFriendlyWindowsScanError(
     host: string;
     hasCredentials: boolean;
     reachable?: boolean;
-    purpose?: 'inventory' | 'updates' | 'deploy' | 'verify';
+    port?: number;
+    purpose?: 'inventory' | 'updates' | 'deploy' | 'verify' | 'uninstall';
   }
 ): string {
-  const { host, hasCredentials, reachable = false, purpose = 'inventory' } = options;
+  const { host, hasCredentials, reachable = false, port, purpose = 'inventory' } = options;
   const raw = (rawError || '').trim();
   const action =
     purpose === 'updates'
@@ -373,10 +380,12 @@ export function formatFriendlyWindowsScanError(
         ? 'deploy updates to'
         : purpose === 'verify'
           ? 'verify updates on'
-          : 'scan';
+          : purpose === 'uninstall'
+            ? 'uninstall patches on'
+            : 'scan';
 
   if (
-    /^(Login credentials are (required|missing)|Access was denied on|Access was denied while checking|Could not connect to remote management|Windows rejected direct IP|Timed out waiting|Unable to (scan|check live updates on|deploy updates to|verify updates on))/i.test(
+    /^(Login credentials are (required|missing)|Access was denied on|Access was denied while checking|Could not connect to (remote management|WinRM HTTPS)|Windows rejected direct IP|TLS certificate validation failed|Timed out waiting|Unable to (scan|check live updates on|deploy updates to|verify updates on|uninstall patches on))/i.test(
       raw
     )
   ) {
@@ -391,8 +400,12 @@ export function formatFriendlyWindowsScanError(
     /access is denied|unauthorized|logon failure|incorrect password|bad user|invalid credentials|0x80070005|0x8007052e/i.test(
       raw
     );
+  const isTlsCertError =
+    /certificate|self-signed|self signed|unknown certificate authority|cn name|revocation|0x80090325|0x800b0109|0x800b010f/i.test(
+      raw
+    );
   const isUnreachableService =
-    /cannot connect to the destination|winrm service|ws-management|connection.*refused|winrm quickconfig|rpc server is unavailable/i.test(
+    /cannot connect to the destination|winrm service|ws-management|connection.*refused|actively refused|winrm quickconfig|rpc server is unavailable|0x800706ba/i.test(
       raw
     );
   const isTrustedHostsOrIp =
@@ -415,6 +428,10 @@ export function formatFriendlyWindowsScanError(
     return `Access was denied ${purpose === 'updates' ? `while checking live updates on ${host}` : `on ${host}`} using the provided login. Check the Domain User and Password and confirm the account has local administrator access on this device.`;
   }
 
+  if (isTlsCertError) {
+    return `TLS certificate validation failed for ${host}${port ? `:${port}` : ''}. Install a trusted WinRM HTTPS certificate on ${host}, or switch the credential to port 5985 (HTTP).`;
+  }
+
   if (isTrustedHostsOrIp && !hasCredentials) {
     return `Login credentials are required to ${action} ${host}. Enter a Domain User and Password above and scan again using the device's domain hostname.`;
   }
@@ -424,6 +441,9 @@ export function formatFriendlyWindowsScanError(
   }
 
   if (isUnreachableService) {
+    if (port === 5986) {
+      return `Could not connect to WinRM HTTPS port 5986 on ${host}. Run "winrm quickconfig -transport:https" on ${host}, or change the credential port to 5985 (HTTP).`;
+    }
     if (!hasCredentials) {
       return `Login credentials are missing and remote management (WinRM/DCOM) on ${host} could not be reached. Enter a Domain User and Password above and make sure WinRM or WMI/DCOM is enabled on the device.`;
     }

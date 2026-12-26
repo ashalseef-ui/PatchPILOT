@@ -19,6 +19,19 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
+  // Preserve structured server-formatted friendly errors (e.g. from formatFriendlyWindowsScanError) verbatim
+  if (
+    /^(Login credentials are (required|missing)|Access was denied\b|Could not connect to (remote management|WinRM HTTPS)|Windows rejected direct IP|TLS certificate validation failed|Timed out waiting|Unable to (scan|check live updates on|deploy updates to|verify updates on|uninstall patches on))/i.test(
+      text
+    )
+  ) {
+    return {
+      summary: text,
+      suggestion: '',
+      matched: false,
+    };
+  }
+
   const lower = text.toLowerCase();
 
   // Authentication / credential rejection
@@ -61,24 +74,52 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
-  // Connection refused / blocked port
-  if (lower.includes('econnrefused') || lower.includes('connection refused') || lower.includes('actively refused')) {
+  // TLS / certificate issues (must run before generic WSMan/WinRM checks)
+  if (
+    lower.includes('certificate') ||
+    lower.includes('self-signed') ||
+    lower.includes('self signed') ||
+    lower.includes('unable_to_verify') ||
+    lower.includes('cert_has_expired') ||
+    /\b0x80090325\b|\b0x800b0109\b|\b0x800b010f\b/.test(lower) ||
+    /\bssl\b/.test(lower)
+  ) {
+    return {
+      summary: 'Secure certificate check failed.',
+      suggestion: 'Confirm the device certificate is valid and trusted, or switch to the matching TLS port setting in Credentials.',
+      matched: true,
+    };
+  }
+
+  // Connection refused / WinRM or RPC service unreachable
+  if (
+    lower.includes('econnrefused') ||
+    lower.includes('connection refused') ||
+    lower.includes('actively refused') ||
+    lower.includes('cannot connect to the destination') ||
+    lower.includes('rpc server is unavailable') ||
+    /\b0x800706ba\b/.test(lower)
+  ) {
     const portMatch = text.match(/port\s+(\d{1,5})|:(\d{2,5})\b/i);
     const port = portMatch?.[1] || portMatch?.[2];
     const portTip =
-      port === '5985' || port === '5986'
-        ? `WinRM port ${port} appears closed — turn on Windows Remote Management or allow it in the firewall.`
-        : port === '22'
-          ? 'SSH port 22 appears closed — verify the SSH service is running on the device.'
-          : port === '445'
-            ? 'Windows file-sharing port 445 is blocked — check firewall rules on that PC or network.'
-            : port === '389' || port === '636'
-              ? `Directory port ${port} is unreachable — check your Domain Controller address and firewall.`
-              : port
-                ? `Port ${port} refused the connection — check that the service is running and not blocked by a firewall.`
-                : 'The target service refused the connection — verify remote management is enabled and firewall rules allow it.';
+      port === '5986'
+        ? 'WinRM HTTPS port 5986 appears closed — run "winrm quickconfig -transport:https" on the target PC or switch the credential to port 5985 (HTTP).'
+        : port === '5985' || lower.includes('cannot connect to the destination')
+          ? 'WinRM service appears stopped or port 5985/5986 is blocked — run "winrm quickconfig" on the target PC and allow WinRM in its firewall.'
+          : port === '22'
+            ? 'SSH port 22 appears closed — verify the SSH service is running on the device.'
+            : port === '445'
+              ? 'Windows file-sharing port 445 is blocked — check firewall rules on that PC or network.'
+              : port === '389' || port === '636'
+                ? `Directory port ${port} is unreachable — check your Domain Controller address and firewall.`
+                : lower.includes('rpc server is unavailable') || /\b0x800706ba\b/.test(lower)
+                  ? 'Remote WMI/RPC (port 135) is blocked by a firewall on the target PC, and WinRM could not connect.'
+                  : port
+                    ? `Port ${port} refused the connection — check that the service is running and not blocked by a firewall.`
+                    : 'The target service refused the connection — verify remote management is enabled and firewall rules allow it.';
     return {
-      summary: port ? `Port ${port} is closed or blocked on the target.` : 'The target device refused the connection.',
+      summary: port ? `Port ${port} is closed or blocked on the target.` : 'The target device could not be reached over remote management.',
       suggestion: portTip,
       matched: true,
     };
@@ -133,40 +174,22 @@ export function translateErrorMessage(raw: string | null | undefined): FriendlyE
     };
   }
 
-  // WinRM / TrustedHosts / PowerShell remoting
+  // WinRM / TrustedHosts / PowerShell remoting policy blocks
   if (
     lower.includes('trustedhosts') ||
-    lower.includes('wsman') ||
-    lower.includes('ws-management') ||
+    lower.includes('kerberos authentication cannot be used') ||
+    lower.includes('the winrm client cannot process the request') ||
     lower.includes('winrm service') ||
     lower.includes('winrm quickconfig') ||
-    lower.includes('winrm client') ||
     lower.includes('winrm cannot') ||
-    lower.includes('winrm/') ||
     lower.includes('allow implicit credentials') ||
     lower.includes('executionpolicy') ||
     lower.includes('execution policy') ||
-    /\bwinrm\b.*\b(blocked|denied|failed|error|refused|disabled|cannot|rejected|unavailable)\b/i.test(text)
+    /\bwinrm\b.*\b(blocked|denied|refused|disabled|rejected|unavailable)\b/i.test(text)
   ) {
     return {
       summary: 'Windows remote management blocked this request.',
       suggestion: 'Check that WinRM is running on the target PC, TrustedHosts is configured (or use HTTPS port 5986), and firewall rules permit remoting.',
-      matched: true,
-    };
-  }
-
-  // TLS / certificate issues
-  if (
-    lower.includes('certificate') ||
-    lower.includes('self-signed') ||
-    lower.includes('self signed') ||
-    lower.includes('unable_to_verify') ||
-    lower.includes('cert_has_expired') ||
-    lower.includes('ssl')
-  ) {
-    return {
-      summary: 'Secure certificate check failed.',
-      suggestion: 'Confirm the device certificate is valid and trusted, or switch to the matching TLS port setting in Credentials.',
       matched: true,
     };
   }

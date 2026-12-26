@@ -5,7 +5,7 @@
  * Displayed in the viewer's local timezone as `DD-Mmm-yy / hh:mm am/pm` (no timezone label).
  */
 export const APP_VERSION = 'v1.0.0';
-export const LAST_CODE_UPDATED_ISO = '2026-12-25T19:30:51Z';
+export const LAST_CODE_UPDATED_ISO = '2026-12-26T07:16:06Z';
 
 function formatLocalBuildTimestamp(iso: string): string {
   const date = new Date(iso);
