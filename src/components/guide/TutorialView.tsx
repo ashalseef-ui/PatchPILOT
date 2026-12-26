@@ -82,7 +82,7 @@ export function TutorialView({
         <div className="space-y-1 max-w-3xl">
           <div className="flex items-center gap-2">
             <BookOpen className="w-4 h-4 text-blue-700" />
-            <h2 className="text-base font-semibold text-slate-900">PatchPilot v1.0.0 Step-by-Step Guide &amp; Definitions</h2>
+            <h2 className="text-base font-semibold text-slate-900">SeefPatchPulse v1.0.0 Step-by-Step Guide &amp; Definitions</h2>
           </div>
           <p className="text-xs text-slate-600 leading-relaxed">
             Follow the 6-stage workflow from credential setup and device discovery to checking missing patches per device, syncing threat intelligence, and governing rollouts.

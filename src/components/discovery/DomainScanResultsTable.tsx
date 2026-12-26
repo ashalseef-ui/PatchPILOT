@@ -66,7 +66,7 @@ export function DomainScanResultsTable({
         <p className="text-xs text-slate-500 max-w-md mx-auto">
           {isDomain ? (
             isNonWindows ? (
-              'Active Directory discovery queries LDAP using Windows domain credentials and requires hosting PatchPilot on a domain-joined Windows machine.'
+              'Active Directory discovery queries LDAP using Windows domain credentials and requires hosting SeefPatchPulse on a domain-joined Windows machine.'
             ) : (
               <>
                 Click <span className="font-medium text-slate-700">Run Domain Scan</span> to enumerate Active Directory computer objects with optional OU filtering.

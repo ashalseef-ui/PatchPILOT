@@ -1,5 +1,5 @@
 /**
- * Centralized operational limits confirmed for the PatchPilot v1.0.0 revised workflow.
+ * Centralized operational limits confirmed for the SeefPatchPulse v1.0.0 revised workflow.
  */
 export const WORKFLOW_LIMITS = {
   /** Maximum download/hash-verification retries before terminal Download failed (Fix #27). */

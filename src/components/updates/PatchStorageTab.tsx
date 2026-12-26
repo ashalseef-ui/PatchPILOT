@@ -339,7 +339,7 @@ export function PatchStorageTab({
                 placeholder={
                   repoModeDraft === 'shared'
                     ? '/mnt/patch-share or \\\\FILESERVER\\PatchShare'
-                    : './patch-repository or /srv/patchpilot-repo'
+                    : './patch-repository or /srv/seefpatchpulse-repo'
                 }
                 className="flex-1 font-mono text-xs border border-slate-300 rounded-md px-3 py-1.5 text-slate-900 bg-white disabled:bg-slate-100"
               />

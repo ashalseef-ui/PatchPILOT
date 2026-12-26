@@ -13,6 +13,7 @@ import { api, type WorkspacePayload } from '../../api.ts';
 import { useDialogA11y } from '../../hooks/useDialogA11y.ts';
 import type { NavView } from '../../types/nav.ts';
 import { RestoreBackupModal } from '../settings/RestoreBackupModal.tsx';
+import { BrandMark } from '../ui/BrandLogo.tsx';
 import { WizardCredentialsStep } from './WizardCredentialsStep.tsx';
 import { WizardDiscoverStep } from './WizardDiscoverStep.tsx';
 import {
@@ -194,20 +195,23 @@ export function SetupWizardModal({
           <div className="space-y-2.5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2
-                    id="setup-wizard-title"
-                    className="font-display text-sm font-bold text-slate-900 tracking-tight truncate"
-                  >
-                    Startup Setup
-                  </h2>
-                  <div
-                    className="hidden sm:flex flex-wrap items-baseline gap-x-1.5 font-mono text-[10px] text-slate-500"
-                    title={`Last code updated: ${LAST_CODE_UPDATED}`}
-                  >
-                    <span className="font-semibold text-slate-600">{APP_VERSION}</span>
-                    <span className="text-slate-300" aria-hidden="true">·</span>
-                    <span>Updated {LAST_CODE_UPDATED}</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <BrandMark size="md" />
+                  <div className="min-w-0">
+                    <h2
+                      id="setup-wizard-title"
+                      className="font-display text-sm font-bold text-slate-900 tracking-tight truncate"
+                    >
+                      Startup Setup
+                    </h2>
+                    <div
+                      className="hidden sm:flex flex-wrap items-baseline gap-x-1.5 font-mono text-[10px] text-slate-500"
+                      title={`Last code updated: ${LAST_CODE_UPDATED}`}
+                    >
+                      <span className="font-semibold text-slate-600">{APP_VERSION}</span>
+                      <span className="text-slate-300" aria-hidden="true">·</span>
+                      <span>Updated {LAST_CODE_UPDATED}</span>
+                    </div>
                   </div>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">

@@ -1,4 +1,4 @@
-# PatchPilot v1.0.0
+# SeefPatchPulse v1.0.0
 
 Enterprise patch governance, asset inventory, vulnerability compliance reporting, and staged software/firmware rollout control plane. Credentials are requested **on demand only when making device changes** (install, uninstall, patch deployment, or rollback).
 

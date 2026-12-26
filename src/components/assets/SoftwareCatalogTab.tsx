@@ -304,7 +304,7 @@ export function SoftwareCatalogTab({
     downloadCsvRows(
       headers,
       rows,
-      `patchpilot-software-catalog-${mode}-${new Date().toISOString().slice(0, 10)}.csv`
+      `seefpatchpulse-software-catalog-${mode}-${new Date().toISOString().slice(0, 10)}.csv`
     );
   };
 

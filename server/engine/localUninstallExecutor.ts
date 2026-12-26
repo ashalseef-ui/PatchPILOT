@@ -68,7 +68,7 @@ async function execPrivileged(
       return { stdout: res.stdout, stderr: res.stderr, usedSudo: false };
     }
     if (isPrivilegeFailure(`${sudoInfo.stderr} ${sudoInfo.message}`)) {
-      throw new Error(`Elevated privileges required to run "${cmd}": configure passwordless sudo (NOPASSWD) for ${cmd} or run the PatchPilot service/connector as root.`);
+      throw new Error(`Elevated privileges required to run "${cmd}": configure passwordless sudo (NOPASSWD) for ${cmd} or run the SeefPatchPulse service/connector as root.`);
     }
     throw sudoErr;
   }
@@ -629,7 +629,7 @@ function formatLinuxPrivilegeError(hostname: string, cmd: string, rawMsg: string
   } catch {
     // ignore
   }
-  return `Root privileges required on ${hostname} (running as ${who}): "${cmd}" failed with permission denied. Run PatchPilot or an On-Premises Connector (--execute-jobs) as root/Administrator, or configure passwordless sudo.`;
+  return `Root privileges required on ${hostname} (running as ${who}): "${cmd}" failed with permission denied. Run SeefPatchPulse or an On-Premises Connector (--execute-jobs) as root/Administrator, or configure passwordless sudo.`;
 }
 
 async function isBinaryPresentOnPath(binName: string): Promise<string | null> {

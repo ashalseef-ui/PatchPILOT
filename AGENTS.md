@@ -1,4 +1,4 @@
-# PatchPilot v1.0.0 — AI & Contributor Operating Notes
+# SeefPatchPulse v1.0.0 — AI & Contributor Operating Notes
 
 **IMPORTANT:** All AI assistants and contributors MUST read and follow these rules before planning or executing any code changes in this repository.
 

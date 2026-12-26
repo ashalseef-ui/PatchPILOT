@@ -96,7 +96,7 @@ export function downloadDashboardSnapshotCsv(rows: FleetMatrixRow[]): void {
       r.worstVolumeMount || '', r.softwareCount, r.openCriticalCount, r.effectiveHealth,
       r.asset.supportStatus, r.asset.lastScanAt || r.asset.lastDiscoveryAt || 'Never',
     ]),
-    `patchpilot-dashboard-snapshot-${new Date().toISOString().slice(0, 10)}.csv`,
+    `seefpatchpulse-dashboard-snapshot-${new Date().toISOString().slice(0, 10)}.csv`,
     { lineEnding: '\r\n', alwaysQuote: true }
   );
 }

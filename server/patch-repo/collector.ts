@@ -157,7 +157,7 @@ function writeUpdateFolderManifest(
 ): void {
   const kb = extractKbNumber(upd);
   const lines = [
-    'PatchPilot Offline Shared Folder Entry (Windows Focus)',
+    'SeefPatchPulse Offline Shared Folder Entry (Windows Focus)',
     '======================================================',
     `Update ID:      ${upd.externalId}`,
     `Title:          ${upd.title}`,
@@ -175,7 +175,7 @@ function writeUpdateFolderManifest(
     '',
     'Instructions:',
     'Place the official Windows installer (.msu, .cab, .msi, .exe, .msix, .zip, .bin) inside',
-    'this folder and click "Scan Local Folder" in PatchPilot -> Patches -> Storage & Sources.',
+    'this folder and click "Scan Local Folder" in SeefPatchPulse -> Patches -> Storage & Sources.',
   ].filter((l) => l !== '');
   fs.writeFileSync(path.join(targetDir, 'README_PATCH_INFO.txt'), `${lines.join('\n')}\n`, 'utf8');
 }

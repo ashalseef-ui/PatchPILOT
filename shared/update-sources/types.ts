@@ -93,14 +93,14 @@ export const UPDATE_SOURCE_CATEGORIES: UpdateSourceCategoryMeta[] = [
     title: 'Threat Intelligence & Advisory Feeds',
     shortTitle: 'Threat Feeds',
     summary:
-      'Pull-only public security feeds used by PatchPilot to import KEVs, Microsoft advisories, CVSS scores, and exploit likelihood (EPSS).',
+      'Pull-only public security feeds used by SeefPatchPulse to import KEVs, Microsoft advisories, CVSS scores, and exploit likelihood (EPSS).',
   },
   {
     id: 'ms-catalog',
     title: 'Microsoft Update Catalog & Patch Downloads',
     shortTitle: 'Update Catalog',
     summary:
-      'Endpoints used by PatchPilot to search KBs and resolve direct Microsoft-signed binary download links into local Patch Storage.',
+      'Endpoints used by SeefPatchPulse to search KBs and resolve direct Microsoft-signed binary download links into local Patch Storage.',
   },
   {
     id: 'windows-os-wsus',

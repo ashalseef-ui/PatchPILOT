@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-title PatchPilot Control Plane
+title SeefPatchPulse Control Plane
 
 :: 1. Normalize working directory (handles spaces and trailing slashes safely)
 set "SCRIPT_DIR=%~dp0"
@@ -8,7 +8,7 @@ if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 cd /d "%SCRIPT_DIR%"
 
 echo ==================================================
-echo   PatchPilot - Patch Management ^& Inventory Console
+echo   SeefPatchPulse - Patch Management ^& Inventory Console
 echo ==================================================
 echo.
 
@@ -30,7 +30,7 @@ for /f "tokens=1,2 delims=." %%a in ("!NODE_VER:v=!") do (
 )
 if defined NODE_MAJOR (
   if !NODE_MAJOR! lss 22 (
-    echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer ^(Node.js 26 LTS recommended^).
+    echo [ERROR] Node.js !NODE_VER! detected; SeefPatchPulse requires Node.js 22.5 or newer ^(Node.js 26 LTS recommended^).
     echo [HINT]  Run install.bat to auto-upgrade to Node.js 26 LTS.
     echo.
     pause
@@ -38,7 +38,7 @@ if defined NODE_MAJOR (
   )
   if !NODE_MAJOR! equ 22 (
     if defined NODE_MINOR if !NODE_MINOR! lss 5 (
-      echo [ERROR] Node.js !NODE_VER! detected; PatchPilot requires Node.js 22.5 or newer for native SQLite.
+      echo [ERROR] Node.js !NODE_VER! detected; SeefPatchPulse requires Node.js 22.5 or newer for native SQLite.
       echo [HINT]  Run install.bat to auto-upgrade to Node.js 26 LTS.
       echo.
       pause
@@ -90,7 +90,7 @@ if errorlevel 1 (
 netstat -ano 2>nul | findstr /r /c:":!PORT! .*LISTENING" >nul 2>&1
 if !errorLevel! equ 0 (
   echo [WARN] Port !PORT! is already in use by another process.
-  echo [WARN] If PatchPilot is already running, you can connect at http://localhost:!PORT!
+  echo [WARN] If SeefPatchPulse is already running, you can connect at http://localhost:!PORT!
   echo [WARN] To use a different port, set PORT before running: set PORT=3001 ^&^& start-patchpilot.bat
   echo.
 )
@@ -118,7 +118,7 @@ if "!NEED_BUILD!"=="1" (
   )
 )
 
-echo [INFO] Starting PatchPilot on http://localhost:!PORT!
+echo [INFO] Starting SeefPatchPulse on http://localhost:!PORT!
 echo [INFO] The web console will open in your default browser once the server is ready.
 echo [INFO] Press Ctrl+C in this window at any time to stop the server.
 echo.
@@ -151,10 +151,10 @@ if "!USE_DEV_SERVER!"=="1" (
 if errorlevel 1 (
   echo.
   echo ==================================================
-  echo [ERROR] PatchPilot stopped unexpectedly ^(code: !errorLevel!^).
+  echo [ERROR] SeefPatchPulse stopped unexpectedly ^(code: !errorLevel!^).
   echo ==================================================
   echo [HINT] Common causes:
-  echo   1. Port !PORT! is already in use by another app or another PatchPilot window.
+  echo   1. Port !PORT! is already in use by another app or another SeefPatchPulse window.
   echo   2. Missing dependencies: Run install.bat to repair.
   echo   3. Node.js version conflict: Node.js 22.5+ ^(26 LTS recommended^) is required.
   echo   4. Stale build output: Run install.bat or npm run build to rebuild dist and dist-server.

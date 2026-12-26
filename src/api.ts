@@ -673,7 +673,7 @@ export const api = {
       ...(filters.dateTo ? { dateTo: filters.dateTo } : {}),
     });
     const { blob } = await fetchAuthBlob(`/api/audit/export-csv?${qs}`, 'Audit export failed');
-    return { blob, filename: `patchpilot-audit-log-${new Date().toISOString().slice(0, 10)}.csv` };
+    return { blob, filename: `seefpatchpulse-audit-log-${new Date().toISOString().slice(0, 10)}.csv` };
   },
   archiveAuditLog: (retentionDays?: number) =>
     sendJson<{ ok: boolean; retentionDays: number; archivedCount: number; retainedCount: number }>('POST', '/api/audit/archive', { retentionDays }),
@@ -690,7 +690,7 @@ export const api = {
     if (!exportReceipt) throw new Error('Server did not return a backup verification receipt. Database was not cleared.');
     return {
       blob,
-      filename: res.headers.get('X-Export-Filename') || `patchpilot-full-backup-${new Date().toISOString().slice(0, 10)}.xlsx`,
+      filename: res.headers.get('X-Export-Filename') || `seefpatchpulse-full-backup-${new Date().toISOString().slice(0, 10)}.xlsx`,
       sheets: Number(res.headers.get('X-Export-Sheets') || 0),
       exportReceipt,
     };
@@ -740,7 +740,7 @@ export const api = {
     const rawWarn = res.headers.get('X-Backup-Warning');
     return {
       blob,
-      filename: res.headers.get('X-Backup-Filename') || `patchpilot-backup-${new Date().toISOString().slice(0, 10)}.ppbackup`,
+      filename: res.headers.get('X-Backup-Filename') || `seefpatchpulse-backup-${new Date().toISOString().slice(0, 10)}.ppbackup`,
       warning: rawWarn ? decodeURIComponent(rawWarn) : null,
     };
   },

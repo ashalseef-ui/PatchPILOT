@@ -1,7 +1,8 @@
-import { Activity, KeyRound, Lock, ShieldCheck, UserPlus } from 'lucide-react';
+import { KeyRound, Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import React, { useState } from 'react';
 import type { AuthStatusResponse, TenantRecord, UserAccount } from '../../../shared/types/index.ts';
 import { api } from '../../api.ts';
+import { BrandFullLockup } from '../ui/BrandLogo.tsx';
 
 type AuthMode = 'login' | 'bootstrap' | 'signup' | 'reset';
 
@@ -73,23 +74,21 @@ export function AuthGate({
 
   return (
     <div className="min-h-screen flex flex-col justify-center items-center p-3 sm:p-4" data-theme-scope>
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-lg overflow-hidden shadow-lg">
-        <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-b border-slate-200 flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg pp-accent-fill flex items-center justify-center shrink-0">
-            <Activity className="w-5 h-5" />
+      <div className="w-full max-w-[480px] bg-white border border-slate-200 rounded-lg overflow-hidden shadow-lg">
+        <div className="px-4 pt-4 pb-3 sm:px-5 border-b border-slate-200 bg-white space-y-2">
+          <div className="max-w-[410px] w-full mx-auto">
+            <BrandFullLockup />
           </div>
-          <div>
-            <h1 className="font-display text-base font-bold text-slate-900">PatchPilot</h1>
-            <p className="text-xs text-slate-500">
-              {mode === 'bootstrap'
-                ? 'First-Run Workspace & Admin Setup'
-                : mode === 'signup'
-                  ? 'Create Isolated Organization Workspace'
-                  : mode === 'reset'
-                    ? 'Reset Account Password'
-                    : 'Secure Multi-Tenant Sign In'}
-            </p>
-          </div>
+          <h1 className="sr-only">SeefPatchPulse</h1>
+          <p className="text-xs font-medium text-slate-600 text-center">
+            {mode === 'bootstrap'
+              ? 'First-Run Workspace & Admin Setup'
+              : mode === 'signup'
+                ? 'Create Isolated Organization Workspace'
+                : mode === 'reset'
+                  ? 'Reset Account Password'
+                  : 'Secure Multi-Tenant Sign In'}
+          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="p-4 sm:p-5 space-y-3 text-xs">

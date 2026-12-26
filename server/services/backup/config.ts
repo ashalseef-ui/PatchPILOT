@@ -79,7 +79,7 @@ export function validateExternalBackupDir(rawInput: string): string {
   }
   if ((trimmed.startsWith('\\\\') || trimmed.startsWith('//')) && process.platform !== 'win32') {
     throw new Error(
-      'Windows network share paths (\\\\server\\share) can only be used when PatchPilot runs on Windows. Use a mounted folder path on Linux.'
+      'Windows network share paths (\\\\server\\share) can only be used when SeefPatchPulse runs on Windows. Use a mounted folder path on Linux.'
     );
   }
   const resolved = path.isAbsolute(trimmed) ? path.resolve(trimmed) : path.resolve(process.cwd(), trimmed);
@@ -93,7 +93,7 @@ export function validateExternalBackupDir(rawInput: string): string {
   for (const dir of blocked) {
     if (isPathWithinDir(dir, resolved, true)) {
       throw new Error(
-        'Choose an external backup folder outside PatchPilot’s internal data, .git, or node_modules directories.'
+        'Choose an external backup folder outside SeefPatchPulse’s internal data, .git, or node_modules directories.'
       );
     }
   }

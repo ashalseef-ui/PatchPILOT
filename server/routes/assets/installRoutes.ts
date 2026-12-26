@@ -319,7 +319,7 @@ if ($hit) {
             success = true;
           } else {
             success = false;
-            errorMsg = `Cannot execute .msi installer on this non-Windows host (${os.platform()}). Windows MSI silent installs require running PatchPilot on Windows or pairing an Online On-Premises Connector.`;
+            errorMsg = `Cannot execute .msi installer on this non-Windows host (${os.platform()}). Windows MSI silent installs require running SeefPatchPulse on Windows or pairing an Online On-Premises Connector.`;
           }
         } else {
           const onlineConn =
@@ -362,7 +362,7 @@ if ($hit) {
               statusMessage = `Installer dispatched to ${asset.hostname} with no reboot (Site Token applied). Awaiting verification scan to confirm installation.`;
             } else {
               success = false;
-              errorMsg = `Cannot install directly on remote host ${asset.hostname}: Remote execution requires running PatchPilot on a domain-joined Windows host (with WinRM administrator credentials) or pairing an Online On-Premises Connector. Installation cannot be performed or confirmed without a remote connection.`;
+              errorMsg = `Cannot install directly on remote host ${asset.hostname}: Remote execution requires running SeefPatchPulse on a domain-joined Windows host (with WinRM administrator credentials) or pairing an Online On-Premises Connector. Installation cannot be performed or confirmed without a remote connection.`;
             }
           }
         }

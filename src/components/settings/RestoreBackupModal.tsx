@@ -393,7 +393,7 @@ export function RestoreBackupModal({
                   </div>
 
                   <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-900">
-                    <strong>Before you continue:</strong> PatchPilot will automatically save a pre-restore safety snapshot before overwriting your live database.
+                    <strong>Before you continue:</strong> SeefPatchPulse will automatically save a pre-restore safety snapshot before overwriting your live database.
                     {preview.excludedPatchBinaries > 0 && (
                       <> This archive excluded {preview.excludedPatchBinaries} downloaded patch installer file(s), which can be re-downloaded afterward.</>
                     )}

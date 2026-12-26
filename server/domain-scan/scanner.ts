@@ -590,7 +590,7 @@ export async function scanDomainAndNetwork(
           );
         }
         warnings.push(
-          `No reachable hosts answered on TCP ports ${ports.join(', ')} from this server (${os.platform()} / ${os.hostname()}). Make sure the server running PatchPilot has direct network access to the target subnet, or run PatchPilot / an on-prem connector inside your LAN.`
+          `No reachable hosts answered on TCP ports ${ports.join(', ')} from this server (${os.platform()} / ${os.hostname()}). Make sure the server running SeefPatchPulse has direct network access to the target subnet, or run SeefPatchPulse / an on-prem connector inside your LAN.`
         );
       }
     } else if (mode === 'subnet') {

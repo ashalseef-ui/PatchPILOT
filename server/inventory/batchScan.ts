@@ -389,7 +389,7 @@ export async function runInventoryScanForTargets(
             const targetHost = asset.hostname || asset.ipAddresses[0] || asset.id;
             const honestMsg =
               os.platform() !== 'win32'
-                ? `${targetHost} is reachable on the network, but full Windows hardware/software inventory requires running PatchPilot on a Windows host or pairing an online Windows On-Premises Connector.`
+                ? `${targetHost} is reachable on the network, but full Windows hardware/software inventory requires running SeefPatchPulse on a Windows host or pairing an online Windows On-Premises Connector.`
                 : formatFriendlyWindowsScanError(null, {
                     host: targetHost,
                     hasCredentials: Boolean(ctx?.hasSecret),

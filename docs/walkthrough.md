@@ -1,4 +1,4 @@
-# PatchPilot v1.0.0 — Engineering Audit & Architecture Walkthrough
+# SeefPatchPulse v1.0.0 — Engineering Audit & Architecture Walkthrough
 
 ## Cleanup & Modularization Summary
 
@@ -72,7 +72,7 @@ During the v1.0.0 codebase audit across backend services, database schema, React
 
 ## Dependency Notes
 - **Package Audit (`bun audit`, 2026-12-25):** 0 vulnerabilities found across 222 installed packages.
-- **Note on `xlsx` (previous audit):** `xlsx@0.18.5` was previously replaced with PatchPilot's built-in zero-dependency OOXML writer (`server/services/xlsxWriter.ts`) tested in `tests/xlsx_export.test.ts`.
+- **Note on `xlsx` (previous audit):** `xlsx@0.18.5` was previously replaced with SeefPatchPulse's built-in zero-dependency OOXML writer (`server/services/xlsxWriter.ts`) tested in `tests/xlsx_export.test.ts`.
 
 ## Safeguards Verified
 - Production auth enforcement: `isAuthBypassed()` returns `false` unconditionally when `NODE_ENV === 'production'`.

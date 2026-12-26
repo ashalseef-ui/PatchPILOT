@@ -551,7 +551,7 @@ export function InstalledPatchesTab({
                                     setBusy(false);
                                   }
                                 }}
-                                title="Roll back the PatchPilot deployment that installed this update"
+                                title="Roll back the SeefPatchPulse deployment that installed this update"
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100 font-medium disabled:opacity-45"
                               >
                                 <RotateCcw className="w-3 h-3" />

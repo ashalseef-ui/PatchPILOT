@@ -311,7 +311,7 @@ export function GlobalSearchModal({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search PCs, KBs, apps, rollouts, or switch workspace layout…"
-            aria-label="Search across PatchPilot"
+            aria-label="Search across SeefPatchPulse"
             className="flex-1 text-sm text-[var(--pp-text)] placeholder:text-[var(--pp-text-subtle)] focus:outline-none bg-transparent"
           />
           <kbd className="hidden sm:inline rounded border border-[var(--pp-border)] bg-[var(--pp-surface)] px-1.5 py-0.5 text-[10px] font-mono text-[var(--pp-text-muted)]">

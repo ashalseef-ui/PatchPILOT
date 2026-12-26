@@ -391,7 +391,7 @@ export function getPatchRepoHealth(configuredPath?: string, tenantId?: string): 
         fs.accessSync(resolvedPath, fs.constants.R_OK | fs.constants.W_OK);
         writable = true;
       } catch {
-        error = 'Directory is not writable by the PatchPilot server process.';
+        error = 'Directory is not writable by the SeefPatchPulse server process.';
       }
       for (const item of walkRepoFiles(resolvedPath)) {
         fileCount++;

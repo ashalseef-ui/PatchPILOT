@@ -135,7 +135,7 @@ export class NetworkProbeAdapter implements DeviceAdapter {
       return failDeploy(
         this.name,
         [],
-        `Direct control-plane deployment for ${update.externalId} on Windows (${asset.connectionMethod}) requires running PatchPilot on a Windows host or pairing an Online On-Premises Connector (${asset.connectorId}) in the target subnet.`
+        `Direct control-plane deployment for ${update.externalId} on Windows (${asset.connectionMethod}) requires running SeefPatchPulse on a Windows host or pairing an Online On-Premises Connector (${asset.connectorId}) in the target subnet.`
       );
     }
     return failDeploy(this.name, [], `Direct control-plane deployment for ${update.externalId} requires an Online On-Premises Connector (${asset.connectorId}) to execute ${asset.connectionMethod} inside the target subnet.`);

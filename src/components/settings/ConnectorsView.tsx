@@ -155,10 +155,10 @@ export function ConnectorsView({
               : '';
           const cmd =
             cmdTab === 'powershell'
-              ? `Invoke-WebRequest -Uri "${base}/api/connector/agent.mjs" -OutFile "patchpilot-agent.mjs"; node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`
+              ? `Invoke-WebRequest -Uri "${base}/api/connector/agent.mjs" -OutFile "seefpatchpulse-agent.mjs"; node seefpatchpulse-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`
               : cmdTab === 'bash'
-                ? `curl -sSL "${base}/api/connector/agent.mjs" -o patchpilot-agent.mjs && node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`
-                : `node patchpilot-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`;
+                ? `curl -sSL "${base}/api/connector/agent.mjs" -o seefpatchpulse-agent.mjs && node seefpatchpulse-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`
+                : `node seefpatchpulse-agent.mjs --url="${base}" --id="${issuedToken.connectorId}" --token="${issuedToken.token}"${jobFlags}`;
           return (
             <div className="rounded-lg border border-blue-200 bg-blue-50 p-3.5 text-xs space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">

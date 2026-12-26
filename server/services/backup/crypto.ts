@@ -114,7 +114,7 @@ export function parseEnvelope(raw: string | Buffer): BackupEnvelope {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new Error('Selected file is not a valid PatchPilot (.ppbackup) archive.');
+    throw new Error('Selected file is not a valid SeefPatchPulse (.ppbackup) archive.');
   }
   if (!parsed || typeof parsed !== 'object') {
     throw new Error('Backup archive format is invalid.');

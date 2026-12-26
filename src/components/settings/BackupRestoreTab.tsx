@@ -352,7 +352,7 @@ export function BackupRestoreTab({
               </button>
             </div>
             <p className="text-[11px] text-slate-500">
-              Store a copy outside PatchPilot—you will need this passphrase to restore after a reinstall or server loss.
+              Store a copy outside SeefPatchPulse—you will need this passphrase to restore after a reinstall or server loss.
             </p>
           </div>
 
@@ -398,11 +398,11 @@ export function BackupRestoreTab({
               type="text"
               value={externalDir}
               onChange={(e) => setExternalDir(e.target.value)}
-              placeholder="e.g. /mnt/nas/patchpilot-backups or D:\\PatchPilotBackups"
+              placeholder="e.g. /mnt/nas/seefpatchpulse-backups or D:\\SeefPatchPulseBackups"
               className="w-full rounded-md border border-slate-300 px-3 py-1.5 font-mono text-xs text-slate-900"
             />
             <p className="text-[11px] text-slate-500">
-              Recommended so backups survive even if the PatchPilot installation folder is deleted.
+              Recommended so backups survive even if the SeefPatchPulse installation folder is deleted.
             </p>
           </div>
         </div>

@@ -118,7 +118,7 @@ export function createEncryptedBackup(options: {
       reason: options.reason,
       includesKeys: includeKeys,
     });
-    const filename = `patchpilot-backup-${options.reason}-${formatBackupStamp(now)}-${crypto
+    const filename = `seefpatchpulse-backup-${options.reason}-${formatBackupStamp(now)}-${crypto
       .randomBytes(3)
       .toString('hex')}.ppbackup`;
 

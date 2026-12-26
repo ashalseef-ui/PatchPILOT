@@ -517,7 +517,7 @@ export function DomainScanConfigPanel(p: DomainScanConfigPanelProps) {
                 ? `${activeScan.title} is already running. Stop it first or wait for it to finish.`
                 : p.adScanBlocked
                   ? p.isNonWindows
-                    ? 'Active Directory scanning requires running PatchPilot on a domain-joined Windows host or selecting a vaulted AD credential'
+                    ? 'Active Directory scanning requires running SeefPatchPulse on a domain-joined Windows host or selecting a vaulted AD credential'
                     : 'Join this host to AD or enter a custom domain name'
                   : undefined
             }

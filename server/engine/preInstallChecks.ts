@@ -262,7 +262,7 @@ $probeScript = {
       }
       if (-not $hasRecent) {
         if (Get-Command Checkpoint-Computer -ErrorAction SilentlyContinue) {
-          Checkpoint-Computer -Description 'PatchPilot Pre-Patch Safeguard' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
+          Checkpoint-Computer -Description 'SeefPatchPulse Pre-Patch Safeguard' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
           $restorePointStatus = 'Created'
           $restorePointDetail = 'Created System Restore point before patching'
         } else {

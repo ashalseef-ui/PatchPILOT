@@ -161,7 +161,7 @@ export function buildReportCsvData(
   return {
     headers: ['Metric', 'Value', 'Context'],
     rows: [
-      ['Organization', db.settings.orgName, 'PatchPilot Enterprise'],
+      ['Organization', db.settings.orgName, 'SeefPatchPulse Enterprise'],
       ['Total Assets', summary.totalAssets, `${summary.reachableAssets} reachable, ${summary.unreachableAssets} unreachable, ${summary.staleAssets} stale`],
       ['Overall Compliance %', `${summary.overallCompliancePercent}%`, `${summary.compliantPairs}/${summary.applicableNonExcludedPairs} verified pairs (excludes ${summary.excludedPairs} exclusions)`],
       ['Missing Critical Pairs', summary.missingCriticalCount, `${summary.missingKevCount} known-exploited`],

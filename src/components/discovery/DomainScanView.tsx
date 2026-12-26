@@ -119,7 +119,7 @@ export function DomainScanView({
             <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
             <span>
               {c.isNonWindows ? (
-                <>This server runs <span className="font-mono">{c.context?.platform}</span> and is not AD-joined. Select a vaulted <span className="font-semibold">AD / LDAP Bind</span> credential profile below (requires OpenLDAP <span className="font-mono">ldapsearch</span>) or run PatchPilot on a domain-joined Windows host inside your network.</>
+                <>This server runs <span className="font-mono">{c.context?.platform}</span> and is not AD-joined. Select a vaulted <span className="font-semibold">AD / LDAP Bind</span> credential profile below (requires OpenLDAP <span className="font-mono">ldapsearch</span>) or run SeefPatchPulse on a domain-joined Windows host inside your network.</>
               ) : (
                 <>This Windows host is not joined to an Active Directory domain. Select a vaulted AD credential or enter a <span className="font-semibold">Custom</span> domain with LDAP access to query computer objects.</>
               )}

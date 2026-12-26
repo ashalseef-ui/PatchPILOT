@@ -1,7 +1,6 @@
 import {
   Maximize2,
   Minimize2,
-  Monitor,
   RefreshCw,
   X,
 } from 'lucide-react';
@@ -11,6 +10,7 @@ import { summarizeFleetHardwareLifecycle } from '../../../shared/hardwareLifecyc
 import type { Asset, Deployment, UpdateItem } from '../../../shared/types/index.ts';
 import type { WorkspacePayload } from '../../api.ts';
 import { computeDashboardAnalytics } from '../../utils/dashboardAnalytics.ts';
+import { BrandMark } from '../ui/BrandLogo.tsx';
 
 type AutoRefreshInterval = 30 | 60 | 0;
 
@@ -206,9 +206,7 @@ export function NocWallboardView({
     >
       <header className="px-5 py-3 border-b border-slate-800 bg-[#0f172a] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-3 min-w-0">
-          <div className="p-2 rounded-lg bg-slate-800 border border-slate-700 text-sky-400">
-            <Monitor className="w-4 h-4" />
-          </div>
+          <BrandMark size="lg" />
           <div className="min-w-0">
             <div className="text-sm font-bold tracking-tight text-white truncate">
               {workspace.tenant.name} — NOC Operations Wallboard

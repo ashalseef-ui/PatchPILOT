@@ -74,7 +74,7 @@ export async function runRemoteWindowsUninstall(
       adapterName: 'Remote Windows Uninstall',
       commandExecuted: 'Skipped (non-Windows control plane)',
       error:
-        'Direct remote Windows uninstall requires running PatchPilot on a domain-joined Windows host or an Online On-Premises Connector.',
+        'Direct remote Windows uninstall requires running SeefPatchPulse on a domain-joined Windows host or an Online On-Premises Connector.',
     };
   }
 

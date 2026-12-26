@@ -127,7 +127,7 @@ export function HardwareLifecycleTab({
     const csv = [header, ...lines].join('\n');
     downloadBlob(
       new Blob([csv], { type: 'text/csv;charset=utf-8;' }),
-      `patchpilot-hardware-lifecycle-${new Date().toISOString().slice(0, 10)}.csv`
+      `seefpatchpulse-hardware-lifecycle-${new Date().toISOString().slice(0, 10)}.csv`
     );
   };
 

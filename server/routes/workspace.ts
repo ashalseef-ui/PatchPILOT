@@ -257,7 +257,7 @@ export function createWorkspaceRouter(): Router {
         .join(',')
     );
     const csv = [header, ...lines].join('\r\n');
-    const filename = `patchpilot-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
+    const filename = `seefpatchpulse-audit-log-${new Date().toISOString().slice(0, 10)}.csv`;
 
     appendAudit(
       db,

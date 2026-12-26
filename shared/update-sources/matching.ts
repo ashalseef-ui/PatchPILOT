@@ -67,7 +67,7 @@ const BUILTIN_BINARY_DOWNLOAD_PATTERNS: string[] = Array.from(
 );
 
 /**
- * Checks whether a hostname belongs to PatchPilot's allowlisted Microsoft/CDN
+ * Checks whether a hostname belongs to SeefPatchPulse's allowlisted Microsoft/CDN
  * binary download endpoints derived from `UPDATE_SOURCE_ENTRIES`.
  */
 export function isAllowedMicrosoftDownloadHost(rawHostname: string): boolean {
@@ -218,7 +218,7 @@ export function formatAllowlistExport(
 
   const seen = new Set<string>();
   const lines: string[] = [
-    '# PatchPilot Update Sources & Firewall Allowlist',
+    '# SeefPatchPulse Update Sources & Firewall Allowlist',
     `# Exported: ${new Date().toISOString()}`,
     '',
   ];

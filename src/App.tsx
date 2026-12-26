@@ -321,7 +321,7 @@ export default function App() {
           setActiveView('dashboard');
         }
       } catch (err) {
-        if (mounted) setError(err instanceof Error ? err.message : 'Failed to initialize PatchPilot');
+        if (mounted) setError(err instanceof Error ? err.message : 'Failed to initialize SeefPatchPulse');
       } finally {
         if (mounted) setLoading(false);
       }
@@ -385,7 +385,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center p-4" data-theme-scope>
         <div className="rounded-lg border border-[var(--pp-border)] bg-[var(--pp-surface)] p-4 sm:p-5 w-full max-w-md space-y-2.5">
-          <div className="text-sm font-semibold text-[var(--pp-text)]">Loading PatchPilot Console</div>
+          <div className="text-sm font-semibold text-[var(--pp-text)]">Loading SeefPatchPulse Console</div>
           <div className="h-2.5 bg-[var(--pp-surface-subtle)] rounded w-3/4" />
           <div className="h-2.5 bg-[var(--pp-surface-subtle)] rounded w-1/2" />
         </div>
@@ -397,7 +397,7 @@ export default function App() {
     return (
       <div className="min-h-screen flex items-center justify-center p-4" data-theme-scope>
         <div className="rounded-lg border border-red-300 bg-[var(--pp-surface)] p-4 sm:p-5 max-w-md space-y-2 text-sm">
-          <div className="font-semibold text-red-500">Unable to load PatchPilot</div>
+          <div className="font-semibold text-red-500">Unable to load SeefPatchPulse</div>
           <p className="text-[var(--pp-text-muted)]">{error}</p>
         </div>
       </div>
@@ -532,7 +532,7 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex text-[var(--pp-text)]" data-theme-scope>
+    <div className="min-h-screen flex flex-col text-[var(--pp-text)]" data-theme-scope>
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[80] focus:rounded-md pp-accent-fill focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:shadow-lg"
@@ -540,38 +540,39 @@ export default function App() {
         Skip to main content
       </a>
 
-      <ConsoleSidebar
+      <ConsoleHeader
+        title={activeNavTitle}
         activeView={activeView}
         layout={theme.layout}
         failedDeploymentsCount={workspace.summary.failedDeployments.length}
-        tenantName={workspace.tenant.name}
+        workspace={workspace}
+        policyConfirmed={policyConfirmed}
+        unackedAlertsCount={unackedAlertsCount}
+        authDisabled={Boolean(authStatus?.authDisabled)}
         mobileNavOpen={mobileNavOpen}
-        onCloseMobileNav={() => setMobileNavOpen(false)}
         onNavigate={navigateTo}
+        onOpenMobileNav={() => setMobileNavOpen(true)}
+        onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
+        onOpenSetupWizard={(step) => { setSetupWizardStep(step); setSetupWizardOpen(true); }}
+        onOpenTutorial={() => setTutorialModalOpen(true)}
+        onOpenAlerts={() => setAlertsOpen(true)}
+        onOpenAppearance={openAppearanceSettings}
+        onSignOut={handleSignOut}
       />
 
-      <div className="flex-1 min-w-0 flex flex-col">
-        <ConsoleHeader
-          title={activeNavTitle}
+      <div className="flex-1 min-h-0 flex">
+        <ConsoleSidebar
           activeView={activeView}
           layout={theme.layout}
           failedDeploymentsCount={workspace.summary.failedDeployments.length}
-          workspace={workspace}
-          policyConfirmed={policyConfirmed}
-          unackedAlertsCount={unackedAlertsCount}
-          authDisabled={Boolean(authStatus?.authDisabled)}
+          tenantName={workspace.tenant.name}
           mobileNavOpen={mobileNavOpen}
+          onCloseMobileNav={() => setMobileNavOpen(false)}
           onNavigate={navigateTo}
-          onOpenMobileNav={() => setMobileNavOpen(true)}
-          onOpenGlobalSearch={() => setGlobalSearchOpen(true)}
-          onOpenSetupWizard={(step) => { setSetupWizardStep(step); setSetupWizardOpen(true); }}
-          onOpenTutorial={() => setTutorialModalOpen(true)}
-          onOpenAlerts={() => setAlertsOpen(true)}
-          onOpenAppearance={openAppearanceSettings}
-          onSignOut={handleSignOut}
         />
 
-        <LiveActivityStrip enabled={Boolean(workspace)} />
+        <div className="flex-1 min-w-0 flex flex-col">
+          <LiveActivityStrip enabled={Boolean(workspace)} />
 
         {(Boolean(workspace.wizardProgress?.credentialsPending) || !hasUsableCredentials) &&
           !(activeView === 'settings' && settingsTab === 'credentials') && (
@@ -598,7 +599,7 @@ export default function App() {
           )}
 
         {toast && (
-          <div className="fixed top-14 right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
+          <div className="fixed top-[4.5rem] right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
             <div
               role={toast.isError ? 'alert' : 'status'}
               aria-live={toast.isError ? 'assertive' : 'polite'}
@@ -838,6 +839,7 @@ export default function App() {
             </Suspense>
           </ErrorBoundary>
         </main>
+        </div>
       </div>
 
       {selectedAsset && (

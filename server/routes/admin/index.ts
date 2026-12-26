@@ -73,7 +73,7 @@ export function createAdminRouter(): Router {
         alertId,
         'Unacknowledged',
         'Acknowledged',
-        'Operational alert acknowledged in PatchPilot console'
+        'Operational alert acknowledged in SeefPatchPulse console'
       );
       persistDatabase();
       res.json({ ok: true, alerts: computeAlerts(db) });
@@ -122,7 +122,7 @@ export function createAdminRouter(): Router {
       persistDatabase();
 
       res.json({
-        filename: `patchpilot-${reportType}-${new Date().toISOString().slice(0, 10)}.csv`,
+        filename: `seefpatchpulse-${reportType}-${new Date().toISOString().slice(0, 10)}.csv`,
         csv: csvContent,
         rowCount: rows.length,
       });

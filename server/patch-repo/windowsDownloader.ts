@@ -269,7 +269,7 @@ export async function streamHttpsDownloadToDisk(
           port: parsedUrl.port ? Number(parsedUrl.port) : 443,
           path: `${parsedUrl.pathname}${parsedUrl.search}`,
           method: 'GET',
-          headers: { 'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0', Accept: '*/*' },
+          headers: { 'User-Agent': 'SeefPatchPulse-Windows-RepoCollector/1.0', Accept: '*/*' },
           servername: net.isIP(hostname) ? undefined : hostname,
           lookup: (_host, lOpts, cb) => {
             if (typeof lOpts === 'object' && lOpts !== null && lOpts.all) {
@@ -421,7 +421,7 @@ export async function resolveAndDownloadFromMsCatalog(
   try {
     const searchRes = await fetchImpl(
       PATCH_FEED_URLS.msCatalogSearchUrl(trimmedQuery),
-      { method: 'GET', headers: { 'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0', Accept: 'text/html' }, timeoutMs: options?.timeoutMs ?? 10000, maxBytes: 2 * 1024 * 1024 },
+      { method: 'GET', headers: { 'User-Agent': 'SeefPatchPulse-Windows-RepoCollector/1.0', Accept: 'text/html' }, timeoutMs: options?.timeoutMs ?? 10000, maxBytes: 2 * 1024 * 1024 },
       'Microsoft Update Catalog'
     );
     if (searchRes.status < 200 || searchRes.status >= 300) {
@@ -453,7 +453,7 @@ export async function resolveAndDownloadFromMsCatalog(
           headers: {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Content-Length': String(Buffer.byteLength(formBody, 'utf8')),
-            'User-Agent': 'PatchPilot-Windows-RepoCollector/1.0',
+            'User-Agent': 'SeefPatchPulse-Windows-RepoCollector/1.0',
           },
           body: formBody,
           timeoutMs: options?.timeoutMs ?? 10000,
@@ -539,7 +539,7 @@ export async function tryWingetDownload(
   installedSoftware: InstalledSoftware[],
   destDir: string
 ): Promise<{ ok: boolean; filename?: string; filePath?: string; sizeBytes?: number; sha256?: string; reason?: string }> {
-  if (process.platform !== 'win32') return { ok: false, reason: 'winget auto-download is only available when running PatchPilot on a Windows host.' };
+  if (process.platform !== 'win32') return { ok: false, reason: 'winget auto-download is only available when running SeefPatchPulse on a Windows host.' };
   const query = buildWingetExactQuery(upd, installedSoftware);
   if (!query) return { ok: false, reason: 'No exact Windows package identifier found for winget download.' };
 

@@ -1,7 +1,8 @@
-import { Activity, Bell, BookOpen, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
+import { Bell, BookOpen, LogOut, Menu, Search, SlidersHorizontal } from 'lucide-react';
 import type { WorkspacePayload } from '../../api.ts';
 import type { LayoutMode } from '../../theme/themeConfig.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
+import { BrandLogo } from '../ui/BrandLogo.tsx';
 import { getSetupSteps, type WizardStepId } from '../wizard/wizardStepsMeta.ts';
 import { PRIMARY_NAV, type PrimaryView } from './ConsoleSidebar.tsx';
 import { ThemeQuickSwitcher } from './ThemeQuickSwitcher.tsx';
@@ -47,10 +48,9 @@ export function ConsoleHeader({
   const done = steps.filter((s) => s.complete).length;
   const incomplete = steps.some((s) => !s.optional && !s.complete);
   const isTopRibbon = layout === 'top-ribbon';
-  const showBrandInHeader = isTopRibbon || layout === 'floating-dock';
 
   return (
-    <header className="sticky top-0 z-30 h-12 border-b pp-header px-3 lg:px-4 flex items-center justify-between gap-3">
+    <header className="sticky top-0 z-30 h-16 border-b pp-header px-3 lg:px-5 flex items-center justify-between gap-3 shrink-0">
       <div className="flex items-center gap-3 min-w-0">
         <button
           type="button"
@@ -62,18 +62,14 @@ export function ConsoleHeader({
           <Menu className="w-5 h-5" />
         </button>
 
-        {showBrandInHeader && (
-          <button
-            type="button"
-            onClick={() => onNavigate('dashboard')}
-            className="hidden lg:inline-flex items-center gap-2 whitespace-nowrap shrink-0 pr-2 border-r border-[var(--pp-border)]"
-          >
-            <Activity className="w-4 h-4 shrink-0" style={{ color: 'var(--nw-accent-text)' }} />
-            <span className="font-display text-sm font-bold tracking-tight text-[var(--pp-text)]">
-              PatchPilot
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => onNavigate('dashboard')}
+          aria-label="SeefPatchPulse home"
+          className="inline-flex items-center whitespace-nowrap shrink-0 pr-3 sm:border-r sm:border-[var(--pp-border)]"
+        >
+          <BrandLogo size="md" showSubtitle />
+        </button>
 
         {isTopRibbon ? (
           <nav aria-label="Primary top navigation" className="hidden lg:flex items-center gap-1 min-w-0">
@@ -102,7 +98,7 @@ export function ConsoleHeader({
                   {isActive && (
                     <span
                       aria-hidden="true"
-                      className="absolute inset-x-2 -bottom-[9px] h-0.5 rounded-full"
+                      className="absolute inset-x-2 -bottom-[17px] h-0.5 rounded-full"
                       style={{ backgroundColor: 'var(--nw-accent)' }}
                     />
                   )}
@@ -111,13 +107,13 @@ export function ConsoleHeader({
             })}
           </nav>
         ) : (
-          <h1 className="font-display text-sm font-semibold text-[var(--pp-text)] truncate whitespace-nowrap">
+          <h1 className="hidden sm:block font-display text-sm font-semibold text-[var(--pp-text-secondary)] truncate whitespace-nowrap">
             {title}
           </h1>
         )}
 
         {isTopRibbon && (
-          <h1 className="lg:hidden font-display text-sm font-semibold text-[var(--pp-text)] truncate whitespace-nowrap">
+          <h1 className="hidden sm:block lg:hidden font-display text-sm font-semibold text-[var(--pp-text-secondary)] truncate whitespace-nowrap">
             {title}
           </h1>
         )}

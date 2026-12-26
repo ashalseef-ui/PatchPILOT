@@ -218,7 +218,7 @@ export function createConnectorRouter(): Router {
   // Public standalone inventory & job-executor agent download
   router.get('/connector/agent.mjs', (_req, res) => {
     res.setHeader('Content-Type', 'text/javascript; charset=utf-8');
-    res.setHeader('Content-Disposition', 'inline; filename="patchpilot-agent.mjs"');
+    res.setHeader('Content-Disposition', 'inline; filename="seefpatchpulse-agent.mjs"');
     res.send(buildStandaloneAgentScript());
   });
 

@@ -57,7 +57,7 @@ export function needsLegacyBlobMigration(db: DatabaseSync): boolean {
 }
 
 /**
- * Atomically migrates any pre-v2 blob-based PatchPilot SQLite database
+ * Atomically migrates any pre-v2 blob-based SeefPatchPulse SQLite database
  * (`tenant_documents`, `data_json`, `tenant_state.*_json`, `tenants.sso_config_json`)
  * into the fully normalized relational schema without losing any rows.
  */

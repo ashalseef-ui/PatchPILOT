@@ -55,7 +55,7 @@ export class ErrorBoundary extends React.Component<ErrorBoundaryProps, ErrorBoun
                 {this.props.scope ? `${this.props.scope} crashed unexpectedly` : 'Something went wrong'}
               </h2>
               <p className="text-slate-600 leading-relaxed">
-                PatchPilot isolated this error so the rest of the console remains usable. You can retry rendering this view or switch to another tab.
+                SeefPatchPulse isolated this error so the rest of the console remains usable. You can retry rendering this view or switch to another tab.
               </p>
               {this.state.errorMessage && (
                 <p className="font-mono text-[11px] text-red-800 bg-red-50 border border-red-100 rounded px-2.5 py-1.5 break-words mt-2">

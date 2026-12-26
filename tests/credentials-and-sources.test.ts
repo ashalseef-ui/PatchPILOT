@@ -175,7 +175,7 @@ describe('Credentials Vault, Remote Safety & Update Sources', () => {
     assert.match(formatFriendlyError('WinRM/Kerberos(WKS-01): The server certificate is not valid | CIM/Dcom(WKS-01): RPC server is unavailable'), /certificate/i);
     assert.match(formatFriendlyError('WinRM/Default(WKS-01): The client cannot connect to the destination | CIM/Dcom(WKS-01): The RPC server is unavailable'), /WinRM service appears stopped|port 5985\/5986/i);
 
-    assert.match(formatFriendlyError('Failed to fetch'), /Lost connection to the PatchPilot server/i);
+    assert.match(formatFriendlyError('Failed to fetch'), /Lost connection to the SeefPatchPulse server/i);
     assert.match(formatFriendlyError('spawn ENAMETOOLONG'), /length limit/i);
   });
 

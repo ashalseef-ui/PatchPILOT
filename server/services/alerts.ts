@@ -61,11 +61,11 @@ export async function dispatchAlertWebhook(
   const filteredAlerts = opts?.isTest ? alerts.slice(0, 5) : alerts.slice(0, 25);
   const summaryLines = filteredAlerts.map((a) => `[${a.severity}] ${a.title}`);
   const text = opts?.isTest
-    ? `PatchPilot (${db.settings.orgName}) — Test webhook verified (${filteredAlerts.length} active alert(s)).`
-    : `PatchPilot (${db.settings.orgName}) — ${eventLabel}: ${filteredAlerts.length} alert(s)\n${summaryLines.slice(0, 5).join('\n')}`;
+    ? `SeefPatchPulse (${db.settings.orgName}) — Test webhook verified (${filteredAlerts.length} active alert(s)).`
+    : `SeefPatchPulse (${db.settings.orgName}) — ${eventLabel}: ${filteredAlerts.length} alert(s)\n${summaryLines.slice(0, 5).join('\n')}`;
 
   const payload = {
-    source: 'PatchPilot',
+    source: 'SeefPatchPulse',
     orgName: db.settings.orgName,
     event: eventLabel,
     isTest: Boolean(opts?.isTest),
@@ -91,7 +91,7 @@ export async function dispatchAlertWebhook(
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': String(Buffer.byteLength(body, 'utf8')),
-          'User-Agent': 'PatchPilot-Alert-Dispatcher/1.0',
+          'User-Agent': 'SeefPatchPulse-Alert-Dispatcher/1.0',
         },
         body,
         timeoutMs: 8000,

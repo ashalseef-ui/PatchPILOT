@@ -5,7 +5,7 @@ export function WorkflowFlowchartDiagram() {
         viewBox="0 0 1120 690"
         className="w-full min-w-[820px] h-auto block select-none"
         role="img"
-        aria-label="PatchPilot end-to-end setup and execution workflow flowchart"
+        aria-label="SeefPatchPulse end-to-end setup and execution workflow flowchart"
       >
         <defs>
           <marker
@@ -59,7 +59,7 @@ export function WorkflowFlowchartDiagram() {
 
         {/* Header */}
         <text x="32" y="34" fontSize="18" fontWeight="700" fill="#0f172a" fontFamily="Inter, system-ui, sans-serif">
-          PatchPilot v1.0.0 — Setup &amp; Execution Flowchart
+          SeefPatchPulse v1.0.0 — Setup &amp; Execution Flowchart
         </text>
         <text x="32" y="52" fontSize="11.5" fill="#64748b" fontFamily="Inter, system-ui, sans-serif">
           Onboarding wizard, 5-view console, non-modifying scanning, on-demand credential popup for changes only, and verified disk persistence
@@ -68,7 +68,7 @@ export function WorkflowFlowchartDiagram() {
         {/* === ROW 1: START -> CHECK === */}
         <rect x="32" y="78" width="160" height="52" rx="8" fill="#0f172a" />
         <text x="112" y="102" textAnchor="middle" fontSize="12.5" fontWeight="600" fill="#ffffff">
-          Open PatchPilot
+          Open SeefPatchPulse
         </text>
         <text x="112" y="118" textAnchor="middle" fontSize="10" fill="#cbd5e1">
           Web Console
@@ -327,7 +327,7 @@ export function WorkflowFlowchartDiagram() {
         <text x="399" y="666" fontSize="10" fill="#475569">Device Changes (Prompts Credentials)</text>
 
         <text x="1088" y="666" textAnchor="end" fontSize="10" fill="#94a3b8">
-          PatchPilot v1.0.0 Workflow Reference · Cancel keeps selections intact
+          SeefPatchPulse v1.0.0 Workflow Reference · Cancel keeps selections intact
         </text>
       </svg>
     </div>

@@ -12,7 +12,7 @@ import { getLocalBackupDir, readBackupConfig } from './config.ts';
 import { parseEnvelope } from './crypto.ts';
 
 const BACKUP_FILENAME_RE = /^[A-Za-z0-9._-]+\.ppbackup$/;
-const MANAGED_BACKUP_RE = /^patchpilot-backup-(manual|scheduled|pre-restore|pre-clear)-\d{8}-\d{6}-[a-f0-9]{6}\.ppbackup$/;
+const MANAGED_BACKUP_RE = /^(?:seefpatchpulse|patchpilot)-backup-(manual|scheduled|pre-restore|pre-clear)-\d{8}-\d{6}-[a-f0-9]{6}\.ppbackup$/;
 
 function isRegularNonSymlinkFile(filePath: string): boolean {
   try {

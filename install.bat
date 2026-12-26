@@ -1,13 +1,13 @@
 @echo off
 setlocal enabledelayedexpansion
-title PatchPilot Enterprise Installer ^& Dependency Check
+title SeefPatchPulse Enterprise Installer ^& Dependency Check
 
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
 cd /d "%SCRIPT_DIR%"
 
 echo ========================================================
-echo   PatchPilot Enterprise Server ^& Agent Installer
+echo   SeefPatchPulse Enterprise Server ^& Agent Installer
 echo   Checking system prerequisites and dependencies...
 echo ========================================================
 
@@ -120,9 +120,10 @@ if %errorLevel% neq 0 (
 echo [OK] Production build successfully compiled.
 
 :: 7. Configure Windows Firewall ^& Port 3000 (idempotent)
-echo [*] Opening Windows Firewall port 3000 for PatchPilot control plane...
+echo [*] Opening Windows Firewall port 3000 for SeefPatchPulse control plane...
 netsh advfirewall firewall delete rule name="PatchPilot Web Console (TCP 3000)" >nul 2>&1
-netsh advfirewall firewall add rule name="PatchPilot Web Console (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 >nul 2>&1
+netsh advfirewall firewall delete rule name="SeefPatchPulse Web Console (TCP 3000)" >nul 2>&1
+netsh advfirewall firewall add rule name="SeefPatchPulse Web Console (TCP 3000)" dir=in action=allow protocol=TCP localport=3000 >nul 2>&1
 if %errorLevel% neq 0 (
     echo [!] WARNING: Could not add Windows Firewall rule automatically. Allow TCP 3000 manually if remote devices need access.
 ) else (
@@ -133,7 +134,7 @@ echo ========================================================
 echo   INSTALLATION COMPLETE
 echo ========================================================
 echo.
-echo You can now start PatchPilot by running:
+echo You can now start SeefPatchPulse by running:
 echo   start-patchpilot.bat
 echo.
 echo Or access the web console locally at:

@@ -447,7 +447,7 @@ foreach($t in $targets){
       result: {
         reachable: false,
         adapterName: 'Windows WinRM / CIM',
-        error: 'Remote WinRM/CIM scan without endpoint agent requires running PatchPilot on a domain-joined Windows host or assigning an On-Prem Connector.',
+        error: 'Remote WinRM/CIM scan without endpoint agent requires running SeefPatchPulse on a domain-joined Windows host or assigning an On-Prem Connector.',
         timestamp: now,
       },
       credentialUsed: false,

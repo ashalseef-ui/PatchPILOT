@@ -861,7 +861,7 @@ export function createSqliteBackupFile(dataDir: string): {
 } {
   const now = new Date();
   const stamp = now.toISOString().replace(/[:.]/g, '-');
-  const filename = `patchpilot-backup-${stamp}.sqlite`;
+  const filename = `seefpatchpulse-backup-${stamp}.sqlite`;
   const destPath = path.resolve(dataDir, 'backups', filename);
   createSqliteSnapshotFile(dataDir, destPath);
   const stat = fs.statSync(destPath);

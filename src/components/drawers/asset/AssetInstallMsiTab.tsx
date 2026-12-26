@@ -408,7 +408,7 @@ export function AssetInstallMsiTab({
                 type="button"
                 onClick={() => void handleManualConfirm()}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 transition-colors"
-                title="If you verified the agent on the machine or SentinelOne console, confirm it directly in PatchPilot."
+                title="If you verified the agent on the machine or SentinelOne console, confirm it directly in SeefPatchPulse."
               >
                 <CheckCircle2 className="w-3.5 h-3.5 text-slate-500" />
                 <span>Mark Verified</span>

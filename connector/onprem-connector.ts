@@ -1,5 +1,5 @@
 /**
- * PatchPilot On-Premises Connector Runner
+ * SeefPatchPulse On-Premises Connector Runner
  *
  * Performs a hardware + OS + software inventory scan (registry + on-device),
  * uploads the snapshot over outbound HTTPS, and executes any authorized queued

@@ -1,5 +1,4 @@
 import {
-  Activity,
   GitBranch,
   HardDrive,
   LayoutDashboard,
@@ -11,6 +10,7 @@ import type React from 'react';
 import { APP_VERSION } from '../../../shared/buildInfo.ts';
 import type { LayoutMode } from '../../theme/themeConfig.ts';
 import type { NavView } from '../dashboard/DashboardView.tsx';
+import { BrandLogo } from '../ui/BrandLogo.tsx';
 
 export type PrimaryView =
   | 'dashboard'
@@ -112,7 +112,7 @@ export function ConsoleSidebar({
   // On desktop top-ribbon / floating-dock layouts, sidebar only renders when mobile drawer is opened.
   const asideVisibility = hideOnDesktop
     ? 'lg:hidden'
-    : 'lg:static lg:translate-x-0';
+    : 'lg:sticky lg:top-16 lg:h-[calc(100vh-4rem)] lg:inset-y-auto lg:z-20 lg:translate-x-0';
 
   const desktopWidthClass = isRail ? 'lg:w-16' : 'lg:w-56';
 
@@ -136,32 +136,20 @@ export function ConsoleSidebar({
           WebkitBackdropFilter: 'blur(var(--pp-glass-blur))',
         }}
       >
-        <div
-          className={`h-14 flex items-center shrink-0 ${
-            isRail ? 'px-3 lg:px-0 lg:justify-center justify-between' : 'px-4 justify-between'
-          }`}
-        >
+        <div className="lg:hidden h-16 px-4 border-b border-[var(--pp-border-subtle)] flex items-center justify-between shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('dashboard')}
-            aria-label="PatchPilot home"
-            title={isRail ? 'PatchPilot' : undefined}
-            className="flex items-center gap-2 text-left whitespace-nowrap shrink-0"
+            aria-label="SeefPatchPulse home"
+            className="flex items-center text-left whitespace-nowrap shrink-0"
           >
-            <Activity className="w-4.5 h-4.5 shrink-0" style={{ color: 'var(--nw-accent-text)' }} />
-            <span
-              className={`font-display text-base font-bold tracking-tight text-[var(--pp-text)] ${
-                isRail ? 'lg:hidden' : ''
-              }`}
-            >
-              PatchPilot
-            </span>
+            <BrandLogo size="sm" />
           </button>
           <button
             type="button"
             onClick={onCloseMobileNav}
             aria-label="Close navigation"
-            className="lg:hidden p-1.5 rounded text-[var(--pp-text-muted)] hover:bg-[var(--pp-surface-hover)]"
+            className="p-1.5 rounded text-[var(--pp-text-muted)] hover:bg-[var(--pp-surface-hover)]"
           >
             <X className="w-4 h-4" />
           </button>
@@ -169,7 +157,7 @@ export function ConsoleSidebar({
 
         <nav
           aria-label="Main navigation"
-          className={`flex-1 overflow-y-auto py-2 space-y-3 ${isRail ? 'px-3 lg:px-2' : 'px-3'}`}
+          className={`flex-1 overflow-y-auto py-3 space-y-3 ${isRail ? 'px-3 lg:px-2' : 'px-3'}`}
         >
           <div className="space-y-0.5">
             {coreNav.map((item) => (
@@ -204,7 +192,7 @@ export function ConsoleSidebar({
         >
           <div className="font-medium text-[var(--pp-text)] truncate">{tenantName}</div>
           <div className="font-mono text-[10px] text-[var(--pp-text-muted)] mt-0.5">
-            PatchPilot {APP_VERSION}
+            SeefPatchPulse {APP_VERSION}
           </div>
         </div>
       </aside>

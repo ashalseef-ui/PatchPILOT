@@ -441,7 +441,7 @@ export function resetDatabase(
     'DATABASE_CLEARED_AFTER_EXPORT',
     'Database',
     'global',
-    'PatchPilot Database',
+    'SeefPatchPulse Database',
     `${existingDb.assets.length} assets, ${existingDb.installedSoftware.length} software, ${existingDb.updates.length} updates, ${existingDb.auditLog.length} audit events`,
     'Cleared to fresh baseline',
     'Administrator executed Clear All after exporting full Excel backup.'

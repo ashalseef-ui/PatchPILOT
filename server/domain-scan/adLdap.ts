@@ -322,7 +322,7 @@ export async function queryActiveDirectoryComputers(
           ? `Vaulted credential "${ephemeralAuth.credentialName}" decrypted successfully, but `
           : '';
         warnings.push(
-          `${credNote}Active Directory LDAP queries from ${os.platform()} require either the OpenLDAP "ldapsearch" CLI utility or running PatchPilot / an on-prem Windows connector on a domain-joined Windows host.`
+          `${credNote}Active Directory LDAP queries from ${os.platform()} require either the OpenLDAP "ldapsearch" CLI utility or running SeefPatchPulse / an on-prem Windows connector on a domain-joined Windows host.`
         );
         return { computers: [], domainName: safeDomain || null, warnings };
       }
@@ -339,7 +339,7 @@ export async function queryActiveDirectoryComputers(
     }
 
     warnings.push(
-      'Active Directory LDAP discovery requires running PatchPilot on a domain-joined Windows host (or providing a vaulted AD / LDAP Bind credential with OpenLDAP ldapsearch installed). Use the CIDR Scan tab to probe reachable IPv4 addresses.'
+      'Active Directory LDAP discovery requires running SeefPatchPulse on a domain-joined Windows host (or providing a vaulted AD / LDAP Bind credential with OpenLDAP ldapsearch installed). Use the CIDR Scan tab to probe reachable IPv4 addresses.'
     );
     return { computers: [], domainName: safeDomain || null, warnings };
   }

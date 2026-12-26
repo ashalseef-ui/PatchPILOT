@@ -208,7 +208,7 @@ function startFeedSyncScheduler(): void {
             const sysActor: UserAccount = db.users.find((u) => u.role === 'Administrator') || {
               id: 'usr-scheduler',
               name: 'Scheduled Feed Sync',
-              email: 'scheduler@patchpilot.local',
+              email: 'scheduler@seefpatchpulse.local',
               role: 'Administrator',
               department: 'System',
               active: true,
@@ -307,7 +307,7 @@ async function createServer(): Promise<void> {
   app.use(jsonErrorHandler);
 
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`PatchPilot control plane listening on http://0.0.0.0:${PORT}`);
+    console.log(`SeefPatchPulse control plane listening on http://0.0.0.0:${PORT}`);
   });
 
   let shuttingDown = false;
@@ -343,7 +343,7 @@ if (isMainEntry) {
     console.error('[server] Unhandled promise rejection:', reason);
   });
   createServer().catch((err) => {
-    console.error('Failed to start PatchPilot server:', err);
+    console.error('Failed to start SeefPatchPulse server:', err);
     process.exit(1);
   });
 }

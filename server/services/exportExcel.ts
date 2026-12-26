@@ -58,7 +58,7 @@ function appendSheet(
 }
 
 /**
- * Exports all non-secret PatchPilot database collections into a multi-sheet .xlsx workbook buffer.
+ * Exports all non-secret SeefPatchPulse database collections into a multi-sheet .xlsx workbook buffer.
  */
 export function buildFullDatabaseExcelBuffer(
   db: PatchPilotDatabase,
@@ -66,7 +66,7 @@ export function buildFullDatabaseExcelBuffer(
 ): { buffer: Buffer; filename: string; sheetCount: number } {
   const exportedAt = new Date().toISOString();
   const stamp = exportedAt.replace(/[:.]/g, '-').slice(0, 19);
-  const filename = `patchpilot-full-backup-${stamp}.xlsx`;
+  const filename = `seefpatchpulse-full-backup-${stamp}.xlsx`;
 
   const assetHostById = new Map(db.assets.map((a) => [a.id, a.hostname]));
   const wb: XlsxSheetInput[] = [];

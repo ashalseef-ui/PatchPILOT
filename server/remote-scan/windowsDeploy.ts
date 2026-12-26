@@ -880,7 +880,7 @@ export async function runRemoteWindowsDeploy(
     return failDeploy(
       'Remote Windows WinRM',
       logs,
-      `Direct control-plane deployment for ${update.externalId} on Windows (${asset.connectionMethod}) cannot run from a ${os.platform()} server host without an Online On-Premises Connector (${asset.connectorId}). Run PatchPilot on a Windows host or install an Online On-Premises Connector in the target subnet.`
+      `Direct control-plane deployment for ${update.externalId} on Windows (${asset.connectionMethod}) cannot run from a ${os.platform()} server host without an Online On-Premises Connector (${asset.connectorId}). Run SeefPatchPulse on a Windows host or install an Online On-Premises Connector in the target subnet.`
     );
   }
 
