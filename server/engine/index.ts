@@ -1,9 +1,19 @@
 export {
   appendAudit,
+  checkpointDatabaseBestEffort,
+  createAutoSnapshotBestEffort,
   getDatabase,
   isAssetReachableAndFresh,
   persistDatabase,
 } from './context.ts';
+
+export {
+  rearmDeferredRetriesForTenant,
+  reconcileInterruptedWorkOnStartup,
+  reconcileTenantInterruptedWork,
+  type StartupRecoverySummary,
+  type TenantRecoveryReport,
+} from './crashRecovery.ts';
 
 export {
   applyApprovalDecision,

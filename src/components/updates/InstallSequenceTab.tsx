@@ -19,8 +19,9 @@ import {
   resolvePatchSizeBytes,
 } from '../../../shared/patchRepoUtils.ts';
 import type { UpdateItem } from '../../../shared/types/index.ts';
-import { api, type WorkspacePayload } from '../../api.ts';
+import type { WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
+import { runPrecheckedPatchCollect } from '../../utils/patchCollect.ts';
 import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
 import { StatusBadge } from '../ui/StatusBadge.tsx';
 
@@ -115,23 +116,19 @@ export function InstallSequenceTab({
     return { missingIds, totalBytes };
   }, [plan.steps, workspace.stagedPatches]);
 
-  const runDownload = async (group: 'all' | 'single', ids: string[], label: string) => {
-    if (ids.length === 0) return;
-    setDownloadingGroup(group);
-    setPrechecking(true);
-    try {
-      const scanRes = await api.scanPatchRepo();
-      const remaining = ids.filter((id) => {
-        const upd = workspace.updates.find((u) => u.id === id);
-        return !findMatchingStagedPatch(scanRes.stagedPatches, upd ?? { id });
-      });
-      setPrechecking(false);
-      await onCollectRequiredPatches(remaining.length > 0 ? remaining : ids, label);
-    } finally {
-      setPrechecking(false);
-      setDownloadingGroup(null);
-    }
-  };
+  const runDownload = (group: 'all' | 'single', ids: string[], label: string) =>
+    runPrecheckedPatchCollect({
+      targetIds: ids,
+      updates: workspace.updates,
+      categoryLabel: label,
+      onCollect: onCollectRequiredPatches,
+      onStartPrecheck: () => {
+        setDownloadingGroup(group);
+        setPrechecking(true);
+      },
+      onFinishPrecheck: () => setPrechecking(false),
+      onFinish: () => setDownloadingGroup(null),
+    });
 
   return (
     <div className="space-y-3">

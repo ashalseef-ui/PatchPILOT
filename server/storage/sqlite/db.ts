@@ -872,6 +872,64 @@ export function createSqliteBackupFile(dataDir: string): {
   };
 }
 
+const AUTO_SNAPSHOT_FILE_RE = /^seefpatchpulse-auto-.*\.sqlite$/;
+const lastAutoSnapshotAtMs = new Map<string, number>();
+
+export function createAutoSqliteSnapshot(
+  dataDir: string,
+  options?: {
+    reason?: string;
+    maxSnapshots?: number;
+    minIntervalMs?: number;
+  }
+): { created: boolean; filename?: string; path?: string; skippedReason?: string } {
+  const resolvedDir = path.resolve(dataDir);
+  const minIntervalMs = options?.minIntervalMs ?? 5 * 60_000;
+  const maxSnapshots = Math.max(1, Math.min(20, options?.maxSnapshots ?? 5));
+  const nowMs = Date.now();
+  const prevMs = lastAutoSnapshotAtMs.get(resolvedDir) ?? 0;
+  if (minIntervalMs > 0 && nowMs - prevMs < minIntervalMs) {
+    return { created: false, skippedReason: 'cooldown' };
+  }
+
+  const autoDir = path.resolve(resolvedDir, 'backups', 'auto');
+  const now = new Date(nowMs);
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const reasonSlug =
+    (options?.reason || 'pre-change')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 32) || 'pre-change';
+  const filename = `seefpatchpulse-auto-${stamp}-${reasonSlug}.sqlite`;
+  const destPath = path.resolve(autoDir, filename);
+  createSqliteSnapshotFile(resolvedDir, destPath);
+  lastAutoSnapshotAtMs.set(resolvedDir, nowMs);
+
+  try {
+    const entries = fs
+      .readdirSync(autoDir)
+      .filter((name) => AUTO_SNAPSHOT_FILE_RE.test(name))
+      .sort()
+      .reverse();
+    for (let i = maxSnapshots; i < entries.length; i++) {
+      const candidate = path.resolve(autoDir, entries[i]);
+      try {
+        const stat = fs.lstatSync(candidate);
+        if (!stat.isSymbolicLink() && stat.isFile()) {
+          fs.unlinkSync(candidate);
+        }
+      } catch {
+        /* ignore rotation unlink failure */
+      }
+    }
+  } catch {
+    /* ignore auto snapshot rotation error */
+  }
+
+  return { created: true, filename, path: destPath };
+}
+
 export function inspectSqliteBackupFile(sqliteFilePath: string): {
   integrityOk: boolean;
   integrityDetails: string[];

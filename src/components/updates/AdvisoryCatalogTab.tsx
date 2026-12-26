@@ -89,11 +89,11 @@ export function AdvisoryCatalogTab({
                   setSyncing(false);
                 }
               }}
-              title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds'}
+              title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds & refresh matches'}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
             >
               <DownloadCloud className="w-3.5 h-3.5" />
-              <span>{syncing ? 'Syncing…' : activeScan ? 'Scan Running…' : 'Sync Feeds'}</span>
+              <span>{syncing ? 'Checking…' : activeScan ? 'Scan Running…' : 'Run Threat Check'}</span>
             </button>
             {scanActive && (
               <button

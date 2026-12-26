@@ -145,14 +145,9 @@ export function createLogsAuditRouter(): Router {
     res.json({ ok: true, retentionDays, archivedCount, retainedCount: kept.length });
   };
 
-  // Canonical endpoints + legacy /api/audit/* routes
-  router.get('/audit', handleGetAuditEvents);
+  // Canonical logs & audit event endpoints
   router.get('/logs-audit/events', handleGetAuditEvents);
-
-  router.get('/audit/export-csv', handleExportAuditCsv);
   router.get('/logs-audit/events/export-csv', handleExportAuditCsv);
-
-  router.post('/audit/archive', requireRole(['Administrator']), handleArchiveAudit);
   router.post('/logs-audit/events/archive', requireRole(['Administrator']), handleArchiveAudit);
 
   router.get('/logs-audit/verify', (req: AuthedRequest, res) => {

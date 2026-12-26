@@ -86,8 +86,9 @@ export const VALID_ENVIRONMENTS: EnvironmentType[] = ['Production', 'Staging', '
 export const VALID_CRITICALITIES: Criticality[] = ['Critical', 'High', 'Medium', 'Low'];
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-// In-memory brute-force throttle for auth routes with bounded sweep
+// In-memory brute-force throttle for auth routes with bounded sweep & hard cap
 const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+const MAX_RATE_LIMIT_ENTRIES = 5000;
 
 export function checkAuthRateLimit(key: string, maxAttempts = 10, windowMs = 15 * 60_000): boolean {
   const now = Date.now();
@@ -98,6 +99,10 @@ export function checkAuthRateLimit(key: string, maxAttempts = 10, windowMs = 15 
   }
   const entry = loginAttempts.get(key);
   if (!entry || entry.resetAt < now) {
+    if (!entry && loginAttempts.size >= MAX_RATE_LIMIT_ENTRIES) {
+      const oldestKey = loginAttempts.keys().next().value;
+      if (oldestKey !== undefined) loginAttempts.delete(oldestKey);
+    }
     loginAttempts.set(key, { count: 1, resetAt: now + windowMs });
     return true;
   }

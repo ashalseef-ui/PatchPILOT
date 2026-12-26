@@ -43,7 +43,10 @@ function mapActivityCategory(kind: ActivityKind): AuditCategory {
     case 'reboot':
       return 'Reboot';
     case 'deployment':
+    case 'restore-point':
       return 'Deployment';
+    case 'recovery':
+    case 'backup':
     default:
       return 'System';
   }
@@ -87,6 +90,7 @@ export function startActivity(
     currentStep: string;
     currentCommand?: string | null;
     totalCount?: number;
+    targetView?: string | null;
   }
 ): string {
   const list = getTenantList(tenantId);
@@ -107,6 +111,8 @@ export function startActivity(
     completedCount: typeof input.totalCount === 'number' ? 0 : undefined,
     totalCount: input.totalCount,
     summary: null,
+    stoppedByUser: false,
+    targetView: input.targetView ?? null,
     steps: [],
   };
   list.push(task);
@@ -225,6 +231,8 @@ export function finishActivity(
   const list = getTenantList(tenantId);
   const task = list.find((t) => t.id === taskId);
   if (!task) return;
+  const key = taskKey(tenantId, taskId);
+  const wasStopped = stopRequestedKeys.has(key) || Boolean(controllersByKey.get(key)?.signal.aborted);
   const now = new Date().toISOString();
   const cleanSummary = sanitizeActivityCommand(summary) || summary;
   task.status = status;
@@ -233,14 +241,18 @@ export function finishActivity(
   task.summary = cleanSummary;
   task.currentStep = summary;
   task.currentCommand = null;
+  if (wasStopped) task.stoppedByUser = true;
+  if (status === 'completed' && typeof task.totalCount === 'number' && task.totalCount > 0) {
+    task.completedCount = task.totalCount;
+  }
   for (const s of task.steps) {
     if (s.status === 'running') {
       s.status = status;
       s.finishedAt = now;
     }
   }
-  controllersByKey.delete(taskKey(tenantId, taskId));
-  stopRequestedKeys.delete(taskKey(tenantId, taskId));
+  controllersByKey.delete(key);
+  stopRequestedKeys.delete(key);
   pruneFinished(list);
 
   recordSystemLog({

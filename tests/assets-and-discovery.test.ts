@@ -56,7 +56,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../server/services/activityTracker.ts';
+} from '../server/logging-audit/index.ts';
 import { buildStandaloneAgentScript } from '../server/services/agentScript.ts';
 import {
   registerConnectorInPlatform,

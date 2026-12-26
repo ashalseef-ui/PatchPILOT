@@ -560,57 +560,31 @@ export function DashboardRemediationBand({
 
         <div className="p-3 space-y-1.5">
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-sm font-semibold text-slate-900">Agents &amp; saved logins</h3>
-            <div className="flex items-center gap-3 text-xs">
+            <h3 className="text-sm font-semibold text-slate-900">Saved logins</h3>
+            <button
+              type="button"
+              onClick={() => onNavigate('credentials')}
+              className="font-medium text-xs text-blue-700 hover:underline tabular-nums whitespace-nowrap shrink-0"
+            >
+              Manage ({credentialRefsCount})
+            </button>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+            <span>
+              {credentialRefsCount > 0
+                ? `${credentialRefsCount} encrypted login${credentialRefsCount === 1 ? '' : 's'} ready for Windows scans and deployments.`
+                : 'No saved logins yet. Add a Domain User / Password to scan and patch Windows PCs.'}
+            </span>
+            {credentialRefsCount === 0 && (
               <button
                 type="button"
                 onClick={() => onNavigate('credentials')}
-                className="text-slate-600 hover:text-slate-900 tabular-nums whitespace-nowrap shrink-0"
+                className="font-medium text-blue-700 hover:underline whitespace-nowrap"
               >
-                Logins ({credentialRefsCount})
+                Add login
               </button>
-              <button
-                type="button"
-                onClick={() => onNavigate('connectors')}
-                className="font-medium text-blue-700 hover:underline whitespace-nowrap shrink-0"
-              >
-                Agents ({analytics.connectorHealth.total})
-              </button>
-            </div>
+            )}
           </div>
-          {analytics.connectorHealth.rows.length === 0 ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-              <span>Running directly from this server (no private-network agents yet).</span>
-              {credentialRefsCount === 0 && (
-                <button
-                  type="button"
-                  onClick={() => onNavigate('credentials')}
-                  className="font-medium text-blue-700 hover:underline whitespace-nowrap"
-                >
-                  Add login
-                </button>
-              )}
-            </div>
-          ) : (
-            <div className="divide-y divide-slate-100 text-xs">
-              {analytics.connectorHealth.rows.slice(0, 3).map((row) => (
-                <button
-                  key={row.connector.id}
-                  type="button"
-                  onClick={() => onNavigate('connectors')}
-                  className="w-full py-2 flex items-center justify-between gap-2 text-left hover:bg-slate-50 px-1 rounded"
-                >
-                  <div className="min-w-0">
-                    <div className="font-medium text-slate-900 truncate">{row.connector.name}</div>
-                    <div className="text-[11px] text-slate-500 tabular-nums truncate">
-                      {row.connector.site} · Seen {row.heartbeatAgeLabel}
-                    </div>
-                  </div>
-                  <StatusBadge label={row.effectiveStatus} compact />
-                </button>
-              ))}
-            </div>
-          )}
         </div>
 
         <div className="p-3 space-y-1.5">

@@ -31,12 +31,6 @@ const AssetsView = lazy(() =>
 const SoftwareCatalogTab = lazy(() =>
   import('./components/assets/SoftwareCatalogTab.tsx').then((m) => ({ default: m.SoftwareCatalogTab }))
 );
-const HardwareLifecycleTab = lazy(() =>
-  import('./components/assets/HardwareLifecycleTab.tsx').then((m) => ({ default: m.HardwareLifecycleTab }))
-);
-const NocWallboardView = lazy(() =>
-  import('./components/dashboard/NocWallboardView.tsx').then((m) => ({ default: m.NocWallboardView }))
-);
 const DomainScanView = lazy(() =>
   import('./components/discovery/DomainScanView.tsx').then((m) => ({ default: m.DomainScanView }))
 );
@@ -103,12 +97,11 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
 
   const [activeView, setActiveView] = useState<PrimaryView>('dashboard');
-  const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'lifecycle' | 'domain' | 'cidr'>('inventory');
+  const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'domain' | 'cidr'>('inventory');
   const [updatesInitialTab, setUpdatesInitialTab] = useState<'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources'>('risk');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
   const [logsAuditTab, setLogsAuditTab] = useState<LogsAuditTab>('audit');
   const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
-  const [nocWallboardOpen, setNocWallboardOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
   const [setupWizardStep, setSetupWizardStep] = useState<WizardStepId>('policy');
   const [wizardRunOnStartup, setWizardRunOnStartup] = useState(true);
@@ -149,7 +142,7 @@ export default function App() {
   const credentialsReadyRef = useRef(false);
   const credReturnTargetRef = useRef<{
     view: PrimaryView;
-    assetsTab: 'inventory' | 'software' | 'lifecycle' | 'domain' | 'cidr';
+    assetsTab: 'inventory' | 'software' | 'domain' | 'cidr';
     updatesTab: 'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources';
   } | null>(null);
 
@@ -438,7 +431,7 @@ export default function App() {
     } else if (view === 'compliance') {
       setActiveView('updates');
       setUpdatesInitialTab('compliance');
-    } else if (view === 'logs-audit' || view === 'audit' || view === 'reports') {
+    } else if (view === 'logs-audit' || view === 'reports') {
       setActiveView('logs-audit');
       const requestedTab = filterHint?.tab as LogsAuditTab | undefined;
       if (view === 'reports') setLogsAuditTab('reports');
@@ -447,9 +440,9 @@ export default function App() {
       } else {
         setLogsAuditTab('audit');
       }
-    } else if (view === 'connectors' || view === 'credentials') {
+    } else if (view === 'credentials') {
       setActiveView('settings');
-      setSettingsTab(view);
+      setSettingsTab('credentials');
     } else if (view === 'tutorial') {
       setTutorialModalOpen(true);
     } else {
@@ -610,6 +603,7 @@ export default function App() {
           <LiveActivityStrip
             enabled={Boolean(workspace)}
             onOpenLogs={() => navigateTo('logs-audit', { tab: 'activity' })}
+            onNavigate={navigateTo}
           />
 
         {toast && (
@@ -640,17 +634,6 @@ export default function App() {
                   canOperate={canOperate}
                   onNavigate={navigateTo}
                   onRefreshWorkspace={refreshWorkspace}
-                  onRunAutoDiscovery={async () => {
-                    if (!(await h.ensureCredentialsConfigured('Find Devices (Auto-Discovery)', 'Network Subnets'))) return;
-                    await h.runAndRefresh(async () => {
-                      window.setTimeout(() => {
-                        void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
-                      }, 120);
-                      const out = await api.runAutoDiscovery();
-                      void import('./utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
-                      return { msg: out.result.summary };
-                    }, 'Network discovery failed');
-                  }}
                   onRetryFailedDeployment={(d) => void h.handleExecuteDeployment(d.id)}
                   onSyncFeeds={h.handleSyncFeeds}
                   onSelectAsset={(a) => setSelectedAssetId(a.id)}
@@ -666,7 +649,6 @@ export default function App() {
                   viewMode={overviewViewMode}
                   onChangeViewMode={setOverviewViewMode}
                   onScanSelected={(ids) => void h.handleDiscover(ids)}
-                  onOpenNocWallboard={() => setNocWallboardOpen(true)}
                 />
               )}
 
@@ -681,13 +663,10 @@ export default function App() {
                       { id: 'domain', label: 'Domain Scan' },
                       { id: 'cidr', label: 'CIDR Scan' },
                       { id: 'software', label: 'Software Catalog', count: workspace.installedSoftware.length },
-                      { id: 'lifecycle', label: 'Hardware & Warranty', count: workspace.assets.length },
                     ]}
                   />
                   {assetsTab === 'software' ? (
                     <SoftwareCatalogTab workspace={workspace} onSelectAsset={(a) => setSelectedAssetId(a.id)} />
-                  ) : assetsTab === 'lifecycle' ? (
-                    <HardwareLifecycleTab workspace={workspace} onSelectAsset={(a) => setSelectedAssetId(a.id)} />
                   ) : assetsTab === 'inventory' ? (
                     <AssetsView
                       workspace={workspace}
@@ -840,29 +819,6 @@ export default function App() {
                   onNotify={notify}
                   onRefreshWorkspace={refreshWorkspace}
                   onGoToPatchStorage={() => setActiveView('updates')}
-                  onRegisterConnector={async (payload) => {
-                    const res = await api.registerConnector(payload);
-                    await refreshWorkspace();
-                    notify(`Registered connector ${res.connector.name} with short-lived token.`);
-                    return res;
-                  }}
-                  onRotateToken={async (connId) => {
-                    const res = await api.rotateConnectorToken(connId);
-                    await refreshWorkspace();
-                    notify(`Rotated short-lived token for ${connId} (previous token revoked).`);
-                    return res;
-                  }}
-                  onDeleteConnector={(connId) => h.runAndRefresh(async () => { await api.deleteConnector(connId); return { msg: `Removed connector ${connId} and revoked its token.` }; }, 'Failed to remove connector')}
-                  onCaptureBackups={async (assetIds) => {
-                    if (!(await h.ensureCredentialsConfigured('Capture Configuration Backup', `${assetIds.length} device(s)`))) return;
-                    await h.runAndRefresh(async () => {
-                      const res = await api.captureBackups(assetIds);
-                      return {
-                        msg: res.errors.length > 0 ? `Captured ${res.created.length} backup(s); ${res.errors.length} unreachable/failed (${res.errors[0]}).` : `Captured ${res.created.length} verified configuration backup(s).`,
-                        err: res.created.length === 0 && res.errors.length > 0,
-                      };
-                    }, 'Backup failed');
-                  }}
                   onUpdateSettings={(patch) => h.runAndRefresh(async () => { await api.updateSettings(patch); return { msg: 'Governance policy updated.' }; }, 'Update failed')}
                   onClearAll={h.handleClearAll}
                 />
@@ -1088,19 +1044,6 @@ export default function App() {
             onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
             onSyncFeeds={() => void h.handleSyncFeeds()}
             onSwitchViewMode={setOverviewViewMode}
-          />
-        </Suspense>
-      )}
-
-      {nocWallboardOpen && (
-        <Suspense fallback={null}>
-          <NocWallboardView
-            workspace={workspace}
-            onRefreshWorkspace={refreshWorkspace}
-            onClose={() => setNocWallboardOpen(false)}
-            onSelectAsset={(a) => setSelectedAssetId(a.id)}
-            onSelectUpdate={(u) => setSelectedUpdateId(u.id)}
-            onSelectDeployment={(d) => setSelectedDeploymentId(d.id)}
           />
         </Suspense>
       )}

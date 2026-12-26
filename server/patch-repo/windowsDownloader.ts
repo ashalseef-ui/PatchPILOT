@@ -1,5 +1,4 @@
 import { execFile } from 'node:child_process';
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import https from 'node:https';
 import net from 'node:net';
@@ -12,23 +11,25 @@ import {
   PATCH_FEED_URLS,
 } from '../../shared/update-sources/index.ts';
 import {
-  assertSufficientDiskSpace,
   computeFileSha256Async,
   isPathWithinDir,
-  replaceFileSafe,
 } from './paths.ts';
+import {
+  isAllowedInstallerExtension,
+  streamHttpsDownloadResumable,
+  type StreamedDownloadResult,
+  type StreamHttpsDownloadOptions,
+} from './resumableDownload.ts';
 import { pinnedHttpsFetch, validateAndResolveSafeHttpsUrl } from '../security/sso.ts';
 
 export { isAllowedMicrosoftDownloadHost };
+export type { StreamedDownloadResult, StreamHttpsDownloadOptions };
 
 const execFileAsync = promisify(execFile);
 
 // Alert at >1 GB (LARGE_PATCH_ALERT_BYTES), but do not block legitimate larger updates; 5 GB prevents runaway transfers.
 const MAX_AUTO_DOWNLOAD_BYTES = 5 * 1024 * 1024 * 1024;
 const MAX_REDIRECT_HOPS = 4;
-const ALLOWED_WINDOWS_INSTALLER_EXTS = new Set([
-  '.msu', '.cab', '.msi', '.msp', '.exe', '.msix', '.msixbundle', '.zip', '.bin', '.rom', '.cap',
-]);
 const LINUX_OS_TOKENS = [
   'ubuntu', 'debian', 'rhel', 'red hat', 'centos', 'rocky linux', 'almalinux', 'suse', 'opensuse',
   'sles', 'fedora', 'alpine linux', 'arch linux', 'amazon linux', 'oracle linux', 'linux kernel',
@@ -41,15 +42,6 @@ interface CatalogCandidate {
   classification: string;
   sizeText: string;
   score: number;
-}
-
-export interface StreamedDownloadResult {
-  finalUrl: string;
-  filename: string;
-  filePath: string;
-  sizeBytes: number;
-  sha256: string;
-  contentType: string;
 }
 
 export interface CatalogDownloadOutcome {
@@ -76,10 +68,6 @@ export function isLinuxOnlyUpdate(upd: UpdateItem): boolean {
     return LINUX_OS_TOKENS.some((tok) => joined.includes(tok)) && !joined.includes('windows');
   }
   return false;
-}
-
-function isAllowedInstallerExtension(filename: string): boolean {
-  return ALLOWED_WINDOWS_INSTALLER_EXTS.has(path.extname(filename).toLowerCase());
 }
 
 const stripHtmlTags = (raw: string) =>
@@ -196,8 +184,7 @@ export function parseCatalogDownloadUrls(html: string): string[] {
     try {
       const cleanedUrl = match[0].replace(/[),.;'"]+$/, '');
       const parsed = new URL(cleanedUrl.replace(/^http:\/\//i, 'https://'));
-      const ext = path.extname(parsed.pathname).toLowerCase();
-      if (parsed.protocol === 'https:' && isAllowedMicrosoftDownloadHost(parsed.hostname) && ext && ALLOWED_WINDOWS_INSTALLER_EXTS.has(ext)) {
+      if (parsed.protocol === 'https:' && isAllowedMicrosoftDownloadHost(parsed.hostname) && isAllowedInstallerExtension(parsed.pathname)) {
         urls.add(parsed.toString());
       }
     } catch {
@@ -210,194 +197,12 @@ export function parseCatalogDownloadUrls(html: string): string[] {
 
 const stripIpv6Brackets = (h: string) => (h.startsWith('[') && h.endsWith(']') ? h.slice(1, -1) : h);
 
-function resolveValidatedFilename(raw: string, fallbackPrefix = 'patch'): string {
-  const clean = path.basename(decodeURIComponent(raw || '').split('?')[0]).replace(/[^a-zA-Z0-9._-]/g, '_').replace(/^\.+/, '');
-  return !clean || clean === '.' || clean === '..' ? `${fallbackPrefix}-${Date.now()}.bin` : clean.slice(0, 140);
-}
-
 export async function streamHttpsDownloadToDisk(
   rawUrl: string,
   destDir: string,
-  opts: {
-    customFilename?: string;
-    expectedSha256?: string;
-    estimatedBytes?: number;
-    maxBytes?: number;
-    timeoutMs?: number;
-    allowedHostCheck?: (hostname: string) => boolean;
-    requireAllowedExtension?: boolean;
-    label?: string;
-    getFreeBytes?: (dir: string) => number | null;
-  } = {}
+  opts: StreamHttpsDownloadOptions = {}
 ): Promise<StreamedDownloadResult> {
-  const maxBytes = opts.maxBytes ?? MAX_AUTO_DOWNLOAD_BYTES;
-  const timeoutMs = opts.timeoutMs ?? 60000;
-  const label = opts.label || 'Patch Vendor URL';
-  let currentUrl = rawUrl.trim();
-  const resolvedDestDir = path.resolve(destDir);
-  fs.mkdirSync(resolvedDestDir, { recursive: true });
-  assertSufficientDiskSpace(resolvedDestDir, opts.estimatedBytes ?? 0, label, opts.getFreeBytes);
-
-  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
-    const { url: parsedUrl, address: pinnedAddress, family: pinnedFamily } =
-      await validateAndResolveSafeHttpsUrl(currentUrl, label);
-    if (opts.allowedHostCheck && !opts.allowedHostCheck(parsedUrl.hostname)) {
-      throw new Error(`${label} host (${parsedUrl.hostname}) is not in the allowed vendor domains.`);
-    }
-
-    const address = parsedUrl.toString();
-    const hostname = stripIpv6Brackets(parsedUrl.hostname);
-
-    const hopResult = await new Promise<{ redirectUrl: string } | StreamedDownloadResult>((resolve, reject) => {
-      let settled = false;
-      let tempPath: string | null = null;
-      let writeStream: fs.WriteStream | null = null;
-
-      const fail = (err: Error) => {
-        if (settled) return;
-        settled = true;
-        try { writeStream?.destroy(); } catch { /* ignore */ }
-        writeStream = null;
-        if (tempPath && fs.existsSync(tempPath)) {
-          try { fs.unlinkSync(tempPath); } catch { /* ignore */ }
-        }
-        reject(err);
-      };
-
-      const req = https.request(
-        {
-          protocol: 'https:',
-          hostname,
-          port: parsedUrl.port ? Number(parsedUrl.port) : 443,
-          path: `${parsedUrl.pathname}${parsedUrl.search}`,
-          method: 'GET',
-          headers: { 'User-Agent': 'SeefPatchPulse-Windows-RepoCollector/1.0', Accept: '*/*' },
-          servername: net.isIP(hostname) ? undefined : hostname,
-          lookup: (_host, lOpts, cb) => {
-            if (typeof lOpts === 'object' && lOpts !== null && lOpts.all) {
-              cb(null, [{ address: pinnedAddress, family: pinnedFamily }]);
-            } else {
-              cb(null, pinnedAddress, pinnedFamily);
-            }
-          },
-        },
-        (res) => {
-          const status = res.statusCode || 0;
-          if (status >= 300 && status < 400) {
-            const loc = res.headers.location;
-            res.resume();
-            if (!loc) return fail(new Error(`${label} returned redirect (${status}) without Location header.`));
-            try {
-              const nextUrl = new URL(loc, address).toString();
-              if (!settled) { settled = true; resolve({ redirectUrl: nextUrl }); }
-            } catch {
-              fail(new Error(`${label} returned an invalid redirect URL.`));
-            }
-            return;
-          }
-          if (status < 200 || status >= 300) {
-            res.resume();
-            return fail(new Error(`${label} download failed: HTTP ${status}`));
-          }
-
-          const contentType = String(res.headers['content-type'] || '').toLowerCase();
-          if (contentType.includes('text/html')) {
-            res.resume();
-            return fail(new Error(`${label} returned a web page (HTML) instead of an installer file. Provide a direct file download URL.`));
-          }
-
-          const declaredLen = Number(res.headers['content-length'] || '0');
-          if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
-            res.resume();
-            return fail(new Error(`${label} file size (${Math.round(declaredLen / (1024 * 1024))} MB) exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`));
-          }
-          if (Number.isFinite(declaredLen) && declaredLen > 0) {
-            try {
-              assertSufficientDiskSpace(resolvedDestDir, declaredLen, label, opts.getFreeBytes);
-            } catch (spaceErr) {
-              res.resume();
-              return fail(spaceErr instanceof Error ? spaceErr : new Error(String(spaceErr)));
-            }
-          }
-
-          const cdMatch = String(res.headers['content-disposition'] || '').match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)["']?/i);
-          const safeFilename = resolveValidatedFilename(opts.customFilename?.trim() || cdMatch?.[1] || path.basename(parsedUrl.pathname), 'windows-patch');
-          if (opts.requireAllowedExtension && !isAllowedInstallerExtension(safeFilename)) {
-            res.resume();
-            return fail(new Error(`${label} resolved to unsupported file extension (${path.extname(safeFilename) || 'none'}).`));
-          }
-
-          const finalPath = path.resolve(resolvedDestDir, safeFilename);
-          if (!isPathWithinDir(resolvedDestDir, finalPath)) {
-            res.resume();
-            return fail(new Error('Resolved download filename escapes repository directory.'));
-          }
-
-          tempPath = path.resolve(resolvedDestDir, `.download-${crypto.randomUUID()}.part`);
-          writeStream = fs.createWriteStream(tempPath);
-          const hash = crypto.createHash('sha256');
-          let sizeBytes = 0;
-
-          writeStream.on('error', (err) => {
-            const code = (err as NodeJS.ErrnoException)?.code;
-            if (code === 'ENOSPC') {
-              fail(new Error(`Insufficient disk space at "${resolvedDestDir}" while writing ${safeFilename}. Free up space and retry.`));
-              return;
-            }
-            fail(err instanceof Error ? err : new Error(String(err)));
-          });
-          res.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
-          res.on('data', (chunk: Buffer) => {
-            sizeBytes += chunk.byteLength;
-            if (sizeBytes > maxBytes) {
-              req.destroy();
-              res.destroy();
-              fail(new Error(`${label} download exceeded ${Math.round(maxBytes / (1024 * 1024))} MB limit.`));
-              return;
-            }
-            hash.update(chunk);
-          });
-
-          res.pipe(writeStream);
-          writeStream.on('finish', () => {
-            if (settled) return;
-            if (sizeBytes === 0) return fail(new Error(`${label} returned an empty file (0 bytes).`));
-            const sha256 = hash.digest('hex');
-            if (opts.expectedSha256?.trim()) {
-              const expected = opts.expectedSha256.trim().toLowerCase();
-              if (sha256 !== expected) {
-                return fail(new Error(`SHA-256 verification failed for ${safeFilename} (expected ${expected.slice(0, 12)}..., got ${sha256.slice(0, 12)}...).`));
-              }
-            }
-            try {
-              replaceFileSafe(tempPath!, finalPath);
-              tempPath = null;
-            } catch (err) {
-              return fail(err instanceof Error ? err : new Error(String(err)));
-            }
-            settled = true;
-            resolve({ finalUrl: address, filename: safeFilename, filePath: finalPath, sizeBytes, sha256, contentType });
-          });
-        }
-      );
-
-      req.setTimeout(timeoutMs, () => {
-        req.destroy();
-        fail(new Error(`${label} download timed out.`));
-      });
-      req.on('error', (err) => fail(err instanceof Error ? err : new Error(String(err))));
-      req.end();
-    });
-
-    if ('redirectUrl' in hopResult) {
-      if (hop === MAX_REDIRECT_HOPS) throw new Error(`${label} exceeded maximum redirect hops (${MAX_REDIRECT_HOPS}).`);
-      currentUrl = hopResult.redirectUrl;
-      continue;
-    }
-    return hopResult;
-  }
-
-  throw new Error(`${label} download failed after redirect handling.`);
+  return streamHttpsDownloadResumable(rawUrl, destDir, opts);
 }
 
 export interface RemoteSizeProbeResult {

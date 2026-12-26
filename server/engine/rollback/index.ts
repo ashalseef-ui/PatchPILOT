@@ -22,7 +22,12 @@ import {
   updateActivityStep,
 } from '../../logging-audit/index.ts';
 import { getCurrentTenantId } from '../../storage/index.ts';
-import { appendAudit, persistDatabase } from '../context.ts';
+import {
+  appendAudit,
+  checkpointDatabaseBestEffort,
+  createAutoSnapshotBestEffort,
+  persistDatabase,
+} from '../context.ts';
 import {
   pushJobEvent,
   resolveConnectorForTargets,
@@ -112,12 +117,14 @@ export async function executeDeploymentRollback(
     cancelDeferredInstallRetries(deployment.id);
   }
 
-  db.jobs.unshift({
+  createAutoSnapshotBestEffort(`rollback-${deployment.id}`, { skipPersist: options?.skipPersist });
+
+  const rollbackJob = {
     id: jobId,
     deploymentId: deployment.id,
     connectorId: primaryConnectorId,
-    jobType: 'Rollback',
-    state: 'Running',
+    jobType: 'Rollback' as const,
+    state: 'Running' as const,
     idempotencyKey: nextRollbackIdempotencyKey(db, deployment.id),
     attempts: 1,
     maxRetries: 1,
@@ -125,7 +132,16 @@ export async function executeDeploymentRollback(
     targetAssetIds: targets.map((t) => t.assetId),
     createdAt: nowStart,
     updatedAt: nowStart,
-  });
+  };
+  db.jobs.unshift(rollbackJob);
+  const emitCheckpoint = () => {
+    rollbackJob.updatedAt = new Date().toISOString();
+    checkpointDatabaseBestEffort({
+      skipPersist: options?.skipPersist,
+      onCheckpoint: options?.onCheckpoint,
+    });
+  };
+  emitCheckpoint();
 
   const actId = effectiveTenantId
     ? startActivity(effectiveTenantId, {
@@ -217,6 +233,7 @@ export async function executeDeploymentRollback(
         if (effectiveTenantId && actId) {
           setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
         }
+        emitCheckpoint();
         continue;
       }
 
@@ -279,6 +296,7 @@ export async function executeDeploymentRollback(
         });
         pushJobEvent(db, jobId, deployment.id, asset.id, 'ERROR', `Rollback blocked on ${hostname}: ${err}`);
         processed++;
+        emitCheckpoint();
         continue;
       }
 
@@ -400,6 +418,7 @@ export async function executeDeploymentRollback(
         if (effectiveTenantId && actId) {
           setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
         }
+        emitCheckpoint();
         continue;
       }
 
@@ -505,6 +524,7 @@ export async function executeDeploymentRollback(
         if (effectiveTenantId && actId) {
           setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
         }
+        emitCheckpoint();
         continue;
       }
 
@@ -601,6 +621,7 @@ export async function executeDeploymentRollback(
         if (effectiveTenantId && actId) {
           setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
         }
+        emitCheckpoint();
         continue;
       }
 
@@ -638,6 +659,7 @@ export async function executeDeploymentRollback(
       if (effectiveTenantId && actId) {
         setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
       }
+      emitCheckpoint();
     }
   } finally {
     const doneNow = new Date().toISOString();

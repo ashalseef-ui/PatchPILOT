@@ -34,6 +34,9 @@ const CONTROL_PLANE_URL = (
   process.env.PATCHPILOT_URL ||
   'http://localhost:3000'
 ).replace(/\/$/, '');
+const ALLOW_INSECURE_HTTP =
+  cliArgs['allow-insecure-http'] === 'true' ||
+  process.env.PATCHPILOT_ALLOW_INSECURE_HTTP === 'true';
 const CONNECTOR_ID = cliArgs.id || process.env.PATCHPILOT_CONNECTOR_ID || 'conn-local';
 const CONNECTOR_TOKEN = cliArgs.token || process.env.PATCHPILOT_CONNECTOR_TOKEN || '';
 const CONNECTOR_SIGNING_KEY =
@@ -43,6 +46,27 @@ const WATCH_INTERVAL_MS = Math.max(
   5000,
   (Number(cliArgs.interval) || 30) * 1000
 );
+
+function assertSafeControlPlaneUrl(rawUrl: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    throw new Error(`Invalid PATCHPILOT_URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Unsupported PATCHPILOT_URL protocol: ${parsed.protocol}`);
+  }
+  const host = parsed.hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+  if (parsed.protocol === 'http:' && !isLoopback && !ALLOW_INSECURE_HTTP) {
+    throw new Error(
+      'Refusing plaintext HTTP to a non-loopback control plane. Use https:// (or pass --allow-insecure-http=true / PATCHPILOT_ALLOW_INSECURE_HTTP=true for isolated lab use).'
+    );
+  }
+}
+
+assertSafeControlPlaneUrl(CONTROL_PLANE_URL);
 
 interface QueuedConnectorJob {
   id: string;

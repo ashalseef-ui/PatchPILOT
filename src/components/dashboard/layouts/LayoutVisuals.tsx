@@ -3,8 +3,6 @@ import {
   Columns2,
   Grid2x2,
   LayoutDashboard,
-  LayoutGrid,
-  ListChecks,
 } from 'lucide-react';
 import { useState } from 'react';
 import type { WorkspaceViewMode } from './layoutMetrics.ts';
@@ -15,9 +13,7 @@ export const WORKSPACE_VIEW_OPTIONS: Array<{
   Icon: typeof LayoutDashboard;
 }> = [
   { id: 'classic', label: 'Classic', Icon: LayoutDashboard },
-  { id: 'bento-hub', label: 'Bento', Icon: LayoutGrid },
   { id: 'split-inspector', label: 'Split', Icon: Columns2 },
-  { id: 'action-deck', label: 'Deck', Icon: ListChecks },
   { id: 'fleet-map', label: 'Map', Icon: Grid2x2 },
   { id: 'swiss-editorial', label: 'Swiss', Icon: AlignLeft },
 ];

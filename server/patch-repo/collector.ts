@@ -262,6 +262,7 @@ export interface CollectRequiredPatchesOptions {
   signal?: AbortSignal;
   getFreeBytes?: (dir: string) => number | null;
   onProgress?: (info: CollectProgressEvent) => void;
+  onCheckpoint?: () => void;
   msCatalogDownloader?: (
     query: string,
     destDir: string,
@@ -886,6 +887,7 @@ export async function collectRequiredPatchesToRepo(
           sourceType: 'Manual Local File',
           sourceUrl: null,
         });
+        options?.onCheckpoint?.();
         alreadyStagedCount++;
         notes.push(
           `Found verified existing file ${preexisting.filename} for ${upd.externalId} in ${folderRel || 'repository root'} — skipped download.`
@@ -1003,6 +1005,7 @@ export async function collectRequiredPatchesToRepo(
             sourceType: 'HTTPS Fetch',
             sourceUrl: dl.finalUrl,
           });
+          options?.onCheckpoint?.();
           downloadedCount++;
           dlSuccess = true;
           notes.push(
@@ -1029,6 +1032,7 @@ export async function collectRequiredPatchesToRepo(
               attempts: attempt,
               terminalFailure: true,
             });
+            options?.onCheckpoint?.();
           }
         }
       }
@@ -1061,6 +1065,7 @@ export async function collectRequiredPatchesToRepo(
           sourceType: 'MS Update Catalog',
           sourceUrl: catRes.downloaded.finalUrl,
         });
+        options?.onCheckpoint?.();
         downloadedCount++;
         notes.push(
           `Downloaded ${catRes.downloaded.filename} for ${upd.externalId} (${catRes.matchedTitle || kbCode}) from Microsoft Update Catalog.`
@@ -1092,6 +1097,7 @@ export async function collectRequiredPatchesToRepo(
             sourceType: 'MS Update Catalog',
             sourceUrl: catRes.downloaded.finalUrl,
           });
+          options?.onCheckpoint?.();
           downloadedCount++;
           driverDownloaded = true;
           notes.push(
@@ -1132,6 +1138,7 @@ export async function collectRequiredPatchesToRepo(
           sourceType: 'Winget Collect',
           sourceUrl: null,
         });
+        options?.onCheckpoint?.();
         downloadedCount++;
         notes.push(
           `Downloaded third-party installer ${wgRes.filename} for ${upd.externalId} via Windows Package Manager (winget).`

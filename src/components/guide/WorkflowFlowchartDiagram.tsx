@@ -131,16 +131,16 @@ export function WorkflowFlowchartDiagram() {
         {/* Step 1 */}
         <rect x="48" y="182" width="324" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
         <text x="62" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">1. Organization</text>
-        <text x="62" y="217" fontSize="9.8" fill="#334155">Org name · Manual scan only toggle</text>
-        <text x="62" y="230" fontSize="9.8" fill="#334155">Disables scheduled discovery sweeps</text>
+        <text x="62" y="217" fontSize="9.8" fill="#334155">Org name &amp; workspace defaults</text>
+        <text x="62" y="230" fontSize="9.8" fill="#334155">Scans run only when triggered on screen</text>
 
         <line x1="372" y1="211" x2="396" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
 
         {/* Step 2 */}
         <rect x="398" y="182" width="324" height="58" rx="7" fill="#eff6ff" stroke="#93c5fd" strokeWidth="1.3" />
         <text x="412" y="201" fontSize="11" fontWeight="700" fill="#1e3a8a">2. Vault Credentials</text>
-        <text x="412" y="217" fontSize="9.8" fill="#334155">Label · Protocol · User · Password</text>
-        <text x="412" y="230" fontSize="9.8" fill="#334155">Test IP/PC + port · Skip allowed</text>
+        <text x="412" y="217" fontSize="9.8" fill="#334155">Domain User / Password · Test IP/PC</text>
+        <text x="412" y="230" fontSize="9.8" fill="#334155">Encrypted AES-256-GCM · Skip allowed</text>
 
         <line x1="722" y1="211" x2="746" y2="211" stroke="#1d4ed8" strokeWidth="1.6" markerEnd="url(#pp-arrow-blue)" />
 
@@ -187,8 +187,8 @@ export function WorkflowFlowchartDiagram() {
           </g>
         ))}
 
-        {/* === SPLIT: READ-ONLY vs CHANGE ACTIONS === */}
-        {/* Left branch: Read-Only */}
+        {/* === SPLIT: VIEW & SCAN vs CHANGE ACTIONS === */}
+        {/* Left branch: View & Scan */}
         <path
           d="M 290 386 L 290 418"
           fill="none"

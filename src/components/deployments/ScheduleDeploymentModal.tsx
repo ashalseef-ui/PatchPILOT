@@ -96,16 +96,13 @@ export function ScheduleDeploymentModal({
 
   const impactEstimate = useMemo(() => {
     if (!selUpd || effectiveTargetAssets.length === 0) return null;
-    const groupWindow = workspace.maintenanceWindows.find((mw) =>
-      effectiveTargetAssets.some((a) => a.maintenanceGroup === mw.assetGroup)
-    );
     return estimateDeploymentImpact({
       update: selUpd,
       targetAssets: effectiveTargetAssets,
       stagedPatches: workspace.stagedPatches,
       allUpdates: workspace.updates,
       assetUpdates: workspace.assetUpdates,
-      maintenanceWindow: groupWindow ?? null,
+      maintenanceWindow: null,
       settings: workspace.settings,
     });
   }, [selUpd, effectiveTargetAssets, workspace]);
@@ -326,7 +323,7 @@ export function ScheduleDeploymentModal({
                   Pre-Deploy Impact &amp; Reboot Estimate
                 </span>
                 <span className="font-mono text-slate-700 tabular-nums">
-                  {impactEstimate.riskLevel} · {impactEstimate.requiredApprovals}-approver
+                  {impactEstimate.riskLevel} risk
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-2 tabular-nums">

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import net from 'node:net';
 import {
   computeCredentialRotationHealth,
   getProtocolDefinition,
@@ -93,13 +94,60 @@ export function parseTargetHost(rawHost: string): { host: string; explicitPort?:
   return { host: trimmed };
 }
 
+const BLOCKED_METADATA_HOSTS = new Set([
+  '169.254.169.254',
+  '169.254.170.2',
+  '169.254.169.253',
+  '100.100.100.200',
+  'fd00:ec2::254',
+  'metadata',
+  'metadata.google.internal',
+  'metadata.goog',
+  'metadata.aws.internal',
+  'instance-data',
+  'instance-data.ec2.internal',
+]);
+
+function extractBareProbeHost(raw: string): string {
+  const clean = raw.trim().toLowerCase();
+  if (clean.startsWith('[')) {
+    const end = clean.indexOf(']');
+    return end > 1 ? clean.slice(1, end) : clean;
+  }
+  if (net.isIP(clean) === 6) return clean;
+  const colonIdx = clean.indexOf(':');
+  return colonIdx > 0 && /^\d{1,5}$/.test(clean.slice(colonIdx + 1))
+    ? clean.slice(0, colonIdx)
+    : clean;
+}
+
+export function isMetadataTargetHost(host: string): boolean {
+  const clean = host.trim().toLowerCase();
+  if (!clean) return true;
+  const bare = extractBareProbeHost(clean).split('%')[0].replace(/\.+$/, '');
+  if (!bare || BLOCKED_METADATA_HOSTS.has(bare)) return true;
+  // Block link-local 169.254.0.0/16 metadata/APIPA range and IPv4-mapped metadata addresses
+  if (/^169\.254\.\d+\.\d+$/.test(bare)) return true;
+  if (bare.startsWith('::ffff:')) {
+    const mapped = bare.slice(7);
+    if (
+      /^169\.254\./.test(mapped) ||
+      /^a9fe:/i.test(mapped) ||
+      mapped === '100.100.100.200' ||
+      mapped === '6464:64c8'
+    ) {
+      return true;
+    }
+  }
+  if (bare.startsWith('fd00:0ec2:') || bare.startsWith('fd00:ec2:')) return true;
+  return false;
+}
+
 export function isDisallowedProbeHost(host: string): boolean {
   const clean = host.trim().toLowerCase();
   if (!clean) return true;
   if (/[\0\s/\\;|&$`'"<>]/.test(clean)) return true;
-  // Block cloud instance metadata service IP to prevent metadata probing
-  if (clean === '169.254.169.254' || clean === 'metadata.google.internal') return true;
-  return false;
+  return isMetadataTargetHost(clean);
 }
 
 export function enrichCredentialForClient(

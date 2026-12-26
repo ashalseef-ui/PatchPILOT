@@ -16,6 +16,7 @@ import { createLiveDatabase } from './seed.ts';
 import {
   checkpointSqlite,
   closeSqlite,
+  createAutoSqliteSnapshot,
   createSqliteBackupFile,
   deleteTenantFromSqlite,
   getSqliteDatabasePath,
@@ -308,6 +309,20 @@ export function createSqliteBackup(): {
   createdAt: string;
 } {
   return createSqliteBackupFile(DATA_DIR);
+}
+
+export function createAutoPreChangeSnapshot(
+  reason?: string,
+  options?: { maxSnapshots?: number; minIntervalMs?: number }
+): { created: boolean; filename?: string; path?: string; skippedReason?: string } {
+  if (!isStorageInitialized()) {
+    return { created: false, skippedReason: 'uninitialized' };
+  }
+  return createAutoSqliteSnapshot(DATA_DIR, {
+    reason,
+    maxSnapshots: options?.maxSnapshots,
+    minIntervalMs: options?.minIntervalMs,
+  });
 }
 
 export function closeStorage(): void {

@@ -110,6 +110,7 @@ export function RestoreBackupModal({
     }
     setRestoring(true);
     setError(null);
+    void import('../../utils/activityStore.ts').then((m) => m.triggerActivityStartPoll());
     try {
       const res = await api.restoreBackup({
         backupId: selectedBackupId || undefined,
@@ -119,6 +120,7 @@ export function RestoreBackupModal({
         mode,
         confirmText,
       });
+      void import('../../utils/activityStore.ts').then((m) => m.refreshActivitySnapshot());
       setRestoreResult(res.result);
       await onRestored(res.result);
       onNotify?.(

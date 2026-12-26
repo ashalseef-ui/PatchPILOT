@@ -34,7 +34,12 @@ import {
   updateActivityStep,
 } from '../../logging-audit/index.ts';
 import { getCurrentTenantId } from '../../storage/index.ts';
-import { appendAudit, persistDatabase } from '../context.ts';
+import {
+  appendAudit,
+  checkpointDatabaseBestEffort,
+  createAutoSnapshotBestEffort,
+  persistDatabase,
+} from '../context.ts';
 import {
   applyTargetVerifiedSuccess,
   maybePauseForFailureThreshold,
@@ -379,16 +384,18 @@ export async function runDeploymentExecution(
     return { deployment, pausedDueToThreshold: false };
   }
 
+  createAutoSnapshotBestEffort(`deploy-${deployment.id}`, { skipPersist: options?.skipPersist });
+
   deployment.status = 'Running';
   deployment.startedAt = deployment.startedAt ?? nowStart;
   deployment.pausedReason = null;
 
-  db.jobs.unshift({
+  const runningJob = {
     id: jobId,
     deploymentId: deployment.id,
     connectorId: primaryConnectorId,
-    jobType: 'Deployment',
-    state: 'Running',
+    jobType: 'Deployment' as const,
+    state: 'Running' as const,
     idempotencyKey: `idem-${deployment.id}-r${priorJobCount + 1}`,
     attempts: priorJobCount + 1,
     maxRetries: 3,
@@ -397,7 +404,17 @@ export async function runDeploymentExecution(
     stagedPatch: jobStagedPatch,
     createdAt: nowStart,
     updatedAt: nowStart,
-  });
+  };
+  db.jobs.unshift(runningJob);
+
+  const emitCheckpoint = () => {
+    runningJob.updatedAt = new Date().toISOString();
+    checkpointDatabaseBestEffort({
+      skipPersist: options?.skipPersist,
+      onCheckpoint: options?.onCheckpoint,
+    });
+  };
+  emitCheckpoint();
 
   if (primaryConnector && primaryConnector.status === 'Degraded') {
     pushJobEvent(
@@ -583,6 +600,7 @@ export async function runDeploymentExecution(
             if (effectiveTenantId && actId) {
               setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
             }
+            emitCheckpoint();
             continue;
           }
         }
@@ -655,6 +673,7 @@ export async function runDeploymentExecution(
               if (effectiveTenantId && actId) {
                 setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
               }
+              emitCheckpoint();
               continue;
             }
           }
@@ -686,6 +705,7 @@ export async function runDeploymentExecution(
             if (effectiveTenantId && actId) {
               setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
             }
+            emitCheckpoint();
             continue;
           }
         }
@@ -807,6 +827,7 @@ export async function runDeploymentExecution(
             if (effectiveTenantId && actId) {
               setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
             }
+            emitCheckpoint();
             continue;
           }
 
@@ -866,6 +887,7 @@ export async function runDeploymentExecution(
             if (effectiveTenantId && actId) {
               setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
             }
+            emitCheckpoint();
             continue;
           }
         }
@@ -919,6 +941,7 @@ export async function runDeploymentExecution(
           if (effectiveTenantId && actId) {
             setActivityProgress(effectiveTenantId, actId, { completedCount: processed });
           }
+          emitCheckpoint();
           continue;
         }
 
@@ -1328,6 +1351,7 @@ export async function runDeploymentExecution(
         }
 
         processed++;
+        emitCheckpoint();
       }
 
       if (effectiveTenantId && actId) {

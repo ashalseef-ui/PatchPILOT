@@ -41,6 +41,8 @@ export {
   type CollectRequiredPatchesOptions,
 } from './collector.ts';
 
+export { cleanupOrphanedPartFiles } from './resumableDownload.ts';
+
 export {
   appendRemotePcLog,
   getRemoteLogsRootDir,

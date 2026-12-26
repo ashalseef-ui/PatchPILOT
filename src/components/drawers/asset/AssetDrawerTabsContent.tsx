@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, ShieldBan } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { findMatchingStagedPatch, formatByteSize } from '../../../../shared/patchRepoUtils.ts';
+import { formatByteSize } from '../../../../shared/patchRepoUtils.ts';
 import type {
   Asset,
   AssetUpdate,
@@ -14,6 +14,7 @@ import type {
   UpdateItem,
 } from '../../../../shared/types/index.ts';
 import { usePatchDownloadProgress } from '../../../hooks/usePatchDownloadProgress.ts';
+import { runPrecheckedPatchCollect } from '../../../utils/patchCollect.ts';
 import { AssetMetadataEditor } from './AssetDetailTabs.tsx';
 import {
   MissingUpdatesBanner,
@@ -304,29 +305,23 @@ export function AssetUpdatesTabContent({
   const handleDownloadCategory = async (
     category: PendingUpdateCategory,
     pendingIds: string[]
-  ) => {
+  ): Promise<void> => {
     if (!onCollectRequiredPatches || pendingIds.length === 0) return;
-    setDownloadingCategory(category);
-    setPrecheckingExisting(true);
-    try {
-      let remainingIds = pendingIds;
-      if (onPreCheckExistingFiles) {
-        const freshStaged = await onPreCheckExistingFiles();
-        remainingIds = pendingIds.filter((id) => {
-          const upd = updates.find((u) => u.id === id);
-          return !findMatchingStagedPatch(freshStaged, upd ? upd : { id });
-        });
-      }
-      if (remainingIds.length === 0) {
-        onNotify?.(`All files for ${titleMap[category]} are already stored in your local repository.`);
-        return;
-      }
-      setPrecheckingExisting(false);
-      await onCollectRequiredPatches(remainingIds, titleMap[category]);
-    } finally {
-      setPrecheckingExisting(false);
-      setDownloadingCategory(null);
-    }
+    await runPrecheckedPatchCollect({
+      targetIds: pendingIds,
+      updates,
+      categoryLabel: titleMap[category],
+      onCollect: onCollectRequiredPatches,
+      loadStagedFiles: onPreCheckExistingFiles,
+      onAllAlreadyStaged: () =>
+        onNotify?.(`All files for ${titleMap[category]} are already stored in your local repository.`),
+      onStartPrecheck: () => {
+        setDownloadingCategory(category);
+        setPrecheckingExisting(true);
+      },
+      onFinishPrecheck: () => setPrecheckingExisting(false),
+      onFinish: () => setDownloadingCategory(null),
+    });
   };
 
   return (

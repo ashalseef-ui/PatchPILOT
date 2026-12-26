@@ -17,16 +17,85 @@ function isBlockedIpv4(ip: string): boolean {
   return false;
 }
 
+function parseIpv6ToWords(rawIp: string): number[] | null {
+  const clean = rawIp.toLowerCase().split('%')[0];
+  if (!clean) return null;
+  const doubleColonParts = clean.split('::');
+  if (doubleColonParts.length > 2) return null;
+
+  const parseSide = (side: string): number[] | null => {
+    if (!side) return [];
+    const tokens = side.split(':');
+    const words: number[] = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i];
+      if (!tok) return null;
+      if (tok.includes('.')) {
+        if (i !== tokens.length - 1) return null;
+        const v4 = tok.split('.').map(Number);
+        if (v4.length !== 4 || v4.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+          return null;
+        }
+        words.push((v4[0] << 8) | v4[1], (v4[2] << 8) | v4[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(tok)) return null;
+        words.push(parseInt(tok, 16));
+      }
+    }
+    return words;
+  };
+
+  if (doubleColonParts.length === 1) {
+    const words = parseSide(doubleColonParts[0]);
+    return words && words.length === 8 ? words : null;
+  }
+
+  const head = parseSide(doubleColonParts[0]);
+  const tail = parseSide(doubleColonParts[1]);
+  if (!head || !tail) return null;
+  const missing = 8 - (head.length + tail.length);
+  if (missing < 1) return null;
+  return [...head, ...new Array<number>(missing).fill(0), ...tail];
+}
+
+function wordsToIpv4(hi: number, lo: number): string {
+  return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+}
+
 function isBlockedIpv6(ip: string): boolean {
   const low = ip.toLowerCase();
   if (low.includes('%')) return true;
-  if (low === '::1' || low === '::') return true;
-  if (low.startsWith('fc') || low.startsWith('fd')) return true;
-  if (low.startsWith('fe80:')) return true;
-  if (low.startsWith('ff')) return true;
-  if (low.startsWith('::ffff:')) {
-    return isBlockedIpv4(low.slice(7));
+  const w = parseIpv6ToWords(low);
+  if (!w) return true; // Fail closed on unparseable IPv6 literals
+
+  const allZeroPrefix6 = w[0] === 0 && w[1] === 0 && w[2] === 0 && w[3] === 0 && w[4] === 0;
+  // :: (unspecified) and ::1 (loopback)
+  if (allZeroPrefix6 && w[5] === 0 && w[6] === 0 && (w[7] === 0 || w[7] === 1)) return true;
+  // ::ffff:0:0/96 (IPv4-mapped) & ::/96 (IPv4-compatible)
+  if (allZeroPrefix6 && (w[5] === 0xffff || w[5] === 0)) {
+    return isBlockedIpv4(wordsToIpv4(w[6], w[7]));
   }
+  // 100::/64 (discard-only)
+  if (w[0] === 0x0100 && w[1] === 0 && w[2] === 0 && w[3] === 0) return true;
+  // 64:ff9b::/96 & 64:ff9b:1::/48 (NAT64)
+  if (w[0] === 0x0064 && w[1] === 0xff9b) {
+    if (w[2] === 0 && w[3] === 0 && w[4] === 0 && w[5] === 0) {
+      return isBlockedIpv4(wordsToIpv4(w[6], w[7]));
+    }
+    return true;
+  }
+  // 2001::/32 (Teredo) and 2001:db8::/32 (Documentation)
+  if (w[0] === 0x2001 && (w[1] === 0x0000 || w[1] === 0x0db8)) return true;
+  // 2002::/16 (6to4 embedding IPv4)
+  if (w[0] === 0x2002) {
+    return isBlockedIpv4(wordsToIpv4(w[1], w[2]));
+  }
+  // fc00::/7 (Unique local / ULA)
+  if ((w[0] & 0xfe00) === 0xfc00) return true;
+  // fe80::/10 (Link-local) and fec0::/10 (Deprecated site-local)
+  if ((w[0] & 0xffc0) === 0xfe80 || (w[0] & 0xffc0) === 0xfec0) return true;
+  // ff00::/8 (Multicast)
+  if ((w[0] & 0xff00) === 0xff00) return true;
   return false;
 }
 
@@ -233,14 +302,41 @@ export async function testOidcDiscovery(issuerUrl: string): Promise<{
   } catch {
     throw new Error('OIDC discovery endpoint did not return valid JSON.');
   }
+function assertSafeOidcEndpointSyntax(raw: string, fieldName: string): string {
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.trim());
+  } catch {
+    throw new Error(`OIDC discovery returned invalid ${fieldName} URL.`);
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) {
+    throw new Error(`OIDC discovery ${fieldName} must use HTTPS without embedded credentials.`);
+  }
+  const host = stripIpv6Brackets(parsed.hostname.toLowerCase());
+  if (!host || host.includes('%') || host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal')) {
+    throw new Error(`OIDC discovery ${fieldName} host is not allowed.`);
+  }
+  const fam = net.isIP(host);
+  if ((fam === 4 && isBlockedIpv4(host)) || (fam === 6 && isBlockedIpv6(host))) {
+    throw new Error(`OIDC discovery ${fieldName} points to a restricted address.`);
+  }
+  return parsed.toString();
+}
+
   if (!doc.authorization_endpoint || !doc.token_endpoint) {
     throw new Error('Discovery document missing authorization_endpoint or token_endpoint.');
   }
+  const authorizationEndpoint = assertSafeOidcEndpointSyntax(
+    doc.authorization_endpoint,
+    'authorization_endpoint'
+  );
+  const tokenEndpoint = assertSafeOidcEndpointSyntax(doc.token_endpoint, 'token_endpoint');
+  const jwksUri = doc.jwks_uri ? assertSafeOidcEndpointSyntax(doc.jwks_uri, 'jwks_uri') : '';
   return {
     ok: true,
     issuer: doc.issuer || issuerUrl,
-    authorizationEndpoint: doc.authorization_endpoint,
-    tokenEndpoint: doc.token_endpoint,
-    jwksUri: doc.jwks_uri || '',
+    authorizationEndpoint,
+    tokenEndpoint,
+    jwksUri,
   };
 }

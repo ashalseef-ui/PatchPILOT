@@ -412,6 +412,7 @@ export const api = {
     preferLocalPatchRepo?: boolean;
     requireCentralRepoOnly?: boolean;
     requireStagedPackageChecksum?: boolean;
+    requireAuthenticodeSignature?: boolean;
   }) =>
     sendJson<{
       resolvedPatchRepoPath: string;
@@ -455,7 +456,7 @@ export const api = {
     sendJson<{ staged: StagedPatchFile }>('POST', '/api/patch-repo/collect-url', payload),
   deleteStagedPatch: (id: string) => sendJson<{ ok: boolean }>('DELETE', `/api/patch-repo/${id}`),
   deleteQuarantinedPatch: (id: string) =>
-    sendJson<{ ok: boolean; removed: QuarantinedPatchFile }>('DELETE', `/api/quarantine/${encodeURIComponent(id)}`),
+    sendJson<{ ok: boolean; removed: QuarantinedPatchFile }>('DELETE', `/api/patch-repo/quarantine/${encodeURIComponent(id)}`),
 
   createExclusion: (payload: { assetId: string; updateId: string; reason: string; owner: string; expiresAt: string }) =>
     sendJson<{ exclusion: Exclusion; autoApproved?: boolean }>('POST', '/api/exclusions', payload),

@@ -26,7 +26,7 @@ export function WizardCredentialsStep({
   onInlineError: (err: string | null) => void;
 }) {
   const [credName, setCredName] = useState('');
-  const [credProtocol, setCredProtocol] = useState<CredentialProtocol>('Domain User / Password');
+  const credProtocol: CredentialProtocol = WIZARD_PROTOCOLS[0];
   const [credUsername, setCredUsername] = useState('');
   const [credPassword, setCredPassword] = useState('');
   const [autoBindMatching, setAutoBindMatching] = useState(true);
@@ -322,19 +322,11 @@ export function WizardCredentialsStep({
             </div>
             <div>
               <label className="block text-[10px] font-medium text-slate-600 mb-0.5">
-                Protocol
+                Connection Type
               </label>
-              <select
-                value={credProtocol}
-                onChange={(e) => setCredProtocol(e.target.value as CredentialProtocol)}
-                className="w-full rounded border border-slate-300 bg-white px-2 py-1.5 text-xs"
-              >
-                {WIZARD_PROTOCOLS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+              <div className="w-full rounded border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-800">
+                {credProtocol}
+              </div>
             </div>
             <div>
               <label className="block text-[10px] font-medium text-slate-600 mb-0.5">

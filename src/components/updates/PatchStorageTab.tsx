@@ -9,9 +9,10 @@ import {
   Upload,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { findMatchingStagedPatch, formatByteSize } from '../../../shared/patchRepoUtils.ts';
+import { formatByteSize } from '../../../shared/patchRepoUtils.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
+import { runPrecheckedPatchCollect } from '../../utils/patchCollect.ts';
 import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
 import { RequiredPatchesManifestTable, StagedFilesTable } from './PatchStorageTables.tsx';
 
@@ -42,6 +43,7 @@ export function PatchStorageTab({
     preferLocalPatchRepo?: boolean;
     requireCentralRepoOnly?: boolean;
     requireStagedPackageChecksum?: boolean;
+    requireAuthenticodeSignature?: boolean;
   }) => Promise<void>;
   onScanPatchRepo: () => Promise<void>;
   onCollectRequiredPatches: (updateIds?: string[], categoryLabel?: string) => Promise<void>;
@@ -69,6 +71,9 @@ export function PatchStorageTab({
   const [requireShaDraft, setRequireShaDraft] = useState(
     workspace.settings.requireStagedPackageChecksum
   );
+  const [requireAuthenticodeDraft, setRequireAuthenticodeDraft] = useState(
+    Boolean(workspace.settings.requireAuthenticodeSignature)
+  );
   const [repoConfigError, setRepoConfigError] = useState<string | null>(null);
   const [showStorageSettings, setShowStorageSettings] = useState(
     Boolean(workspace.patchRepoHealth?.error)
@@ -87,22 +92,19 @@ export function PatchStorageTab({
     0
   );
 
-  const runPrecheckedCollect = async (targetIds: string[], label: string) => {
-    setRepoBusy('collect');
-    setPrechecking(true);
-    try {
-      const scanRes = await api.scanPatchRepo();
-      const remaining = targetIds.filter((id) => {
-        const upd = workspace.updates.find((u) => u.id === id);
-        return !findMatchingStagedPatch(scanRes.stagedPatches, upd ?? { id });
-      });
-      setPrechecking(false);
-      await onCollectRequiredPatches(remaining.length > 0 ? remaining : targetIds, label);
-    } finally {
-      setPrechecking(false);
-      setRepoBusy(null);
-    }
-  };
+  const runPrecheckedCollect = (targetIds: string[], label: string) =>
+    runPrecheckedPatchCollect({
+      targetIds,
+      updates: workspace.updates,
+      categoryLabel: label,
+      onCollect: onCollectRequiredPatches,
+      onStartPrecheck: () => {
+        setRepoBusy('collect');
+        setPrechecking(true);
+      },
+      onFinishPrecheck: () => setPrechecking(false),
+      onFinish: () => setRepoBusy(null),
+    });
 
   useEffect(() => {
     setRepoModeDraft(workspace.settings.patchRepoMode === 'shared' ? 'shared' : 'local');
@@ -116,6 +118,7 @@ export function PatchStorageTab({
     setPreferRepoDraft(workspace.settings.preferLocalPatchRepo);
     setRequireRepoOnlyDraft(Boolean(workspace.settings.requireCentralRepoOnly));
     setRequireShaDraft(workspace.settings.requireStagedPackageChecksum);
+    setRequireAuthenticodeDraft(Boolean(workspace.settings.requireAuthenticodeSignature));
   }, [
     workspace.settings.patchRepoMode,
     workspace.settings.localPatchRepoPath,
@@ -124,6 +127,7 @@ export function PatchStorageTab({
     workspace.settings.preferLocalPatchRepo,
     workspace.settings.requireCentralRepoOnly,
     workspace.settings.requireStagedPackageChecksum,
+    workspace.settings.requireAuthenticodeSignature,
   ]);
 
   useEffect(() => {
@@ -282,6 +286,7 @@ export function PatchStorageTab({
                   preferLocalPatchRepo: requireRepoOnlyDraft ? true : preferRepoDraft,
                   requireCentralRepoOnly: requireRepoOnlyDraft,
                   requireStagedPackageChecksum: requireShaDraft,
+                  requireAuthenticodeSignature: requireAuthenticodeDraft,
                 });
               } catch (err) {
                 setRepoConfigError(
@@ -460,6 +465,24 @@ export function PatchStorageTab({
                       </span>
                       <span className="text-[10px] text-slate-500">
                         Block tampered or mismatched installers
+                      </span>
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-2 p-2.5 rounded border border-slate-200 md:col-span-2 lg:col-span-4">
+                    <input
+                      type="checkbox"
+                      disabled={!isAdmin}
+                      checked={requireAuthenticodeDraft}
+                      onChange={(e) => setRequireAuthenticodeDraft(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="font-medium text-slate-800 block">
+                        Require valid Authenticode signatures on Windows installers
+                      </span>
+                      <span className="text-[10px] text-slate-500">
+                        Blocks unsigned or untrusted .msi, .msu, .cab, and .exe packages (tampered hashes are always blocked).
                       </span>
                     </span>
                   </label>

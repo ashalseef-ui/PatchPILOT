@@ -507,7 +507,10 @@ export type ActivityKind =
   | 'patch-collect'
   | 'rollback'
   | 'reboot'
-  | 'deployment';
+  | 'deployment'
+  | 'recovery'
+  | 'restore-point'
+  | 'backup';
 
 export interface ActivityStep {
   id: string;
@@ -533,6 +536,8 @@ export interface ActivityTask {
   completedCount?: number;
   totalCount?: number;
   summary?: string | null;
+  stoppedByUser?: boolean;
+  targetView?: string | null;
   steps: ActivityStep[];
 }
 

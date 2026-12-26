@@ -92,9 +92,7 @@ export function GlobalSearchModal({
     }
     if (onSwitchViewMode) {
       const views: Array<[WorkspaceViewMode, string, string]> = [
-        ['bento-hub', 'Switch Overview to Bento Hub', 'Compliance ring, trend chart & expandable rows'],
         ['split-inspector', 'Switch Overview to Split Inspector', 'Device inbox queue with live right-hand panel'],
-        ['action-deck', 'Switch Overview to Action Deck', '3 simple priority steps to up-to-date'],
         ['fleet-map', 'Switch Overview to Fleet Map', 'Interactive site cluster status tiles'],
         ['swiss-editorial', 'Switch Overview to Swiss Editorial', 'Bold compliance metric & 5-stage pipeline'],
       ];

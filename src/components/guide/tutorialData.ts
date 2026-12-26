@@ -139,18 +139,6 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     details: 'Inside Deployment Details, when endpoints report Reboot required, pick Staggered waves (with configurable batch size and inter-wave delay), Immediate restart, or Verify Only (for endpoints already restarted manually). Respects Suppress reboot policies unless overridden, logs an audited Reboot job, and clears pending-reboot flags once verified online.',
   },
   {
-    term: 'Hardware & Warranty Lifecycle Tracker',
-    category: 'Inventory & Discovery',
-    summary: 'Fleet and per-device aging view under Endpoints → Hardware & Warranty covering purchase/warranty dates, OS EoL, BIOS age, and SMART disk health.',
-    details: 'Edit Purchase Date, Warranty End Date, and OS/Firmware EoL Date on any device’s Overview tab to classify assets into Healthy, Expiring Soon (≤90 days), Expired / EoL, or At Risk (BIOS ≥3 years old or SMART disk failure), filter by status, and export hardware lifecycle CSV reports.',
-  },
-  {
-    term: 'Dark-Room / NOC Wallboard Mode',
-    category: 'Compliance & Statuses',
-    summary: 'Full-screen high-contrast dark slate display mode launched from Overview → NOC Wallboard for operations monitors.',
-    details: 'Shows a live clock, configurable 30s / 60s / Off auto-refresh timer, Fullscreen toggle, live fleet compliance %, active rollout health, site compliance matrix, top critical/KEV gaps, and hardware/warranty alerts. Press Esc or click Exit Wallboard to return to the console.',
-  },
-  {
     term: 'Logs & Audit Module (SHA-256 Chain, Activity Logs & Remote PC Logs)',
     category: 'Deployment & Governance',
     summary: 'Unified observability and tamper-evident auditing center under Logs & Audit in the main navigation.',
@@ -170,12 +158,12 @@ export function buildTutorialSteps(
       title: 'Create & Bind Credentials',
       shortTitle: 'Credentials',
       Icon: KeyRound,
-      definition: 'A Credential Profile stores encrypted access details (such as Domain User / Password, WinRM, SSH keys, or SNMPv3) inside SeefPatchPulse’s central SQLite database using AES-256-GCM encryption (with master encryption keys stored separately) so scans can query devices securely.',
+      definition: 'A Credential Profile stores encrypted Domain User / Password access details inside SeefPatchPulse’s central SQLite database using AES-256-GCM encryption (with master encryption keys stored separately) so scans can query Windows devices securely.',
       whyItMatters: 'Without a credential bound to an asset or AD scan, SeefPatchPulse can only check basic TCP port reachability. Credentials let it authenticate to read OS build numbers, installed applications, and patch history.',
       steps: [
-        { action: 'Open Settings → Credentials → New Credential Profile (or skip for now)', detail: 'New profiles default to "Domain User / Password (Recommended for Windows)". Click "More connection types (7)" only if you need WinRM / Kerberos, AD / LDAP Bind, SSH Ed25519, or SNMPv3. If you skip Step 2 in the Setup Wizard, scans stay blocked (CREDENTIALS_REQUIRED) with a compact "Creds pending" link tucked in the sidebar/header that returns you to your scan view once saved.' },
-        { action: 'Enter identity details & secret', detail: 'Provide Username, Domain / Realm (if applicable), and Password or private key, then click "Encrypt & Store Profile".' },
-        { action: 'Bind to compatible assets (or select in Domain Scan)', detail: 'Click "Bind" on the credential row (or enable "Auto-bind unassigned compatible fleet assets") to attach the profile to your Windows, Linux, or network assets.' },
+        { action: 'Open Settings → Credentials → New Credential (or skip for now)', detail: 'New profiles use "Domain User / Password" for Windows PCs, servers, and Active Directory scans. If you skip Step 2 in the Setup Wizard, scans stay blocked (CREDENTIALS_REQUIRED) with a compact "Creds pending" link tucked in the sidebar/header that returns you to your scan view once saved.' },
+        { action: 'Enter identity details & secret', detail: 'Provide Username, Domain / Realm (if applicable), and Password, then click "Save Credential".' },
+        { action: 'Bind to compatible assets (or select in Domain Scan)', detail: 'Click "Bind" on the credential row (or enable "Auto-assign to matching unassigned devices") to attach the profile to your Windows assets.' },
       ],
       keyOutputs: [
         'Encrypted secret stored server-side (never exposed back to the browser)',
@@ -217,7 +205,7 @@ export function buildTutorialSteps(
       steps: [
         { action: 'Verify credentials or connector assignment', detail: 'Remote Windows devices automatically use WinRM (5985/5986) or CIM/DCOM even when a Domain User / Password profile uses port 445. On Linux servers, pair a Windows On-Premises Connector for full Windows inventory.' },
         { action: 'Select devices & run a Targeted or Full Scan', detail: 'In Endpoints, check one or more devices and click "Scan" (or open its dropdown) to pick Full Deep Scan, Quick Reachability, Hardware & Drivers, Installed Software & KBs, Pending Windows Updates, or Compliance Only — or scan from inside a single device drawer. Clicking Scan with no devices selected prompts you to select devices first.' },
-        { action: 'Inspect collected software, patches & hardware lifecycle', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches", or record Purchase / Warranty End / OS EoL dates under "Overview" to track aging, BIOS age, and SMART disk health in Endpoints → Hardware & Warranty.' },
+        { action: 'Inspect collected software, patches & hardware specs', detail: 'Inside any device drawer, open "Hardware & Drivers", "Software", and "Installed Patches" to review CPU, RAM, disks, BIOS, installed programs, and missing Windows updates.' },
       ],
       keyOutputs: [
         'Real OS/firmware, hardware, BIOS, driver, SMART health, and KB data (never placeholder specs)',
@@ -230,13 +218,13 @@ export function buildTutorialSteps(
     {
       id: 'feeds',
       number: 4,
-      title: 'Sync Threat Feeds & Match Advisories',
-      shortTitle: 'Sync Feeds',
+      title: 'Run Threat Check & Match Advisories',
+      shortTitle: 'Threat Check',
       Icon: PackageCheck,
-      definition: 'Feed Synchronization fetches live vulnerability advisories from CISA KEV, Microsoft MSRC, FIRST EPSS, and NVD CVSS, then automatically correlates them against every asset’s collected software and OS versions.',
+      definition: 'Running a Threat Check fetches live vulnerability advisories from CISA KEV, Microsoft MSRC, FIRST EPSS, and NVD CVSS, then automatically correlates them against every asset’s collected software and OS versions.',
       whyItMatters: 'This is the step that turns raw software lists into actionable patch intelligence—telling you which CVEs, KBs, or package upgrades apply to which specific devices.',
       steps: [
-        { action: 'Run Threat Check from Overview (or sync in Patches)', detail: 'Click "Run Threat Check" on Overview to sync CISA KEV, MSRC, EPSS, and CVSS feeds and refresh matches against collected inventory without sweeping devices, or click "Sync Threat Feeds" inside Patches.' },
+        { action: 'Run Threat Check from Overview or Patches', detail: 'Click "Run Threat Check" on Overview or inside Patches to sync CISA KEV, MSRC, EPSS, and CVSS feeds and refresh matches against collected inventory without sweeping devices.' },
         { action: 'Optionally import custom vendor advisories', detail: 'Use "Import Advisory" for internal applications, network appliance firmware, or vendor-specific bulletins not covered by public feeds.' },
       ],
       keyOutputs: [
@@ -260,7 +248,7 @@ export function buildTutorialSteps(
       whyItMatters: 'Instead of guessing what a machine is missing, you can inspect gaps at three levels: single-device view, risk-prioritized queue, or full compliance matrix.',
       steps: [
         { action: 'Quick jump with Ctrl+K (or Cmd+K) anywhere', detail: 'Press Ctrl+K (or click Search in the top bar) to jump straight to any device, update, installed app, rollout, or page.' },
-        { action: 'Option A — Overview queue ("By Update" / "By Device") or NOC Wallboard', detail: 'In Overview → What needs attention, switch between "By Update" and "By Device", or open "NOC Wallboard" for a full-screen dark-slate monitor view of KPIs, site compliance, and hardware/warranty alerts. Empty secondary tabs hide automatically until they have items.' },
+        { action: 'Option A — Overview queue ("By Update" / "By Device")', detail: 'In Overview → What needs attention, switch between "By Update" and "By Device" to see the highest-risk gaps and jump straight to patching. Empty secondary tabs hide automatically until they have items.' },
         { action: 'Option B — Single device or priority queue', detail: 'Open a device drawer (Updates tab) for one PC, or go to Patches → Missing & Priority to switch between "Priority Risk" and phased "Install Sequence".' },
         { action: 'Option C — Filter the full fleet matrix (Patches → Compliance & Catalog)', detail: 'Use the "Compliance Matrix" switcher, filter by "Pending" (or "Reboot required" / "Failed"), and search by hostname, KB, or CVE to review or export gaps.' },
       ],

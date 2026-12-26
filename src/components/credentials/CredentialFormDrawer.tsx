@@ -1,8 +1,6 @@
 import { ChevronDown, ChevronUp, KeyRound } from 'lucide-react';
 import { useState } from 'react';
 import {
-  CREDENTIAL_CATEGORIES,
-  CREDENTIAL_PROTOCOL_CATALOG,
   type CredentialSecretFieldKey,
   getProtocolDefinition,
 } from '../../../shared/credentials.ts';
@@ -66,22 +64,16 @@ export interface CredentialFormState {
 export function CredentialFormDrawer({
   form,
   onChange,
-  onProtocolChange,
   onClose,
   onSave,
 }: {
   form: CredentialFormState;
   onChange: (patch: Partial<CredentialFormState>) => void;
-  onProtocolChange: (protocol: CredentialProtocol) => void;
   onClose: () => void;
   onSave: () => void;
 }) {
   const activeDef = getProtocolDefinition(form.protocol);
-  const [showMoreProtocols, setShowMoreProtocols] = useState(
-    Boolean(form.editingId) || form.protocol !== 'Domain User / Password'
-  );
   const [showMoreOptions, setShowMoreOptions] = useState(false);
-  const isRecommendedWin = form.protocol === 'Domain User / Password';
 
   return (
     <ModalShell
@@ -129,61 +121,18 @@ export function CredentialFormDrawer({
         </div>
 
         <div>
-          <div className="flex items-center justify-between gap-2 mb-1">
-            <label className="block font-medium text-slate-700">Connection Type *</label>
-            <button
-              type="button"
-              onClick={() => setShowMoreProtocols((v) => !v)}
-              className="text-[11px] font-medium text-blue-700 hover:underline whitespace-nowrap"
-            >
-              {showMoreProtocols
-                ? 'Use simple default'
-                : `More connection types (${CREDENTIAL_PROTOCOL_CATALOG.length - 1})`}
-            </button>
+          <label className="block font-medium text-slate-700 mb-1">Connection Type</label>
+          <div className="w-full text-left rounded-lg border border-blue-600 bg-blue-50/50 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-900">
+                {form.protocol}
+              </span>
+              <StatusBadge label="Windows" toneOverride="success" compact />
+            </div>
+            <p className="text-[11px] text-slate-600 mt-0.5">
+              Used for Windows PCs, servers, and Active Directory scans. Use a dedicated admin or service account.
+            </p>
           </div>
-
-          {!showMoreProtocols ? (
-            <button
-              type="button"
-              onClick={() => onProtocolChange('Domain User / Password')}
-              className={`w-full text-left rounded-lg border p-3 transition-colors ${
-                isRecommendedWin
-                  ? 'border-blue-600 bg-blue-50/50'
-                  : 'border-slate-200 bg-white hover:bg-slate-50'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-semibold text-slate-900">
-                  Domain User / Password
-                </span>
-                <StatusBadge label="Recommended for Windows" toneOverride="success" compact />
-              </div>
-              <p className="text-[11px] text-slate-600 mt-0.5">
-                Easiest setup for Windows PCs, servers, and Active Directory scans. Use a dedicated admin or service account.
-              </p>
-            </button>
-          ) : (
-            <select
-              value={form.protocol}
-              onChange={(e) => onProtocolChange(e.target.value as CredentialProtocol)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2"
-            >
-              <option value="Domain User / Password">
-                Domain User / Password — Recommended for Windows (TCP 445)
-              </option>
-              {CREDENTIAL_CATEGORIES.map((cat) => (
-                <optgroup key={cat} label={cat}>
-                  {CREDENTIAL_PROTOCOL_CATALOG.filter(
-                    (p) => p.category === cat && p.protocol !== 'Domain User / Password'
-                  ).map((p) => (
-                    <option key={p.protocol} value={p.protocol}>
-                      {p.protocol} ({p.transport} {p.defaultPort})
-                    </option>
-                  ))}
-                </optgroup>
-              ))}
-            </select>
-          )}
         </div>
       </div>
 

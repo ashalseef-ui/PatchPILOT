@@ -188,6 +188,10 @@ export function registerCredentialActionRoutes(
         return;
       }
       const parsed = parseTargetHost(targetAsset.ipAddresses[0] || targetAsset.hostname);
+      if (isDisallowedProbeHost(parsed.host)) {
+        res.status(400).json({ error: 'Target asset host is invalid or restricted.' });
+        return;
+      }
       probeTarget = parsed.host;
       if (parsed.explicitPort) probePort = parsed.explicitPort;
     } else if (typeof body.targetHost === 'string' && body.targetHost.trim()) {

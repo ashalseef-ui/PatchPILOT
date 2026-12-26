@@ -67,10 +67,10 @@ export function RiskPriorityList({
                             type="button"
                             disabled={scanActive}
                             onClick={onSyncFeeds}
-                            title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds'}
+                            title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds & refresh matches'}
                             className="px-3.5 py-1.5 text-xs font-medium rounded-lg bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
                           >
-                            {syncing ? 'Checking…' : activeScan ? 'Scan Running…' : 'Sync Feeds'}
+                            {syncing ? 'Checking…' : activeScan ? 'Scan Running…' : 'Run Threat Check'}
                           </button>
                           {scanActive && (
                             <button

@@ -6,9 +6,7 @@ type DashboardAnalytics = ReturnType<typeof computeDashboardAnalytics>;
 
 export type WorkspaceViewMode =
   | 'classic'
-  | 'bento-hub'
   | 'split-inspector'
-  | 'action-deck'
   | 'fleet-map'
   | 'swiss-editorial';
 

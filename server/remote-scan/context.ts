@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import {
   getProtocolDefinition,
   hasRequiredSecretsForProtocol,
@@ -45,12 +46,35 @@ export function isSafeRemoteHost(rawHost: string): boolean {
   if (!clean || clean.startsWith('-') || clean.length > 253) return false;
   if (/[\0\s/\\;|&$`'"<>]/.test(clean)) return false;
   if (!SAFE_HOST_RE.test(clean)) return false;
-  const stripped = clean.replace(/^\[|\]$/g, '').split(':')[0];
+
+  let stripped = clean;
+  if (clean.startsWith('[')) {
+    const end = clean.indexOf(']');
+    stripped = end > 1 ? clean.slice(1, end) : clean.replace(/^\[|\]$/g, '');
+  } else if (net.isIP(clean) !== 6) {
+    const colonIdx = clean.indexOf(':');
+    if (colonIdx > 0 && /^\d{1,5}$/.test(clean.slice(colonIdx + 1))) {
+      stripped = clean.slice(0, colonIdx);
+    }
+  }
+  stripped = stripped.replace(/\.+$/, '');
+
   if (
+    !stripped ||
     stripped === '169.254.169.254' ||
+    stripped === '169.254.170.2' ||
+    stripped === '169.254.169.253' ||
+    stripped === '100.100.100.200' ||
     stripped === 'metadata.google.internal' ||
+    stripped === 'metadata.goog' ||
+    stripped === 'metadata.aws.internal' ||
     stripped === 'metadata' ||
-    stripped === 'fd00:ec2::254'
+    stripped === 'fd00:ec2::254' ||
+    stripped.startsWith('fd00:0ec2:') ||
+    stripped.startsWith('fd00:ec2:') ||
+    /^169\.254\.\d+\.\d+$/.test(stripped) ||
+    (stripped.startsWith('::ffff:') &&
+      (/^169\.254\./.test(stripped.slice(7)) || /^a9fe:/i.test(stripped.slice(7))))
   ) {
     return false;
   }

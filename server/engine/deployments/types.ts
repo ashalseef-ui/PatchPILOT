@@ -40,6 +40,7 @@ export interface RunDeploymentExecutionOptions {
   referenceIsoDate?: string;
   skipPersist?: boolean;
   persistFn?: () => void;
+  onCheckpoint?: () => void;
   tenantId?: string;
   targetAssetIds?: string[];
   overrideCredentialRefId?: string | null;

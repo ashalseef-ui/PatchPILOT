@@ -9,17 +9,14 @@ export function GovernancePolicyTab({
   onSettingsChange,
   onSave,
   onOpenClearModal,
-  onCreateSqliteBackup,
 }: {
   settings: GovernanceSettings;
   isAdmin: boolean;
   onSettingsChange: (next: GovernanceSettings) => void;
   onSave: () => Promise<void>;
   onOpenClearModal: () => void;
-  onCreateSqliteBackup?: () => Promise<void>;
 }) {
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [backingUp, setBackingUp] = useState(false);
 
   return (
     <div className="space-y-3 max-w-4xl">
@@ -122,10 +119,10 @@ export function GovernancePolicyTab({
                   ))}
                 </div>
 
-                {/* Rollout Protection & Signature Policy */}
+                {/* Rollout Protection */}
                 <div className="space-y-2 pt-2 border-t border-slate-100">
                   <div className="text-xs font-medium text-slate-800">
-                    Rollout Protection &amp; Package Integrity
+                    Rollout Protection
                   </div>
                   <div className="space-y-2">
                     <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
@@ -147,52 +144,6 @@ export function GovernancePolicyTab({
                         </span>
                         <span className="text-slate-500 block">
                           Reverts endpoints updated in the same run if the failure threshold pauses deployment.
-                        </span>
-                      </span>
-                    </label>
-
-                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        disabled={!isAdmin}
-                        checked={Boolean(settings.requireRebootApproval)}
-                        onChange={(e) =>
-                          onSettingsChange({
-                            ...settings,
-                            requireRebootApproval: e.target.checked,
-                          })
-                        }
-                      />
-                      <span>
-                        <span className="font-medium text-slate-900 block">
-                          Require explicit approval for reboot-required updates
-                        </span>
-                        <span className="text-slate-500 block">
-                          Pauses restart waves until an administrator explicitly confirms reboot approval.
-                        </span>
-                      </span>
-                    </label>
-
-                    <label className="flex items-start gap-2.5 text-[11px] text-slate-700 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        className="mt-0.5"
-                        disabled={!isAdmin}
-                        checked={Boolean(settings.requireAuthenticodeSignature)}
-                        onChange={(e) =>
-                          onSettingsChange({
-                            ...settings,
-                            requireAuthenticodeSignature: e.target.checked,
-                          })
-                        }
-                      />
-                      <span>
-                        <span className="font-medium text-slate-900 block">
-                          Require valid Authenticode signatures on Windows installers
-                        </span>
-                        <span className="text-slate-500 block">
-                          Blocks unsigned or untrusted .msi, .msu, .cab, and .exe packages (tampered hashes are always blocked).
                         </span>
                       </span>
                     </label>
@@ -308,37 +259,6 @@ export function GovernancePolicyTab({
           </div>
         </div>
       </section>
-
-      {isAdmin && (
-        <section className="rounded-lg border border-slate-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="text-xs font-semibold text-slate-900">
-              WAL-Safe Database Backup
-            </h3>
-            <p className="text-[11px] text-slate-600 mt-0.5">
-              Creates a consistent snapshot of the live SQLite (WAL) database inside the server backup folder.
-            </p>
-          </div>
-          {onCreateSqliteBackup && (
-            <button
-              type="button"
-              disabled={backingUp}
-              onClick={async () => {
-                setBackingUp(true);
-                try {
-                  await onCreateSqliteBackup();
-                } finally {
-                  setBackingUp(false);
-                }
-              }}
-              className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-300 bg-white text-slate-800 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-            >
-              <Download className="w-3.5 h-3.5" />
-              <span>{backingUp ? 'Backing up…' : 'Create WAL Backup'}</span>
-            </button>
-          )}
-        </section>
-      )}
 
       {isAdmin && (
         <section className="rounded-lg border border-red-200 bg-white p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">

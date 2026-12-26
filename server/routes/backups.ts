@@ -100,8 +100,9 @@ export function createBackupsRouter(): express.Router {
 
       const tenantId = req.tenantId || DEFAULT_TENANT_ID;
       const actId = startActivity(tenantId, {
-        kind: 'deployment',
+        kind: 'backup',
         title: 'Encrypted Backup',
+        targetView: 'settings',
         targetLabel: 'SQLite & Credential Vault',
         currentStep: 'Creating encrypted .ppbackup archive',
         totalCount: 1,
@@ -273,8 +274,9 @@ export function createBackupsRouter(): express.Router {
       const mode: BackupRestoreMode = body.mode === 'data-only' ? 'data-only' : 'full';
       const tenantId = req.tenantId || DEFAULT_TENANT_ID;
       const actId = startActivity(tenantId, {
-        kind: 'deployment',
+        kind: 'backup',
         title: 'Backup Restore',
+        targetView: 'settings',
         targetLabel: body.filename || body.backupId || 'Uploaded Archive',
         currentStep: 'Verifying and restoring encrypted archive',
         totalCount: 1,

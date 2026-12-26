@@ -14,9 +14,6 @@ export interface SetupStepStatus {
 
 export const WIZARD_PROTOCOLS: CredentialProtocol[] = [
   'Domain User / Password',
-  'WinRM / Kerberos',
-  'SSH Password',
-  'SNMPv3',
 ];
 
 export function getSetupSteps(

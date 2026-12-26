@@ -8,12 +8,13 @@ import {
   Square,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { findMatchingStagedPatch, formatByteSize, resolvePatchSizeBytes } from '../../../shared/patchRepoUtils.ts';
+import { formatByteSize, resolvePatchSizeBytes } from '../../../shared/patchRepoUtils.ts';
 import { rankVulnerabilitiesByRisk, type RiskTier } from '../../../shared/risk.ts';
 import type { UpdateItem } from '../../../shared/types/index.ts';
-import { api, type WorkspacePayload } from '../../api.ts';
+import type { WorkspacePayload } from '../../api.ts';
 import { usePatchDownloadProgress } from '../../hooks/usePatchDownloadProgress.ts';
 import { useActiveScan } from '../../utils/activityStore.ts';
+import { runPrecheckedPatchCollect } from '../../utils/patchCollect.ts';
 import { PatchDownloadProgressBar } from './PatchDownloadProgressBar.tsx';
 import { RiskPriorityList } from './RiskPriorityList.tsx';
 
@@ -69,25 +70,20 @@ export function RiskPriorityTab({
     };
   }, [workspace.requiredPatchManifest]);
 
-  const runDownloadMissing = async () => {
+  const runDownloadMissing = () => {
     if (!onCollectRequiredPatches || manifestStats.missingIds.length === 0) return;
-    setDownloadingGroup('all');
-    setPrechecking(true);
-    try {
-      const scanRes = await api.scanPatchRepo();
-      const remaining = manifestStats.missingIds.filter((id) => {
-        const upd = workspace.updates.find((u) => u.id === id);
-        return !findMatchingStagedPatch(scanRes.stagedPatches, upd ?? { id });
-      });
-      setPrechecking(false);
-      await onCollectRequiredPatches(
-        remaining.length > 0 ? remaining : manifestStats.missingIds,
-        'Missing Updates'
-      );
-    } finally {
-      setPrechecking(false);
-      setDownloadingGroup(null);
-    }
+    return runPrecheckedPatchCollect({
+      targetIds: manifestStats.missingIds,
+      updates: workspace.updates,
+      categoryLabel: 'Missing Updates',
+      onCollect: onCollectRequiredPatches,
+      onStartPrecheck: () => {
+        setDownloadingGroup('all');
+        setPrechecking(true);
+      },
+      onFinishPrecheck: () => setPrechecking(false),
+      onFinish: () => setDownloadingGroup(null),
+    });
   };
 
   const staleHours = workspace.settings.staleAssetHours || 72;
@@ -255,11 +251,11 @@ export function RiskPriorityTab({
                 type="button"
                 disabled={scanActive}
                 onClick={onSyncFeeds}
-                title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds'}
+                title={activeScan ? `${activeScan.title} is already running` : 'Sync threat feeds & refresh matches'}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
               >
                 <DownloadCloud className="w-3.5 h-3.5" />
-                <span>{syncing ? 'Syncing…' : activeScan ? 'Scan Running…' : 'Sync Feeds'}</span>
+                <span>{syncing ? 'Checking…' : activeScan ? 'Scan Running…' : 'Run Threat Check'}</span>
               </button>
               {scanActive && (
                 <button

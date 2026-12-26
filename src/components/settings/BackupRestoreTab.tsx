@@ -42,11 +42,13 @@ export function BackupRestoreTab({
   onNotify,
   onRefreshWorkspace,
   onGoToPatchStorage,
+  onCreateSqliteBackup,
 }: {
   isAdmin: boolean;
   onNotify: (msg: string, isError?: boolean) => void;
   onRefreshWorkspace?: () => Promise<void>;
   onGoToPatchStorage?: () => void;
+  onCreateSqliteBackup?: () => Promise<void>;
 }) {
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<BackupConfigSummary | null>(null);
@@ -62,6 +64,7 @@ export function BackupRestoreTab({
   const [savingConfig, setSavingConfig] = useState(false);
   const [runningBackup, setRunningBackup] = useState(false);
   const [downloadingNow, setDownloadingNow] = useState(false);
+  const [creatingSnapshot, setCreatingSnapshot] = useState(false);
   const [restoreModalTarget, setRestoreModalTarget] = useState<string | null>(null);
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
 
@@ -121,6 +124,7 @@ export function BackupRestoreTab({
 
   const handleRunNow = async () => {
     setRunningBackup(true);
+    void import('../../utils/activityStore.ts').then((m) => m.triggerActivityStartPoll());
     try {
       const res = await api.runBackup(
         newPassphrase.trim() ? { passphrase: newPassphrase.trim() } : undefined
@@ -142,6 +146,7 @@ export function BackupRestoreTab({
 
   const handleRunAndDownload = async () => {
     setDownloadingNow(true);
+    void import('../../utils/activityStore.ts').then((m) => m.triggerActivityStartPoll());
     try {
       const res = await api.runAndDownloadBackup(
         newPassphrase.trim() ? { passphrase: newPassphrase.trim() } : undefined
@@ -284,6 +289,36 @@ export function BackupRestoreTab({
           </button>
         </div>
       </div>
+
+      {/* Quick WAL-Safe SQLite Snapshot */}
+      {onCreateSqliteBackup && (
+        <div className="rounded-xl border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <h3 className="text-xs font-semibold text-slate-900">
+              Quick SQLite Snapshot (WAL-Safe)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Creates a consistent unencrypted snapshot of the live SQLite database inside the server backup folder.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={creatingSnapshot}
+            onClick={async () => {
+              setCreatingSnapshot(true);
+              try {
+                await onCreateSqliteBackup();
+              } finally {
+                setCreatingSnapshot(false);
+              }
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+          >
+            {creatingSnapshot ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
+            <span>{creatingSnapshot ? 'Creating…' : 'Create WAL Snapshot'}</span>
+          </button>
+        </div>
+      )}
 
       {/* Backup Retention, Encryption & External Copy */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">

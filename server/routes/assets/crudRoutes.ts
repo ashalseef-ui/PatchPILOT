@@ -8,6 +8,12 @@ import { createPrePatchRestorePoint } from '../../engine/preInstallChecks.ts';
 import { assessAllAssetsAgainstUpdates } from '../../feeds/index.ts';
 import { applySavedAutoGroupRules } from '../../domain-scan/groupRules.ts';
 import {
+  addActivityStep,
+  finishActivity,
+  startActivity,
+  updateActivityStep,
+} from '../../logging-audit/index.ts';
+import {
   type AuthedRequest,
   VALID_ASSET_TYPES,
   VALID_CRITICALITIES,
@@ -18,6 +24,7 @@ import {
 import { buildPaginatedAssetsResult, buildSoftwareCountsByAsset } from '../../storage/index.ts';
 import { sendWakeOnLanPacket } from '../../services/wol.ts';
 import { resolveActionCredentials } from '../actionHelpers.ts';
+import { isDisallowedProbeHost, isMetadataTargetHost } from '../credentials/helpers.ts';
 
 function parseOptionalIsoDate(
   raw: unknown,
@@ -118,6 +125,10 @@ export function registerAssetCrudRoutes(router: Router): void {
     }
     if (body.criticality !== undefined && !VALID_CRITICALITIES.includes(body.criticality)) {
       res.status(400).json({ error: 'Invalid criticality value.' });
+      return;
+    }
+    if (isMetadataTargetHost(body.hostname) || cleanIpAddresses.some((ip) => isDisallowedProbeHost(ip))) {
+      res.status(400).json({ error: 'Hostname or IP address is invalid or restricted.' });
       return;
     }
 
@@ -248,6 +259,10 @@ export function registerAssetCrudRoutes(router: Router): void {
       for (const r of validRows) {
         const cleanHostname = r.hostname.trim();
         const cleanIp = r.ip.trim();
+        if (isMetadataTargetHost(cleanHostname) || isDisallowedProbeHost(cleanIp)) {
+          res.status(400).json({ error: `CSV row contains invalid or restricted host/IP: ${cleanHostname}` });
+          return;
+        }
         const safeAssetType: AssetType =
           r.assetType && VALID_ASSET_TYPES.includes(r.assetType) ? r.assetType : 'Linux Server';
         const asset: Asset = {
@@ -701,11 +716,50 @@ export function registerAssetCrudRoutes(router: Router): void {
             ephemeralDomainCtx: resolvedCreds.ephemeralDomainCtx,
           });
 
-      const safetyCheck = await createPrePatchRestorePoint(asset, {
-        isLocal,
-        credCtx,
-        suspendBitlocker: Boolean(suspendBitlocker),
+      const tenantId = req.tenantId || 'tenant-default';
+      const actId = startActivity(tenantId, {
+        kind: 'restore-point',
+        title: 'Pre-Patch Restore Point Check',
+        targetLabel: asset.hostname,
+        currentStep: suspendBitlocker
+          ? 'Creating System Restore point & checking BitLocker'
+          : 'Checking disk health & System Restore checkpoint',
+        targetView: 'assets',
+        totalCount: 1,
       });
+      const stepId = addActivityStep(tenantId, actId, {
+        label: `Probing ${asset.hostname}`,
+        status: 'running',
+      });
+
+      let safetyCheck: Awaited<ReturnType<typeof createPrePatchRestorePoint>>;
+      try {
+        safetyCheck = await createPrePatchRestorePoint(asset, {
+          isLocal,
+          credCtx,
+          suspendBitlocker: Boolean(suspendBitlocker),
+        });
+        const statusLabel = safetyCheck.restorePointStatus || (safetyCheck.safe ? 'Checked' : 'Blocked');
+        const detail =
+          safetyCheck.restorePointDetail ||
+          safetyCheck.reason ||
+          'Pre-patch safety & restore point check executed';
+        updateActivityStep(tenantId, actId, stepId, {
+          status: safetyCheck.safe ? 'completed' : 'warning',
+          detail,
+        });
+        finishActivity(
+          tenantId,
+          actId,
+          safetyCheck.safe ? 'completed' : 'warning',
+          `${asset.hostname}: Restore point ${statusLabel}${safetyCheck.bitlockerSuspended ? ' · BitLocker suspended 1 reboot' : ''}`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Restore point check failed.';
+        updateActivityStep(tenantId, actId, stepId, { status: 'failed', detail: msg });
+        finishActivity(tenantId, actId, 'failed', msg);
+        throw err;
+      }
 
       appendAudit(
         db,

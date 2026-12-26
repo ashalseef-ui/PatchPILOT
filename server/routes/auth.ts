@@ -231,7 +231,12 @@ export function createAuthRouter(): Router {
   router.post('/login', (req, res) => {
     const { email, password } = (req.body || {}) as { email?: string; password?: string };
     const cleanEmail = (email || '').trim().toLowerCase();
-    const rateKey = `login:${req.ip || 'local'}:${cleanEmail}`;
+    const clientIp = req.ip || 'local';
+    if (!checkAuthRateLimit(`login-ip:${clientIp}`, 50, 15 * 60_000)) {
+      res.status(429).json({ error: 'Too many login attempts from this IP. Try again in 15 minutes.' });
+      return;
+    }
+    const rateKey = `login:${clientIp}:${cleanEmail}`;
     if (!checkAuthRateLimit(rateKey, 10, 15 * 60_000)) {
       res.status(429).json({ error: 'Too many failed login attempts. Try again in 15 minutes.' });
       return;

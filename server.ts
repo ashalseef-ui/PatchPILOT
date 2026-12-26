@@ -19,7 +19,8 @@ import { createUninstallsRouter } from './server/routes/uninstalls.ts';
 import { createUpdatesRouter } from './server/routes/updates.ts';
 import { createUpdateSourcesRouter } from './server/routes/updateSources.ts';
 import { createWorkspaceRouter } from './server/routes/workspace.ts';
-import { closeStorage } from './server/storage/index.ts';
+import { reconcileInterruptedWorkOnStartup } from './server/engine/index.ts';
+import { checkpointStorage, closeStorage, isStorageInitialized } from './server/storage/index.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 
@@ -65,6 +66,7 @@ export function createApiApp(): express.Express {
 
   // Generous per-IP API rate limit (300 req/min) to stop runaway loops without affecting normal UI polling
   const apiHits = new Map<string, { count: number; resetAt: number }>();
+  const MAX_API_RATE_LIMIT_ENTRIES = 5000;
   app.use('/api', (req, res, next) => {
     if (req.path === '/connector/heartbeat') {
       next();
@@ -79,6 +81,10 @@ export function createApiApp(): express.Express {
     const ip = req.ip || 'local';
     const entry = apiHits.get(ip);
     if (!entry || entry.resetAt <= now) {
+      if (!entry && apiHits.size >= MAX_API_RATE_LIMIT_ENTRIES) {
+        const oldestKey = apiHits.keys().next().value;
+        if (oldestKey !== undefined) apiHits.delete(oldestKey);
+      }
       apiHits.set(ip, { count: 1, resetAt: now + 60_000 });
       next();
       return;
@@ -233,6 +239,12 @@ async function createServer(): Promise<void> {
   // Global JSON error handler — ensures storage/write errors never masquerade as 200 OK
   app.use(jsonErrorHandler);
 
+  try {
+    reconcileInterruptedWorkOnStartup();
+  } catch (err) {
+    console.error('[recovery] Startup crash recovery check warning:', err instanceof Error ? err.message : err);
+  }
+
   const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SeefPatchPulse control plane listening on http://0.0.0.0:${PORT}`);
   });
@@ -242,6 +254,11 @@ async function createServer(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     console.info(`[server] Received ${signal}; checkpointing storage and shutting down.`);
+    try {
+      if (isStorageInitialized()) checkpointStorage();
+    } catch {
+      /* ignore checkpoint error on shutdown */
+    }
     const forceExitTimer = setTimeout(() => {
       closeStorage();
       process.exit(1);
@@ -262,6 +279,23 @@ const isMainEntry =
   path.basename(process.argv[1]).replace(/\.(ts|js|mjs)$/, '') === 'server';
 
 if (isMainEntry) {
+  let handlingFatalError = false;
+  process.on('uncaughtException', (err) => {
+    console.error('[server] Fatal uncaught exception:', err);
+    if (handlingFatalError) {
+      process.exit(1);
+    }
+    handlingFatalError = true;
+    try {
+      if (isStorageInitialized()) {
+        checkpointStorage();
+        closeStorage();
+      }
+    } catch (storageErr) {
+      console.error('[server] Emergency SQLite checkpoint failed:', storageErr);
+    }
+    process.exit(1);
+  });
   process.on('unhandledRejection', (reason) => {
     console.error('[server] Unhandled promise rejection:', reason);
   });

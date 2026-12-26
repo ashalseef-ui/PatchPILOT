@@ -28,6 +28,7 @@ export interface RollbackExecutionOptions {
   targetAssetIds?: string[];
   recordOnly?: boolean;
   skipPersist?: boolean;
+  onCheckpoint?: () => void;
   tenantId?: string;
   ephemeralDomainCtx?: VaultedCredentialContext | null;
   overrideCredentialRefId?: string | null;

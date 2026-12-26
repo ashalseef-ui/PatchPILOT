@@ -1316,4 +1316,154 @@ describe('Security, Auth, Tenant Isolation, and HTTP APIs', () => {
     assert.equal(getAccessibleAccentFg('#2563eb'), '#ffffff');
     assert.equal(getAccessibleAccentFg('#7c3aed'), '#ffffff');
   });
+
+  it('blocks cloud metadata SSRF, IPv6 SSRF variants, prototype pollution, invalid update enums, quarantine route mismatch, and login password spraying', async () => {
+    // 1. Quarantine deletion routes properly to DELETE /api/patch-repo/quarantine/:id
+    let qId = '';
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      const repoDir = patchRepoMod.ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantAId);
+      const qSrc = path.join(repoDir, 'corrupt-audit-patch.msu');
+      fs.writeFileSync(qSrc, Buffer.from('bad-bytes'));
+      const entry = patchRepoMod.quarantinePatchFile(db, repoDir, qSrc, {
+        updateId: null,
+        externalId: 'KB-AUDIT-Q1',
+        filename: 'corrupt-audit-patch.msu',
+        expectedSha256: '0'.repeat(64),
+        actualSha256: '1'.repeat(64),
+        reason: 'Audit route verification',
+        attempts: 1,
+        terminalFailure: true,
+      });
+      qId = entry.id;
+      contextMod.persistDatabase();
+    });
+    assert.ok(qId);
+    const delQuarRes = await reqApi(`/api/patch-repo/quarantine/${encodeURIComponent(qId)}`, {
+      method: 'DELETE',
+      token: tenantAToken,
+    });
+    assert.equal(delQuarRes.status, 200);
+    assert.equal(((await delQuarRes.json()) as { ok: boolean }).ok, true);
+
+    // 2. Metadata SSRF blocked across asset create, CSV import, credential test (by assetId), and NetworkProbeAdapter.captureBackup
+    for (const badHost of ['169.254.169.254', 'metadata.google.internal', 'fd00:ec2::254', '[::ffff:169.254.169.254]']) {
+      assert.equal(
+        (await reqApi('/api/assets', {
+          method: 'POST',
+          token: tenantAToken,
+          body: { hostname: `ssrf-test`, ipAddresses: [badHost], assetType: 'Firewall' },
+        })).status,
+        400,
+        `POST /api/assets must block ${badHost}`
+      );
+      assert.equal(
+        (await reqApi('/api/assets/import-csv', {
+          method: 'POST',
+          token: tenantAToken,
+          body: { rows: [{ hostname: badHost, ip: '10.1.2.3', assetType: 'Firewall' }] },
+        })).status,
+        400,
+        `POST /api/assets/import-csv must block ${badHost}`
+      );
+    }
+
+    let ssrfCredId = '';
+    storageMod.runInTenantContext(tenantAId, () => {
+      const db = contextMod.getDatabase();
+      ssrfCredId = db.credentialRefs[0]?.id || '';
+      db.assets.push(
+        makeAsset({
+          id: 'ast-ssrf-meta-1',
+          hostname: 'legacy-meta',
+          ipAddresses: ['169.254.169.254'],
+          connectionMethod: 'Vendor REST API',
+        })
+      );
+      contextMod.persistDatabase();
+    });
+    assert.ok(ssrfCredId);
+    assert.equal(
+      (await reqApi(`/api/credentials/${encodeURIComponent(ssrfCredId)}/test`, {
+        method: 'POST',
+        token: tenantAToken,
+        body: { assetId: 'ast-ssrf-meta-1', port: 80 },
+      })).status,
+      400
+    );
+
+    const { NetworkProbeAdapter } = await import('../server/adapters/networkProbe.ts');
+    const netAdapter = new NetworkProbeAdapter();
+    // Even if a mock asset points at metadata.google.internal, captureBackup fails host check cleanly
+    const capRes = await netAdapter.captureBackup(
+      makeAsset({ id: 'ast-cap-meta', hostname: 'metadata.google.internal', ipAddresses: ['169.254.169.254'], connectionMethod: 'Vendor REST API' }),
+      'audit'
+    );
+    assert.equal(capRes.success, false);
+
+    // 3. Expanded IPv6 SSRF variants rejected by validateAndResolveSafeHttpsUrl
+    for (const badV6 of [
+      'https://[::ffff:a9fe:a9fe]/latest/meta-data/',
+      'https://[::ffff:7f00:1]/admin',
+      'https://[fe90::1]/',
+      'https://[2001:db8::1]/',
+      'https://[100::1]/',
+      'https://[64:ff9b::169.254.169.254]/',
+    ]) {
+      await assert.rejects(() => ssoMod.validateAndResolveSafeHttpsUrl(badV6, 'IPv6 SSRF Test'), badV6);
+    }
+
+    // 4. Saved filters ignore prototype keys; update import rejects invalid enums/numbers
+    const protoFilterRes = await reqApi('/api/saved-filters', {
+      method: 'POST',
+      token: tenantAToken,
+      rawBody: JSON.stringify({
+        view: 'assets',
+        name: 'Safe Filter',
+        criteria: JSON.parse('{"__proto__":"evil","constructor":"evil","prototype":"evil","site":"HQ"}'),
+      }),
+    });
+    assert.equal(protoFilterRes.status, 201);
+    const protoJson = (await protoFilterRes.json()) as { savedFilter: { criteria: Record<string, string> } };
+    assert.deepEqual(Object.keys(protoJson.savedFilter.criteria), ['site']);
+
+    assert.equal(
+      (await reqApi('/api/updates/import', {
+        method: 'POST',
+        token: tenantAToken,
+        body: { externalId: 'CVE-2026-BADTYPE', title: 'Bad Type', updateType: 'InvalidType' },
+      })).status,
+      400
+    );
+    assert.equal(
+      (await reqApi('/api/updates/import', {
+        method: 'POST',
+        token: tenantAToken,
+        body: { externalId: 'CVE-2026-BADSEV', title: 'Bad Sev', updateType: 'OS Patch', severity: 'Mega' },
+      })).status,
+      400
+    );
+    assert.equal(
+      (await reqApi('/api/updates/import', {
+        method: 'POST',
+        token: tenantAToken,
+        body: { externalId: 'CVE-2026-BADCVSS', title: 'Bad CVSS', updateType: 'OS Patch', cvssScore: 'NaN' },
+      })).status,
+      400
+    );
+
+    // 5. Login per-IP password-spray throttle blocks >50 attempts across distinct emails
+    let blockedAt51 = false;
+    for (let i = 0; i < 55; i++) {
+      const loginRes = await reqApi('/api/auth/login', {
+        method: 'POST',
+        body: { email: `spray-${i}@alphasec.test`, password: 'WrongPassword#1' },
+      });
+      if (loginRes.status === 429) {
+        blockedAt51 = true;
+        break;
+      }
+    }
+    assert.equal(blockedAt51, true, 'Per-IP login spray rate limiter must trigger HTTP 429');
+  });
 });

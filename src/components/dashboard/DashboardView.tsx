@@ -21,8 +21,6 @@ import {
 } from './DashboardPostureMatrix.tsx';
 import { DashboardRemediationBand, type DeviceMissingRow } from './DashboardRemediationBand.tsx';
 import type { AreaPoint, ChartDatum } from './DashboardCharts.tsx';
-import { ActionDeckLayout } from './layouts/ActionDeckLayout.tsx';
-import { BentoHubLayout } from './layouts/BentoHubLayout.tsx';
 import { FleetMapLayout } from './layouts/FleetMapLayout.tsx';
 import {
   buildLiveFleetStats,
@@ -38,20 +36,12 @@ export type { NavView };
 
 const PALETTE = ['#1d4ed8', '#0284c7', '#0d9488', '#4f46e5', '#d97706', '#64748b'];
 
-const LIFECYCLE_COLORS: Record<string, string> = {
-  Supported: '#16a34a',
-  'Extended Support': '#0284c7',
-  'End of Support Soon': '#d97706',
-  'End of Life': '#dc2626',
-};
-
 export function DashboardView({
   workspace,
   canOperate,
   onNavigate,
   onSyncFeeds,
   onRefreshWorkspace,
-  onRunAutoDiscovery,
   onRetryFailedDeployment,
   onSelectAsset,
   onSelectUpdate,
@@ -63,14 +53,12 @@ export function DashboardView({
   viewMode = 'classic',
   onChangeViewMode,
   onScanSelected,
-  onOpenNocWallboard,
 }: {
   workspace: WorkspacePayload;
   canOperate: boolean;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
   onSyncFeeds: () => Promise<void>;
   onRefreshWorkspace?: () => Promise<void>;
-  onRunAutoDiscovery?: () => Promise<void>;
   onRetryFailedDeployment?: (dep: Deployment) => void;
   onSelectAsset: (asset: Asset) => void;
   onSelectUpdate: (update: UpdateItem) => void;
@@ -82,7 +70,6 @@ export function DashboardView({
   viewMode?: WorkspaceViewMode;
   onChangeViewMode?: (mode: WorkspaceViewMode) => void;
   onScanSelected?: (ids: string[]) => void;
-  onOpenNocWallboard?: () => void;
 }) {
   const {
     summary,
@@ -105,7 +92,6 @@ export function DashboardView({
   const [scopeFilters, setScopeFilters] = useState<DashboardScopeFilters>(EMPTY_DASHBOARD_FILTERS);
   const [runningFullCheck, setRunningFullCheck] = useState(false);
   const [fullCheckSummary, setFullCheckSummary] = useState<string | null>(null);
-  const [discoveringNet, setDiscoveringNet] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showMoreInsights, setShowMoreInsights] = useState(false);
 
@@ -115,7 +101,7 @@ export function DashboardView({
 
   const [postureTab, setPostureTab] = useState<'gauges' | 'mix'>('gauges');
   const [mixDimension, setMixDimension] = useState<'os' | 'category' | 'environment'>('os');
-  const [chartTab, setChartTab] = useState<'exposure' | 'trend' | 'capacity' | 'lifecycle'>(
+  const [chartTab, setChartTab] = useState<'exposure' | 'trend' | 'capacity'>(
     summary.applicableNonExcludedPairs > 0 ? 'exposure' : 'capacity'
   );
   const [queueTab, setQueueTab] = useState<'cves' | 'rollouts' | 'endpoints' | 'disk'>('cves');
@@ -207,30 +193,6 @@ export function DashboardView({
     [analytics.matrixRows]
   );
 
-  const lifecycleBarData = useMemo<ChartDatum[]>(() => {
-    const order: Array<keyof typeof analytics.lifecycleCounts> = [
-      'Supported',
-      'Extended Support',
-      'End of Support Soon',
-      'End of Life',
-    ];
-    return order
-      .map((label) => {
-        const value = analytics.lifecycleCounts[label] || 0;
-        return {
-          key: label,
-          label,
-          value,
-          secondary:
-            analytics.totalAssets > 0
-              ? `${Math.round((value / analytics.totalAssets) * 100)}%`
-              : undefined,
-          color: LIFECYCLE_COLORS[label] || '#64748b',
-        };
-      })
-      .filter((d) => d.value > 0 || analytics.totalAssets === 0);
-  }, [analytics.lifecycleCounts, analytics.totalAssets]);
-
   const trendPoints = useMemo<AreaPoint[]>(
     () =>
       summary.trend30Days.map((p) => ({
@@ -268,8 +230,7 @@ export function DashboardView({
         `Threat feeds synced and missing updates refreshed across ${assets.length} device${assets.length === 1 ? '' : 's'}. Select devices in Endpoints to run targeted endpoint scans.`
       );
     });
-  const handleNetDiscovery = () =>
-    onRunAutoDiscovery ? runBusyAction(setDiscoveringNet, onRunAutoDiscovery) : onNavigate('domain-scan');
+  const handleNetDiscovery = () => onNavigate('domain-scan', { tab: 'cidr' });
   const handleManualRefresh = () => (onRefreshWorkspace ? runBusyAction(setRefreshing, onRefreshWorkspace) : Promise.resolve());
 
   const totalStorageTb = analytics.totalDiskGb >= 1024;
@@ -408,9 +369,7 @@ export function DashboardView({
   const showAnyScopeSelect =
     filterOptions.sites.length > 1 ||
     filterOptions.groups.length > 1 ||
-    filterOptions.environments.length > 1 ||
-    filterOptions.assetTypes.length > 1 ||
-    filterOptions.criticalities.length > 1;
+    filterOptions.assetTypes.length > 1;
 
   const liveStats = useMemo(
     () => buildLiveFleetStats(workspace, analytics, scopedAssets),
@@ -444,7 +403,7 @@ export function DashboardView({
         refreshing={refreshing}
         onManualRefresh={handleManualRefresh}
         runningFullCheck={runningFullCheck}
-        discoveringNet={discoveringNet}
+        discoveringNet={false}
         onRunFullCheck={handleRunFullCheck}
         onNetDiscovery={handleNetDiscovery}
         showRefreshControls={Boolean(onRefreshWorkspace)}
@@ -458,7 +417,6 @@ export function DashboardView({
         setupCompletedCount={setupCompletedCount}
         onOpenSetupWizard={onOpenSetupWizard}
         onDismissChecklist={onDismissChecklist}
-        onOpenNocWallboard={onOpenNocWallboard}
       />
 
       {fullCheckSummary && (
@@ -496,19 +454,16 @@ export function DashboardView({
           </div>
           <button
             type="button"
-            disabled={discoveringNet}
             onClick={() => {
               if (onOpenSetupWizard) {
                 onOpenSetupWizard('discover');
-              } else if (canOperate && onRunAutoDiscovery) {
-                void handleNetDiscovery();
               } else {
-                onNavigate('domain-scan');
+                onNavigate('domain-scan', { tab: 'cidr' });
               }
             }}
-            className="inline-flex items-center justify-center px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+            className="inline-flex items-center justify-center px-3.5 py-2 rounded-lg bg-blue-700 text-white text-xs font-semibold hover:bg-blue-800 whitespace-nowrap shrink-0"
           >
-            {discoveringNet ? 'Discovering…' : 'Discover assets'}
+            Discover assets
           </button>
         </section>
       )}
@@ -517,18 +472,6 @@ export function DashboardView({
         <WorkspaceModeBar mode={effectiveViewMode} onChange={handleViewModeChange} />
       </div>
 
-      {effectiveViewMode === 'bento-hub' && (
-        <BentoHubLayout
-          stats={liveStats}
-          trendPoints={trendPoints}
-          canOperate={canOperate}
-          onScanSelected={handleScan}
-          onSelectAsset={onSelectAsset}
-          onSelectUpdate={onSelectUpdate}
-          onNavigate={onNavigate}
-        />
-      )}
-
       {effectiveViewMode === 'split-inspector' && (
         <SplitInspectorLayout
           stats={liveStats}
@@ -536,18 +479,6 @@ export function DashboardView({
           onScanSelected={handleScan}
           onSelectAsset={onSelectAsset}
           onSelectUpdate={onSelectUpdate}
-          onNavigate={onNavigate}
-        />
-      )}
-
-      {effectiveViewMode === 'action-deck' && (
-        <ActionDeckLayout
-          stats={liveStats}
-          trendPoints={trendPoints}
-          canOperate={canOperate}
-          onScanSelected={handleScan}
-          onRetryFailedDeployment={onRetryFailedDeployment}
-          onSelectAsset={onSelectAsset}
           onNavigate={onNavigate}
         />
       )}
@@ -679,7 +610,6 @@ export function DashboardView({
             donutData={donutData}
             trendPoints={trendPoints}
             capacityData={capacityData}
-            lifecycleBarData={lifecycleBarData}
             complianceTrendDelta={complianceTrendDelta}
             formatStorage={formatStorage}
             onNavigate={onNavigate}

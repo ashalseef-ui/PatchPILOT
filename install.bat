@@ -130,14 +130,55 @@ if %errorLevel% neq 0 (
     echo [OK] Firewall rule configured.
 )
 
+:: 8. Optional/Default Windows Service Registration (runs silently at boot before login)
+set "INSTALL_SVC=prompt"
+if /i "%~1"=="--service" set "INSTALL_SVC=yes"
+if /i "%~1"=="--no-service" set "INSTALL_SVC=no"
+
+if /i "!INSTALL_SVC!"=="prompt" (
+    echo.
+    choice /c YN /n /t 10 /d Y /m "Install and start SeefPatchPulse as an automatic Windows Service? [Y/N, default Y in 10s]: "
+    if errorlevel 2 (
+        set "INSTALL_SVC=no"
+    ) else (
+        set "INSTALL_SVC=yes"
+    )
+)
+
+set "SERVICE_INSTALLED=0"
+if /i "!INSTALL_SVC!"=="yes" (
+    if not defined PORT set "PORT=3000"
+    echo [*] Installing and starting SeefPatchPulse Windows Service...
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "scripts\windows-service.ps1" -Action install -InstallDir "%SCRIPT_DIR%" -Port !PORT!
+    if !errorLevel! neq 0 (
+        echo [!] WARNING: Could not register Windows Service automatically. You can retry with service-control.bat or run start-patchpilot.bat.
+    ) else (
+        set "SERVICE_INSTALLED=1"
+    )
+)
+
+echo.
 echo ========================================================
 echo   INSTALLATION COMPLETE
 echo ========================================================
 echo.
-echo You can now start SeefPatchPulse by running:
-echo   start-patchpilot.bat
-echo.
-echo Or access the web console locally at:
-echo   http://localhost:3000
+if "!SERVICE_INSTALLED!"=="1" (
+    echo SeefPatchPulse is running as an automatic Windows Service!
+    echo Admins on this network can open in their browser:
+    echo   http://%COMPUTERNAME%:3000
+    echo   http://localhost:3000
+    echo.
+    echo Manage the service anytime ^(Start / Stop / Restart / Uninstall^):
+    echo   service-control.bat
+) else (
+    echo You can now start SeefPatchPulse interactively by running:
+    echo   start-patchpilot.bat
+    echo Or install the Windows Service later using:
+    echo   service-control.bat
+    echo.
+    echo Local console URL:
+    echo   http://localhost:3000
+)
 echo.
 pause
+

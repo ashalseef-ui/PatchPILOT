@@ -89,9 +89,7 @@ const criteriaToFilterState = (c?: Record<string, string>): FilterState => ({
   support: c?.support || 'ALL',
 });
 
-const SECONDARY_KEYS: Array<keyof FilterState> = [
-  'subGroupTag', 'subnet', 'site', 'department', 'environment', 'criticality', 'support',
-];
+const SECONDARY_KEYS: Array<keyof FilterState> = ['subGroupTag', 'subnet', 'site'];
 
 export function AssetsView({
   workspace,
@@ -207,7 +205,6 @@ export function AssetsView({
     return Array.from(set).sort();
   }, [workspace.assets]);
   const sites = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.site))).sort(), [workspace.assets]);
-  const departments = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.department))).sort(), [workspace.assets]);
   const assetTypes = useMemo(() => Array.from(new Set(workspace.assets.map((a) => a.assetType))).sort(), [workspace.assets]);
 
   const summary = useMemo(() => {
@@ -272,10 +269,6 @@ export function AssetsView({
     { key: 'subGroupTag', label: 'Filter by sub-group', allLabel: 'All Sub-Groups', extra: [['__NONE__', 'No Sub-Group']], values: existingSubGroups },
     { key: 'subnet', label: 'Filter by subnet /24', allLabel: 'All Subnets', values: subnets, mono: true },
     { key: 'site', label: 'Filter by site', allLabel: 'All Sites', values: sites },
-    { key: 'department', label: 'Filter by department', allLabel: 'All Depts', values: departments },
-    { key: 'environment', label: 'Filter by environment', allLabel: 'All Envs', values: ['Production', 'Staging', 'Corporate', 'Lab'] },
-    { key: 'criticality', label: 'Filter by criticality', allLabel: 'All Criticality', values: ['Critical', 'High', 'Medium', 'Low'] },
-    { key: 'support', label: 'Filter by lifecycle support status', allLabel: 'All Lifecycle', extra: [['Supported', 'Supported'], ['EOL', 'EOL / Soon']], values: [] },
   ];
 
   const runBusy = async (fn: () => Promise<void>) => {
@@ -711,7 +704,7 @@ export function AssetsView({
         </div>
 
         {(showMoreFilters || activeSecondaryCount > 0) && (
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 pt-2 border-t border-slate-100">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-slate-100">
             <select aria-label="Filter by asset type" value={filters.assetType} onChange={(e) => updateFilter('assetType', e.target.value)} className="text-xs rounded-lg border border-slate-300 bg-white px-2 py-1.5">
               <option value="ALL">All Types</option>
               {assetTypes.map((t) => <option key={t} value={t}>{t}</option>)}

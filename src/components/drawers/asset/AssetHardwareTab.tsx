@@ -10,7 +10,6 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { useState } from 'react';
-import { assessAssetHardwareLifecycle } from '../../../../shared/hardwareLifecycle.ts';
 import type { Asset, AssetUpdate, PreInstallSafetyCheck, UpdateItem } from '../../../../shared/types/index.ts';
 import {
   MissingUpdatesBanner,
@@ -51,7 +50,6 @@ export function AssetHardwareTab({
   const [checkingRestore, setCheckingRestore] = useState(false);
   const [lastCheck, setLastCheck] = useState<PreInstallSafetyCheck | null>(null);
 
-  const lifecycle = assessAssetHardwareLifecycle(asset);
   const isWindowsHost = ['Windows Desktop', 'Windows Laptop', 'Windows Server'].includes(
     asset.assetType
   );
@@ -59,46 +57,6 @@ export function AssetHardwareTab({
 
   const lifecycleAndSafeguardCards = (
     <>
-      <section className="rounded-lg border border-slate-200 p-3 space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold text-slate-900">
-            Hardware, BIOS &amp; Warranty Lifecycle
-          </span>
-          <StatusBadge label={lifecycle.overallHealth} compact />
-        </div>
-        <dl className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-[11px] tabular-nums">
-          <div>
-            <dt className="text-slate-500">Warranty</dt>
-            <dd className="font-medium text-slate-900 mt-0.5">
-              {lifecycle.warrantyStatus}
-              {lifecycle.warrantyEndDate ? ` (${lifecycle.warrantyEndDate})` : ''}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-slate-500">Purchase Age</dt>
-            <dd className="font-mono text-slate-900 mt-0.5">
-              {lifecycle.ageYears !== null ? `${lifecycle.ageYears} yrs` : 'Unset'}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-slate-500">BIOS Health</dt>
-            <dd className="font-medium text-slate-900 mt-0.5">
-              {lifecycle.biosHealth}
-              {lifecycle.biosAgeYears !== null ? ` (${lifecycle.biosAgeYears}y)` : ''}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-slate-500">OS / Storage</dt>
-            <dd className="font-medium text-slate-900 mt-0.5">
-              {lifecycle.osSupportStatus} · {lifecycle.diskHealth}
-            </dd>
-          </div>
-        </dl>
-        {lifecycle.reasons.length > 0 && (
-          <p className="text-[11px] text-amber-800">{lifecycle.reasons.join(' · ')}</p>
-        )}
-      </section>
-
       {isWindowsHost && canOperate && onRunRestorePoint && (
         <section className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

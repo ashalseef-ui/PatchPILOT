@@ -1,14 +1,12 @@
 import { Plus, Search } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
-  CREDENTIAL_CATEGORIES,
-  CREDENTIAL_PROTOCOL_CATALOG,
   computeCredentialRotationHealth,
   doesAssetMatchCredential,
   getProtocolDefinition,
   type VaultedSecretPayload,
 } from '../../../shared/credentials.ts';
-import type { CredentialCategory, CredentialProtocol, CredentialRef } from '../../../shared/types/index.ts';
+import type { CredentialProtocol, CredentialRef } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
 import {
   AssignAssetsModal,
@@ -23,7 +21,6 @@ import {
   CredentialsVaultTable,
   type EnrichedCredentialRow,
 } from './CredentialsVaultTable.tsx';
-import { ProtocolsMatrixTable } from './ProtocolsMatrixTable.tsx';
 
 type RotationFilter = 'all' | 'healthy' | 'attention' | 'legacy' | 'unassigned';
 
@@ -32,11 +29,11 @@ const DEFAULT_FORM_STATE: CredentialFormState = {
   savingForm: false,
   name: '',
   description: '',
-  protocol: 'WinRM / Kerberos',
+  protocol: 'Domain User / Password',
   username: '',
   domain: '',
-  port: '5986',
-  useTls: true,
+  port: '445',
+  useTls: false,
   escalation: 'None',
   snmpConfig: {
     securityLevel: 'authPriv',
@@ -65,9 +62,7 @@ export function CredentialsView({
   onRefreshWorkspace: () => Promise<void>;
   onNotify: (msg: string, isError?: boolean) => void;
 }) {
-  const [subTab, setSubTab] = useState<'vault' | 'matrix'>('vault');
   const [search, setSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<'ALL' | CredentialCategory>('ALL');
   const [rotationFilter, setRotationFilter] = useState<RotationFilter>('all');
 
   const [formOpen, setFormOpen] = useState(false);
@@ -128,7 +123,6 @@ export function CredentialsView({
   const filteredCreds = useMemo(() => {
     const q = search.trim().toLowerCase();
     return enrichedCreds.filter(({ cred, def, rotation, boundAssets }) => {
-      if (categoryFilter !== 'ALL' && def.category !== categoryFilter) return false;
       if (rotationFilter === 'healthy' && rotation.status !== 'Current' && rotation.status !== 'Manual') {
         return false;
       }
@@ -152,22 +146,7 @@ export function CredentialsView({
         cred.vaultKeyId.toLowerCase().includes(q)
       );
     });
-  }, [enrichedCreds, search, categoryFilter, rotationFilter]);
-
-  const filteredProtocols = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    return CREDENTIAL_PROTOCOL_CATALOG.filter((p) => {
-      if (categoryFilter !== 'ALL' && p.category !== categoryFilter) return false;
-      if (!q) return true;
-      return (
-        p.protocol.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q) ||
-        p.description.toLowerCase().includes(q) ||
-        p.authType.toLowerCase().includes(q) ||
-        p.compatibleAssetTypes.some((t) => t.toLowerCase().includes(q))
-      );
-    });
-  }, [search, categoryFilter]);
+  }, [enrichedCreds, search, rotationFilter]);
 
   const buildProtocolDefaults = (protocol: CredentialProtocol): Partial<CredentialFormState> => {
     const def = getProtocolDefinition(protocol);
@@ -319,15 +298,6 @@ export function CredentialsView({
             </>
           )}
         </div>
-        <button
-          type="button"
-          onClick={() => setSubTab((t) => (t === 'vault' ? 'matrix' : 'vault'))}
-          className="text-xs font-medium text-blue-700 hover:underline whitespace-nowrap"
-        >
-          {subTab === 'vault'
-            ? `View Supported Protocols (${CREDENTIAL_PROTOCOL_CATALOG.length})`
-            : 'Back to Credential Vault'}
-        </button>
       </div>
 
       <section className="rounded-lg border border-slate-200 bg-white p-3 sm:p-3.5 space-y-3">
@@ -339,32 +309,12 @@ export function CredentialsView({
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                placeholder={
-                  subTab === 'vault'
-                    ? 'Search name, username, protocol…'
-                    : 'Search protocol, port, asset type…'
-                }
+                placeholder="Search name, username, domain…"
                 className="pl-8 pr-3 py-1.5 rounded-lg border border-slate-300 text-xs w-full"
               />
             </div>
 
-            {subTab === 'matrix' && (
-              <select
-                aria-label="Filter by protocol category"
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value as 'ALL' | CredentialCategory)}
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
-              >
-                <option value="ALL">All Categories</option>
-                {CREDENTIAL_CATEGORIES.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            {subTab === 'vault' && workspace.credentialRefs.length > 3 && (
+            {workspace.credentialRefs.length > 3 && (
               <div className="inline-flex flex-wrap items-center rounded-lg bg-slate-100 p-0.5 text-xs max-w-full">
                 {(
                   [
@@ -404,40 +354,26 @@ export function CredentialsView({
           )}
         </div>
 
-        {subTab === 'vault' ? (
-          <CredentialsVaultTable
-            rows={filteredCreds}
-            totalCredentialCount={workspace.credentialRefs.length}
-            isAdmin={isAdmin}
-            canOperate={canOperate}
-            confirmDeleteId={confirmDeleteId}
-            onSetConfirmDeleteId={setConfirmDeleteId}
-            onCreateFirst={() => openCreateForm()}
-            onTest={setTestTarget}
-            onAssign={setAssignTarget}
-            onRotate={setRotateTarget}
-            onEdit={openEditForm}
-            onDelete={handleDeleteCredential}
-          />
-        ) : (
-          <ProtocolsMatrixTable
-            protocols={filteredProtocols}
-            isAdmin={isAdmin}
-            onUseProtocol={(protocol) => {
-              setSubTab('vault');
-              openCreateForm(protocol);
-            }}
-          />
-        )}
+        <CredentialsVaultTable
+          rows={filteredCreds}
+          totalCredentialCount={workspace.credentialRefs.length}
+          isAdmin={isAdmin}
+          canOperate={canOperate}
+          confirmDeleteId={confirmDeleteId}
+          onSetConfirmDeleteId={setConfirmDeleteId}
+          onCreateFirst={() => openCreateForm()}
+          onTest={setTestTarget}
+          onAssign={setAssignTarget}
+          onRotate={setRotateTarget}
+          onEdit={openEditForm}
+          onDelete={handleDeleteCredential}
+        />
       </section>
 
       {formOpen && (
         <CredentialFormDrawer
           form={form}
           onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
-          onProtocolChange={(protocol) =>
-            setForm((prev) => ({ ...prev, ...buildProtocolDefaults(protocol) }))
-          }
           onClose={() => {
             setForm((prev) => ({ ...prev, secrets: {} }));
             setFormOpen(false);

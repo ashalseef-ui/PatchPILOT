@@ -43,6 +43,16 @@ export async function refreshActivitySnapshot(): Promise<ActivitySnapshot | null
   }
 }
 
+export function triggerActivityStartPoll(): void {
+  if (typeof window === 'undefined') return;
+  window.setTimeout(() => {
+    void refreshActivitySnapshot();
+  }, 60);
+  window.setTimeout(() => {
+    void refreshActivitySnapshot();
+  }, 380);
+}
+
 export function getActiveScanFromSnapshot(snapshot: ActivitySnapshot | null): ActivityTask | null {
   if (!snapshot?.active?.length) return null;
   return snapshot.active.find((t) => SCAN_ACTIVITY_KINDS.has(t.kind)) ?? null;

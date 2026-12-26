@@ -171,7 +171,7 @@ export function registerAssetDomainImportRoutes(router: Router): void {
           ) {
             existing.osOrFirmwareVersion = h.osVersion ? `${h.osHint} (${h.osVersion})` : h.osHint;
           }
-          existing.tags = Array.from(new Set([...(existing.tags || []), sourceTag, 'read-only'])).slice(0, 20);
+          existing.tags = Array.from(new Set([...(existing.tags || []).filter((t) => t !== 'read-only'), sourceTag])).slice(0, 20);
           existing.lastDiscoveryAt = now;
           if (h.reachable) {
             existing.connectorHealth = 'Healthy';
@@ -207,7 +207,7 @@ export function registerAssetDomainImportRoutes(router: Router): void {
           groupTag: h.ouGroup || 'Domain Discovered',
           subGroupTag: h.subGroup?.trim() || undefined,
           adMetadata: incomingAdMeta,
-          tags: [sourceTag, 'read-only'],
+          tags: [sourceTag],
           lastDiscoveryAt: now,
           lastCheckInAt: h.reachable ? now : null,
           lastScanAt: null,

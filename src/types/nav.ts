@@ -8,8 +8,6 @@ export type NavView =
   | 'deployments'
   | 'logs-audit'
   | 'reports'
-  | 'audit'
-  | 'connectors'
   | 'credentials'
   | 'settings'
   | 'tutorial';

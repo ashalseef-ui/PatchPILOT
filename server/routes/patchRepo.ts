@@ -11,6 +11,7 @@ import {
 } from '../logging-audit/index.ts';
 import {
   appendAudit,
+  checkpointDatabaseBestEffort,
   getDatabase,
   persistDatabase,
   requireVaultCredentials,
@@ -279,6 +280,7 @@ export function createPatchRepoRouter(): Router {
       preferLocalPatchRepo?: boolean;
       requireCentralRepoOnly?: boolean;
       requireStagedPackageChecksum?: boolean;
+      requireAuthenticodeSignature?: boolean;
     };
     const prevSettings = { ...db.settings };
     let health = getPatchRepoHealth(db.settings.localPatchRepoPath, tenantId);
@@ -312,6 +314,9 @@ export function createPatchRepoRouter(): Router {
       }
       if (typeof body.requireStagedPackageChecksum === 'boolean') {
         db.settings.requireStagedPackageChecksum = body.requireStagedPackageChecksum;
+      }
+      if (typeof body.requireAuthenticodeSignature === 'boolean') {
+        db.settings.requireAuthenticodeSignature = body.requireAuthenticodeSignature;
       }
       if (db.settings.requireCentralRepoOnly) {
         db.settings.preferLocalPatchRepo = true;
@@ -432,6 +437,7 @@ export function createPatchRepoRouter(): Router {
     try {
       const result = await collectRequiredPatchesToRepo(db, updateIds, tenantId, {
         signal: getActivityAbortSignal(tenantId, activityId) ?? undefined,
+        onCheckpoint: () => checkpointDatabaseBestEffort(),
         onProgress: (info) => {
           setActivityProgress(tenantId, activityId, {
             currentStep: info.label,
@@ -617,30 +623,6 @@ export function createPatchRepoRouter(): Router {
     }
   }));
 
-  router.delete('/:id', (req: AuthedRequest, res) => {
-    const db = getDatabase();
-    const actor = req.user!;
-    const tenantId = req.tenantId!;
-    const removed = deleteStagedPatchFile(db, req.params.id, tenantId);
-    if (!removed) {
-      res.status(404).json({ error: 'Staged patch artifact not found.' });
-      return;
-    }
-    appendAudit(
-      db,
-      actor,
-      'PATCH_ARTIFACT_REMOVED',
-      'StagedPatchFile',
-      removed.id,
-      removed.filename,
-      `SHA-256 ${removed.sha256.slice(0, 12)}...`,
-      'Removed from local storage',
-      'Operator cleaned up staged patch artifact'
-    );
-    persistDatabase();
-    res.json({ ok: true, removed });
-  });
-
   router.delete('/quarantine/:id', (req: AuthedRequest, res) => {
     const db = getDatabase();
     const actor = req.user!;
@@ -660,6 +642,30 @@ export function createPatchRepoRouter(): Router {
       removed.reason,
       'Deleted from quarantine',
       'Operator removed quarantined patch artifact'
+    );
+    persistDatabase();
+    res.json({ ok: true, removed });
+  });
+
+  router.delete('/:id', (req: AuthedRequest, res) => {
+    const db = getDatabase();
+    const actor = req.user!;
+    const tenantId = req.tenantId!;
+    const removed = deleteStagedPatchFile(db, req.params.id, tenantId);
+    if (!removed) {
+      res.status(404).json({ error: 'Staged patch artifact not found.' });
+      return;
+    }
+    appendAudit(
+      db,
+      actor,
+      'PATCH_ARTIFACT_REMOVED',
+      'StagedPatchFile',
+      removed.id,
+      removed.filename,
+      `SHA-256 ${removed.sha256.slice(0, 12)}...`,
+      'Removed from local storage',
+      'Operator cleaned up staged patch artifact'
     );
     persistDatabase();
     res.json({ ok: true, removed });

@@ -6,12 +6,12 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Core Capabilities
 
-- **Asset Inventory, Hardware & Warranty Lifecycle & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remote-scan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domain-scan/`) and a dedicated **Hardware & Warranty** lifecycle tracker (`shared/hardwareLifecycle.ts`, `src/components/assets/HardwareLifecycleTab.tsx`) scoring purchase/warranty expiry, OS EoL, BIOS age, and SMART disk health. Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
+- **Asset Inventory & Selected-Only Scanning (No Login Prompts)**: Cross-platform host hardware, driver, firmware, hotfix, and installed software collection (`server/inventory/`, `server/remote-scan/`) alongside Active Directory LDAP/ADSI and CIDR/TCP-port network discovery (`server/domain-scan/`). Importing discovered hosts enrolls assets and marks unreachable/failed logins without automatic post-import scans, and all endpoint scans require explicit device selection.
 - **Windows Server 2008 R2+ & Modern Endpoint Support**: PowerShell probes combine `Get-CimInstance` with automatic `Get-WmiObject` fallback, guarded `Get-AppxPackage` enumeration, Windows Update COM/hotfix queries, and WinRM/MSI remote execution (`server/inventory/windowsScripts.ts`, `server/remote-scan/windowsUninstall.ts`).
-- **Threat-Intelligence Feed Synchronization & Dark-Room NOC Wallboard**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/update-sources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`), plus a full-screen dark-slate **NOC Wallboard** display mode (`NocWallboardView.tsx`) with live clock, configurable auto-refresh (`30s`/`60s`/`Off`), site compliance, and hardware/warranty alerts.
+- **Threat-Intelligence Feed Synchronization**: Correlates pull-only CISA KEV, Microsoft MSRC CVRF, FIRST EPSS, and NIST NVD CVSS advisories (`server/feeds/`, `shared/update-sources/`) against detected applications, hotfixes, drivers, and firmware versions (`server/adapters/`).
 - **Pre-Deploy Impact Estimator, Pre-Patch Safeguards & Post-Patch Reboot Orchestration**: Calculates fleet transfer size, reboot waves, duration, low-disk/prereq warnings, and approval tier prior to scheduling (`shared/patchImpact.ts`), supports Windows System Restore checkpoints (`Checkpoint-Computer`) and 1-reboot BitLocker suspension before OS/driver/firmware updates (`server/engine/preInstallChecks.ts`), and orchestrates `Staggered`, `Immediate`, or `VerifyOnly` post-patch reboots (`server/engine/rebootOrchestration.ts`) alongside maintenance windows, dual-approver controls, and rollback tracking (`server/engine/`, `server/routes/deployments/`).
-- **Central Staged Patch Repository**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patch-repo/windowsDownloader.ts`), and SHA-256 verification (`server/patch-repo/`).
-- **Multi-Tenant Control Plane, Encrypted Backups & Outbound Connectors**: Portable single-file normalized relational SQLite database (`server/storage/sqlite/`, `data/patchpilot.sqlite`) storing all runtime application data across 71 typed relational tables and 42 indexes (including 6 composite tenant indexes) with foreign keys and zero JSON blob columns—including encrypted Credential Vault entries (`vault_entries`) and automatic migration from legacy v1 blob databases—plus passphrase-encrypted `.ppbackup` disaster recovery snapshots excluding patch binaries (`server/services/backup/`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
+- **Central Staged Patch Repository & Resumable Downloads**: Per-workspace artifact staging, strict allowlisted HTTPS Microsoft Update Catalog / vendor binary downloads (`server/patch-repo/windowsDownloader.ts`), HTTP `Range` / `If-Range` `.part` resume with full-file SHA-256 verification and automatic orphan fragment cleanup (`server/patch-repo/resumableDownload.ts`), and repository health checks (`server/patch-repo/`).
+- **Multi-Tenant Control Plane, Crash Failsafes & Encrypted Backups**: Portable single-file normalized relational SQLite database (`server/storage/sqlite/`, `data/patchpilot.sqlite`) with per-target engine checkpointing, startup crash reconciliation and persistent deferred retry re-arming (`server/engine/crashRecovery.ts`), emergency WAL checkpointing on fatal errors, and rotating WAL-safe pre-change auto-snapshots (`data/backups/auto/`), alongside passphrase-encrypted `.ppbackup` disaster recovery snapshots (`server/services/backup/`), AES-256-GCM secret vault (`server/security/vault.ts`), and outbound-only connector agent (`connector/onprem-connector.ts`).
 
 ## Modular Architecture
 
@@ -22,10 +22,10 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 ├── server/                Express API, execution engine, SQLite storage, remote Windows/POSIX scanners
 │   ├── adapters/          `index.ts` + local host probes, version matching, network reachability
 │   ├── domain-scan/       `index.ts` + IPv4 CIDR math, AD/LDAP discovery, TCP port scanner, auto-discovery scheduler & group rules
-│   ├── engine/            `index.ts` + tenant context, pre-install safety checks, `deployments/`, reboot orchestration, `rollback/`, uninstalls, reporting
+│   ├── engine/            `index.ts` + tenant context, startup crash recovery, pre-install safety checks, `deployments/`, reboot orchestration, `rollback/`, uninstalls, reporting
 │   ├── feeds/             `index.ts` + external threat feed sync, host telemetry scoring, fixed-version resolution & vulnerability assessor
 │   ├── inventory/         `index.ts` + OS-specific hardware/software PowerShell/POSIX collectors & batch inventory scanner
-│   ├── patch-repo/        `index.ts` + tenant-confined path validation, repository manifest/scanning, Windows patch downloader & collector
+│   ├── patch-repo/        `index.ts` + tenant-confined path validation, repository manifest/scanning, resumable `.part` downloader, Windows catalog downloader & collector
 │   ├── remote-scan/       `index.ts` + WinRM/SSH/SNMP inventory, pending update & uninstall runners
 │   ├── routes/            REST API routers (`admin/`, `assets/`, `credentials/`, `deployments/`, plus focused single-file routers)
 │   ├── security/          Auth/RBAC middleware, AES-256-GCM credential vault & key rotation, SSRF-hardened HTTPS/OIDC validator
@@ -53,8 +53,8 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 │       └── wizard/        3-step startup setup wizard (Organization → Credentials → Discovery)
 ├── connector/             Outbound-only on-premises relay & standalone scanner
 ├── docs/                  Extended project walkthrough & release notes (`walkthrough.md`)
-├── scripts/               Windows verification smoke-test helper (`windows-smoke-test.ps1`)
-└── tests/                 10 `kebab-case` domain test suites (76 tests) + `helpers/testFixtures.ts`
+├── scripts/               Windows verification smoke-test (`windows-smoke-test.ps1`) & native Windows Service installer (`windows-service.ps1`)
+└── tests/                 12 `kebab-case` domain test suites + `helpers/testFixtures.ts`
 ```
 
 ## Security Architecture
@@ -68,7 +68,7 @@ Enterprise patch governance, asset inventory, vulnerability compliance reporting
 
 ## Quick Start
 
-1. Install dependencies (on Windows, `install.bat` auto-elevates safely and downloads/SHA-256 verifies the latest Node.js 26 LTS installer; keep installs aligned with `bun.lock` / Bun or your chosen single package manager):
+1. Install dependencies (on Windows Server, `install.bat` auto-elevates safely, downloads/SHA-256 verifies the latest Node.js 26 LTS installer, opens TCP `3000`, builds the production bundle, and registers/starts the native `SeefPatchPulse` Windows Service via `scripts/windows-service.ps1` + `service-control.bat`; keep installs aligned with `bun.lock` / Bun or your chosen single package manager):
    ```bash
    bun install   # or npm install
    ```
@@ -92,7 +92,7 @@ See `.env.example` for supported configuration variables. All runtime applicatio
 
 ## Verification & Testing
 
-- Run all 10 domain test files (10 suites, 76 unit, theme, SQLite vault/rotation, backup/restore, real-payload, and HTTP security integration tests):
+- Run all 12 domain test files (12 suites, 91 unit, theme, SQLite vault/rotation, crash-failsafe recovery, backup/restore, real-payload, and HTTP security integration tests):
   ```bash
   npm test
   ```

@@ -191,7 +191,7 @@ function enrollDiscoveredHost(
             lastLogon: host.lastLogon ?? null,
           }
         : undefined,
-    tags: ['auto-discovery', 'read-only'],
+    tags: ['auto-discovery'],
     lastDiscoveryAt: now,
     lastCheckInAt: host.reachable ? now : null,
     lastScanAt: null,

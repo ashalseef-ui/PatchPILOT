@@ -256,4 +256,25 @@ describe('Extended Coverage: Vault Rotation, Parsers, Reporting, Gates & SQLite 
     assert.ok(uninstallPs.includes('$proc=Start-Process @spArgs'));
     assert.ok(uninstallPs.includes('$lastErr=Short-Err $_.Exception.Message'));
   });
+
+  it('validates Windows installer and native Windows Service wrapper scripts', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '..');
+    const installBat = fs.readFileSync(path.join(repoRoot, 'install.bat'), 'utf8');
+    const serviceControlBat = fs.readFileSync(path.join(repoRoot, 'service-control.bat'), 'utf8');
+    const servicePs1 = fs.readFileSync(path.join(repoRoot, 'scripts', 'windows-service.ps1'), 'utf8');
+
+    assert.ok(installBat.includes('windows-service.ps1'));
+    assert.ok(installBat.includes('--service'));
+    assert.ok(installBat.includes('--no-service'));
+    assert.ok(installBat.includes('SHASUMS256.txt'));
+
+    assert.ok(serviceControlBat.includes('windows-service.ps1'));
+    assert.ok(serviceControlBat.includes('-Action uninstall'));
+
+    assert.ok(servicePs1.includes('System.ServiceProcess'));
+    assert.ok(servicePs1.includes('sc.exe failure'));
+    assert.ok(servicePs1.includes('PATCHPILOT_ALLOW_DISK_KEYS'));
+    assert.ok(servicePs1.includes('service.log'));
+    assert.ok(servicePs1.includes('schtasks.exe'));
+  });
 });

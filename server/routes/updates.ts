@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
-import type { UpdateItem } from '../../shared/types/index.ts';
+import type { Severity, UpdateItem, UpdateType } from '../../shared/types/index.ts';
 import {
   appendAudit,
   getDatabase,
@@ -32,6 +32,15 @@ import {
   updateActivityStep,
 } from '../logging-audit/index.ts';
 import { validateSafeHttpsUrl } from '../security/sso.ts';
+
+const VALID_UPDATE_TYPES: readonly UpdateType[] = [
+  'OS Patch',
+  'Application Update',
+  'Driver',
+  'Firmware',
+  'Config Backup',
+];
+const VALID_SEVERITIES: readonly Severity[] = ['Critical', 'Important', 'Moderate', 'Low'];
 
 export function createUpdatesRouter(): Router {
   const router = Router();
@@ -178,6 +187,25 @@ export function createUpdatesRouter(): Router {
       const body = (req.body || {}) as Partial<UpdateItem>;
       if (!body.externalId?.trim() || !body.title?.trim() || !body.updateType) {
         res.status(400).json({ error: 'externalId, title, and updateType are required.' });
+        return;
+      }
+      if (!VALID_UPDATE_TYPES.includes(body.updateType)) {
+        res.status(400).json({ error: 'Invalid updateType value.' });
+        return;
+      }
+      if (body.severity !== undefined && !VALID_SEVERITIES.includes(body.severity)) {
+        res.status(400).json({ error: 'Invalid severity value.' });
+        return;
+      }
+      if (body.cvssScore !== undefined && !Number.isFinite(Number(body.cvssScore))) {
+        res.status(400).json({ error: 'cvssScore must be a finite number between 0 and 10.' });
+        return;
+      }
+      if (
+        body.downloadSizeMb !== undefined &&
+        (!Number.isFinite(Number(body.downloadSizeMb)) || Number(body.downloadSizeMb) < 0)
+      ) {
+        res.status(400).json({ error: 'downloadSizeMb must be a non-negative number.' });
         return;
       }
 

@@ -1,7 +1,6 @@
 import {
   ArrowRight,
   Filter,
-  Monitor,
   Radar,
   RefreshCw,
   RotateCcw,
@@ -41,7 +40,6 @@ export function DashboardCommandHeader({
   setupCompletedCount,
   onOpenSetupWizard,
   onDismissChecklist,
-  onOpenNocWallboard,
 }: {
   activeFilterCount: number;
   scopedAssetsCount: number;
@@ -71,7 +69,6 @@ export function DashboardCommandHeader({
   setupCompletedCount: number;
   onOpenSetupWizard?: (step?: WizardStepId) => void;
   onDismissChecklist?: () => void;
-  onOpenNocWallboard?: () => void;
 }) {
   const [scopeOpen, setScopeOpen] = useState(false);
   const { activeScan, stoppingScan, stopActiveScan } = useActiveScan();
@@ -109,18 +106,6 @@ export function DashboardCommandHeader({
                 className={`w-3.5 h-3.5 text-slate-500 ${refreshing ? 'animate-spin' : ''}`}
               />
               <span>Refresh</span>
-            </button>
-          )}
-
-          {onOpenNocWallboard && (
-            <button
-              type="button"
-              onClick={onOpenNocWallboard}
-              title="Open full-screen Dark-Room / NOC Wallboard"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Monitor className="w-3.5 h-3.5 text-slate-500" />
-              <span>NOC Wallboard</span>
             </button>
           )}
 
@@ -199,9 +184,7 @@ export function DashboardCommandHeader({
             [
               { key: 'site', aria: 'Filter by site', allLabel: `All sites (${filterOptions.sites.length})`, options: filterOptions.sites, prefix: 'Site: ' },
               { key: 'groupTag', aria: 'Filter by group', allLabel: `All groups (${filterOptions.groups.length})`, options: filterOptions.groups, prefix: 'Group: ' },
-              { key: 'environment', aria: 'Filter by environment', allLabel: 'All environments', options: filterOptions.environments, prefix: 'Env: ' },
               { key: 'assetType', aria: 'Filter by endpoint type', allLabel: 'All types', options: filterOptions.assetTypes, prefix: '' },
-              { key: 'criticality', aria: 'Filter by criticality', allLabel: 'All criticalities', options: filterOptions.criticalities, prefix: 'Criticality: ' },
             ] as const
           )
             .filter((s) => s.options.length > 1)

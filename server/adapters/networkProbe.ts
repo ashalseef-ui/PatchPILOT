@@ -2,7 +2,7 @@ import net from 'node:net';
 import os from 'node:os';
 import type { Asset, ConnectionMethod, UpdateItem } from '../../shared/types/index.ts';
 import { getProtectedPackageReason, isSafeUninstallPackageName } from '../../shared/uninstall.ts';
-import { isWindowsAssetForAgentlessScan } from '../remote-scan/index.ts';
+import { isSafeRemoteHost, isWindowsAssetForAgentlessScan } from '../remote-scan/index.ts';
 import { probeSnmpV3Udp, probeTcpPort } from './probes.ts';
 import {
   failDeploy,
@@ -103,9 +103,20 @@ export class NetworkProbeAdapter implements DeviceAdapter {
     }
     if (asset.connectionMethod === 'Vendor REST API') {
       const clean = probe.host.startsWith('[') && probe.host.endsWith(']') ? probe.host.slice(1, -1) : probe.host;
+      if (!isSafeRemoteHost(clean)) {
+        return {
+          success: false,
+          adapterName: this.name,
+          error: `Blocked unsafe or metadata target host (${clean}) for configuration capture.`,
+        };
+      }
       const authority = `${net.isIPv6(clean) ? `[${clean}]` : clean}${probe.port === 443 ? '' : `:${probe.port}`}`;
       try {
-        const res = await fetch(`https://${authority}`, { method: 'HEAD', signal: AbortSignal.timeout(3000) });
+        const res = await fetch(`https://${authority}`, {
+          method: 'HEAD',
+          redirect: 'error',
+          signal: AbortSignal.timeout(3000),
+        });
         return {
           success: false,
           adapterName: this.name,

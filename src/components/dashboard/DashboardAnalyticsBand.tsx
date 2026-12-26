@@ -27,7 +27,6 @@ export function DashboardAnalyticsBand({
   donutData,
   trendPoints,
   capacityData,
-  lifecycleBarData,
   complianceTrendDelta,
   formatStorage,
   onNavigate,
@@ -43,12 +42,11 @@ export function DashboardAnalyticsBand({
   onChangePostureTab: (tab: 'gauges' | 'mix') => void;
   mixDimension: 'os' | 'category' | 'environment';
   onChangeMixDimension: (dim: 'os' | 'category' | 'environment') => void;
-  chartTab: 'exposure' | 'trend' | 'capacity' | 'lifecycle';
-  onChangeChartTab: (tab: 'exposure' | 'trend' | 'capacity' | 'lifecycle') => void;
+  chartTab: 'exposure' | 'trend' | 'capacity';
+  onChangeChartTab: (tab: 'exposure' | 'trend' | 'capacity') => void;
   donutData: ChartDatum[];
   trendPoints: AreaPoint[];
   capacityData: ChartDatum[];
-  lifecycleBarData: ChartDatum[];
   complianceTrendDelta: { diff: number; daysSpan: number } | null;
   formatStorage: (gb: number) => string;
   onNavigate: (view: NavView, filterHint?: Record<string, string>) => void;
@@ -243,7 +241,6 @@ export function DashboardAnalyticsBand({
               { id: 'exposure', label: 'Severity exposure' },
               { id: 'trend', label: '30-day trend' },
               { id: 'capacity', label: 'Disk usage' },
-              { id: 'lifecycle', label: 'OS lifecycle' },
             ]}
           />
         </div>
@@ -359,23 +356,6 @@ export function DashboardAnalyticsBand({
                   ? ` · ${analytics.unknownHealthDisks} unknown`
                   : ''}
               </span>
-            </div>
-          </div>
-        )}
-
-        {chartTab === 'lifecycle' && (
-          <div className="space-y-2.5">
-            <InteractiveBarChart
-              data={lifecycleBarData}
-              emptyMessage="No OS or firmware lifecycle classifications recorded yet."
-              onSelect={(d) => onNavigate('assets', { supportStatus: d.label })}
-            />
-            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 tabular-nums">
-              <span>
-                Architecture: {analytics.physicalCount} physical · {analytics.virtualCount} virtual
-                · {analytics.totalCores} total CPU cores
-              </span>
-              <span>{analytics.totalRamGb.toFixed(0)} GB fleet RAM</span>
             </div>
           </div>
         )}

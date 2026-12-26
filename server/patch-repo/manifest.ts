@@ -24,6 +24,7 @@ import {
   sha256Cache,
   walkRepoFiles,
 } from './paths.ts';
+import { cleanupOrphanedPartFiles } from './resumableDownload.ts';
 
 export function matchUpdateForFilename(
   filename: string,
@@ -110,6 +111,7 @@ export function scanLocalPatchRepository(
   tenantId?: string
 ): { repoPath: string; scannedCount: number; matchedCount: number; stagedPatches: StagedPatchFile[] } {
   const repoDir = ensurePatchRepoDir(db.settings.localPatchRepoPath, tenantId);
+  cleanupOrphanedPartFiles(repoDir);
   const priorLinks = new Map<string, string | null>();
   const priorMeta = new Map<string, StagedPatchFile>();
   for (const item of db.stagedPatches ?? []) {

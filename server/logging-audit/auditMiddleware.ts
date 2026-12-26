@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { NextFunction, RequestHandler, Response } from 'express';
+import type { RequestHandler } from 'express';
 import { inferAuditCategory } from '../../shared/logging.ts';
 import type { AuditOutcome, LogSeverity, SystemActivitySource } from '../../shared/types/index.ts';
 import type { AuthedRequest, ConnectorAuthedRequest } from '../security/middleware.ts';

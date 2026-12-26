@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Router } from 'express';
 import { rankVulnerabilitiesByRisk } from '../../shared/risk.ts';
-import { appendAudit, getDatabase, persistDatabase } from '../engine/context.ts';
+import { getDatabase, persistDatabase } from '../engine/context.ts';
 import {
   computeAlerts,
   computeDashboardSummary,
@@ -160,6 +160,30 @@ export function createWorkspaceRouter(): Router {
     res.json(ranked);
   });
 
+function sanitizeSavedFilterCriteria(raw: unknown): Record<string, string> {
+  const cleanCriteria: Record<string, string> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return cleanCriteria;
+  }
+  let count = 0;
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+    const key = k.trim().slice(0, 64);
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') continue;
+    if (typeof v === 'string') {
+      Object.defineProperty(cleanCriteria, key, {
+        value: v.slice(0, 200),
+        enumerable: true,
+        writable: true,
+        configurable: true,
+      });
+      count++;
+      if (count >= 25) break;
+    }
+  }
+  return cleanCriteria;
+}
+
   router.post(
     '/saved-filters',
     requireRole(['Administrator', 'Operator']),
@@ -174,12 +198,7 @@ export function createWorkspaceRouter(): Router {
         res.status(400).json({ error: 'view and name are required.' });
         return;
       }
-      const cleanCriteria: Record<string, string> = {};
-      if (criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
-        for (const [k, v] of Object.entries(criteria)) {
-          if (typeof v === 'string') cleanCriteria[k.slice(0, 64)] = v.slice(0, 200);
-        }
-      }
+      const cleanCriteria = sanitizeSavedFilterCriteria(criteria);
       const sf = {
         id: `sf-${crypto.randomUUID().slice(0, 8)}`,
         view: view.trim().slice(0, 64),
@@ -208,11 +227,7 @@ export function createWorkspaceRouter(): Router {
       };
       if (name?.trim()) sf.name = name.trim().slice(0, 80);
       if (criteria && typeof criteria === 'object' && !Array.isArray(criteria)) {
-        const cleanCriteria: Record<string, string> = {};
-        for (const [k, v] of Object.entries(criteria)) {
-          if (typeof v === 'string') cleanCriteria[k.slice(0, 64)] = v.slice(0, 200);
-        }
-        sf.criteria = cleanCriteria;
+        sf.criteria = sanitizeSavedFilterCriteria(criteria);
       }
       persistDatabase();
       res.json({ savedFilter: sf });

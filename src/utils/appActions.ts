@@ -146,9 +146,7 @@ export function buildAppHandlers(ctx: {
   };
 
   const triggerImmediateActivityPoll = () => {
-    window.setTimeout(() => {
-      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
-    }, 120);
+    void import('./activityStore.ts').then((m) => m.triggerActivityStartPoll());
   };
 
   const runUninstallBatch = async (opts: {
@@ -672,10 +670,12 @@ export function buildAppHandlers(ctx: {
     const credsPayload = await resolveActionCredPayload(choice, [assetId]);
     let checkResult: Awaited<ReturnType<typeof api.createAssetRestorePoint>>['safetyCheck'] | undefined;
     await runAndRefresh(async () => {
+      triggerImmediateActivityPoll();
       const res = await api.createAssetRestorePoint(assetId, {
         suspendBitlocker,
         ...credsPayload,
       });
+      void import('./activityStore.ts').then((m) => m.refreshActivitySnapshot());
       checkResult = res.safetyCheck;
       const statusLabel = res.safetyCheck.restorePointStatus ?? 'Skipped';
       return {

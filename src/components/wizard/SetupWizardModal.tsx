@@ -92,7 +92,6 @@ export function SetupWizardModal({
   );
 
   const [orgName, setOrgName] = useState(workspace.settings.orgName || workspace.tenant.name);
-  const [manualScanOnly, setManualScanOnly] = useState(Boolean(workspace.settings.manualScanOnly));
   const [savingPolicy, setSavingPolicy] = useState(false);
 
   const [inlineError, setInlineError] = useState<string | null>(null);
@@ -159,7 +158,6 @@ export function SetupWizardModal({
     try {
       const patch: Partial<GovernanceSettings> = {
         orgName: trimmedOrg,
-        manualScanOnly,
       };
       await api.updateSettings(patch);
       await onRefreshWorkspace();
@@ -368,23 +366,6 @@ export function SetupWizardModal({
                       className="w-full rounded-md border border-slate-300 px-3 py-1.5 text-xs text-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/30 focus-visible:border-blue-600 disabled:bg-slate-50 disabled:text-slate-500"
                     />
                   </div>
-
-                  <label className="p-3 flex items-start gap-2.5 cursor-pointer hover:bg-slate-50/50 transition-colors">
-                    <input
-                      type="checkbox"
-                      disabled={!isAdmin}
-                      checked={manualScanOnly}
-                      onChange={(e) => setManualScanOnly(e.target.checked)}
-                      className="mt-0.5 rounded border-slate-300"
-                    />
-                    <span className="min-w-0">
-                      <span className="block font-medium text-slate-900">Manual scan only</span>
-                      <span className="block text-[11px] text-slate-500 mt-0.5 leading-snug">
-                        Only run network discovery when you click Scan. Disables scheduled
-                        background discovery sweeps (can be changed anytime in Settings).
-                      </span>
-                    </span>
-                  </label>
                 </div>
 
                 {!isAdmin && (

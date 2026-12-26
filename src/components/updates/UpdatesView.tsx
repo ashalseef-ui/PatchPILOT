@@ -112,6 +112,7 @@ export function UpdatesView({
     preferLocalPatchRepo?: boolean;
     requireCentralRepoOnly?: boolean;
     requireStagedPackageChecksum?: boolean;
+    requireAuthenticodeSignature?: boolean;
   }) => Promise<void>;
   onScanPatchRepo: () => Promise<void>;
   onCollectRequiredPatches: (updateIds?: string[], categoryLabel?: string) => Promise<void>;

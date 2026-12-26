@@ -23,7 +23,11 @@ import {
   startActivity,
   updateActivityStep,
 } from '../logging-audit/index.ts';
-import { appendAudit } from './context.ts';
+import {
+  appendAudit,
+  checkpointDatabaseBestEffort,
+  createAutoSnapshotBestEffort,
+} from './context.ts';
 import { validateMaintenanceWindowEligibility } from './gates.ts';
 import { recordDailyTrendSnapshot } from './reporting.ts';
 import {
@@ -39,6 +43,8 @@ export async function executeUninstallJob(
     tenantId?: string;
     ephemeralDomainCtx?: VaultedCredentialContext | null;
     overrideCredentialRefId?: string | null;
+    skipPersist?: boolean;
+    onCheckpoint?: () => void;
   }
 ): Promise<UninstallJob> {
   const job = (db.uninstallJobs ?? []).find((j) => j.id === uninstallJobId);
@@ -70,9 +76,18 @@ export async function executeUninstallJob(
     }
   }
 
+  createAutoSnapshotBestEffort(`uninstall-${job.id}`, { skipPersist: options?.skipPersist });
+
   const now = new Date().toISOString();
   job.startedAt = job.startedAt || now;
   job.status = 'Running';
+  const emitCheckpoint = () => {
+    checkpointDatabaseBestEffort({
+      skipPersist: options?.skipPersist,
+      onCheckpoint: options?.onCheckpoint,
+    });
+  };
+  emitCheckpoint();
 
   const actTenantId = options?.tenantId;
   const actId = actTenantId
@@ -118,6 +133,7 @@ export async function executeUninstallJob(
         if (actTenantId && actId) {
           setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
         }
+        emitCheckpoint();
         continue;
       }
 
@@ -169,6 +185,7 @@ export async function executeUninstallJob(
             processedTargets++;
             setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
           }
+          emitCheckpoint();
           continue;
         }
 
@@ -223,6 +240,7 @@ export async function executeUninstallJob(
             processedTargets++;
             setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
           }
+          emitCheckpoint();
           continue;
         }
 
@@ -242,6 +260,7 @@ export async function executeUninstallJob(
             processedTargets++;
             setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
           }
+          emitCheckpoint();
           continue;
         }
 
@@ -310,6 +329,7 @@ export async function executeUninstallJob(
             processedTargets++;
             setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
           }
+          emitCheckpoint();
           continue;
         }
 
@@ -372,6 +392,7 @@ export async function executeUninstallJob(
           setActivityProgress(actTenantId, actId, { completedCount: processedTargets });
         }
       }
+      emitCheckpoint();
     }
   } finally {
     if (stoppedByUser) {
