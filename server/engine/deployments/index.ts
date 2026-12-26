@@ -32,7 +32,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../../services/activityTracker.ts';
+} from '../../logging-audit/index.ts';
 import { getCurrentTenantId } from '../../storage/index.ts';
 import { appendAudit, persistDatabase } from '../context.ts';
 import {

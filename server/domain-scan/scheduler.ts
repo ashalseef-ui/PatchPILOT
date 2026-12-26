@@ -10,7 +10,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../services/activityTracker.ts';
+} from '../logging-audit/index.ts';
 import { isWindowsManagedHost } from './adParser.ts';
 import { suggestLocalCidrs } from './ipv4.ts';
 import { DEFAULT_READ_ONLY_PORTS, scanDomainAndNetwork } from './scanner.ts';

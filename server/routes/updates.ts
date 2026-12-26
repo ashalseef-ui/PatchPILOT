@@ -30,7 +30,7 @@ import {
   reserveScanSlot,
   startActivity,
   updateActivityStep,
-} from '../services/activityTracker.ts';
+} from '../logging-audit/index.ts';
 import { validateSafeHttpsUrl } from '../security/sso.ts';
 
 export function createUpdatesRouter(): Router {

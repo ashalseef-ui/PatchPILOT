@@ -24,6 +24,12 @@ export function HardwareLifecycleTab({
   const [filter, setFilter] = useState<LifecycleFilter>('all');
   const [search, setSearch] = useState('');
 
+  const hasActiveFilters = filter !== 'all' || search.length > 0;
+  const resetFilters = () => {
+    setFilter('all');
+    setSearch('');
+  };
+
   const fleet = useMemo(
     () => summarizeFleetHardwareLifecycle(workspace.assets),
     [workspace.assets]
@@ -228,6 +234,15 @@ export function HardwareLifecycleTab({
                 className="pl-7 pr-2.5 py-1 text-xs rounded-md border border-slate-300 bg-white w-52"
               />
             </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-2.5 py-1 rounded-md border border-blue-300 bg-blue-50 text-xs font-medium text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+              >
+                Reset Filters
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -240,10 +255,21 @@ export function HardwareLifecycleTab({
         </div>
 
         {filtered.length === 0 ? (
-          <div className="p-6 text-center text-xs text-slate-500">
-            {workspace.assets.length === 0
-              ? 'No endpoints enrolled yet. Discover devices first to inspect hardware lifecycle.'
-              : 'No endpoints match the selected lifecycle filter.'}
+          <div className="p-6 text-center text-xs text-slate-500 space-y-2">
+            <div>
+              {workspace.assets.length === 0
+                ? 'No endpoints enrolled yet. Discover devices first to inspect hardware lifecycle.'
+                : 'No endpoints match the selected lifecycle filter.'}
+            </div>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="px-3 py-1.5 rounded-md border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

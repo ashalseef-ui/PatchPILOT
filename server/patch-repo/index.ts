@@ -44,7 +44,9 @@ export {
   appendRemotePcLog,
   getRemoteLogsRootDir,
   getRemotePcLogFolderName,
+  listRemotePcLogs,
+  readRemotePcLogFile,
   type AppendRemotePcLogOptions,
   type RemotePcLogCategory,
   type RemotePcLogStatus,
-} from './remoteLogs.ts';
+} from '../logging-audit/index.ts';

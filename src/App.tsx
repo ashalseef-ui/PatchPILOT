@@ -10,6 +10,7 @@ import { ConsoleHeader } from './components/layout/ConsoleHeader.tsx';
 import { ConsoleSidebar, PRIMARY_NAV, type PrimaryView } from './components/layout/ConsoleSidebar.tsx';
 import { FloatingDock } from './components/layout/FloatingDock.tsx';
 import type { DownloadConfirmRequest } from './components/modals/ConfirmDownloadModal.tsx';
+import type { LogsAuditTab } from './components/logs-audit/index.ts';
 import type { SettingsTab } from './components/settings/SettingsView.tsx';
 import { SectionTabs } from './components/ui/SectionTabs.tsx';
 import type { WizardStepId } from './components/wizard/wizardStepsMeta.ts';
@@ -44,6 +45,9 @@ const UpdatesView = lazy(() =>
 );
 const DeploymentsView = lazy(() =>
   import('./components/deployments/DeploymentsView.tsx').then((m) => ({ default: m.DeploymentsView }))
+);
+const LogsAuditView = lazy(() =>
+  import('./components/logs-audit/LogsAuditView.tsx').then((m) => ({ default: m.LogsAuditView }))
 );
 const SettingsView = lazy(() =>
   import('./components/settings/SettingsView.tsx').then((m) => ({ default: m.SettingsView }))
@@ -102,7 +106,7 @@ export default function App() {
   const [assetsTab, setAssetsTab] = useState<'inventory' | 'software' | 'lifecycle' | 'domain' | 'cidr'>('inventory');
   const [updatesInitialTab, setUpdatesInitialTab] = useState<'risk' | 'sequence' | 'catalog' | 'installed' | 'repo' | 'compliance' | 'sources'>('risk');
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general');
-  const [reportsTab, setReportsTab] = useState<'exports' | 'audit'>('exports');
+  const [logsAuditTab, setLogsAuditTab] = useState<LogsAuditTab>('audit');
   const [tutorialModalOpen, setTutorialModalOpen] = useState(false);
   const [nocWallboardOpen, setNocWallboardOpen] = useState(false);
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
@@ -434,10 +438,15 @@ export default function App() {
     } else if (view === 'compliance') {
       setActiveView('updates');
       setUpdatesInitialTab('compliance');
-    } else if (view === 'audit' || view === 'reports') {
-      setActiveView('settings');
-      setSettingsTab('audit');
-      setReportsTab(view === 'reports' ? 'exports' : 'audit');
+    } else if (view === 'logs-audit' || view === 'audit' || view === 'reports') {
+      setActiveView('logs-audit');
+      const requestedTab = filterHint?.tab as LogsAuditTab | undefined;
+      if (view === 'reports') setLogsAuditTab('reports');
+      else if (requestedTab && ['audit', 'activity', 'remote-pc', 'reports'].includes(requestedTab)) {
+        setLogsAuditTab(requestedTab);
+      } else {
+        setLogsAuditTab('audit');
+      }
     } else if (view === 'connectors' || view === 'credentials') {
       setActiveView('settings');
       setSettingsTab(view);
@@ -447,6 +456,7 @@ export default function App() {
       if (view === 'assets') setAssetsTab('inventory');
       if (view === 'updates') setUpdatesInitialTab('risk');
       if (view === 'settings') setSettingsTab('general');
+      if (view === 'dashboard') { /* keep default */ }
       setActiveView(view as PrimaryView);
     }
     setMobileNavOpen(false);
@@ -597,7 +607,10 @@ export default function App() {
         />
 
         <div className="flex-1 min-w-0 flex flex-col">
-          <LiveActivityStrip enabled={Boolean(workspace)} />
+          <LiveActivityStrip
+            enabled={Boolean(workspace)}
+            onOpenLogs={() => navigateTo('logs-audit', { tab: 'activity' })}
+          />
 
         {toast && (
           <div className="fixed top-[4.5rem] right-4 z-[70] w-full max-w-lg px-4 pointer-events-none no-print">
@@ -680,6 +693,7 @@ export default function App() {
                       workspace={workspace}
                       canOperate={canOperate}
                       initialFilters={viewFilterHint}
+                      onClearInitialFilters={() => setViewFilterHint(undefined)}
                       onSelectAsset={(a) => setSelectedAssetId(a.id)}
                       onDiscoverLocal={async () => { await h.handleDiscoverLocal('Scan complete'); }}
                       onDiscover={h.handleDiscover}
@@ -800,13 +814,29 @@ export default function App() {
                 </div>
               )}
 
+              {activeView === 'logs-audit' && (
+                <LogsAuditView
+                  workspace={workspace}
+                  isAdmin={isAdmin}
+                  initialTab={logsAuditTab}
+                  onRefreshWorkspace={refreshWorkspace}
+                  onNotify={notify}
+                  onExportCsv={(reportType, filters) =>
+                    h.runAndRefresh(async () => {
+                      const res = await api.exportReportCsv(reportType, filters);
+                      downloadBlob(new Blob([res.csv], { type: 'text/csv;charset=utf-8;' }), res.filename);
+                      return { msg: `Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).` };
+                    }, 'Export failed')
+                  }
+                />
+              )}
+
               {activeView === 'settings' && (
                 <SettingsView
                   workspace={workspace}
                   isAdmin={isAdmin}
                   canOperate={canOperate}
                   initialTab={settingsTab}
-                  initialAuditSubTab={reportsTab === 'exports' ? 'reports' : 'log'}
                   onNotify={notify}
                   onRefreshWorkspace={refreshWorkspace}
                   onGoToPatchStorage={() => setActiveView('updates')}
@@ -833,13 +863,6 @@ export default function App() {
                       };
                     }, 'Backup failed');
                   }}
-                  onExportCsv={(reportType, filters) =>
-                    h.runAndRefresh(async () => {
-                      const res = await api.exportReportCsv(reportType, filters);
-                      downloadBlob(new Blob([res.csv], { type: 'text/csv;charset=utf-8;' }), res.filename);
-                      return { msg: `Exported ${res.rowCount} row(s) to ${res.filename} (audit logged).` };
-                    }, 'Export failed')
-                  }
                   onUpdateSettings={(patch) => h.runAndRefresh(async () => { await api.updateSettings(patch); return { msg: 'Governance policy updated.' }; }, 'Update failed')}
                   onClearAll={h.handleClearAll}
                 />

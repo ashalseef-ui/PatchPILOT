@@ -97,6 +97,7 @@ export function AssetsView({
   workspace,
   canOperate,
   initialFilters,
+  onClearInitialFilters,
   onSelectAsset,
   onDiscoverLocal,
   onDiscover,
@@ -112,6 +113,7 @@ export function AssetsView({
   workspace: WorkspacePayload;
   canOperate: boolean;
   initialFilters?: Record<string, string>;
+  onClearInitialFilters?: () => void;
   onSelectAsset: (asset: Asset) => void;
   onDiscoverLocal: () => Promise<void>;
   onDiscover: (assetIds?: string[], scope?: ScanScope, credentialRefId?: string | null) => Promise<boolean>;
@@ -220,11 +222,21 @@ export function AssetsView({
   }, [workspace.assets]);
 
   const activeSecondaryCount = SECONDARY_KEYS.filter((k) => filters[k] !== 'ALL').length;
-  const hasActiveFilters = Boolean(filters.search.trim()) || (Object.keys(DEFAULT_FILTERS) as Array<keyof FilterState>).some((k) => k !== 'search' && filters[k] !== 'ALL');
+  const hasFilterCriteria =
+    filters.search.length > 0 ||
+    (Object.keys(DEFAULT_FILTERS) as Array<keyof FilterState>).some((k) => k !== 'search' && filters[k] !== 'ALL');
+  const hasActiveFilters =
+    hasFilterCriteria || groupBy !== 'none' || sortBy !== 'hostname' || sortDir !== 'asc';
 
   const resetAllFilters = () => {
     setFilters(DEFAULT_FILTERS);
+    setGroupBy('none');
+    setCollapsedGroups(new Set());
+    setSortBy('hostname');
+    setSortDir('asc');
+    setShowMoreFilters(false);
     setPage(1);
+    onClearInitialFilters?.();
   };
 
   const filtered = useMemo(
@@ -673,17 +685,29 @@ export function AssetsView({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => setShowMoreFilters((prev) => !prev)}
-            className={`lg:col-span-2 inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${showMoreFilters || activeSecondaryCount > 0 ? 'border-blue-300 bg-blue-50/60 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
-          >
-            <span className="flex items-center gap-1.5"><Filter className="w-3.5 h-3.5" /><span>More Filters</span></span>
-            <span className="flex items-center gap-1">
-              {activeSecondaryCount > 0 && <span className="font-mono text-[10px] font-semibold tabular-nums">{activeSecondaryCount}</span>}
-              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreFilters ? 'rotate-180' : ''}`} />
-            </span>
-          </button>
+          <div className="lg:col-span-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowMoreFilters((prev) => !prev)}
+              className={`flex-1 inline-flex items-center justify-between px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors ${showMoreFilters || activeSecondaryCount > 0 ? 'border-blue-300 bg-blue-50/60 text-blue-800' : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50'}`}
+            >
+              <span className="flex items-center gap-1.5"><Filter className="w-3.5 h-3.5" /><span>More Filters</span></span>
+              <span className="flex items-center gap-1">
+                {activeSecondaryCount > 0 && <span className="font-mono text-[10px] font-semibold tabular-nums">{activeSecondaryCount}</span>}
+                <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showMoreFilters ? 'rotate-180' : ''}`} />
+              </span>
+            </button>
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                title="Reset all active filters, grouping, and sorting"
+                className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+              >
+                Reset
+              </button>
+            )}
+          </div>
         </div>
 
         {(showMoreFilters || activeSecondaryCount > 0) && (

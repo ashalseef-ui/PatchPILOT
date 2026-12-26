@@ -50,6 +50,22 @@ export function SoftwareCatalogTab({
 
   const [searchOp, setSearchOp] = useState<'has' | 'missing'>('has');
 
+  const hasActiveFilters =
+    search.length > 0 ||
+    searchOp !== 'has' ||
+    platformFilter !== 'ALL' ||
+    assetFilter !== 'ALL' ||
+    sourceFilter !== 'ALL';
+
+  const resetAllFilters = () => {
+    setSearch('');
+    setSearchOp('has');
+    setPlatformFilter('ALL');
+    setAssetFilter('ALL');
+    setSourceFilter('ALL');
+    setPage(1);
+  };
+
   const assetById = useMemo(
     () => new Map(workspace.assets.map((a) => [a.id, a])),
     [workspace.assets]
@@ -355,6 +371,15 @@ export function SoftwareCatalogTab({
           />
 
           <div className="flex flex-wrap items-center gap-2">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetAllFilters}
+                className="px-3 py-1.5 text-xs font-medium rounded-lg border border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 whitespace-nowrap shrink-0"
+              >
+                Reset Filters
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCsv}
@@ -469,9 +494,18 @@ export function SoftwareCatalogTab({
               <tbody className="divide-y divide-slate-200">
                 {filteredPlatformAssets.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
-                      <Monitor className="w-5 h-5 mx-auto mb-2 text-slate-300" />
-                      No endpoints match your OS platform filter.
+                    <td colSpan={8} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                      <Monitor className="w-5 h-5 mx-auto text-slate-300" />
+                      <div>No endpoints match your OS platform filter.</div>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -552,9 +586,18 @@ export function SoftwareCatalogTab({
               <tbody className="divide-y divide-slate-200">
                 {aggregatedApps.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                      <Package className="w-5 h-5 mx-auto mb-2 text-slate-300" />
-                      No cataloged applications match the active filter.
+                    <td colSpan={6} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                      <Package className="w-5 h-5 mx-auto text-slate-300" />
+                      <div>No cataloged applications match the active filter.</div>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (
@@ -610,9 +653,18 @@ export function SoftwareCatalogTab({
               <tbody className="divide-y divide-slate-200">
                 {filteredPerMachineRows.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                      <Package className="w-5 h-5 mx-auto mb-2 text-slate-300" />
-                      No installed packages match your search criteria.
+                    <td colSpan={7} className="px-4 py-10 text-center text-slate-500 space-y-2">
+                      <Package className="w-5 h-5 mx-auto text-slate-300" />
+                      <div>No installed packages match your search criteria.</div>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetAllFilters}
+                          className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ) : (

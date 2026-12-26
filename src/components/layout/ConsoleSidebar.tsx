@@ -4,6 +4,7 @@ import {
   KeyRound,
   LayoutDashboard,
   PackageCheck,
+  ScrollText,
   Settings,
   X,
 } from 'lucide-react';
@@ -18,6 +19,7 @@ export type PrimaryView =
   | 'assets'
   | 'updates'
   | 'deployments'
+  | 'logs-audit'
   | 'settings';
 
 export const PRIMARY_NAV: Array<{
@@ -30,6 +32,7 @@ export const PRIMARY_NAV: Array<{
   { id: 'assets', label: 'Endpoints', Icon: HardDrive, group: 'core' },
   { id: 'updates', label: 'Patches', Icon: PackageCheck, group: 'core' },
   { id: 'deployments', label: 'Deployments', Icon: GitBranch, group: 'core' },
+  { id: 'logs-audit', label: 'Logs & Audit', Icon: ScrollText, group: 'system' },
   { id: 'settings', label: 'Settings', Icon: Settings, group: 'system' },
 ];
 

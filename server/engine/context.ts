@@ -1,7 +1,7 @@
-import crypto from 'node:crypto';
 import type { Response } from 'express';
-import type { AuditEvent, PatchPilotDatabase, UserAccount } from '../../shared/types/index.ts';
+import type { PatchPilotDatabase } from '../../shared/types/index.ts';
 export { isAssetReachableAndFresh } from '../../shared/compliance.ts';
+export { appendAudit } from '../logging-audit/index.ts';
 import { hasVaultSecret } from '../security/vault.ts';
 import { getCurrentTenantId, getTenantDatabase, persistTenantDatabase } from '../storage/index.ts';
 
@@ -37,40 +37,4 @@ export function getDatabase(): PatchPilotDatabase {
 
 export function persistDatabase(): void {
   persistTenantDatabase(getCurrentTenantId());
-}
-
-const MAX_AUDIT_LOG_EVENTS = 5000;
-
-export function appendAudit(
-  db: PatchPilotDatabase,
-  actor: Pick<UserAccount, 'id' | 'name' | 'role'>,
-  action: string,
-  targetType: string,
-  targetId: string,
-  targetLabel: string,
-  previousValue: string,
-  newValue: string,
-  reason: string,
-  correlationId?: string
-): AuditEvent {
-  const evt: AuditEvent = {
-    id: `aud-${crypto.randomUUID().slice(0, 8)}`,
-    timestamp: new Date().toISOString(),
-    actorUserId: actor.id,
-    actorName: actor.name,
-    actorRole: actor.role,
-    action,
-    targetType,
-    targetId,
-    targetLabel,
-    previousValue,
-    newValue,
-    reason,
-    correlationId: correlationId || `corr-${crypto.randomUUID().slice(0, 8)}`,
-  };
-  db.auditLog.unshift(evt);
-  if (db.auditLog.length > MAX_AUDIT_LOG_EVENTS) {
-    db.auditLog.length = MAX_AUDIT_LOG_EVENTS;
-  }
-  return evt;
 }

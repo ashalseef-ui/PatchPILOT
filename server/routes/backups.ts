@@ -18,7 +18,7 @@ import {
   restoreEncryptedBackup,
   updateBackupConfig,
 } from '../services/backup/index.ts';
-import { addActivityStep, finishActivity, startActivity, updateActivityStep } from '../services/activityTracker.ts';
+import { addActivityStep, finishActivity, startActivity, updateActivityStep } from '../logging-audit/index.ts';
 import { DEFAULT_TENANT_ID } from '../storage/store.ts';
 import type { BackupRestoreMode } from '../../shared/types/index.ts';
 

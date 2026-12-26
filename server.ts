@@ -11,6 +11,8 @@ import { createBackupsRouter } from './server/routes/backups.ts';
 import { createConnectorRouter } from './server/routes/connector.ts';
 import { createCredentialsRouter } from './server/routes/credentials/index.ts';
 import { createDeploymentsRouter } from './server/routes/deployments/index.ts';
+import { createAuditLoggingMiddleware } from './server/logging-audit/index.ts';
+import { createLogsAuditRouter } from './server/routes/logsAudit.ts';
 import { createPatchRepoRouter } from './server/routes/patchRepo.ts';
 import { createTenantRouter } from './server/routes/tenant.ts';
 import { createUninstallsRouter } from './server/routes/uninstalls.ts';
@@ -148,6 +150,9 @@ export function createApiApp(): express.Express {
     standardJson(req, res, next);
   });
 
+  // Unified logging & automatic audit tracking across all /api routes
+  app.use('/api', createAuditLoggingMiddleware());
+
   // Public auth, dual-auth patch repository, uninstalls, and connector protocol routes
   // must mount before shared /api session-gated routers so agent & auth calls never hit requireAuth prematurely.
   app.use('/api/auth', createAuthRouter());
@@ -158,6 +163,7 @@ export function createApiApp(): express.Express {
   // Session-authenticated domain routers (each enforces requireAuth and role/mode guards at boundary)
   app.use('/api', createTenantRouter());
   app.use('/api', createWorkspaceRouter());
+  app.use('/api', createLogsAuditRouter());
   app.use('/api', createAssetsRouter());
   app.use('/api', createUpdatesRouter());
   app.use('/api', createUpdateSourcesRouter());

@@ -150,6 +150,12 @@ export const GLOSSARY_ENTRIES: GlossaryEntry[] = [
     summary: 'Full-screen high-contrast dark slate display mode launched from Overview → NOC Wallboard for operations monitors.',
     details: 'Shows a live clock, configurable 30s / 60s / Off auto-refresh timer, Fullscreen toggle, live fleet compliance %, active rollout health, site compliance matrix, top critical/KEV gaps, and hardware/warranty alerts. Press Esc or click Exit Wallboard to return to the console.',
   },
+  {
+    term: 'Logs & Audit Module (SHA-256 Chain, Activity Logs & Remote PC Logs)',
+    category: 'Deployment & Governance',
+    summary: 'Unified observability and tamper-evident auditing center under Logs & Audit in the main navigation.',
+    details: 'Consolidates Audit Trail (SHA-256 cryptographic hash-chained events with live integrity verification), Activity & System Logs (persistent daily JSONL capture of every scan, download, install, API request, and security denial), Remote PC Logs (per-endpoint execution transcripts), and Compliance Reports.',
+  },
 ];
 
 export function buildTutorialSteps(
@@ -289,7 +295,11 @@ export function buildTutorialSteps(
       ],
       completed: workspace.deployments.length > 0,
       statusSummary: workspace.deployments.length > 0 ? `${workspace.deployments.length} rollout(s) recorded` : 'Ready to deploy · credentials prompted on changes',
-      actions: [{ label: 'Go to Deployments', view: 'deployments', primary: true }, { label: 'Open Settings', view: 'settings' }],
+      actions: [
+        { label: 'Go to Deployments', view: 'deployments', primary: true },
+        { label: 'Open Logs & Audit', view: 'logs-audit' },
+        { label: 'Open Settings', view: 'settings' },
+      ],
     },
   ];
 }

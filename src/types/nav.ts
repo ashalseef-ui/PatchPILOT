@@ -6,6 +6,7 @@ export type NavView =
   | 'update-sources'
   | 'compliance'
   | 'deployments'
+  | 'logs-audit'
   | 'reports'
   | 'audit'
   | 'connectors'

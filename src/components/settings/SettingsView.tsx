@@ -1,10 +1,8 @@
 import { type ComponentProps, useEffect, useState } from 'react';
 import type { GovernanceSettings } from '../../../shared/types/index.ts';
 import { api, type WorkspacePayload } from '../../api.ts';
-import { AuditLogView } from '../reports/AuditLogView.tsx';
 import { ConnectorsView } from './ConnectorsView.tsx';
 import { CredentialsView } from '../credentials/CredentialsView.tsx';
-import { ReportsView } from '../reports/ReportsView.tsx';
 import { AlertingTab } from './AlertingTab.tsx';
 import { AppearanceTab } from './AppearanceTab.tsx';
 import { BackupRestoreTab } from './BackupRestoreTab.tsx';
@@ -12,14 +10,13 @@ import { GovernancePolicyTab } from './GovernancePolicyTab.tsx';
 import { ClearAllDatabaseModal } from './SettingsSafetyModals.tsx';
 import { SectionTabs } from '../ui/SectionTabs.tsx';
 
-export type SettingsTab = 'general' | 'appearance' | 'alerts' | 'connectors' | 'credentials' | 'backups' | 'audit';
+export type SettingsTab = 'general' | 'appearance' | 'alerts' | 'connectors' | 'credentials' | 'backups';
 
 export function SettingsView({
   workspace,
   isAdmin,
   canOperate = false,
   initialTab = 'general',
-  initialAuditSubTab = 'log',
   onNotify,
   onUpdateSettings,
   onClearAll,
@@ -28,14 +25,12 @@ export function SettingsView({
   onRotateToken,
   onDeleteConnector,
   onCaptureBackups,
-  onExportCsv,
   onGoToPatchStorage,
 }: {
   workspace: WorkspacePayload;
   isAdmin: boolean;
   canOperate?: boolean;
   initialTab?: SettingsTab;
-  initialAuditSubTab?: 'log' | 'reports';
   onNotify: (msg: string, isError?: boolean) => void;
   onUpdateSettings: (patch: Partial<GovernanceSettings>) => Promise<void>;
   onClearAll: () => Promise<void>;
@@ -44,7 +39,6 @@ export function SettingsView({
   onRotateToken?: ComponentProps<typeof ConnectorsView>['onRotateToken'];
   onDeleteConnector?: (connId: string) => Promise<void>;
   onCaptureBackups?: (assetIds: string[]) => Promise<void>;
-  onExportCsv?: (reportType: string, filters: Record<string, string>) => Promise<void>;
   onGoToPatchStorage?: () => void;
 }) {
   const [settings, setSettings] = useState(workspace.settings);
@@ -54,15 +48,10 @@ export function SettingsView({
 
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
-  const [auditSubTab, setAuditSubTab] = useState<'log' | 'reports'>(initialAuditSubTab);
 
   useEffect(() => {
     if (initialTab) setActiveTab(initialTab);
   }, [initialTab]);
-
-  useEffect(() => {
-    if (initialAuditSubTab) setAuditSubTab(initialAuditSubTab);
-  }, [initialAuditSubTab]);
 
   return (
     <div className="space-y-3">
@@ -77,7 +66,6 @@ export function SettingsView({
           { id: 'connectors', label: 'Connectors', count: workspace.connectors.length },
           { id: 'credentials', label: 'Credentials', count: workspace.credentialRefs.length },
           { id: 'backups', label: 'Backup & Restore' },
-          { id: 'audit', label: 'Audit & Reports', count: workspace.totalAuditCount },
         ]}
       />
 
@@ -152,49 +140,6 @@ export function SettingsView({
           onRefreshWorkspace={onRefreshWorkspace ?? (async () => {})}
           onNotify={onNotify}
         />
-      )}
-
-      {activeTab === 'audit' && (
-        <div className="space-y-4">
-          <div className="flex items-center gap-2 border-b border-slate-200 pb-2">
-            <button
-              type="button"
-              onClick={() => setAuditSubTab('log')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                auditSubTab === 'log'
-                  ? 'bg-blue-50 text-blue-800'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-              }`}
-            >
-              Audit Trail ({workspace.totalAuditCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => setAuditSubTab('reports')}
-              className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-                auditSubTab === 'reports'
-                  ? 'bg-blue-50 text-blue-800'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
-              }`}
-            >
-              Compliance Reports &amp; CSV Export
-            </button>
-          </div>
-
-          {auditSubTab === 'log' ? (
-            <AuditLogView
-              workspace={workspace}
-              isAdmin={isAdmin}
-              onRefreshWorkspace={onRefreshWorkspace}
-              onNotify={onNotify}
-            />
-          ) : (
-            <ReportsView
-              workspace={workspace}
-              onExportCsv={onExportCsv ?? (async () => {})}
-            />
-          )}
-        </div>
       )}
 
       {clearModalOpen && (

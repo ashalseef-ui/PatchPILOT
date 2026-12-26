@@ -166,6 +166,18 @@ export function DomainScanResultsTable({
                   : []),
               ]}
             />
+            {(searchTerm.length > 0 || filterScope !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSearchTermChange('');
+                  onFilterScopeChange('all');
+                }}
+                className="px-2.5 py-1.5 rounded-lg border border-blue-300 bg-blue-50 text-xs font-medium text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+              >
+                Reset Filters
+              </button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -221,12 +233,26 @@ export function DomainScanResultsTable({
                   : 'No discovered hosts match the active filter'}
             </div>
             <p className="text-[11px] text-slate-500 max-w-md mx-auto">
-              {result.totalFound === 0
+              {result.totalFound === 0 && filterScope !== 'skipped'
                 ? isDomain
                   ? 'No Active Directory computer objects were returned. Verify LDAP access to a domain controller, credentials, and OU filter.'
                   : 'None of the checked addresses answered on the selected TCP ports from this server. Verify routing to the target subnet or use an on-prem connector.'
                 : 'Clear the search box or switch the scope filter above to view all discovered hosts.'}
             </p>
+            {(searchTerm.length > 0 || filterScope !== 'all') && (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onSearchTermChange('');
+                    onFilterScopeChange('all');
+                  }}
+                  className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Reset Filters
+                </button>
+              </div>
+            )}
             {result.totalFound === 0 && result.warnings.length > 0 && (
               <div className="mt-2 max-w-xl mx-auto rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-left text-[11px] text-amber-900 space-y-1">
                 {result.warnings.map((w, idx) => (

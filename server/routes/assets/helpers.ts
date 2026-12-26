@@ -1,5 +1,5 @@
 import type { Asset, DomainScanRequest } from '../../../shared/types/index.ts';
-import { addActivityStep, updateActivityStep } from '../../services/activityTracker.ts';
+import { addActivityStep, updateActivityStep } from '../../logging-audit/index.ts';
 import type { EphemeralAdAuth } from '../../domain-scan/index.ts';
 import { getDatabase } from '../../engine/context.ts';
 import { appendRemotePcLog } from '../../patch-repo/index.ts';

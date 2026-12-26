@@ -19,6 +19,11 @@ export function AssetDriversTab({
   const [query, setQuery] = useState('');
   const [classFilter, setClassFilter] = useState('ALL');
   const drivers = useMemo(() => asset.hardware?.drivers ?? [], [asset.hardware?.drivers]);
+  const hasActiveFilters = query.length > 0 || classFilter !== 'ALL';
+  const resetFilters = () => {
+    setQuery('');
+    setClassFilter('ALL');
+  };
 
   const driverAssessments = useMemo(
     () =>
@@ -125,15 +130,26 @@ export function AssetDriversTab({
             <option key={cls} value={cls}>{cls}</option>
           ))}
         </select>
-        <button
-          type="button"
-          disabled={filtered.length === 0}
-          onClick={exportCsv}
-          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45"
-        >
-          <Download className="w-3 h-3" />
-          <span>Export Drivers CSV</span>
-        </button>
+        <div className="flex items-center gap-2">
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="px-2.5 py-1.5 rounded border border-blue-300 bg-blue-50 text-xs font-medium text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+            >
+              Reset Filters
+            </button>
+          )}
+          <button
+            type="button"
+            disabled={filtered.length === 0}
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:opacity-45"
+          >
+            <Download className="w-3 h-3" />
+            <span>Export Drivers CSV</span>
+          </button>
+        </div>
       </div>
 
       <div className="relative">
@@ -168,7 +184,18 @@ export function AssetDriversTab({
               <tbody className="divide-y divide-slate-200">
                 {filtered.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500">No matching drivers for this filter.</td>
+                    <td colSpan={5} className="px-4 py-8 text-center text-slate-500 space-y-2">
+                      <div>No matching drivers for this filter.</div>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={resetFilters}
+                          className="px-3 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          Reset Filters
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 ) : (
                   filtered.map((d, idx) => {

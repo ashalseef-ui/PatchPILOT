@@ -11,6 +11,7 @@ import type {
   Asset,
   AssetUpdate,
   AssetType,
+  AuditChainIntegrityReport,
   AuditEvent,
   AuthStatusResponse,
   AutoGroupRule,
@@ -48,6 +49,7 @@ import type {
   PrivilegeEscalationMethod,
   QuarantinedPatchFile,
   RebootOrchestrationSummary,
+  RemotePcLogFolderInfo,
   SavedFilter,
   ScanScope,
   SetupWizardProgress,
@@ -55,6 +57,7 @@ import type {
   SoftwareSourceCategory,
   StagedPatchFile,
   StorageHealthInfo,
+  SystemActivityLogEntry,
   TenantRecord,
   UninstallJob,
   UpdateItem,
@@ -191,7 +194,36 @@ export const api = {
   getAssetsPage: (params: Record<string, string | number>) =>
     apiFetch<{ items: Asset[]; pagination: PaginationMeta; softwareCountsByAsset: Record<string, number> }>(`/api/assets?${toQuery(params)}`),
   getAuditPage: (params: Record<string, string | number>) =>
-    apiFetch<{ items: AuditEvent[]; pagination: PaginationMeta }>(`/api/audit?${toQuery(params)}`),
+    apiFetch<{ items: AuditEvent[]; pagination: PaginationMeta; integrity?: AuditChainIntegrityReport }>(
+      `/api/logs-audit/events?${toQuery(params)}`
+    ),
+  verifyAuditIntegrity: (recordAudit = false) =>
+    apiFetch<AuditChainIntegrityReport>(`/api/logs-audit/verify${recordAudit ? '?record=1' : ''}`),
+  getSystemLogs: (params: Record<string, string | number>) =>
+    apiFetch<{ items: SystemActivityLogEntry[]; pagination: PaginationMeta }>(
+      `/api/logs-audit/system-logs?${toQuery(params)}`
+    ),
+  listRemotePcLogs: () =>
+    apiFetch<{ folders: RemotePcLogFolderInfo[] }>('/api/logs-audit/remote-pc'),
+  readRemotePcLogFile: (folder: string, file: string) =>
+    apiFetch<{
+      folderName: string;
+      filename: string;
+      content: string;
+      sizeBytes: number;
+      truncated: boolean;
+      updatedAt: string;
+    }>(`/api/logs-audit/remote-pc/file?${toQuery({ folder, file })}`),
+  downloadRemotePcLogFile: async (
+    folder: string,
+    file: string
+  ): Promise<{ blob: Blob; filename: string }> => {
+    const { blob } = await fetchAuthBlob(
+      `/api/logs-audit/remote-pc/file?${toQuery({ folder, file, download: '1' })}`,
+      'Remote PC log download failed'
+    );
+    return { blob, filename: `${folder}-${file}` };
+  },
   getStorageHealth: () => apiFetch<StorageHealthInfo>('/api/storage/health'),
 
   discoverLocalHost: () =>
@@ -665,18 +697,58 @@ export const api = {
     sendJson<{ profile: DiscoveryProfile }>('POST', '/api/discovery-profiles', { name, request }),
   deleteDiscoveryProfile: (id: string) => sendJson<{ ok: boolean }>('DELETE', `/api/discovery-profiles/${id}`),
 
-  exportAuditCsv: async (filters: { search?: string; action?: string; dateFrom?: string; dateTo?: string }): Promise<{ blob: Blob; filename: string }> => {
+  exportAuditCsv: async (filters: {
+    search?: string;
+    action?: string;
+    category?: string;
+    severity?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<{ blob: Blob; filename: string }> => {
     const qs = toQuery({
       ...(filters.search?.trim() ? { search: filters.search.trim() } : {}),
       ...(filters.action && filters.action !== 'ALL' ? { action: filters.action } : {}),
+      ...(filters.category && filters.category !== 'ALL' ? { category: filters.category } : {}),
+      ...(filters.severity && filters.severity !== 'ALL' ? { severity: filters.severity } : {}),
       ...(filters.dateFrom ? { dateFrom: filters.dateFrom } : {}),
       ...(filters.dateTo ? { dateTo: filters.dateTo } : {}),
     });
-    const { blob } = await fetchAuthBlob(`/api/audit/export-csv?${qs}`, 'Audit export failed');
+    const { blob } = await fetchAuthBlob(`/api/logs-audit/events/export-csv?${qs}`, 'Audit export failed');
     return { blob, filename: `seefpatchpulse-audit-log-${new Date().toISOString().slice(0, 10)}.csv` };
   },
+  exportSystemLogsCsv: async (filters: {
+    search?: string;
+    source?: string;
+    category?: string;
+    severity?: string;
+    outcome?: string;
+    dateFrom?: string;
+    dateTo?: string;
+  }): Promise<{ blob: Blob; filename: string }> => {
+    const qs = toQuery({
+      ...(filters.search?.trim() ? { search: filters.search.trim() } : {}),
+      ...(filters.source && filters.source !== 'ALL' ? { source: filters.source } : {}),
+      ...(filters.category && filters.category !== 'ALL' ? { category: filters.category } : {}),
+      ...(filters.severity && filters.severity !== 'ALL' ? { severity: filters.severity } : {}),
+      ...(filters.outcome && filters.outcome !== 'ALL' ? { outcome: filters.outcome } : {}),
+      ...(filters.dateFrom ? { dateFrom: filters.dateFrom } : {}),
+      ...(filters.dateTo ? { dateTo: filters.dateTo } : {}),
+    });
+    const { blob } = await fetchAuthBlob(
+      `/api/logs-audit/system-logs/export-csv?${qs}`,
+      'System log export failed'
+    );
+    return {
+      blob,
+      filename: `seefpatchpulse-activity-logs-${new Date().toISOString().slice(0, 10)}.csv`,
+    };
+  },
   archiveAuditLog: (retentionDays?: number) =>
-    sendJson<{ ok: boolean; retentionDays: number; archivedCount: number; retainedCount: number }>('POST', '/api/audit/archive', { retentionDays }),
+    sendJson<{ ok: boolean; retentionDays: number; archivedCount: number; retainedCount: number }>(
+      'POST',
+      '/api/logs-audit/events/archive',
+      { retentionDays }
+    ),
   testAlertWebhook: (webhookUrl?: string) =>
     sendJson<{ ok: boolean; result: { ok: boolean; statusCode: number; sentAt: string; alertCount: number; error?: string }; settings: GovernanceSettings }>(
       'POST',

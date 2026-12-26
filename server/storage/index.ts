@@ -17,6 +17,7 @@ export {
   getTenantDatabase,
   getUserCredential,
   isSessionJtiRevoked,
+  isStorageInitialized,
   issuePasswordResetToken,
   persistPlatformState,
   persistTenantDatabase,

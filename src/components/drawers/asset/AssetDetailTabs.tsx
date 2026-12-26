@@ -201,6 +201,19 @@ export function AssetSoftwareTab({
         >
           {sourceFilter === 'ALL' ? 'Filter Source' : `Source: ${sourceFilter}`}
         </button>
+        {(query.length > 0 || sourceFilter !== 'ALL') && (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setSourceFilter('ALL');
+              setShowSourceFilter(false);
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-blue-300 bg-blue-50 text-xs font-medium text-blue-800 hover:bg-blue-100 whitespace-nowrap"
+          >
+            Reset Filters
+          </button>
+        )}
         <button
           disabled={filtered.length === 0}
           onClick={exportCsv}
@@ -293,9 +306,22 @@ export function AssetSoftwareTab({
                 <tr>
                   <td
                     colSpan={(onUninstallSoftware ? 5 : 4) + (canOperate && onUninstallSoftware ? 1 : 0)}
-                    className="px-4 py-8 text-center text-slate-500"
+                    className="px-4 py-8 text-center text-slate-500 space-y-2"
                   >
-                    No matching software entries collected for this filter.
+                    <div>No matching software entries collected for this filter.</div>
+                    {(query.length > 0 || sourceFilter !== 'ALL') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setQuery('');
+                          setSourceFilter('ALL');
+                          setShowSourceFilter(false);
+                        }}
+                        className="px-3 py-1 rounded border border-slate-300 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Reset Filters
+                      </button>
+                    )}
                   </td>
                 </tr>
               ) : (

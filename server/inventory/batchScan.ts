@@ -10,7 +10,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../services/activityTracker.ts';
+} from '../logging-audit/index.ts';
 import { appendAudit, persistDatabase } from '../engine/context.ts';
 import { recordDailyTrendSnapshot } from '../engine/reporting.ts';
 import { assessAllAssetsAgainstUpdates, discoverLiveLocalHost } from '../feeds/index.ts';

@@ -128,7 +128,7 @@ export function TutorialView({
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs">
             <div className="flex items-center gap-2 text-slate-700">
               <GitFork className="w-4 h-4 text-blue-700 shrink-0" />
-              <span>Visual map of the Startup Setup Wizard, 5-view console, on-demand credential popup, and disk persistence.</span>
+              <span>Visual map of the Startup Setup Wizard, 6-view console, on-demand credential popup, Logs &amp; Audit, and disk persistence.</span>
             </div>
           </div>
           <WorkflowFlowchartDiagram />

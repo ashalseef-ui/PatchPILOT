@@ -822,3 +822,7 @@ export function buildPaginatedAssetsResult(
     pagination: { page, pageSize, total, totalPages },
   };
 }
+
+export function isStorageInitialized(): boolean {
+  return platformState !== null || tenantDbCache.size > 0;
+}

@@ -48,7 +48,13 @@ function barTone(status: ActivityStatus): string {
   return 'border-red-200 dark:border-red-500/35 bg-red-50/90 dark:bg-red-950/55 text-slate-900 dark:text-slate-100';
 }
 
-export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
+export function LiveActivityStrip({
+  enabled = true,
+  onOpenLogs,
+}: {
+  enabled?: boolean;
+  onOpenLogs?: () => void;
+}) {
   const [snapshot, setSnapshot] = useState<ActivitySnapshot | null>(null);
   const [userExpandedIds, setUserExpandedIds] = useState<Set<string>>(() => new Set());
   const [userCollapsedIds, setUserCollapsedIds] = useState<Set<string>>(() => new Set());
@@ -385,13 +391,24 @@ export function LiveActivityStrip({ enabled = true }: { enabled?: boolean }) {
             <div className="rounded-lg border border-slate-200 overflow-hidden">
               <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px] font-medium text-slate-600">
                 <span>Steps ({primaryTask.steps.length}) · Duration {elapsed}</span>
-                <button
-                  type="button"
-                  onClick={() => setShowTechLog((v) => !v)}
-                  className="text-blue-700 hover:underline font-medium"
-                >
-                  {showTechLog ? 'Hide technical log' : 'Show technical log'}
-                </button>
+                <div className="flex items-center gap-3">
+                  {onOpenLogs && (
+                    <button
+                      type="button"
+                      onClick={onOpenLogs}
+                      className="text-slate-700 hover:text-blue-700 hover:underline font-medium"
+                    >
+                      Full Logs
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowTechLog((v) => !v)}
+                    className="text-blue-700 hover:underline font-medium"
+                  >
+                    {showTechLog ? 'Hide technical log' : 'Show technical log'}
+                  </button>
+                </div>
               </div>
               {primaryTask.steps.length === 0 ? (
                 <div className="px-3 py-2.5 text-[11px] text-slate-500">

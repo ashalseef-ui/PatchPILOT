@@ -62,7 +62,7 @@ export function WorkflowFlowchartDiagram() {
           SeefPatchPulse v1.0.0 — Setup &amp; Execution Flowchart
         </text>
         <text x="32" y="52" fontSize="11.5" fill="#64748b" fontFamily="Inter, system-ui, sans-serif">
-          Onboarding wizard, 5-view console, non-modifying scanning, on-demand credential popup for changes only, and verified disk persistence
+          Onboarding wizard, 6-view console, non-modifying scanning, on-demand credential popup, unified Logs &amp; Audit, and verified persistence
         </text>
 
         {/* === ROW 1: START -> CHECK === */}
@@ -162,25 +162,26 @@ export function WorkflowFlowchartDiagram() {
         {/* === BAND 2: 5-VIEW MAIN CONSOLE === */}
         <rect x="32" y="280" width="1056" height="106" rx="10" fill="#ffffff" stroke="#cbd5e1" strokeWidth="1.4" />
         <text x="48" y="300" fontSize="11" fontWeight="700" fill="#334155" letterSpacing="0.4">
-          MAIN 5-VIEW CONSOLE
+          MAIN 6-VIEW CONSOLE
         </text>
 
         {[
-          { x: 48, title: 'Overview', line1: 'Discover assets (if empty)', line2: 'Threat Check · By Update/Device' },
-          { x: 256, title: 'Endpoints', line1: 'Scan · Add · More menu', line2: '5-tab drawer · AD & CIDR' },
-          { x: 464, title: 'Patches', line1: '4 tabs: Priority · Compliance', line2: 'Exclusions auto-expire' },
-          { x: 672, title: 'Deployments', line1: 'Auth / Safety / Exec / Wake', line2: 'Retry/Rollback: Exec only' },
-          { x: 880, title: 'Settings', line1: 'Domain default + Advanced', line2: 'Vault · Alerts · Connectors' },
+          { x: 48, title: 'Overview', line1: 'Discover assets · KPIs', line2: 'Threat Check · Queue' },
+          { x: 222, title: 'Endpoints', line1: 'Scan · Add · AD / CIDR', line2: '5-tab device drawer' },
+          { x: 396, title: 'Patches', line1: 'Priority · Sequence', line2: 'Repo · Exclusions' },
+          { x: 570, title: 'Deployments', line1: 'Pre-flight · WoL', line2: 'Retry/Rollback: Exec' },
+          { x: 744, title: 'Logs & Audit', line1: 'SHA-256 Chain · Reports', line2: 'Activity & PC Logs' },
+          { x: 918, title: 'Settings', line1: 'Policy · Vault · Backups', line2: 'Alerts · Connectors' },
         ].map((v) => (
           <g key={v.title}>
-            <rect x={v.x} y="312" width="192" height="58" rx="7" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.2" />
-            <text x={v.x + 12} y="331" fontSize="11.5" fontWeight="700" fill="#0f172a">
+            <rect x={v.x} y="312" width="154" height="58" rx="7" fill="#f8fafc" stroke="#cbd5e1" strokeWidth="1.2" />
+            <text x={v.x + 10} y="331" fontSize="11" fontWeight="700" fill="#0f172a">
               {v.title}
             </text>
-            <text x={v.x + 12} y="347" fontSize="9.8" fill="#475569">
+            <text x={v.x + 10} y="347" fontSize="9.3" fill="#475569">
               {v.line1}
             </text>
-            <text x={v.x + 12} y="360" fontSize="9.8" fill="#64748b">
+            <text x={v.x + 10} y="360" fontSize="9.3" fill="#64748b">
               {v.line2}
             </text>
           </g>

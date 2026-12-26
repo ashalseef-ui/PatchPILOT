@@ -9,7 +9,7 @@ import {
   setActivityProgress,
   startActivity,
   updateActivityStep,
-} from '../../services/activityTracker.ts';
+} from '../../logging-audit/index.ts';
 import {
   detectLocalDomainContext,
   parseIpv4TargetSpans,

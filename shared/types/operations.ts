@@ -101,6 +101,38 @@ export interface ConfigurationBackup {
   status: 'Verified' | 'Expired' | 'Failed';
 }
 
+export type AuditCategory =
+  | 'Auth'
+  | 'Access Control'
+  | 'Asset'
+  | 'Scan'
+  | 'Update'
+  | 'Deployment'
+  | 'Uninstall'
+  | 'Rollback'
+  | 'Reboot'
+  | 'Credential'
+  | 'Backup'
+  | 'Settings'
+  | 'Connector'
+  | 'Exclusion'
+  | 'Storage'
+  | 'Report'
+  | 'System';
+
+export type LogSeverity = 'info' | 'warning' | 'error' | 'critical';
+
+export type AuditOutcome = 'success' | 'warning' | 'denied' | 'failed';
+
+export type SystemActivitySource =
+  | 'audit'
+  | 'api'
+  | 'activity'
+  | 'security'
+  | 'remote-pc'
+  | 'connector'
+  | 'system';
+
 export interface AuditEvent {
   id: string;
   timestamp: string;
@@ -115,6 +147,63 @@ export interface AuditEvent {
   newValue: string;
   reason: string;
   correlationId: string;
+  category?: AuditCategory;
+  severity?: LogSeverity;
+  outcome?: AuditOutcome;
+  integrityHash?: string;
+  prevHash?: string;
+}
+
+export interface SystemActivityLogEntry {
+  id: string;
+  timestamp: string;
+  tenantId: string;
+  source: SystemActivitySource;
+  category: AuditCategory;
+  severity: LogSeverity;
+  outcome: AuditOutcome;
+  action: string;
+  title: string;
+  summary: string;
+  actorUserId?: string;
+  actorName?: string;
+  actorRole?: string;
+  targetLabel?: string;
+  method?: string;
+  path?: string;
+  statusCode?: number;
+  durationMs?: number;
+  ip?: string;
+  correlationId?: string;
+  command?: string | null;
+  details?: string | null;
+}
+
+export interface RemotePcLogFileInfo {
+  filename: string;
+  sizeBytes: number;
+  updatedAt: string;
+}
+
+export interface RemotePcLogFolderInfo {
+  folderName: string;
+  hostname?: string;
+  assetId?: string;
+  files: RemotePcLogFileInfo[];
+}
+
+export interface AuditChainIntegrityReport {
+  totalAuditEvents: number;
+  chainEntriesCount: number;
+  verifiedCount: number;
+  unlinkedLegacyCount: number;
+  tamperedCount: number;
+  intact: boolean;
+  lastVerifiedAt: string;
+  issues: Array<{
+    auditId: string;
+    reason: string;
+  }>;
 }
 
 export type CredentialProtocol =

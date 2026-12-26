@@ -4,6 +4,7 @@ import { Router } from 'express';
 import { dispatchAlertWebhook, redactWebhookUrl, validateAlertWebhookUrl } from '../../services/alerts.ts';
 import { appendAudit, getDatabase, persistDatabase } from '../../engine/context.ts';
 import { computeAlerts, resetDatabase, sanitizeForExport } from '../../engine/reporting.ts';
+import { resetAuditChainLedger } from '../../logging-audit/index.ts';
 import { tryCreatePreClearSafetyBackup } from '../../services/backup/index.ts';
 import { buildFullDatabaseExcelBuffer } from '../../services/exportExcel.ts';
 import { diffGovernanceSettings } from './settingsHelpers.ts';
@@ -319,6 +320,7 @@ export function createAdminRouter(): Router {
     }
 
     const safetyBackup = tryCreatePreClearSafetyBackup();
+    resetAuditChainLedger(existingDb, tenantId);
     const fresh = resetDatabase(actor);
     appendAudit(
       fresh,
